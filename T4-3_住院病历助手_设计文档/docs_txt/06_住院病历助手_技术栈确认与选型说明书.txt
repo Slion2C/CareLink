@@ -1,0 +1,718 @@
+T4-3  云脑诊疗（病历助手）
+住院病历助手
+AI EMR Assistant · Inpatient Care
+技术栈确认与选型说明书
+AI 智慧云脑诊疗平台 · 住院域
+从基础实验要求出发，给出 P0 主链路、P1 增强、P2 选做的全栈技术清单与确认表；Pinia、Vue Router、Vite 等前端基础组件明确列入 P0。
+文档编号
+T4-3 / IP-EMR / TEC
+版本 / 日期
+v1.0  /  2026-12-18
+编制
+T4-3 病历助手（住院）小组
+适用范围
+病历助手（住院域）的需求、设计、开发与团队联调
+文档状态
+评审稿
+内部资料  ·  团队协作文档  ·  仅用于教学实训项目
+目  录
+文档控制3
+1 选型目标与分级规则3
+1.1 为什么把前端组件单独列出来3
+1.2 P0 / P1 / P2 的定义4
+1.3 选型原则4
+2 技术栈全景4
+2.1 分层对照6
+3 全栈技术清单6
+3.1 前端技术栈6
+3.2 接入与治理7
+3.3 后端技术栈7
+3.4 AI 工程技术栈8
+3.5 数据与文件9
+3.6 质量与安全9
+3.7 交付与可观测9
+4 与基础实验要求的对照10
+5 关键选型说明10
+5.1 Pinia 的边界10
+5.2 Eureka + Config 与 Nacos11
+5.3 AI 工程与 Tool Calling11
+5.4 数据与一致性11
+5.5 服务治理与可观测11
+5.6 避免技术堆叠的冲突12
+6 版本兼容与风险12
+7 落地顺序与确认12
+8 技术栈确认记录13
+文档控制
+本文件是住院病历助手设计包的一部分。文档中的“本模块”指住院病历助手（住院域）服务；与其他团队共享的患者、员工、药房、医技、财务和 AI 平台能力，均以公共依赖或对外共享能力标注。接口名称、领域边界和表结构在团队联调会上确认后，再进入编码与迁移。
+表 0-1 文档控制信息
+项目
+内容
+文档用途
+技术栈选型、版本基线、实验要求对照、跨团队确认与答辩说明
+覆盖范围
+前端、API 网关与微服务、后端、AI 工程、数据、测试安全、部署与可观测性
+分级
+P0 主链路（基础实验硬要求）；P1 增强（按实验/答辩目标分批）；P2 选做（远期/高成本）
+配套文档
+需求规格说明书 6.2；公共与独有边界清单 2.3；接口/数据库/类定义说明书
+与现状关系
+P0 以现有平台为准；P1/P2 为扩展候选，不表示全部已经落地
+版本状态
+v1.0，联调会上逐项签认
+表 0-2 修订记录
+版本
+日期
+变更说明
+编制/确认
+1.0
+2026-12-18
+在原有技术栈确认基础上扩展为 P0/P1/P2 全栈清单，新增 Pinia 等前端工程化组件、Nacos/Sentinel/Seata/可观测性/AI 评测等候选。
+病历助手（住院）小组
+阅读提示  阅读顺序建议：需求规格说明书 → 技术栈确认与选型说明书 → 公共与独有边界清单 → 接口设计说明书 → 数据库设计说明书 → 类定义说明书。如需直接开发，请以接口与数据库文档为契约，先冻结字段和错误码，再拆任务。
+阅读提醒  这份文档不是“所有组件都马上装上去”的采购单。P0 是实验和主流程必须稳定运行的基线；P1 是让系统更接近企业级平台的增强项，可开关、可降级；P2 是答辩/远期选做。标了 P1/P2 并不表示当前仓库已实现。
+1 选型目标与分级规则
+1.1 为什么把前端组件单独列出来
+Vue Router、Pinia、Vite、Axios、Element Plus、VueUse、Day.js、Sass、ECharts、ESLint/Prettier、Vitest/Vue Test Utils 等不是“锦上添花”的演示词，而是前端工程化的基础件。Pinia 在本模块中承担登录态、权限菜单、当前患者/住院上下文和病历编辑器 UI 状态，不替代后端权限校验，也不把敏感数据长期持久化到浏览器。
+把技术栈写得更完整，不等于把所有 P1/P2 组件同时塞进主链路。选型要能回答三个问题：它支撑哪条实验要求；它失败时主流程能否降级；它是否与现有技术冲突。
+1.2 P0 / P1 / P2 的定义
+表 1-1 技术栈分级
+级别
+定义
+运行要求
+本项目落点
+P0
+基础实验和主流程必须依赖，缺失会导致主链跑不通或不满足实验要求
+随主服务一起构建/启动；可替换的点通过适配器隔离
+Vue 3 + Pinia + Element Plus、Spring Cloud Gateway、Spring Boot 3、JPA/Flyway、Redis、JWT、AI 平台、MinIO、Docker Compose
+P1
+增强能力或答辩加分项，按周计划分批接入
+有开关或降级；不阻塞 P0 主线
+Nacos、Sentinel、Seata、OpenFeign、Redisson、Caffeine、RocketMQ、SkyWalking、ELK、Prometheus/Grafana、Testcontainers、Playwright
+P2
+成本高、收益依赖特定场景，或作为远期演进的选做
+仅文档/原型验证；不进入本轮主流程验收
+Kubernetes、Flowable/Camunda、Drools、LangChain4j、Whisper/PaddleOCR、Milvus/Qdrant、Jenkins
+1.3 选型原则
+以现有平台为基线：Java 17 + Spring Boot 3.3.6 + Spring Cloud 2023 + Vue 3.5 + TypeScript 5.7 + MySQL 8 + Redis 7 + Chroma + MinIO，不为了旧资料回退到 JDK 8/Vue 2。
+实验要求优先：基础实验要求的四阶段（Spring Boot 高级开发、信息安全、AI 医疗、性能与工程化）和第五阶段交付，必须由 P0 覆盖；P1/P2 只做增量。
+可替换：模型、服务发现、注册配置中心、消息队列、向量库等供应商相关组件，都通过适配器/Port 接口隔离；不把密钥、URL 和服务名写死。
+可降级：AI 失败转手工编辑；MQ 不可用退回同步/本地任务；追踪/日志不可用不回滚临床操作。
+避免重复和冲突：Pinia 取代 Vuex；Element Plus 为主不再叠一套 Ant Design Vue；JPA 负责聚合写入、MyBatis-Plus 只做读侧时也不同时维护两套写模型；Eureka 与 Nacos 二选一。
+安全默认：模型密钥只在环境变量/配置中心；日志和提示词脱敏；写工具必须确认令牌；敏感字段加密。
+2 技术栈全景
+全景图按“前端体验 → 接入与治理 → 后端业务 → AI 工程 → 数据与文件 → 交付与可观测”六层组织，与项目需求中的传统分层保持一致：浏览器只经网关访问住院服务，住院服务经适配器调用公共域，数据落在自己的 schema。
+图 1  技术栈全景（P0 主链路 / P1 增强 / P2 选做；深色边框为 P0）
+读图提示  全景图中的 P1/P2 不是所有都必须同时启用。团队可以在 P0 稳定后，按实验阶段和答辩主题选择：服务治理优先 Nacos/Sentinel，性能优先 Redis/索引/压测/可观测，AI 方向优先 MCP/RAGAS/Promptfoo。
+2.1 分层对照
+表 2-1 技术栈与分层对照
+传统分层
+本模块职责
+P0 示例
+P1/P2 示例
+前端
+医生/护士/管理端页面、状态管理、审核确认、可视化
+Vue 3.5、Vue Router 4、Pinia 2、TypeScript 5.7、Vite 5.4、Element Plus 2.14、Axios、Vitest
+Playwright、Tiptap、Three.js、Storybook
+API 网关
+JWT 校验、路由、限流、追踪
+Spring Cloud Gateway、LoadBalancer、RestClient、OpenAPI 3、Spring Security + JWT
+Nacos、Sentinel、Seata、Knife4j
+后端
+入院/床位/医嘱/护理/病历/AI/出院子域
+Java 17、Spring Boot 3.3.6、Spring Cloud 2023、JPA、Flyway、HikariCP
+MyBatis-Plus、Redisson、Caffeine、RocketMQ、Tika、OpenPDF
+AI 工程
+意图解析、路径建议、结构化病历、工具调用
+Spring AI 1.0.0-M6、公共 AI 服务、Qwen 模型、Chroma、Function Calling
+MCP、RAGAS/Promptfoo、Reranker、LangChain4j、Whisper、Milvus
+数据库/文件
+住院业务数据、缓存、归档、向量
+MySQL 8、Redis 7、MinIO、Chroma、H2
+Redisson、Elasticsearch、Testcontainers、Milvus/Qdrant
+交付与可观测
+镜像、编排、CI、日志、监控、追踪
+Docker Compose、Nginx、GitHub Actions/Gitee Go、Logback + traceId
+Prometheus/Grafana、SkyWalking、ELK/EFK、RocketMQ、Kubernetes
+3 全栈技术清单
+本清单共 87 项（P0 主链路 47 项 / P1 增强 24 项 / P2 选做 16 项），按前端、接入与治理、后端、AI、数据、质量与安全、交付与可观测七组展开。每条都给出级别；P0 属于本轮主链路，P1/P2 是增强或选做。
+3.1 前端技术栈
+表 3-1 前端技术栈
+编号
+技术 / 版本
+用途与本模块落点
+级别
+FE-01
+Vue 3.5（Composition API / <script setup>）
+医生/护士/管理端页面组件；B/S 前端主框架
+P0
+FE-02
+Vue Router 4
+住院域路由、菜单权限、病历编辑器页签与路由守卫
+P0
+FE-03
+Pinia 2（可配 pinia-plugin-persistedstate，仅非敏感 UI 状态）
+登录态/用户、菜单权限、当前患者与住院上下文、AI 面板/草稿 UI 状态
+P0
+FE-04
+TypeScript 5.7 + vue-tsc（strict）
+接口 DTO 类型、状态枚举、编译期类型检查
+P0
+FE-05
+Vite 5.4
+本地开发、按需构建、环境变量与代理
+P0
+FE-06
+Element Plus 2.14 + Element Plus Icons
+表单、表格、分页、抽屉、对话框、步骤条、确认弹窗
+P0
+FE-07
+Axios
+统一 HTTP 客户端、JWT 注入、错误码映射、取消/重试
+P0
+FE-08
+VueUse + Day.js
+组合式工具、响应式状态、日期时间格式化与时区处理
+P0
+FE-09
+Sass + CSS Variables / OKLCH 设计令牌
+与平台 UI tokens 对齐；科室/状态/角色颜色统一
+P0
+FE-10
+ECharts 6 + vue-echarts 8
+病区工作量、床位使用、任务完成率等运营图表
+P0
+FE-11
+Vitest 4 + Vue Test Utils + happy-dom
+前端单元测试；Pinia store、路由守卫、表单校验
+P0
+FE-12
+ESLint + Prettier + Stylelint
+代码规范、格式化、CSS 规范、CI 门禁
+P0
+FE-13
+npm workspaces + shared tokens / http-core 包
+多前端应用的共享设计令牌与 HTTP 封装，避免复制粘贴
+P0
+FE-14
+Playwright
+入院→床位→病历→归档→出院关键 E2E 流程，截图留档
+P1
+FE-15
+Tiptap
+病历编辑器的富文本/结构化内容编辑（若采用）
+P2
+FE-16
+Three.js 0.186
+病区/床位或医学三维可视化（与本模块主流程无硬依赖）
+P2
+FE-17
+Storybook
+UI 组件目录与状态示例，便于团队统一组件
+P2
+3.2 接入与治理
+表 3-2 接入与服务治理技术栈
+编号
+技术 / 版本
+用途与本模块落点
+级别
+GW-01
+Spring Cloud Gateway + WebFlux/Netty
+统一路由 /api/inpatient/**、/open/inpatient/**、/internal/inpatient/**；JWT 校验、限流、请求追踪
+P0
+GW-02
+Eureka + Spring Cloud Config
+当前平台注册发现与配置中心；本模块接入网关/服务注册
+P0
+GW-03
+Nacos Discovery + Nacos Config
+团队/讲师要求统一时的替代方案；P0 基线稳定后切换
+P1
+GW-04
+Spring Cloud LoadBalancer
+服务端到端调用负载均衡
+P0
+GW-05
+RestClient（或团队统一 OpenFeign）
+公共域适配器调用；超时、重试、traceId 透传
+P0
+GW-06
+Spring Security 6 + JJWT 0.12.6 + RBAC
+网关 JWT 过滤、方法级权限、责任关系/病区数据范围
+P0
+GW-07
+Spring Cloud Sentinel
+网关/服务限流、熔断、热点参数、AI 接口保护
+P1
+GW-08
+Spring Cloud Seata（AT/TCC）
+跨服务费用/结算等强一致场景的补偿方案；主流程先用本地事务 + 幂等
+P1
+GW-09
+Springdoc OpenAPI 3 + Swagger UI
+接口契约、在线调试、联调与答辩演示
+P0
+GW-10
+Knife4j
+增强中文接口文档与离线导出（可选）
+P1
+GW-11
+WebSocket + SSE
+通知、AI 生成阶段进度、审批提醒；基础方案可先轮询
+P1
+GW-12
+Spring Cloud Contract
+网关/公共域契约测试（团队统一时采用）
+P2
+3.3 后端技术栈
+表 3-3 后端技术栈
+编号
+技术 / 版本
+用途与本模块落点
+级别
+BE-01
+Java 17 + Maven 多模块
+inpatient-emr-service 的运行时与构建基线
+P0
+BE-02
+Spring Boot 3.3.6 + Spring Cloud 2023.0.4
+自动配置、事务、HTTP、配置与依赖管理
+P0
+BE-03
+Spring Web + Bean Validation + AOP + Transaction
+Controller 参数校验、统一异常、事务边界、审计切面
+P0
+BE-04
+Spring Data JPA + Hibernate
+聚合/实体持久化、Specification 查询、乐观锁
+P0
+BE-05
+MyBatis-Plus
+读侧复杂列表/统计 SQL；只做查询，不与 JPA 双写
+P1
+BE-06
+Flyway
+inpatient_emr schema 版本化迁移；V1__init.sql 起
+P0
+BE-07
+HikariCP
+连接池、超时与慢 SQL 监控
+P0
+BE-08
+Lombok + MapStruct
+减少样板代码；DTO/聚合映射显式可追踪
+P0
+BE-09
+Spring Scheduling + @Async
+AI 生成、费用项回写、超时任务；失败可重试
+P0
+BE-10
+Apache Tika
+病历/指南文档解析与文本抽取（RAG 入口）
+P1
+BE-11
+OpenPDF（或团队统一 PDF 方案）
+归档 JSON/PDF 渲染；业务表只存元数据
+P1
+BE-12
+Flowable / Camunda
+复杂临床路径/审批流程的可视化编排（当前用自研路径状态机）
+P2
+BE-13
+Drools 或轻量自研规则引擎
+复杂临床规则、告警；当前用临床路径 + Java 校验
+P2
+BE-14
+Spring Statemachine
+复杂状态机建模的候选；当前状态机由聚合显式实现
+P2
+3.4 AI 工程技术栈
+表 3-4 AI 工程技术栈
+编号
+技术 / 版本
+用途与本模块落点
+级别
+AI-01
+Spring AI 1.0.0-M6
+模型调用、结构化输出、Function Calling、RAG 适配
+P0
+AI-02
+公共 AI 服务 / 模型网关
+统一模型 Key、限流、日志、重试；本模块只传最小必要上下文
+P0
+AI-03
+Qwen2.5-72B-Instruct
+病历生成、意图解析、摘要的主文本模型（可替换）
+P0
+AI-04
+Qwen3-Embedding-8B
+病历/指南/药品知识向量化
+P0
+AI-05
+SiliconFlow（默认模型接入）
+当前平台的模型服务接入；通过配置切换供应商
+P0
+AI-06
+Chroma 0.5.23
+RAG 向量库；与 AI 服务共同提供检索
+P0
+AI-07
+Function Calling（工具调用）
+读工具自动执行；写工具/归档需确认令牌
+P0
+AI-08
+JSON Schema + 结构化输出
+EMR 章节/字段/证据/缺失项的统一输出契约
+P0
+AI-09
+RAG + 证据引用
+指南/药品/模板检索；字段级证据与来源版本
+P0
+AI-10
+PromptRedactor / 隐私扫描
+提示词脱敏、敏感信息识别、日志脱敏
+P0
+AI-11
+MCP（Model Context Protocol）
+团队要求时的工具协议；可包装现有 Function Calling 工具
+P1
+AI-12
+RAGAS / Promptfoo
+RAG 命中率、答案一致性、提示词回归评测
+P1
+AI-13
+BGE-reranker
+检索结果重排，提高病历上下文相关性
+P1
+AI-14
+Qwen3.6-35B-A3B（视觉）
+影像/扫描件多模态辅助（本模块默认不依赖）
+P2
+AI-15
+LangChain4j
+与 Spring AI 平行的 AI 编排候选，用于对比/备选
+P2
+AI-16
+Whisper / faster-whisper
+医患对话语音转写（若引入语音录入）
+P2
+AI-17
+PaddleOCR
+扫描病历/检查单 OCR（本模块默认不做原始采集）
+P2
+AI-18
+Milvus / Qdrant
+向量库规模化替代；当前用 Chroma
+P2
+3.5 数据与文件
+表 3-5 数据与文件技术栈
+编号
+技术 / 版本
+用途与本模块落点
+级别
+DA-01
+MySQL 8
+inpatient_emr 独立 schema；事务、索引、逻辑外键
+P0
+DA-02
+Redis 7
+幂等键、编号序列、短期缓存、床位并发保护
+P0
+DA-03
+Redisson
+分布式锁/信号量/限流（P1 可选；P0 先用 Redis + 数据库约束）
+P1
+DA-04
+Caffeine
+JVM 内热点缓存（字典/模板短缓存）
+P1
+DA-05
+MinIO
+归档 JSON/PDF、附件；通过公共文件服务访问
+P0
+DA-06
+H2
+单元/接口测试内存数据库
+P0
+DA-07
+Testcontainers
+MySQL/Redis 真实容器集成测试
+P1
+DA-08
+Elasticsearch
+病历检索/审计日志检索；ELK 的一部分
+P1
+3.6 质量与安全
+表 3-6 质量与安全技术栈
+编号
+技术 / 版本
+用途与本模块落点
+级别
+QA-01
+JUnit 5 + Mockito + AssertJ
+聚合、领域服务、规则校验单元测试
+P0
+QA-02
+Spring Boot Test + MockMvc
+Controller 事务、状态机、接口鉴权测试
+P0
+QA-03
+WireMock / MockWebServer
+公共域超时、错误码、降级契约测试
+P1
+QA-04
+JaCoCo 0.8.12 + SonarQube
+覆盖率与静态质量门禁
+P1
+QA-05
+PIT（变异测试）+ ArchUnit
+测试有效性、分层依赖约束
+P2
+QA-06
+k6 / JMeter
+住院号/床位/病历接口压测；并发占床、AI 超时
+P1
+QA-07
+OWASP ZAP
+越权、注入、暴力破解、敏感数据暴露的本地安全测试
+P1
+QA-08
+BCrypt + AES-GCM + RBAC/审计 + HTTPS
+密码、敏感字段加密、数据范围、审计留痕
+P0
+3.7 交付与可观测
+表 3-7 交付与可观测技术栈
+编号
+技术 / 版本
+用途与本模块落点
+级别
+OP-01
+Docker + Docker Compose
+本地/测试一键编排；与平台 16 容器保持一致
+P0
+OP-02
+Nginx
+静态资源、反向代理、HTTPS；与统一入口配合
+P0
+OP-03
+GitHub Actions / Gitee Go
+构建、单元测试、镜像/部署、代码质量门禁
+P0
+OP-04
+Jenkins
+已有企业 CI 的替代；按团队基础设施决定
+P2
+OP-05
+Micrometer + Prometheus + Grafana
+接口 QPS、延迟、错误率、磁盘/连接池、AI 任务指标
+P1
+OP-06
+SkyWalking
+链路追踪、服务依赖拓扑、慢调用定位
+P1
+OP-07
+ELK / EFK
+结构化日志集中检索；日志脱敏后入库
+P1
+OP-08
+RocketMQ
+AI 生成/通知/费用回写的异步事件；事务消息或本地消息表
+P1
+OP-09
+Kafka / RabbitMQ
+RocketMQ 的替代方案；不与 RocketMQ 同时引入
+P2
+OP-10
+Kubernetes + Helm + Argo CD
+容器编排与 GitOps，超出本轮必需
+P2
+4 与基础实验要求的对照
+本表把培养方案和任务要求中的“基础能力”逐项映射到选型，确保技术栈在“多”的同时仍能直接支撑实验验收。
+表 4-1 基础实验要求与选型对照
+实验阶段/要求
+技术支撑
+本模块落点
+覆盖情况
+第一阶段：Spring Boot 高级开发、统一异常、参数校验、接口规范、JWT/RBAC、Redis
+Spring Boot 3、Spring Web、Validation、AOP、Spring Security、JJWT、Redis、Springdoc
+住院申请/床位/医嘱/病历接口；统一响应与错误码；ID/租户/角色权限
+P0 覆盖
+第二阶段：信息安全、越权/暴力破解、敏感数据脱敏、完整性校验
+BCrypt、AES-GCM、RBAC/数据范围、审计、PromptRedactor、OWASP ZAP、JaCoCo/SonarQube
+患者归属校验、AI 工具确认令牌、日志脱敏、签名哈希、签名/归档不可变
+P0/P1 覆盖
+第三阶段：AI 医疗应用、RAG、Function Calling/MCP、结构化病历
+Spring AI、公共 AI 服务、Chroma、Qwen 模型、Elasticsearch/Chroma、Function Calling、MCP（P1）
+意图解析、临床路径、病历生成、证据标注、Tool Calling 归档
+P0 主链 + P1 增强
+第四阶段：并发与性能、慢 SQL、缓存、服务治理、日志分析
+k6/JMeter、MySQL 索引/EXPLAIN、Redis、Caffeine、Nacos/Sentinel、SkyWalking、Prometheus/Grafana
+床位并发占用、病历列表/时间轴、AI 任务异步、护士站队列
+P0 基线 + P1 增强
+第五阶段：交付、部署说明、源码与截图、演示视频
+Docker Compose、Nginx、CI、OpenAPI 3/Swagger、Vitest/Playwright
+6 分钟演示脚本、可复现部署、源码包与接口文档
+P0 覆盖
+工程化与团队协作
+TypeScript、ESLint/Prettier、npm workspaces、Springdoc、Git 流水线
+前后端类型一致、统一设计令牌、接口合同、多人并行
+P0 覆盖
+判断标准  基础实验要求的核心是“能跑、能审、能演示、能扩展”。P0 负责前四项，P1/P2 负责把服务治理、可观测性、AI 评测和部署形态做得更接近生产；不建议为了堆栈把 P0 改得不可运行。
+5 关键选型说明
+5.1 Pinia 的边界
+Pinia 在本模块负责前端状态管理，至少包括：登录用户与角色、菜单权限、当前住院记录/患者摘要、病历编辑器当前草稿与选中的模板、AI 助手面板的生成状态与来源展示、护士站任务筛选条件。后端权限、病历版本、签名/归档状态不以 Pinia 为事实来源，页面刷新或重新登录后以接口返回为准。
+Pinia 与 Vue Router 配合：路由守卫只做页面级拦截，接口级权限由网关和服务端二次校验。
+Pinia 持久化只用于非敏感 UI 偏好；Token 由安全的会话机制/HttpOnly Cookie 管理（如平台采用），不在 Pinia 中长时间保存敏感患者信息。
+Pinia store 拆分：auth、permission、inpatientContext、emrEditor、aiAssistant、nursingQueue；避免一个全局大 store。
+5.2 Eureka + Config 与 Nacos
+现有平台使用 Eureka + Spring Cloud Config；PPT 生态中出现 Nacos。P0 先用团队现有注册配置中心，通过 Spring Cloud LoadBalancer/配置适配器接入。如果团队统一到 Nacos，则按 Nacos 2.x（与 Spring Cloud Alibaba BOM 对齐）替换发现/配置，不在同一服务中同时注册到 Eureka 和 Nacos。Nacos 不改变本模块的接口和安全约束，只改变服务发现与配置承载方式。
+5.3 AI 工程与 Tool Calling
+Spring AI 负责模型接入、结构化输出、工具调用和 RAG 适配；模型供应商、上下文拼接、JSON Schema 和人工确认流程都以住院服务侧为准。Function Calling 是任务要求的核心，MCP 作为团队统一工具协议时的适配器；是否采用 MCP 不影响“读工具自动、写工具确认”的安全规则。
+表 5-1 AI 选型与降级
+AI 选型点
+建议
+如果不满足
+文本模型
+Qwen2.5-72B-Instruct 或平台统一模型
+模型输出 Schema 不合法：重试 1 次 → 手工编辑；不影响主流程
+Embedding/向量
+Qwen3-Embedding-8B + Chroma
+检索失败时只带证据缺口生成，不编造来源
+工具协议
+Function Calling + JSON Schema；MCP 作为 P1 适配
+团队暂不支持 MCP：在边界清单记录等价实现
+RAG
+指南/药品/模板分集合；证据引用带版本
+证据不足时限制生成范围，医生审核
+5.4 数据与一致性
+JPA 作为聚合写模型，MyBatis-Plus 只作为列表/统计的读侧（如果采用），避免同一张表双写。跨服务流程优先用本地事务 + 幂等 + 本地消息表/可重试任务；Seata 只在团队确有强一致跨服务需求且能维护 AT/TCC 资源时启用，不能让分布式事务成为主流程的单点。
+5.5 服务治理与可观测
+Sentinel 负责限流/熔断，SkyWalking 负责链路，ELK/EFK 负责日志，Prometheus/Grafana 负责指标；这四项是 P1 增强，不进入 P0 主流程的硬依赖。基础方案先用日志 traceId、Micrometer 指标和本地/DB 任务队列，保证查得到、能重放、能人工接管。
+5.6 避免技术堆叠的冲突
+表 5-2 技术互斥/边界
+不要同时引入
+原因
+本项目选择
+Pinia + Vuex
+两套状态模型会让权限/患者上下文不一致
+Pinia 2；不用 Vuex
+Element Plus + Ant Design Vue
+两套组件库风格/主题/表单规范冲突
+Element Plus 2.14
+JPA + MyBatis-Plus 同时写同一表
+双写模型、事务和审计不一致
+JPA 主写；MyBatis-Plus 仅读侧可选
+Eureka + Nacos 同时注册
+服务发现双注册、配置优先级不明确
+二选一；P0 当前 Eureka+Config，Nacos 为统一候选
+Spring AI + LangChain4j 同时做同一编排
+提示词/工具/日志不统一
+Spring AI 主；LangChain4j 仅对比验证
+RocketMQ + Kafka + RabbitMQ 同时上
+消息语义、重试/死信策略重复建设
+RocketMQ 主；其余为替代方案，不同时启用
+6 版本兼容与风险
+表 6-1 兼容性与风险
+项目
+风险
+应对
+Spring AI 1.0.0-M6
+里程碑版本，API 可能变化
+适配器隔离；锁定版本；以 JSON Schema 和业务接口作为稳定边界
+TypeScript 5.7 / Vite 5.4
+较新版本；与团队现有插件可能不兼容
+以现有平台可构建版本为准；vue-tsc/ESLint 纳入 CI
+Spring Boot 3.3.6 + Spring Cloud 2023.0.4
+版本对齐需按平台 BOM 管理
+统一 parent/BOM；不单模块升级
+Nacos 2.x
+与 Spring Cloud Alibaba BOM、Boot 版本要对齐
+作为一个整体切换；先集成测试；不与 Eureka 双注册
+Seata/Sentinel
+增加复杂度和运维成本
+先在 P1 分支验证；主流程保留本地事务/限流降级
+RocketMQ/ELK/SkyWalking
+容器数量与资源占用增加
+用 Compose profiles/按需启动；先采集指标/日志再全量
+Chroma 0.5.23
+版本/集合迁移与资源占用
+集合按模块命名；向量重建脚本；RAG 失败可降级
+前端可选库（Tiptap/Three.js/Storybook）
+增加包体积与维护成本
+P2，按演示需要单独引入；不进入主包
+7 落地顺序与确认
+建议按“P0 基线 → 安全/测试 → AI 增强 → 服务治理/可观测 → P2 选做”的顺序推进。每一步都以可运行的 P0 主流程为验收前提，P1/P2 不反向阻塞。
+表 7-1 落地顺序
+顺序
+目标
+对应技术
+验收
+第 1 步
+前后端骨架与状态管理
+Vue 3/Vue Router/Pinia/TS/Vite/Element Plus/Axios；Spring Boot/Gateway/OpenAPI
+登录、住院页、接口联调、Pinia store 可测试
+第 2 步
+数据与安全基线
+MySQL/JPA/Flyway/Redis/JWT/RBAC/BCrypt/AES-GCM
+主流程可跑；越权/脱敏/审计用例通过
+第 3 步
+AI 病历与工具调用
+Spring AI/Chroma/Qwen/Function Calling/JSON Schema/RAG
+生成→编辑→签名→归档最小闭环
+第 4 步
+性能与质量提升
+k6/JMeter/索引/Redis/Caffeine/Testcontainers/Playwright
+基线、瓶颈、优化前后对比；关键 E2E 通过
+第 5 步
+P1 服务治理与可观测
+Nacos/Sentinel/Seata/RocketMQ/SkyWalking/ELK/Prometheus
+按团队要求逐项启用；可降级、可关闭
+第 6 步
+P2 选做
+Flowable/Drools/LangChain4j/OCR/Whisper/K8s
+只做原型或演示，不影响验收
+答辩建议  技术栈“华丽”的最优解不是把所有组件堆在一个进程里，而是让每一层都能解释为什么存在、谁调用它、失败时怎样降级。答辩时建议按“基础实验要求 → P0 落地 → P1 增强 → P2 规划”的顺序讲。
+8 技术栈确认记录
+以下为联调会确认项；每项只做一个明确选择，未确认项按 05 公共与独有边界清单 2.3 和本文 P0 建议执行。确认后填入右列并同步更新接口/数据库/部署文档。
+表 8-1 技术栈确认记录（待填）
+序号
+确认事项
+建议结论
+确认结果 / 确认人 / 日期
+1
+前端应用形态与入口
+医生工作站 + 管理端；护士站独立应用或复用医生工作站
+2
+Pinia 与状态边界
+Pinia 2；存 UI/上下文非敏感状态；接口为事实来源
+3
+注册/配置中心
+P0 沿用 Eureka+Config；团队统一则切换 Nacos，不做双注册
+4
+服务调用客户端
+RestClient（或团队统一 OpenFeign）
+5
+API 网关与统一认证
+Spring Cloud Gateway + JWT + RBAC；服务端二次鉴权
+6
+数据库与迁移
+MySQL 8 + JPA + Flyway；schema inpatient_emr；迁移执行方确认
+7
+缓存与锁
+Redis 7；key 前缀 ip:；Redisson 作为 P1
+8
+AI 平台与工具协议
+Spring AI 经公共 AI 服务；Function Calling P0、MCP P1
+9
+P1 增强范围
+Nacos/Sentinel/Seata/RocketMQ/SkyWalking/ELK 按实验与答辩目标排序
+10
+P2 选做范围
+Kubernetes、Flowable/Drools、LangChain4j、OCR/Whisper、向量库扩展
+11
+测试与质量门槛
+JUnit/MockMvc/Vitest/JaCoCo；覆盖率、E2E、安全测试目标
+12
+部署与版本冻结
+Docker Compose/Nginx/CI；版本 BOM 与基础镜像冻结
+与会人：____________________    日期：____________________    确认版本：____________________
+同步要求  确认完成后，至少同步以下三处：本文件 8 节、公共与独有边界清单 2.3、需求规格说明书 6.2；如果改了服务名/网关/模型/协议，再同步接口文档与部署说明。
