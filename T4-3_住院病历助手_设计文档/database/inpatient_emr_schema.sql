@@ -1,14 +1,18 @@
 -- ============================================================
--- 住院病历助手（Inpatient EMR Assistant）数据库脚本
+-- 住院病历助手（Inpatient EMR Assistant）数据库脚本 v1.1
 -- Schema: inpatient_emr   MySQL 8.0+ / InnoDB / utf8mb4
--- 生成日期: 2026-12-18  |  Version: 1.0
--- 说明:
---   1. 本 schema 由住院病历助手模块独占；患者、员工、药房、LIS/PACS、财务等
---      共享域只保存逻辑ID，不建立跨域外键，不允许跨库 JOIN。
---   2. 所有时间字段使用 DATETIME(3)，应用时区统一为 Asia/Shanghai。
---   3. 业务编码字段使用 VARCHAR + 应用层枚举校验；不使用 MySQL ENUM。
---   4. 金额字段使用 DECIMAL(12,2)；ID 为 BIGINT AUTO_INCREMENT。
---   5. 本脚本为设计与教学用，不包含真实患者数据。
+-- 生成日期: 2026-12-19  |  Version: 1.1
+-- 表数量: 38 张（v1.0 的 31 张 + v1.1 新增 7 张）
+-- v1.1 增量内容:
+--   1. 危急值/病区平面/责任分区/病历冲突/RAG 文档与技能 7 张新表
+--   2. 现有表新增字段见 database/inpatient_emr_v1_1_migration.sql；
+--      本脚本为全量 v1.1 schema，可从空库直接初始化。
+-- 注意:
+--   - 本 schema 由住院病历助手模块独占；患者、员工、药房、LIS/PACS、
+--     财务等共享域只保存逻辑 ID，不建立跨域外键，不允许跨库 JOIN。
+--   - 所有时间字段使用 DATETIME(3)，应用时区统一为 Asia/Shanghai。
+--   - 业务编码字段使用 VARCHAR + 应用层枚举校验；不使用 MySQL ENUM。
+--   - 金额字段使用 DECIMAL；ID 为 BIGINT AUTO_INCREMENT。
 -- ============================================================
 CREATE DATABASE IF NOT EXISTS `inpatient_emr`
   DEFAULT CHARACTER SET utf8mb4
@@ -86,6 +90,9 @@ CREATE TABLE IF NOT EXISTS `bed` (
   `current_encounter_id` BIGINT COMMENT '当前占用/预留的住院记录ID（用于快速查询）',
   `cleaning_until` DATETIME(3) COMMENT '清洁完成时间',
   `remark` VARCHAR(255) COMMENT '备注',
+  `is_locked` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否手动/隔离锁定',
+  `lock_reason` VARCHAR(255) COMMENT '锁定原因',
+  `archived_at` DATETIME(3) COMMENT '临时加床归档时间',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -141,6 +148,11 @@ CREATE TABLE IF NOT EXISTS `inpatient_application` (
   `cancelled_at` DATETIME(3) COMMENT '取消时间',
   `cancel_reason` VARCHAR(500) COMMENT '取消原因',
   `current_encounter_id` BIGINT COMMENT '接收后生成的住院记录ID',
+  `green_channel` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '急诊绿色通道（先抢救后补资料）',
+  `missing_info_flag` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '关键资料待补标识',
+  `severity` VARCHAR(16) NOT NULL DEFAULT 'STABLE' COMMENT '病情等级：STABLE/SERIOUS/CRITICAL',
+  `insurance_type` VARCHAR(24) NOT NULL DEFAULT 'SELF_PAY' COMMENT '医保类型：EMPLOYEE_MI/RESIDENT_MI/SELF_PAY/COMMERCIAL/CROSS_PROVINCE',
+  `insurance_overridden` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否人工修改过公共域读取的医保类型',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -175,6 +187,10 @@ CREATE TABLE IF NOT EXISTS `inpatient_encounter` (
   `expected_discharge_date` DATE COMMENT '预计出院日期',
   `discharge_time` DATETIME(3) COMMENT '实际出院时间',
   `close_reason` VARCHAR(255) COMMENT '关闭/取消原因',
+  `replaced_by_encounter_id` BIGINT COMMENT '作废重发住院号后的新住院记录ID（仅无医嘱/费用前允许）',
+  `reissue_reason` VARCHAR(500) COMMENT '住院号重新生成原因',
+  `insurance_type` VARCHAR(24) NOT NULL DEFAULT 'SELF_PAY' COMMENT '医保类型：EMPLOYEE_MI/RESIDENT_MI/SELF_PAY/COMMERCIAL/CROSS_PROVINCE',
+  `severity` VARCHAR(16) NOT NULL DEFAULT 'STABLE' COMMENT '病情等级：STABLE/SERIOUS/CRITICAL',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -203,6 +219,9 @@ CREATE TABLE IF NOT EXISTS `bed_assignment` (
   `started_at` DATETIME(3) COMMENT '开始占用时间',
   `ended_at` DATETIME(3) COMMENT '释放时间',
   `ended_by` BIGINT COMMENT '释放操作人ID',
+  `approval_level` VARCHAR(24) NOT NULL DEFAULT 'HEAD_NURSE' COMMENT '审批层级：HEAD_NURSE/SECONDARY_REVIEW（超上限二次审批）',
+  `secondary_approved_by` BIGINT COMMENT '超上限二次审批人ID（科主任/医务处）',
+  `secondary_approved_at` DATETIME(3) COMMENT '二次审批时间',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -254,6 +273,8 @@ CREATE TABLE IF NOT EXISTS `ai_recommendation` (
   `accepted_by` BIGINT COMMENT '确认人',
   `accepted_at` DATETIME(3) COMMENT '确认时间',
   `accepted_result_id` BIGINT COMMENT '确认后业务记录ID',
+  `order_id` BIGINT COMMENT '关联医嘱ID（recommendation_type=ORDER_PRE_REVIEW）',
+  `confidence` DECIMAL(4,3) COMMENT '综合置信度 0-1',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -280,6 +301,13 @@ CREATE TABLE IF NOT EXISTS `inpatient_order` (
   `submitted_at` DATETIME(3) COMMENT '提交时间',
   `cancelled_at` DATETIME(3) COMMENT '取消时间',
   `cancel_reason` VARCHAR(500) COMMENT '取消原因',
+  `verified_by` BIGINT COMMENT '校对护士ID',
+  `verified_at` DATETIME(3) COMMENT '校对通过时间',
+  `rejected_by` BIGINT COMMENT '驳回护士ID',
+  `rejected_at` DATETIME(3) COMMENT '驳回时间',
+  `reject_reason` VARCHAR(500) COMMENT '护士驳回原因',
+  `debt_bypass_flag` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '急抢救医嘱不受欠费阻断直接放行标识（仍正常记账）',
+  `is_verbal` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否口头抢救医嘱（须6h内补录）',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -311,6 +339,9 @@ CREATE TABLE IF NOT EXISTS `order_item` (
   `detail_json` JSON COMMENT '类型特有字段，如部位、目的、溶媒、嘱托',
   `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '状态：ACTIVE/CANCELLED/COMPLETED',
   `cancel_reason` VARCHAR(500) COMMENT '取消原因',
+  `high_risk` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否高警示药品（需双人核对）',
+  `skin_test_required` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否需皮试',
+  `skin_test_result` VARCHAR(16) COMMENT '皮试结果：NEGATIVE/POSITIVE/PENDING',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -358,6 +389,10 @@ CREATE TABLE IF NOT EXISTS `execution_task` (
   `execution_note` VARCHAR(1000) COMMENT '执行备注',
   `result_json` JSON COMMENT '执行结果/观察值',
   `skip_reason` VARCHAR(500) COMMENT '跳过原因',
+  `high_risk` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '高危药品/操作需双核',
+  `double_check_by` BIGINT COMMENT '双人核对护士ID',
+  `double_check_at` DATETIME(3) COMMENT '双核确认时间',
+  `points` DECIMAL(6,2) NOT NULL DEFAULT 1.00 COMMENT '单任务工作量点数快照',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -410,6 +445,8 @@ CREATE TABLE IF NOT EXISTS `inpatient_charge_item` (
   `submitted_at` DATETIME(3) COMMENT '提交时间',
   `settled_at` DATETIME(3) COMMENT '结算时间',
   `void_reason` VARCHAR(500) COMMENT '作废原因',
+  `self_pay_flag` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否全自费/需自费告知项目',
+  `reimbursable_flag` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否纳入医保报销范围',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -428,7 +465,7 @@ CREATE TABLE IF NOT EXISTS `clinical_pathway` (
   `department_id` BIGINT COMMENT '适用科室ID',
   `diagnosis_code` VARCHAR(32) NOT NULL COMMENT '适用诊断编码',
   `diagnosis_name` VARCHAR(255) COMMENT '适用诊断名称',
-  `version` VARCHAR(16) NOT NULL COMMENT '路径版本',
+  `pathway_version` VARCHAR(16) NOT NULL COMMENT '路径版本',
   `status` VARCHAR(16) NOT NULL DEFAULT 'DRAFT' COMMENT '状态：DRAFT/ACTIVE/INACTIVE',
   `description` TEXT COMMENT '路径说明',
   `effective_from` DATE COMMENT '生效日期',
@@ -439,7 +476,7 @@ CREATE TABLE IF NOT EXISTS `clinical_pathway` (
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
   `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_pathway_code_version` (`code`, `version`),
+  UNIQUE KEY `uk_pathway_code_version` (`code`, `pathway_version`),
   KEY `idx_pathway_diag` (`diagnosis_code`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='临床路径：按诊断/科室配置的预设诊疗路径，定义标准检查、检验、治疗、护理与出院条件；带版本。';
 
@@ -537,7 +574,7 @@ CREATE TABLE IF NOT EXISTS `emr_template` (
   `code` VARCHAR(32) NOT NULL COMMENT '模板编码，如 ADMISSION_RECORD',
   `record_type` VARCHAR(40) NOT NULL COMMENT '文书类型',
   `name` VARCHAR(128) NOT NULL COMMENT '模板名称',
-  `version` VARCHAR(16) NOT NULL COMMENT '模板版本',
+  `template_version` VARCHAR(16) NOT NULL COMMENT '模板版本',
   `section_schema_json` JSON NOT NULL COMMENT '章节与字段结构、必填项、输出Schema',
   `prompt_code` VARCHAR(64) COMMENT 'AI提示词模板编码',
   `default_content_json` JSON COMMENT '默认内容/示例',
@@ -550,7 +587,7 @@ CREATE TABLE IF NOT EXISTS `emr_template` (
   `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '更新时间',
   `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_template_code_version` (`code`, `version`)
+  UNIQUE KEY `uk_template_code_version` (`code`, `template_version`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病历模板：住院病历模板定义；section_schema_json保存章节、字段、必填项与JSON Schema；带版本。';
 
 CREATE TABLE IF NOT EXISTS `emr_record` (
@@ -573,6 +610,11 @@ CREATE TABLE IF NOT EXISTS `emr_record` (
   `signed_by` BIGINT COMMENT '最近签名医生ID',
   `archived_at` DATETIME(3) COMMENT '最近归档时间',
   `void_reason` VARCHAR(500) COMMENT '作废原因',
+  `review_stage` VARCHAR(24) NOT NULL DEFAULT 'RESIDENT_DRAFT' COMMENT '审签阶段：RESIDENT_DRAFT/ATTENDING_REVIEW/SIGNED/ARCHIVED/RETURNED_QC',
+  `due_rule` VARCHAR(64) COMMENT '书写时效规则说明',
+  `due_at` DATETIME(3) COMMENT '法定/内控截止时间',
+  `qc_status` VARCHAR(16) NOT NULL DEFAULT 'ON_TIME' COMMENT '时效质控状态：ON_TIME/WARNING/OVERDUE',
+  `qc_return_reason` VARCHAR(500) COMMENT '质控退回整改原因',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -596,6 +638,8 @@ CREATE TABLE IF NOT EXISTS `emr_record_version` (
   `change_reason` VARCHAR(500) COMMENT '变更原因',
   `ai_generation_id` BIGINT COMMENT '来源AI生成任务ID',
   `based_on_version_id` BIGINT COMMENT '基于的上一版本ID',
+  `version_status` VARCHAR(16) NOT NULL DEFAULT 'DRAFT' COMMENT '版本状态：DRAFT/SIGNED/ARCHIVED/SUPERSEDED',
+  `diff_segments_json` JSON COMMENT '红删蓝插 Track Changes 差异快照',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   PRIMARY KEY (`id`),
@@ -615,6 +659,9 @@ CREATE TABLE IF NOT EXISTS `emr_evidence` (
   `excerpt` VARCHAR(1000) COMMENT '来源摘录（可脱敏）',
   `confidence` DECIMAL(4,3) COMMENT 'AI置信度 0-1',
   `locator` VARCHAR(255) COMMENT '定位信息',
+  `rag_doc_version` VARCHAR(32) COMMENT '引用的知识库文档版本号（历史病历锁定当时版本，不随知识库更新漂移）',
+  `support_status` VARCHAR(24) NOT NULL DEFAULT 'DIRECTLY_SUPPORTED' COMMENT 'DIRECTLY_SUPPORTED/RULE_SUPPORTED/MISSING/CONFLICTED',
+  `review_status` VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT 'REVIEWED/PENDING/REVOKED',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   PRIMARY KEY (`id`),
@@ -740,6 +787,8 @@ CREATE TABLE IF NOT EXISTS `emr_archive` (
   `archived_by` BIGINT NOT NULL COMMENT '归档触发人ID',
   `archived_at` DATETIME(3) NOT NULL COMMENT '归档时间',
   `tool_call_id` BIGINT COMMENT '归档工具调用ID',
+  `superseded_by_archive_id` BIGINT COMMENT '新有效归档ID',
+  `qc_revision_notice` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '存在修订中版本提醒（供 /open/inpatient/v1 透出）',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -767,6 +816,12 @@ CREATE TABLE IF NOT EXISTS `inpatient_discharge` (
   `settlement_status` VARCHAR(16) NOT NULL DEFAULT 'UNSETTLED' COMMENT '结算状态：UNSETTLED/SETTLING/SETTLED',
   `settled_at` DATETIME(3) COMMENT '结算完成时间',
   `cancel_reason` VARCHAR(500) COMMENT '取消原因',
+  `discharge_type` VARCHAR(24) NOT NULL DEFAULT 'IMPROVED' COMMENT 'IMPROVED/WITH_MEDS/PENDING_LAB/AGAINST_ADVICE/TRANSFER/DEATH',
+  `debt_warning` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '欠费预警标识',
+  `drg_hint` VARCHAR(500) COMMENT 'DRG/DIP 辅助提示（不替代编码员终审）',
+  `follow_up_owner` VARCHAR(64) COMMENT '未回结果出院随访责任人',
+  `follow_up_phone` VARCHAR(32) COMMENT '随访联系电话',
+  `consent_doc_ref` VARCHAR(128) COMMENT '自动出院/自费告知书签字引用',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -777,5 +832,131 @@ CREATE TABLE IF NOT EXISTS `inpatient_discharge` (
   UNIQUE KEY `uk_discharge_encounter` (`encounter_id`),
   KEY `idx_discharge_status` (`status`, `settlement_status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='出院流程：医生发起出院、出院小结签名、财务结算完成与床位释放的状态载体。';
+
+CREATE TABLE IF NOT EXISTS `critical_value_alert` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `alert_no` VARCHAR(40) NOT NULL COMMENT '危急值报告号',
+  `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
+  `inpatient_no` VARCHAR(32) NOT NULL COMMENT '住院号快照',
+  `bed_no` VARCHAR(16) COMMENT '床位号快照',
+  `source_type` VARCHAR(16) NOT NULL DEFAULT 'LIS' COMMENT '来源：LIS/PACS',
+  `item_name` VARCHAR(128) NOT NULL COMMENT '危急项名称',
+  `value_text` VARCHAR(64) NOT NULL COMMENT '危急值结果文本',
+  `ref_range` VARCHAR(64) COMMENT '参考范围',
+  `reported_at` DATETIME(3) NOT NULL COMMENT '报告发出时间',
+  `deadline_at` DATETIME(3) NOT NULL COMMENT '限时签收截止时间',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'UNACKED' COMMENT '状态：UNACKED/ACKED/CLOSED',
+  `escalated` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否已升级通知上级',
+  `action_note` VARCHAR(1000) COMMENT '处置措施',
+  `handled_by` BIGINT COMMENT '处置医生ID',
+  `handled_at` DATETIME(3) COMMENT '处置时间',
+  `linked_emr_record_id` BIGINT COMMENT '自动回写的病程记录ID',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  `version` INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_cv_alert_no` (`alert_no`),
+  KEY `idx_cv_encounter_status` (`encounter_id`, `status`),
+  KEY `idx_cv_reported_at` (`reported_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='危急值报告：危急值报告与限时处置闭环';
+
+CREATE TABLE IF NOT EXISTS `ward_floor_layout` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `ward_id` BIGINT NOT NULL COMMENT '病区ID',
+  `floor_code` VARCHAR(16) NOT NULL COMMENT '楼层编码，如 3F/4F',
+  `layout_version` INT NOT NULL DEFAULT 1 COMMENT '布局版本号',
+  `layout_json` JSON NOT NULL COMMENT '房间坐标、编制人数(1-4)、床位坐标与固定比例配置',
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否当前生效布局',
+  `updated_by` BIGINT COMMENT '配置操作人ID',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_ward_floor_ver` (`ward_id`, `floor_code`, `layout_version`),
+  KEY `idx_ward_floor_active` (`ward_id`, `floor_code`, `is_active`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病区楼层布局：病区 CAD 平面图与房间编制配置持久化';
+
+CREATE TABLE IF NOT EXISTS `nurse_zone` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `ward_id` BIGINT NOT NULL COMMENT '病区ID',
+  `zone_code` VARCHAR(16) NOT NULL COMMENT '分区编码：A/B/C',
+  `zone_name` VARCHAR(32) NOT NULL COMMENT '分区名称：A区/B区/C区',
+  `primary_nurse_id` BIGINT COMMENT '责任护士ID',
+  `primary_nurse_name` VARCHAR(64) COMMENT '责任护士姓名快照',
+  `allow_solo_high_risk` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否具备高危药独立主核资质',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '状态：ACTIVE/INACTIVE',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_ward_zone` (`ward_id`, `zone_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='责任护士分区：责任护士分区配置';
+
+CREATE TABLE IF NOT EXISTS `nurse_zone_room` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `zone_id` BIGINT NOT NULL COMMENT '分区ID',
+  `room_id` BIGINT NOT NULL COMMENT '病房ID',
+  `room_no` VARCHAR(16) NOT NULL COMMENT '病房号快照',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_zone_room` (`zone_id`, `room_id`),
+  KEY `idx_nzr_room` (`room_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='分区病房：责任分区所辖病房关联';
+
+CREATE TABLE IF NOT EXISTS `emr_conflict` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `record_id` BIGINT NOT NULL COMMENT '病历主记录ID',
+  `version_id` BIGINT NOT NULL COMMENT '病历版本ID',
+  `section_code` VARCHAR(64) NOT NULL COMMENT '冲突所在章节编码',
+  `wrong_text` VARCHAR(500) NOT NULL COMMENT '正文冲突表述',
+  `source_label` VARCHAR(128) NOT NULL COMMENT '冲突源标签（如护理生命体征单/LIS）',
+  `actual_fact` VARCHAR(500) NOT NULL COMMENT '结构化实测事实',
+  `suggested_fix` VARCHAR(500) NOT NULL COMMENT '建议替换文本',
+  `resolved` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否已解决',
+  `resolved_by` BIGINT COMMENT '解决人ID',
+  `resolved_at` DATETIME(3) COMMENT '解决时间',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  KEY `idx_conflict_version` (`version_id`, `resolved`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病历冲突：病历跨源事实冲突拦截记录';
+
+CREATE TABLE IF NOT EXISTS `rag_knowledge_doc` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `doc_code` VARCHAR(64) NOT NULL COMMENT '知识文档编码',
+  `doc_title` VARCHAR(255) NOT NULL COMMENT '文档标题',
+  `source_type` VARCHAR(24) NOT NULL COMMENT '类型：GUIDELINE/DRUG_KB/EMR_HISTORY/QC_RULE',
+  `version` VARCHAR(32) NOT NULL COMMENT '版本号',
+  `abstract_text` VARCHAR(1000) NOT NULL COMMENT '轻量摘要（Stage 1 粗筛用）',
+  `department_scope` VARCHAR(128) COMMENT '适用科室',
+  `icd_codes_json` JSON COMMENT '关联 ICD-10 编码列表',
+  `risk_tags_json` JSON COMMENT '风险标签列表',
+  `authority_score` DECIMAL(4,3) NOT NULL DEFAULT 0.900 COMMENT '权威度权重 0-1',
+  `owner_dept` VARCHAR(64) NOT NULL COMMENT '上传维护归属：药学部/质控科',
+  `storage_uri` VARCHAR(500) COMMENT '对象存储原文件URI',
+  `chroma_collection` VARCHAR(64) COMMENT 'Chroma 集合名',
+  `chunk_count` INT NOT NULL DEFAULT 0 COMMENT '切片数量',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '状态：DRAFT/ACTIVE/DEPRECATED',
+  `uploaded_by` BIGINT COMMENT '上传人ID',
+  `maintained_by` BIGINT COMMENT '管理员ID',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_rag_doc_ver` (`doc_code`, `version`),
+  KEY `idx_rag_doc_type_status` (`source_type`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='RAG 知识文档：RAG 知识库文档与 Abstract 索引';
+
+CREATE TABLE IF NOT EXISTS `rag_skill` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `skill_code` VARCHAR(64) NOT NULL COMMENT 'Skill 编码',
+  `skill_name` VARCHAR(128) NOT NULL COMMENT 'Skill 名称',
+  `abstract_text` VARCHAR(1000) NOT NULL COMMENT '轻量触发描述（先读判断是否相关）',
+  `trigger_keywords_json` JSON NOT NULL COMMENT '精确触发关键词',
+  `rag_scope_json` JSON NOT NULL COMMENT '检索知识范围数组',
+  `top_k` TINYINT NOT NULL DEFAULT 5 COMMENT '默认召回条数',
+  `min_score` DECIMAL(4,3) COMMENT '可选阈值（知识规范建议设阈值；病历/病史Top-K召回可为空）',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '状态：ACTIVE/DISABLED',
+  `maintained_by` BIGINT COMMENT '维护管理员ID',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_rag_skill_code` (`skill_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='RAG 技能：临床 RAG Skill 路由策略';
 
 SET FOREIGN_KEY_CHECKS = 1;
