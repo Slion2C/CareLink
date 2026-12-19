@@ -1,0 +1,60 @@
+/* Canonical OKLCH design tokens aligned with ai-cloud-brain-therapy */
+:root {
+  /* 中性色 (h160 向智慧青微染) */
+  --bg:      oklch(97.5% 0.006 160);
+  --surface: oklch(99% 0.004 160);
+  --fg:      oklch(18% 0.015 160);
+  --muted:   oklch(48% 0.01 160);
+  --border:  oklch(89% 0.007 160);
+  --fg-soft: oklch(93% 0.008 160);
+
+  /* 强调色：智慧青 */
+  --accent:       oklch(54% 0.12 160);
+  --accent-hover: color-mix(in oklch, var(--accent) 85%, black);
+  --accent-soft:  color-mix(in oklch, var(--accent) 14%, transparent);
+  --accent-light: color-mix(in oklch, var(--accent) 6%, var(--surface));
+  --accent-bg:    color-mix(in oklch, var(--accent) 10%, var(--bg));
+
+  /* 语义色 */
+  --success:      oklch(54% 0.16 145);
+  --success-soft: color-mix(in oklch, var(--success) 12%, transparent);
+  --warning:      oklch(60% 0.16 65);
+  --warning-soft: color-mix(in oklch, var(--warning) 12%, transparent);
+  --danger:       oklch(54% 0.18 35);
+  --danger-soft:  color-mix(in oklch, var(--danger) 10%, transparent);
+  --info:         oklch(55% 0.10 200);
+  --info-soft:    color-mix(in oklch, var(--info) 12%, transparent);
+
+  /* 布局 */
+  --sidebar-w: 240px;
+  --sidebar-collapsed: 64px;
+  --header-h: 56px;
+
+  /* 圆角 */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+
+  /* 阴影（扁平优先） */
+  --shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.08);
+
+  /* 缓动 */
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* 字族 */
+  --font-display: 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-body:    'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono:    'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace;
+
+  /* 深色侧栏（管理配置视角） */
+  --sidebar-bg:     oklch(19% 0.008 160);
+  --sidebar-fg:     oklch(72% 0.008 160);
+  --sidebar-active: oklch(96% 0.004 160);
+  --sidebar-hover:  rgba(255, 255, 255, 0.07);
+  --sidebar-shadow: 1px 0 12px rgba(0, 0, 0, 0.12);
+
+  --surface-muted: color-mix(in oklch, var(--surface) 86%, var(--bg));
+}

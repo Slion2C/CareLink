@@ -46,7 +46,7 @@
 
 | 层次 | 建议基线 | 确认状态 |
 |---|---|---|
-| 前端 | Vue 3.5 + Vue Router 4 + Pinia 2 + TypeScript 6 + Vite 5.4 + Element Plus 2.14 + Axios + VueUse/Day.js + Sass + ECharts 6 | P0；接入形态待确认 |
+| 前端 | Vue 3.5 + Vue Router 4 + Pinia 2 + TypeScript 5.7 + Vite 5.4 + Element Plus 2.14 + Axios + VueUse/Day.js + Sass + ECharts 6 | P0；接入形态待确认 |
 | 接入 | Spring Cloud Gateway + JWT 校验、限流、请求追踪 | 沿用；统一网关待确认 |
 | 后端 | Java 17 + Spring Boot 3.3.6 + Spring Cloud 2023.0.4 + Maven 多模块，`inpatient-emr-service` | 沿用；服务名/包名待统一 |
 | 注册配置 | Eureka + Spring Cloud Config（P0 现状）；Nacos（P1 统一候选） | 待确认；两种不双注册 |

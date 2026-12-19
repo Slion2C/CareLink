@@ -1,0 +1,40 @@
+/* Inpatient workstation theme override aligned with doctor.css */
+:root {
+  --bg:      oklch(97.6% 0.008 150);
+  --surface: #fff;
+  --fg:      oklch(22% 0.015 150);
+  --muted:   oklch(49% 0.012 150);
+  --border:  oklch(91% 0.01 150);
+  --fg-soft: oklch(95.5% 0.008 150);
+
+  --accent:       oklch(52% 0.135 150);
+  --accent-hover: color-mix(in oklch, var(--accent) 85%, black);
+  --accent-soft:  color-mix(in oklch, var(--accent) 11%, transparent);
+  --accent-light: color-mix(in oklch, var(--accent) 3%, var(--surface));
+  --accent-bg:    color-mix(in oklch, var(--accent) 7%, var(--surface));
+
+  /* 医生/护士站采用白底浅色侧栏 */
+  --sidebar-bg:     var(--surface);
+  --sidebar-fg:     oklch(40% 0.012 150);
+  --sidebar-active: var(--fg);
+  --sidebar-hover:  var(--fg-soft);
+  --sidebar-shadow: none;
+
+  --surface-muted: color-mix(in oklch, var(--surface) 86%, var(--bg));
+}
+
+/* 管理配置视角切回智慧青 + 深色侧栏 */
+[data-shell-theme="admin"] {
+  --bg:             oklch(97.5% 0.006 160);
+  --surface:        oklch(99% 0.004 160);
+  --fg:             oklch(18% 0.015 160);
+  --muted:          oklch(48% 0.01 160);
+  --border:         oklch(89% 0.007 160);
+  --fg-soft:        oklch(93% 0.008 160);
+  --accent:         oklch(54% 0.12 160);
+  --sidebar-bg:     oklch(19% 0.008 160);
+  --sidebar-fg:     oklch(72% 0.008 160);
+  --sidebar-active: oklch(96% 0.004 160);
+  --sidebar-hover:  rgba(255, 255, 255, 0.07);
+  --sidebar-shadow: 1px 0 12px rgba(0, 0, 0, 0.12);
+}

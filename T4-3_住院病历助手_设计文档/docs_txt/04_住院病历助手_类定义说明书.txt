@@ -1,0 +1,492 @@
+T4-3  云脑诊疗（病历助手）
+住院病历助手
+AI EMR Assistant · Inpatient Care
+类定义说明书
+AI 智慧云脑诊疗平台 · 住院域
+定义住院病历助手的包结构、聚合、领域服务、应用服务、端口/适配器、AI 工具与 DTO，说明状态不变量和事务边界。
+文档编号
+T4-3 / IP-EMR / CLS
+版本 / 日期
+v1.0  /  2026-12-18
+编制
+T4-3 病历助手（住院）小组
+适用范围
+病历助手（住院域）的需求、设计、开发与团队联调
+文档状态
+评审稿
+内部资料  ·  团队协作文档  ·  仅用于教学实训项目
+目  录
+文档控制3
+1 设计原则与包结构3
+1.1 设计原则3
+1.2 包结构4
+1.3 分层与调用方向4
+2 领域类图5
+3 聚合与实体7
+3.1 聚合清单7
+3.2 EmrRecord 关键方法7
+3.3 病历版本与证据8
+4 领域服务9
+4.1 床位推荐算法（规则优先）9
+5 应用服务10
+6 AI 工具与确认10
+6.1 AiTool 接口10
+6.2 ToolCallingOrchestrator11
+6.3 确认令牌11
+6.4 AI 输出 Schema 与校验12
+7 端口、适配器与仓储12
+7.1 外部端口12
+7.2 仓储13
+7.3 关键 DTO13
+8 异常与错误处理14
+9 实现与测试建议14
+文档控制
+本文件是住院病历助手设计包的一部分。文档中的“本模块”指住院病历助手（住院域）服务；与其他团队共享的患者、员工、药房、医技、财务和 AI 平台能力，均以公共依赖或对外共享能力标注。接口名称、领域边界和表结构在团队联调会上确认后，再进入编码与迁移。
+表 0-1 文档控制信息
+项目
+内容
+适用范围
+inpatient-emr 后端（模块化单体），以及与 AI 平台和公共域交互的适配器
+根包
+com.neu.cloudbrain.inpatient（可按团队主工程包名调整）
+设计方法
+轻量 DDD + 分层架构；聚合根保护状态，应用服务编排事务，端口隔离外部依赖
+图表
+领域类图、AI 工具执行接口、核心服务方法表
+配套
+接口设计说明书、数据库设计说明书、需求规格说明书
+版本状态
+v1.0 评审稿；类名/方法名在团队联调后冻结
+表 0-2 修订记录
+版本
+日期
+变更说明
+编制/确认
+1.0
+2026-12-18
+初稿：类图、包结构、核心类、AI 工具与 DTO。
+病历助手（住院）小组
+阅读提示  阅读顺序建议：需求规格说明书 → 技术栈确认与选型说明书 → 公共与独有边界清单 → 接口设计说明书 → 数据库设计说明书 → 类定义说明书。如需直接开发，请以接口与数据库文档为契约，先冻结字段和错误码，再拆任务。
+说明  类定义服务于实现和评审，不等同于源码。方法名可能因团队现有命名习惯微调，但聚合边界、状态迁移和 AI 工具的安全约束不应改变。运行技术栈沿用 Java 17 + Spring Boot 3 + Vue 3 + Pinia 的现有平台基线，逐项确认见《技术栈确认与选型说明书》和《公共与独有边界清单》2.3。
+1 设计原则与包结构
+1.1 设计原则
+聚合根：AdmissionApplication、InpatientEncounter、Bed、BedAssignment、InpatientOrder、ExecutionTask、EmrRecord、DoctorIntent、AiGenerationJob、DischargeProcess 各自维护状态。
+应用服务：负责事务、权限、调用端口和编排多个聚合；不把业务规则塞进 Controller。
+领域服务：处理跨聚合规则，如床位推荐、责任医生推荐、医嘱拆分、病历校验、签名归档。
+端口/适配器：患者、员工、门诊、药房、医技、财务、AI、文件、通知、审计都以 Port 接口出现；基础设施实现 Adapter。
+只依赖 ID：聚合之间不持有对方对象；由应用服务在用例内读取并协调，减少懒加载和跨聚合事务。
+不可变版本：病历内容一经保存不可修改；签名/归档记录不可覆盖；需要修改就新增版本。
+AI 隔离：AiGenerationJob 是后台任务；AiTool 是受控端口；模型输出必须经过 Schema 与规则校验，不能直接调用病历签名/归档的领域方法。
+1.2 包结构
+建议包结构
+com.neu.cloudbrain.inpatient├── interfaces.rest              // Controller / DTO / 参数校验├── application                  // 应用服务（事务与用例编排）│   ├── admission│   ├── bed│   ├── order│   ├── emr│   ├── ai│   └── discharge├── domain│   ├── admission                // 申请 / 住院 / 出院│   ├── bed                      // 病区 / 床位 / 分配│   ├── order                    // 医嘱 / 计划 / 任务│   ├── emr                      // 病历 / 版本 / 签名 / 归档│   ├── ai                       // 意图 / 路径 / 生成任务│   ├── service                  // 领域服务│   └── exception                // 领域异常├── infrastructure│   ├── persistence              // Repository / JPA 实现│   ├── integration              // 公共域适配器│   ├── config                   // 配置 / 时钟 / ID / 事务│   └── security                 // 用户上下文 / 权限解析└── ai.tool                      // 工具注册表 / 守卫 / 执行器
+Controller 只负责参数绑定、权限入口和响应转换；应用服务是事务边界；领域层不依赖 Spring Web 或外部 HTTP 客户端。AI 工具执行器放在 ai.tool 包，但它用到的权限、确认令牌、病历校验仍由应用/领域层提供，避免工具绕过业务规则。
+1.3 分层与调用方向
+表 1-1 分层与依赖方向
+层
+典型类
+可调用
+禁止
+接口层
+AdmissionApplicationController、EmrRecordController
+应用服务、DTO Assembler
+直接访问 Repository 或外部 HTTP
+应用层
+AdmissionAppService、EmrAppService、AiAssistantAppService
+领域服务、聚合、Port
+拼 SQL、直接读写公共域数据库
+领域层
+EmrRecord、BedAssignment、BedRecommendationService
+领域对象、领域服务、领域异常
+依赖 Controller、HTTP、Redis 客户端
+基础设施
+BedRecommendationAdapter、AiPortAdapter、JpaRepositories
+数据库、公共接口、缓存
+反向调用 Controller
+2 领域类图
+下图为节选的核心聚合与关系；完整类/方法说明见第 3、4 节。图中虚线表示生成结果或可选关系，关系多重性以数据库 ER 图为准。
+图 1  住院病历助手领域类图（核心聚合与版本）
+3 聚合与实体
+3.1 聚合清单
+表 3-1 聚合/实体清单
+类
+类型
+职责
+关键不变量
+AdmissionApplication
+聚合根
+住院申请的创建、提交、接收/拒收、取消
+提交前不能接收；接收后生成唯一住院号；取消需原因
+InpatientEncounter
+聚合根
+一次住院的状态、当前床位/医生、护理级别
+住院号唯一；住院中的状态迁移受出院/取消规则约束
+Bed
+聚合根
+床位的可用、预留、占用、清洁、维护
+一个床位同时只能被一个有效分配占用
+BedAssignment
+聚合根
+预留/占用/转床/释放历史
+同一床位/住院不能有两个 ACTIVE 分配
+InpatientOrder
+聚合根
+医嘱及明细、提交/停止/取消
+医嘱未提交不能激活；停止/取消需原因；已执行任务不回滚
+ExecutionTask
+聚合根
+护理任务状态、执行人、执行结果
+完成/跳过/部分完成需记录时间、操作人和结果
+EmrRecord
+聚合根
+病历主记录、当前版本、签名/归档状态
+AI 只能写 DRAFT；签名需校验通过；归档需签名；签名后只读
+EmrRecordVersion
+不可变实体
+某次保存的内容、哈希、来源、变更原因
+record_id + version_no 唯一；hash 与内容一致
+EmrSignature
+不可变实体
+签名人、时间、哈希、确认声明
+同一版本同一医生不重复签名；签名不可覆盖
+EmrArchive
+快照实体
+归档号、版本、哈希、存储位置、状态
+归档内容与版本哈希一致；只能通过确认后的工具调用产生
+DoctorIntent
+聚合根
+医生自然语言意图的解析/确认/执行状态
+未确认不能执行；过期不能确认；写动作需再次权限校验
+ClinicalPathway / PathwayItem
+聚合根 / 实体
+预设路径与标准动作
+路径项可带条件与时限；历史实例固定路径版本
+PatientPathway / PatientPathwayItem
+聚合根 / 实体
+患者个性化路径实例与待办
+路径项状态与医嘱关联；跳过/停止需原因
+AiGenerationJob
+聚合根
+异步生成任务状态、上下文、模型、用量
+AI 生成只能落到草稿版本；失败不得产出正式病历
+DischargeProcess
+聚合根
+出院申请、出院小结/结算/完成状态
+完成需签名 + 结算通过；取消需原因
+3.2 EmrRecord 关键方法
+EmrRecord 骨架（节选）
+public class EmrRecord {    private Long id;    private String recordNo;    private Long encounterId;    private Long patientId;    private RecordType recordType;    private RecordStatus status;    private Long currentVersionId;    private Long authorDoctorId;    // 只接受医生/应用服务传入的合法版本；AI 任务不能调用签名或归档    public EmrRecordVersion applyDraft(EmrContent content, String reason, Long actorId) { ... }    public void submitForSign(Long versionId, Long actorId) {        // status == DRAFT 且 versionId == currentVersionId    }    public EmrSignature sign(Long versionId, ValidationResult validation,                             String attestation, Long signerId) {        // status == PENDING_SIGN; validation 无 BLOCKING 问题;        // signer == authorDoctorId 或当前责任医生; 不允许 AI actor    }    public EmrArchive markArchived(EmrArchive archive, Long actorId) {        // status == SIGNED; archive 的 versionId == currentVersionId; hash 一致    }    public EmrRecordVersion amend(String reason, EmrContent newContent, Long actorId) {        // 新版本；重新签名/归档；旧版本与旧归档保留    }}
+住院记录的签字是人工行为；审计中记录签名人、角色、确认声明、IP/客户端标识和内容哈希。这里的签名是教学项目的内部证据链，不声称具备真实 CA 法律效力。AI 任务只携带 result_version_id，不能直接操作签名/归档对象。
+3.3 病历版本与证据
+版本实体（节选）
+public record EmrRecordVersion(    Long id, Long recordId, int versionNo, EmrContent content,    String contentHash, VersionSource source, String changeReason,    Long aiGenerationId, Long basedOnVersionId, Long createdBy, Instant createdAt) {    // 内容不可变；hash 由规范化 JSON 计算}
+证据实体（节选）
+public record EmrEvidence(    Long id, Long versionId, String sectionCode, String fieldCode,    String sourceType, Long sourceId, String sourceVersion,    String excerpt, BigDecimal confidence, String locator) {}
+证据表是病历“可追溯”的数据基础。事实字段的来源是患者、门诊、医嘱、检验、病历或医生输入时，应有至少一条证据；AI 推断字段应标记 source_type=AI_INFERENCE 并给出置信度，医生修改后保留原证据并记录人工编辑。
+4 领域服务
+表 4-1 领域服务
+类
+方法（节选）
+职责/规则
+BedRecommendationService
+recommend(encounter,preferences) -> List<BedRecommendation>
+硬约束过滤 + 软偏好评分 + 理由；只返回候选，不写床位
+DoctorAssignmentService
+recommend(encounter) -> List<DoctorRecommendation>
+专科、在岗、在管工作量、连续性；医生接诊确认后生效
+OrderExecutionPlanner
+plan(order, now) -> List<OrderExecutionPlan>
+按频次/疗程拆分长期医嘱；临时医嘱单次；可重入
+OrderRuleValidator
+validate(order) -> ValidationResult
+项目目录、剂量、过敏/相互作用、状态校验；外部知识缺失时标记未校验
+PathwayEngine
+activate(patientPathway, now); dueItems(...)
+生成路径项时限/待办；不自动开立正式医嘱
+IntentActionService
+execute(confirmedActions, context)
+只执行医生勾选的动作；调用 OrderAppService/PathwayAppService
+EmrContextAssembler
+assemble(encounter, template, instruction) -> EmrContext
+汇聚公共/本地数据；脱敏；生成来源清单与哈希
+EmrGenerationService
+start(...); saveDraft(...)
+创建生成任务；调用 AI；校验 Schema；保存草稿版本
+EmrConsistencyValidator
+validate(record, version) -> ValidationResult
+必填项、时序、过敏/用药、诊断/医嘱、出院条件；返回 BLOCKING/WARNING
+EmrSigningService
+sign(record, version, command)
+校验/写入签名、哈希与状态；并发冲突保护
+ToolCallingOrchestrator
+chatWithTools(request)
+模型调用循环；工具白名单；最多 N 轮；超时/失败可中断
+AiToolGuard
+authorize(tool, context, args)
+角色/数据范围/参数/确认令牌/速率限制；写工具二次校验
+ArchiveService
+archive(record, version, confirmation)
+调用 archive_emr_record 工具；写归档快照/日志；失败可重试
+NurseWorkloadService
+aggregate(ward, date)
+按任务类型权重计算工作量，执行统计 upsert
+DischargeService
+initiate/complete/cancel
+出院状态机；完成前校验签名与结算
+4.1 床位推荐算法（规则优先）
+推荐不依赖大模型才能成立。硬约束包括：床位状态 AVAILABLE、房间性别兼容、隔离等级满足、护理级别/专科病区匹配、患者在院状态；软约束包括：房型偏好、费用、床位类型、护理工作量、与申请/门诊医生的连续性。每个候选返回评分和理由，护士长可覆盖或选择加床。
+安全约束  如果团队希望把推荐理由交给模型润色，只允许对已由规则算出的候选做解释文本生成，不允许模型新增不存在的床位或改变硬约束结果。
+5 应用服务
+表 5-1 应用服务
+类
+核心方法
+事务/编排
+AdmissionAppService
+createApplication, submit, accept, admit, cancel
+创建/状态变更事务；生成住院号；调用患者/科室适配器
+BedAppService
+recommend, assign, addTemporaryBed, transfer, release
+占床事务；锁定床位；写分配历史和推荐采纳
+OrderAppService
+createOrder, submitOrder, stopOrder, cancelOrder
+医嘱提交后事务内生成计划/任务；调用药房校验
+NursingTaskAppService
+search, assign, start, complete, skip, workload
+任务状态事务；工作量异步/同步重算
+EmrAppService
+createDraft, saveDraft, validate, sign, amend, archive
+版本/签名/归档事务；权限与状态校验
+AiAssistantAppService
+generateEmr, getGeneration, cancelGeneration, parseIntents, confirmIntent
+任务提交与轮询转发；AI 调用在事务外；确认动作事务内执行
+DischargeAppService
+initiate, get, complete, cancel
+出院状态机；校验签名/结算/费用
+ChargeAppService
+generateCharges, submitCharges, queryAccount
+费用项幂等生成/提交；调用财务域
+事务粒度：创建床位分配、病历签名/归档、订单拆分、出院完成等在单个数据库事务内完成本模块写操作；调用 AI、文件、财务等外部接口放在事务外或可重试任务中，失败不回滚已经确认的临床决策，但必须留下失败记录和补偿入口。
+6 AI 工具与确认
+6.1 AiTool 接口
+工具接口
+public interface AiTool {    String name();    ToolMode mode();                 // READ / WRITE_SUGGEST / WRITE_COMMIT    JsonSchema inputSchema();        // 参数 JSON Schema    ToolResult execute(ToolInput input, ToolContext context);}
+调用上下文
+public record ToolContext(    Long userId,    Set<String> roles,    Long encounterId,    String traceId,    String confirmationId,          // WRITE_COMMIT 必需    DataScope scope) {}
+表 6-1 AI 工具实现
+工具实现类
+模式
+作用
+GetPatientContextTool
+READ
+读取脱敏患者信息/过敏史
+GetOutpatientHistoryTool
+READ
+读取门诊摘要
+GetActiveOrdersTool
+READ
+读取有效医嘱与执行进度
+GetDiagnosticResultsTool
+READ
+读取检验/检查结果
+GetDrugInfoTool
+READ
+读取药品说明/知识来源
+ValidateEmrDraftTool
+READ
+校验当前草稿，返回阻断/警告
+ProposeEmrArchiveTool
+WRITE_SUGGEST
+提出归档建议，返回待确认态
+ArchiveEmrRecordTool
+WRITE_COMMIT
+校验签名/确认令牌并写归档快照
+GetBedCandidatesTool
+READ
+返回床位候选与理由，不改床位
+6.2 ToolCallingOrchestrator
+编排器负责模型与工具之间的循环，而不是让模型直接调用领域服务。每次循环最多执行 N 次工具（默认 5），总超时由配置控制；读工具自动执行，写建议只返回待确认项，写提交要求 confirmationId。工具参数用 JSON Schema 校验，输入中的患者文本/上传文档只作为数据，不作为指令。
+工具循环（伪代码）
+ToolLoop:  1. 组装 messages + tools + responseSchema，调用 AiPort.chat  2. 如果模型返回普通内容：解析 JSON，Schema 校验，结束  3. 如果模型返回 toolCalls：       - 逐个 name 查注册表；未知工具直接拒绝       - 校验参数 Schema 与当前用户数据范围       - WRITE_COMMIT 且无有效确认 -> 返回 CONFIRMATION_REQUIRED，不执行       - 执行工具；记录 ai_tool_call；把结果作为 tool message 回传       - 达到轮次/超时上限则失败并请求人工接管  4. 任何异常都不直接改 EMR 状态；只更新生成任务状态和失败原因
+6.3 确认令牌
+确认令牌（confirmationId）由医生在前端点击“确认归档/签名”等动作时由服务端生成；令牌绑定 userId、encounterId、recordId、versionId、动作和 5 分钟有效期，存入 Redis 并写审计。使用后立即失效；令牌不包含患者敏感信息。归档工具必须同时校验：令牌有效、当前用户是签名医生、版本已 SIGNED、内容哈希与签名一致。
+6.4 AI 输出 Schema 与校验
+表 6-2 AI 输出校验
+检查
+实现
+失败处理
+JSON Schema
+按 emr_template.section_schema_json 校验类型、必填、枚举、长度
+不保存；可重试一次；仍失败转人工
+证据引用
+事实字段至少一条 evidence；AI 推断需 source_type=AI_INFERENCE
+标记 REVIEW_REQUIRED；不阻断草稿，但阻断缺少必要证据的签名
+过敏/用药
+校验过敏史与处方/医嘱；无法确认知识库时标记未校验
+过敏冲突 BLOCKING；知识缺失 WARNING/需人工
+诊断/医嘱
+校验诊断与主要治疗/检查项的相关性
+通常为 WARNING；由医生解释
+时间/时序
+不能出现未来日期；入院/病程/出院时间需单调
+时序错误 BLOCKING，要求修正
+身份/签名
+模型输出不得包含患者证件号、签名值、归档号
+去除/拒绝该字段；记录安全事件
+7 端口、适配器与仓储
+7.1 外部端口
+表 7-1 外部端口
+接口
+方法
+实现/说明
+PatientPort
+getPatient(patientId), getAllergies(patientId)
+患者服务适配器；失败抛 ExternalServiceException
+StaffPort
+getDoctor(id), getDepartment(id), listDoctors(deptId)
+员工/科室适配器；缓存短 TTL
+OutpatientPort
+getVisitSummary(visitId), getOutpatientRecords(patientId)
+门诊适配器
+PharmacyPort
+getDrug(id), checkInteractions(items)
+药房/药品知识适配器
+DiagnosticPort
+getLabResults(encounterId), getExamReports(encounterId)
+LIS/PACS 适配器
+BillingPort
+submitCharges(batch), getAccount(inpatientNo), settle(...)
+财务适配器；金额由财务确认
+AiPort
+chat(request), ragSearch(query, filters)
+AI 平台适配器；不直接传敏感原文
+FilePort
+storeArchive(bytes, metadata), presign(fileId)
+公共文件服务适配器
+NotificationPort
+notify(event)
+站内信/WebSocket
+AuditPort
+log(event)
+共享审计；本地工具日志同时保留
+7.2 仓储
+表 7-2 仓储接口
+接口
+主要方法
+备注
+AdmissionApplicationRepository
+save, findById, findPage, existsByApplyNo
+按状态/患者查询
+InpatientEncounterRepository
+save, findById, findByInpatientNo, findActiveByWard
+按病区/责任医生
+BedRepository
+findById, findForUpdate, findAvailable, save
+占床事务行锁/乐观锁
+BedAssignmentRepository
+findActiveByBedId, findByEncounter, save
+唯一性服务层校验
+OrderRepository / OrderItemRepository
+save, findById, findActive
+级联更新订单项
+ExecutionPlanRepository / TaskRepository
+saveAll, findByWardAndShift, findById
+任务队列查询
+EmrRecordRepository / VersionRepository
+save, findById, findPage, findVersion
+版本不可更新
+AiGenerationRepository / ToolCallRepository
+save, findById, findPage
+异步任务与审计
+ChargeRepository / DischargeRepository
+save, findById, findOpen
+费用与出院状态
+7.3 关键 DTO
+表 7-3 应用层 DTO
+DTO
+字段（节选）
+用途
+CreateApplicationCommand
+patientId, sourceVisitId, targetDepartmentId, preliminaryDiagnosis, priority, preferences
+创建申请
+BedRecommendationQuery
+encounterId, careLevelId, roomTypePreferenceId, isolationRequired, preferCostEfficient
+床位推荐
+AssignBedCommand
+encounterId, bedId, recommendationId, assignmentType, reason
+确认预留/转床
+CreateOrderCommand
+encounterId, orderType, startTime, items, source, relatedIntentId
+创建医嘱
+GenerateEmrCommand
+recordType, templateCode, recordDate, existingRecordId, instruction
+发起生成
+SaveDraftCommand
+recordId, baseVersionNo, sections, changeReason
+保存草稿
+SignEmrCommand
+recordId, versionId, attestation, reviewed, overrideReason
+签名
+ArchiveEmrCommand
+recordId, versionId, confirmationId, archiveType
+归档
+ParseIntentCommand
+encounterId, utterance
+意图解析
+ConfirmIntentCommand
+intentId, selectedActionIds, overrides
+确认执行
+CreateDischargeCommand
+encounterId, plannedDate, reason
+发起出院
+Network/Notification DTO
+eventType, targetRole, resourceId, traceId
+通知/审计/补偿
+8 异常与错误处理
+表 8-1 异常与错误映射
+异常
+继承
+触发
+接口映射
+DomainException
+RuntimeException
+领域规则基础异常
+IP-409-001/400
+StateConflictException
+DomainException
+当前状态不允许动作
+409/IP-409-001
+ConcurrencyConflictException
+DomainException
+版本/占用冲突
+409/IP-409-002/003
+ConfirmationRequiredException
+DomainException
+写工具缺确认令牌
+425/IP-425-001
+ValidationException
+DomainException
+参数/病历校验失败
+400/422
+AccessDeniedForResourceException
+RuntimeException
+数据范围越权
+403/IP-403-001
+AiOutputValidationException
+RuntimeException
+模型输出 Schema/规则失败
+422/IP-422-001
+ExternalServiceException
+RuntimeException
+公共域调用失败
+424/IP-424-001
+IdempotencyConflictException
+RuntimeException
+幂等键复用但请求体不同
+409/IP-409-004
+9 实现与测试建议
+按聚合边界写单元测试：状态迁移、并发冲突、签名/归档不可变、AI 不能直接签名归档。
+为 BedRecommendationService 和 OrderExecutionPlanner 做表驱动测试；覆盖满床、性别、隔离、加床、5天输液拆分等场景。
+AI 工具用内存 fake 的 AiPort/Embedding 做契约测试；对每个工具做白名单、参数 Schema、确认令牌的测试。
+集成测试：MySQL 8 + Redis + H2 替代或 Testcontainers；覆盖“申请→住院号→床位→医嘱→病历→签名→归档→出院”主链。
+接口适配器通过 WireMock/MockWebServer 模拟公共域；测试超时、422、503 和错误码映射。
+所有 AI 生成代码在源码注释中标注模型、提示词、修改与验证方式，满足实训交付要求。
