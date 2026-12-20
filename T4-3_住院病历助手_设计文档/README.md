@@ -2,17 +2,18 @@
 
 > **项目**：AI 智慧云脑诊疗平台 · 住院病历助手（住院域）  
 > **任务**：T4-3 云脑诊疗（病历助手）  
-> **版本**：v1.1  
-> **日期**：2026-12-19  
+> **版本**：v1.2  
+> **日期**：2026-12-20  
 > **说明**：口头表述中的“病例助手”在本设计包中统一写作“病历助手”，对象是电子病历（EMR）。这份材料是面向团队分工与后续合并的设计文档，不是源码压缩包。  
 > **单文件交接**：[T4-3 住院病历助手（住院）交接文档](T4-3_住院病历助手_交接文档.md)（数据库 38 张表、类定义、111 个接口/100 个 Schema、环境与依赖）  
-> **v1.1 契约**：[前后端契约与业务规则定稿](docs/T4-3_v1_1_前后端契约与业务规则定稿.md) ｜ **数据库增量**：[v1.1 迁移脚本](database/inpatient_emr_v1_1_migration.sql)
+> **v1.1 契约**：[前后端契约与业务规则定稿](docs/T4-3_v1_1_前后端契约与业务规则定稿.md) ｜ **数据库增量**：[v1.1 迁移脚本](database/inpatient_emr_v1_1_migration.sql) ｜ [v1.2 主键迁移](database/inpatient_emr_v1_2_id_convention.sql)  
+> **统一技术栈**：[T4-3_统一技术栈.md](docs/T4-3_统一技术栈.md)（2026-12-20 确认）
 
 ## 先看这里
 
 1. 先读 [需求规格说明书](docs/01_住院病历助手_需求规格说明书.docx)，它把 T4-3 的三条功能要求拆成了编号需求，并给出 7 个验收场景与演示脚本。
 2. 团队分工、技术栈和合并前先读 [公共与独有边界清单](docs/05_住院病历助手_公共与独有边界清单.docx)：第 2.3 节是技术栈确认摘要，第 3—6 节回答哪张表、哪个接口、哪段页面归谁；完整的 P0/P1/P2 全栈清单一起来看 [技术栈确认与选型说明书](docs/06_住院病历助手_技术栈确认与选型说明书.docx)。
-3. 开发前以 [接口设计说明书](docs/03_住院病历助手_接口设计说明书.docx) 和 [数据库设计说明书](docs/02_住院病历助手_数据库设计说明书.docx) 为契约；v1.1 接口文档第 9 节有 111 个完整端点，第 10 节有 100 个输入/输出 Schema；数据库为 v1.1 的 38 张表。字段、错误码、幂等键先冻结再写代码。
+3. 开发前以 [接口设计说明书](docs/03_住院病历助手_接口设计说明书.docx) 和 [数据库设计说明书](docs/02_住院病历助手_数据库设计说明书.docx) 为契约；v1.2 接口文档第 9 节有 111 个完整端点，第 10 节有 100 个输入/输出 Schema；数据库为 v1.2 的 38 张表（UTC、服务生成 ID）。字段、错误码、幂等键先冻结再写代码。
 4. 写代码和答辩前看 [类定义说明书](docs/04_住院病历助手_类定义说明书.docx)，尤其是 EmrRecord、AiGenerationJob 和 AiTool 的约束。
 
 ## 文档清单
@@ -20,17 +21,19 @@
 | 文档 | 内容 | Word | PDF |
 |---|---|---|---|
 | 01 需求规格说明书 | 范围、角色、流程、功能编号、非功能需求、验收、追踪 | [DOCX](docs/01_住院病历助手_需求规格说明书.docx) | [PDF](docs/01_住院病历助手_需求规格说明书.pdf) |
-| 02 数据库设计说明书 | v1.1：38 张表、ER 图、状态机、索引、安全、DDL | [DOCX](docs/02_住院病历助手_数据库设计说明书.docx) | [PDF](docs/02_住院病历助手_数据库设计说明书.pdf) |
-| 03 接口设计说明书 | v1.1：111 个完整端点、100 个输入/输出 Schema、公共依赖、错误码、AI 工具、时序 | [DOCX](docs/03_住院病历助手_接口设计说明书.docx) | [PDF](docs/03_住院病历助手_接口设计说明书.pdf) |
-| 04 类定义说明书 | v1.1：包结构、聚合、领域服务、应用服务、端口、AI 工具、DTO、七角色与支付边界 | [DOCX](docs/04_住院病历助手_类定义说明书.docx) | [PDF](docs/04_住院病历助手_类定义说明书.pdf) |
-| 05 公共与独有边界清单 | v1.1：归属矩阵、公共依赖、对外能力、合并步骤、支付/RAG/角色边界 | [DOCX](docs/05_住院病历助手_公共与独有边界清单.docx) | [PDF](docs/05_住院病历助手_公共与独有边界清单.pdf) |
-| 06 技术栈确认与选型说明书 | 87 项 P0/P1/P2 全栈清单、技术栈全景、实验要求对照、Pinia 等前端组件、确认记录 | [DOCX](docs/06_住院病历助手_技术栈确认与选型说明书.docx) | [PDF](docs/06_住院病历助手_技术栈确认与选型说明书.pdf) |
+| 02 数据库设计说明书 | v1.2：38 张表、ER 图、状态机、索引、安全、UTC/服务生成 ID、DDL | [DOCX](docs/02_住院病历助手_数据库设计说明书.docx) | [PDF](docs/02_住院病历助手_数据库设计说明书.pdf) |
+| 03 接口设计说明书 | v1.2：111 个完整端点、100 个输入/输出 Schema、公共依赖、错误码、AI 工具、时序 | [DOCX](docs/03_住院病历助手_接口设计说明书.docx) | [PDF](docs/03_住院病历助手_接口设计说明书.pdf) |
+| 04 类定义说明书 | v1.2：包结构、聚合、领域服务、应用服务、端口、AI 工具、DTO、七角色与支付边界 | [DOCX](docs/04_住院病历助手_类定义说明书.docx) | [PDF](docs/04_住院病历助手_类定义说明书.pdf) |
+| 05 公共与独有边界清单 | v1.2：归属矩阵、公共依赖、对外能力、合并步骤、支付/RAG/角色边界 | [DOCX](docs/05_住院病历助手_公共与独有边界清单.docx) | [PDF](docs/05_住院病历助手_公共与独有边界清单.pdf) |
+| 06 技术栈确认与选型说明书 | v1.2：87 项 P0/P1/P2 全栈清单、技术栈全景、实验要求对照、Pinia 等前端组件、确认记录 | [DOCX](docs/06_住院病历助手_技术栈确认与选型说明书.docx) | [PDF](docs/06_住院病历助手_技术栈确认与选型说明书.pdf) |
 
 配套文件：
 
-- [数据库建表脚本](database/inpatient_emr_schema.sql)：MySQL 8，v1.1 全量 38 张表，`inpatient_emr` schema。
+- [数据库建表脚本](database/inpatient_emr_schema.sql)：MySQL 8，v1.2 全量 38 张表，`inpatient_emr` schema；主键服务生成、时间 UTC。
 - [v1.1 数据库增量迁移](database/inpatient_emr_v1_1_migration.sql)：从 v1.0 的 31 张表增量升级到 38 张表。
+- [v1.2 主键生成迁移](database/inpatient_emr_v1_2_id_convention.sql)：从 v1.1 的 AUTO_INCREMENT 切换到服务生成 ID。
 - [v1.1 前后端契约与业务规则定稿](docs/T4-3_v1_1_前后端契约与业务规则定稿.md)：枚举、角色、6 项业务规则、支付边界。
+- [统一技术栈](docs/T4-3_统一技术栈.md)：2026-12-20 确认的完整技术栈基线。
 - [图表目录](diagrams/)：12 张 PNG + SVG；SVG 可用浏览器/矢量工具打开，PNG 适合插入 PPT/Word。
 - [交付索引（HTML）](00_交付索引.html)：带缩略图和文档链接，可直接在浏览器打开。
 
@@ -45,23 +48,23 @@
 
 ## 技术栈确认（摘要）
 
-完整选型在 [技术栈确认与选型说明书](docs/06_住院病历助手_技术栈确认与选型说明书.docx)；边界清单 2.3 是面向联调会的摘要表。全量 87 项，分为 P0 主链路 47 项、P1 增强 24 项、P2 选做 16 项。前端基础组件 **Pinia 2、Vue Router 4、Axios、Vite、Element Plus** 均列入 P0，Pinia 负责登录态/权限/当前住院上下文/病历编辑器与 AI 面板 UI 状态。建议基线如下：
+完整选型在 [技术栈确认与选型说明书](docs/06_住院病历助手_技术栈确认与选型说明书.docx) 和 [统一技术栈](docs/T4-3_统一技术栈.md)；边界清单 2.3 是面向联调会的摘要表。全量 87 项，前端基础组件 **Pinia 2、Vue Router 4、Axios、Vite、Element Plus** 均列入 P0，Pinia 负责登录态/权限/当前住院上下文/病历编辑器与 AI 面板 UI 状态。统一基线如下：
 
 | 层次 | 建议基线 | 确认状态 |
 |---|---|---|
-| 前端 | Vue 3.5 + Vue Router 4 + Pinia 2 + TypeScript 5.7 + Vite 5.4 + Element Plus 2.14 + Axios + VueUse/Day.js + Sass + ECharts 6 | P0；接入形态待确认 |
-| 接入 | Spring Cloud Gateway + JWT 校验、限流、请求追踪 | 沿用；统一网关待确认 |
-| 后端 | Java 17 + Spring Boot 3.3.6 + Spring Cloud 2023.0.4 + Maven 多模块，`inpatient-emr-service` | 沿用；服务名/包名待统一 |
-| 注册配置 | Eureka + Spring Cloud Config（P0 现状）；Nacos（P1 统一候选） | 待确认；两种不双注册 |
+| 前端 | Vue 3.5 + Vue Router 4 + Pinia 2 + TypeScript 5.7 + Vite 5.4 + Element Plus 2.14 + Axios + VueUse/Day.js + Sass + ECharts 6 | 已确认；接入形态待确认 |
+| 接入 | Spring Cloud Gateway + Nacos + OpenFeign + JWT 校验、限流、请求追踪 | 已确认 |
+| 后端 | Java 21 + Spring Boot 3.3.6 + Spring Cloud 2023.0.4 + Maven 多模块，`inpatient-emr-service` | 已确认；服务名/包名待统一 |
+| 注册配置 | Nacos Discovery + Config（Spring Cloud Alibaba BOM） | 已确认；Eureka 仅历史说明 |
 | 认证 | Spring Security + JJWT 0.12.6 + RBAC | 沿用 |
-| 数据 | MySQL 8 + Spring Data JPA + Flyway，独立 schema `inpatient_emr`；Redis 7；MinIO | 沿用；迁移执行方/前缀待确认 |
-| AI | Spring AI 1.0.0-M6 经公共 AI 平台；Chroma 0.5.23；Function Calling + JSON Schema | 模型/限流/超时待确认；MCP 为 P1 |
+| 数据 | MySQL 8 + MyBatis-Plus + Flyway + HikariCP，独立 schema `inpatient_emr`；UTC；服务生成 ID；Redis 7；MinIO；OpenPDF | 已确认；迁移执行方/前缀待确认 |
+| AI | Spring AI 1.0.0-M6 经公共 AI 平台；Qwen + Chroma 0.5.23；Function Calling + JSON Schema + SSE | 技术与模型栈已确认；模型/限流/超时待平台确认；MCP 为 P1 |
 | 测试/质量 | JUnit 5 + MockMvc + H2 + JaCoCo；Vitest/Playwright；OpenAPI 3 | 沿用；范围待确认 |
 | 部署/可观测 | Docker Compose + Nginx + CI；Prometheus/SkyWalking/ELK 为 P1 | 沿用；高阶组件按需启用 |
-| P1 增强 | Nacos、Sentinel、Seata、RocketMQ、Redisson、Caffeine、SkyWalking、ELK、Prometheus/Grafana、Testcontainers、Playwright | 可开关、分批接入，不阻塞主流程 |
-| P2 选做 | Kubernetes、Flowable/Camunda、Drools、LangChain4j、Whisper/PaddleOCR、Milvus/Qdrant、Three.js、Tiptap | 仅文档/原型，不进本轮验收 |
+| P1 增强 | Sentinel、Seata、RocketMQ（可选）、Redisson、Caffeine、SkyWalking、ELK、Prometheus/Grafana、Testcontainers、Playwright、Whisper | 可开关、分批接入，不阻塞主流程 |
+| P2 选做 | Kubernetes、Flowable/Camunda、Drools、LangChain4j、PaddleOCR、Milvus/Qdrant、Three.js、Tiptap | 仅文档/原型，不进本轮验收 |
 
-> P0 负责基础实验和主流程；P1/P2 是加分与演进候选。Eureka 与 Nacos、OpenFeign 与 RestClient 等不要同时启用；确认结果变化时同步更新技术栈说明、接口文档和部署说明。
+> P0 负责基础实验和主流程；P1/P2 是加分与演进候选。Nacos 取代 Eureka+Config，OpenFeign 取代默认 RestClient，MyBatis-Plus 取代 JPA 写模型；支付事件使用 outbox，SSE 用于 AI/问病流式输出；确认结果变化时同步更新技术栈说明、接口文档和部署说明。
 
 ## 和 T4-3 三条功能要求的对应
 
@@ -73,7 +76,7 @@
 
 ## 团队合并时优先确认
 
-1. 技术栈确认：先签认 06 和边界清单 2.3 中的 Eureka+Config/Nacos、前端应用形态、Pinia 状态边界、AI 模型与工具协议、P1/P2 组件范围。
+1. 技术栈确认：Nacos、OpenFeign、MyBatis-Plus、UTC、服务生成 ID、SSE、OpenPDF、outbox 已确认；只继续确认前端应用形态、Pinia 状态边界、AI 模型/工具协议和 P1/P2 组件范围。
 2. 公共域实际服务名与基础路径、JWT/服务间鉴权方式、用户上下文透传。
 3. 统一响应体、错误码、分页、时间/金额格式、幂等头 `Idempotency-Key`。
 4. 病区/床位资源归属：本文按本模块拥有建模；如果管理端已有统一资源表，则改为适配器接入。

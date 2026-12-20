@@ -6,7 +6,7 @@ AI 智慧云脑诊疗平台 · 住院域
 面向 T4-3 任务交付与团队联调，覆盖住院申请、床位与医嘱、AI 病历生成、医生签名和工具化归档。
 
 | 文档编号 | T4-3 / IP-EMR / SRS |
-| 版本 / 日期 | v1.1  /  2026-12-19 |
+| 版本 / 日期 | v1.2  /  2026-12-20 |
 | 编制 | T4-3 病历助手（住院）小组 |
 | 适用范围 | 病历助手（住院域）的需求、设计、开发与团队联调 |
 | 文档状态 | 评审稿 |
@@ -14,20 +14,20 @@ AI 智慧云脑诊疗平台 · 住院域
 内部资料  ·  团队协作文档  ·  仅用于教学实训项目
 目  录
 文档控制	4
-1 文档说明	4
-1.1 编写目的	4
+1 文档说明	5
+1.1 编写目的	5
 1.2 依据与来源	5
 1.3 术语	5
 1.4 读者与阅读顺序	6
 2 项目定位与范围	6
 2.1 背景	6
 2.2 模块定位	6
-2.3 任务要求映射	6
+2.3 任务要求映射	7
 2.4 范围边界	7
-2.5 公共与独有结论	7
+2.5 公共与独有结论	8
 3 角色、权限与用例	8
 3.1 角色清单	8
-3.2 权限点	8
+3.2 权限点	9
 3.3 数据范围规则	9
 3.4 用例	9
 4 业务流程	12
@@ -72,13 +72,14 @@ AI 智慧云脑诊疗平台 · 住院域
 | 模块范围 | 住院病历助手：住院申请与接收、床位与医生、医嘱与护理任务、EMR 文书、AI 生成与归档、出院与费用接口 |
 | 文档用途 | 需求基线、开发拆分、接口确认、验收演示 |
 | 任务要求依据 | T4-3 任务详情页（200 分，3 次提交，功能三条，交付源码.rar、API 文档、演示.mp4） |
-| 版本状态 | 评审稿（v1.1） |
+| 版本状态 | 评审稿（v1.2） |
 
 表 0-2 修订记录
 
 | 版本 | 日期 | 变更说明 | 编制/确认 |
 | 1.0 | 2026-12-18 | 初稿：明确范围、角色、流程、功能编号、边界与验收。 | 病历助手（住院）小组 |
 | 1.1 | 2026-12-19 | 对齐 v1.1 真实医院闭环：危急值、审签/质控、医嘱校对、角色拆分、RAG 与支付边界。 | 病历助手（住院）小组 |
+| 1.2 | 2026-12-20 | 统一技术栈：Java 21、Nacos、OpenFeign、MyBatis-Plus、UTC、服务生成 ID、SSE、OpenPDF、支付 outbox、Whisper P1。 | 病历助手（住院）小组 |
 
 
 | 阅读提示  阅读顺序建议：需求规格说明书 → 技术栈确认与选型说明书 → 公共与独有边界清单 → 接口设计说明书 → 数据库设计说明书 → 类定义说明书。如需直接开发，请以接口与数据库文档为契约，先冻结字段和错误码，再拆任务。 |
@@ -365,7 +366,7 @@ AI 只负责候选和解释，不直接分配床位。系统先用硬约束过�
 | IP-OPS-03 | 统一响应体、错误码、请求追踪号；健康检查、结构化日志、AI 调用/工具指标、慢查询日志可查询。 | P0 | 【独有】；【公共】监控 |
 | IP-OPS-04 | 使用现有 Docker Compose 部署；MySQL、Redis、服务配置、环境变量和启动步骤写入部署说明；数据库变更用脚本管理。 | P1 | 【独有】；【公共】部署 |
 | IP-OPS-05 | 接口契约带版本号；团队合并前先对齐路径、请求头、响应体、错误码、字段命名和枚举；变更走契约评审。 | P0 | 【独有】；【公共】团队约定 |
-| IP-OPS-06 | 技术栈遵循现有平台基线与团队技术栈确认表：Vue 3 + Vue Router + Pinia + TypeScript + Vite + Element Plus + Axios/ECharts、Spring Cloud Gateway、Java 17 + Spring Boot 3、MySQL 8 + Redis 7、Spring Security + JWT、公共 AI 平台、MinIO、Docker Compose；Kubernetes、Flowable、Drools 等 P2 组件不得由本模块自行引入。 | P0 | 【独有】服务；【公共】平台/网关/AI |
+| IP-OPS-06 | 技术栈遵循统一技术栈基线（v1.2）：Vue 3 + Vue Router + Pinia + TypeScript + Vite + Element Plus + Axios/ECharts、Spring Cloud Gateway、Nacos、OpenFeign、Java 21 + Spring Boot 3、MyBatis-Plus/Flyway、MySQL 8 + Redis 7、UTC、服务生成 ID、Spring Security + JWT、公共 AI 平台、MinIO、OpenPDF、SSE、Docker Compose；Kubernetes、Flowable、Drools 等 P2 组件不得由本模块自行引入。 | P0 | 【独有】服务；【公共】平台/网关/AI |
 
 
 [1] 6 非功能需求
@@ -388,13 +389,13 @@ AI 只负责候选和解释，不直接分配床位。系统先用硬约束过�
 | 层次 | 建议基线 | 状态/说明 |
 | 前端 | Vue 3.5 + TypeScript 5.7 + Vite 5.4 + Vue Router 4 + Pinia 2 + Element Plus 2.14 | 沿用现有平台；接入医生/护士工作站 |
 | 接入 | Spring Cloud Gateway + JWT 校验、路由、限流、请求追踪 | 沿用；是否并入统一网关待确认 |
-| 后端 | Java 17 + Spring Boot 3.3.6 + Spring Cloud 2023.0.4 + Maven 多模块；inpatient-emr-service 模块化单体 | 沿用；服务/包命名待统一 |
+| 后端 | Java 21 + Spring Boot 3.3.6 + Spring Cloud 2023.0.4 + Maven 多模块；inpatient-emr-service 模块化单体 | 沿用；服务/包命名待统一 |
 | 认证 | Spring Security + JJWT 0.12.6 + RBAC；服务端二次校验数据范围 | 沿用现有平台 |
-| 数据 | MySQL 8 + Spring Data JPA + Flyway；独立 schema inpatient_emr | 沿用；迁移执行方待确认 |
+| 数据 | MySQL 8 + MyBatis-Plus + Flyway；独立 schema inpatient_emr；主键服务生成、时间 UTC | 沿用；迁移执行方待确认 |
 | 缓存与文件 | Redis 7（幂等/编号/短期缓存）；MinIO（公共文件服务，归档 JSON/PDF） | 沿用；key 前缀/bucket 待统一 |
 | AI | Spring AI 1.0.0-M6 经公共 AI 平台；Chroma 0.5.23；Function Calling + JSON Schema | 模型/限流/超时/MCP 是否采用待确认；不持有 Key |
 | 部署与质量 | Docker Compose + Nginx + 环境变量；JUnit 5 + MockMvc + H2 + JaCoCo；OpenAPI 3 | 沿用现有流水线与测试栈 |
-| 可选组件 | Nacos、Seata、Sentinel、SkyWalking、ELK、消息队列、Kubernetes | 暂不作为本模块硬依赖；讲师/团队要求时另行评估 |
+| 可选组件 | Seata、Sentinel、SkyWalking、ELK、消息队列、Kubernetes、Whisper | 不作为本模块 P0 硬依赖；按条件启用或评审后提升 |
 
 
 | 确认方式  完整技术栈确认表含 87 项（P0 47 / P1 24 / P2 16）、现状与确认结果，见《技术栈确认与选型说明书》及《公共与独有边界清单》2.3。未签认项按建议基线开发，但不得在代码中写死公共域服务名、模型供应商或密钥；确认后在联调会更新此表。 |
@@ -478,14 +479,14 @@ AI 只负责候选和解释，不直接分配床位。系统先用硬约束过�
 | 演示时间超过 8 分钟或视频文件过大 | 无法满足提交要求 | 按 8.2 控制脚本；提前录屏；压缩至 50M 以下 |
 
 9.2 假设与待确认
-现有平台使用 Java 17 + Spring Boot 3.3.6 + Spring Cloud 2023.0.4、Vue 3.5 + TypeScript 5.7 + Element Plus 2.14、MySQL 8 + Redis 7、Chroma 0.5.23、MinIO；本模块沿用这套基线，完整技术栈与 P0/P1/P2 分级见 06 和技术栈确认表。
+统一基线为 Java 21 + Spring Boot 3.3.6 + Spring Cloud 2023.0.4 + Nacos + OpenFeign + MyBatis-Plus、Vue 3.5 + TypeScript 5.7 + Element Plus 2.14、MySQL 8 + Redis 7、Chroma 0.5.23、MinIO、OpenPDF、SSE、Docker Compose；本模块沿用这套基线，完整技术栈与 P0/P1/P2 分级见 06 和技术栈确认表。
 公共患者/员工/科室/门诊/药房/医技/财务/AI 接口的最终路径和服务名，由团队联调会确认；本文使用逻辑名和约定路径。
 病区、病房、床位等资源由本模块拥有；如管理端已有统一资源表，需要把本模块的 ward/room/bed 合并或改为适配器读取，并确认数据迁移。
 结算、预交金、发票、支付由财务域唯一负责；本模块只生成费用项并做状态同步，不实现支付账户。
 医院制度、真实病历时限和法定签名不在教学原型范围内；文中的时限/状态用于演示与测试。
 外部 AI 平台是否支持 function calling / JSON Schema 输出，需要 AI 团队确认；如不支持，由本模块的适配器做工具循环和 Schema 校验。
 是否需要患者在患者端查看住院摘要，需要与患者端团队确认；本模块提供只读开放接口。
-注册配置中心（Eureka + Config 还是 Nacos）、AI 工具是否强制 MCP、是否引入消息队列/ELK 等，按技术栈确认表在联调会拍板，本模块不自行新增组件。
+注册配置已统一为 Nacos；AI 工具是否强制 MCP、是否引入消息队列/ELK、Whisper 是否提升为 P0 等，按技术栈确认表在联调会拍板，本模块不自行新增组件。
 
 [1] 10 需求追踪
 下表把第 2 节 T4-3 要求映射到功能需求、接口、表和类。接口/表/类的详细内容见对应文档；本表用于答辩时说明“这个功能对应哪个接口/哪张表/哪个类”。

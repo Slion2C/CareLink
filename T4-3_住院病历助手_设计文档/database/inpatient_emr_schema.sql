@@ -1,18 +1,17 @@
 -- ============================================================
--- 住院病历助手（Inpatient EMR Assistant）数据库脚本 v1.1
+-- 住院病历助手（Inpatient EMR Assistant）数据库脚本 v1.2
 -- Schema: inpatient_emr   MySQL 8.0+ / InnoDB / utf8mb4
--- 生成日期: 2026-12-19  |  Version: 1.1
--- 表数量: 38 张（v1.0 的 31 张 + v1.1 新增 7 张）
--- v1.1 增量内容:
---   1. 危急值/病区平面/责任分区/病历冲突/RAG 文档与技能 7 张新表
---   2. 现有表新增字段见 database/inpatient_emr_v1_1_migration.sql；
---      本脚本为全量 v1.1 schema，可从空库直接初始化。
+-- 生成日期: 2026-12-20  |  Version: 1.2
+-- 表数量: 38 张（v1.0 的 31 张 + v1.1 新增 7 张；v1.2 统一技术栈约定）
+-- v1.2 增量内容:
+--   1. 主键改为服务生成（雪花/MyBatis-Plus ASSIGN_ID），所有表移除 AUTO_INCREMENT；
+--   2. 时间统一 UTC 存储，接口使用 ISO 8601 带时区时间；
+--   3. 表结构与 v1.1 的 38 张表一致，v1.0→v1.1 迁移脚本保留。
 -- 注意:
 --   - 本 schema 由住院病历助手模块独占；患者、员工、药房、LIS/PACS、
 --     财务等共享域只保存逻辑 ID，不建立跨域外键，不允许跨库 JOIN。
---   - 所有时间字段使用 DATETIME(3)，应用时区统一为 Asia/Shanghai。
 --   - 业务编码字段使用 VARCHAR + 应用层枚举校验；不使用 MySQL ENUM。
---   - 金额字段使用 DECIMAL；ID 为 BIGINT AUTO_INCREMENT。
+--   - 金额字段使用 DECIMAL；主键 ID 为 BIGINT，由服务生成，不使用 AUTO_INCREMENT。
 -- ============================================================
 CREATE DATABASE IF NOT EXISTS `inpatient_emr`
   DEFAULT CHARACTER SET utf8mb4
@@ -23,7 +22,7 @@ SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
 CREATE TABLE IF NOT EXISTS `ward` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `ward_code` VARCHAR(32) NOT NULL COMMENT '病区编码',
   `ward_name` VARCHAR(64) NOT NULL COMMENT '病区名称',
   `department_id` BIGINT NOT NULL COMMENT '所属科室ID（公共员工/科室域）',
@@ -43,7 +42,7 @@ CREATE TABLE IF NOT EXISTS `ward` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病区：病区基础资源，按科室归属；一个病区包含若干病房。';
 
 CREATE TABLE IF NOT EXISTS `room_type` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `type_code` VARCHAR(32) NOT NULL COMMENT '类型编码，如 THREE_BED',
   `type_name` VARCHAR(32) NOT NULL COMMENT '类型名称，如三人间',
   `bed_count` TINYINT NOT NULL COMMENT '床位数',
@@ -61,7 +60,7 @@ CREATE TABLE IF NOT EXISTS `room_type` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病房类型：病房类型字典，记录床位数和标准床位日费用，用于床位推荐和费用展示。';
 
 CREATE TABLE IF NOT EXISTS `room` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `ward_id` BIGINT NOT NULL COMMENT '病区ID',
   `room_no` VARCHAR(16) NOT NULL COMMENT '病房号',
   `room_type_id` BIGINT NOT NULL COMMENT '病房类型ID',
@@ -80,7 +79,7 @@ CREATE TABLE IF NOT EXISTS `room` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病房：病区内的病房，记录房型、性别限制和隔离等级。';
 
 CREATE TABLE IF NOT EXISTS `bed` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `ward_id` BIGINT NOT NULL COMMENT '病区ID',
   `room_id` BIGINT NOT NULL COMMENT '病房ID',
   `bed_no` VARCHAR(16) NOT NULL COMMENT '床位号',
@@ -105,7 +104,7 @@ CREATE TABLE IF NOT EXISTS `bed` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='床位：病区内的最小分配单元；支持正式床与临时加床。状态以乐观锁更新。';
 
 CREATE TABLE IF NOT EXISTS `care_level` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `level_code` VARCHAR(32) NOT NULL COMMENT '级别编码：SPECIAL/LEVEL_1/LEVEL_2/LEVEL_3',
   `level_name` VARCHAR(32) NOT NULL COMMENT '级别名称',
   `level_order` TINYINT NOT NULL COMMENT '级别排序，1为最高',
@@ -123,7 +122,7 @@ CREATE TABLE IF NOT EXISTS `care_level` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='护理级别：护理级别字典，记录级别、护理服务与日费用。';
 
 CREATE TABLE IF NOT EXISTS `inpatient_application` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `apply_no` VARCHAR(32) NOT NULL COMMENT '申请单号，如 ZYSQ202612180001',
   `patient_id` BIGINT NOT NULL COMMENT '患者ID（公共患者域）',
   `source_visit_id` BIGINT COMMENT '来源门诊/急诊就诊ID',
@@ -166,7 +165,7 @@ CREATE TABLE IF NOT EXISTS `inpatient_application` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='住院申请单：门诊/急诊/院内转入医生开立的住院申请；护士站接收后生成住院号。';
 
 CREATE TABLE IF NOT EXISTS `inpatient_encounter` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `inpatient_no` VARCHAR(32) NOT NULL COMMENT '住院号，如 ZY202612180001',
   `application_id` BIGINT NOT NULL COMMENT '来源住院申请ID',
   `patient_id` BIGINT NOT NULL COMMENT '患者ID（公共患者域）',
@@ -205,7 +204,7 @@ CREATE TABLE IF NOT EXISTS `inpatient_encounter` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='住院记录：一次住院的主记录；住院号全局唯一，关联申请单、床位、责任医生、护理级别与住院状态。';
 
 CREATE TABLE IF NOT EXISTS `bed_assignment` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `bed_id` BIGINT NOT NULL COMMENT '床位ID',
   `ward_id` BIGINT NOT NULL COMMENT '病区ID快照',
@@ -234,7 +233,7 @@ CREATE TABLE IF NOT EXISTS `bed_assignment` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='床位分配：记录预留、正式占用、转床和释放；保留历史，不在原记录上覆盖。';
 
 CREATE TABLE IF NOT EXISTS `doctor_assignment` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `doctor_id` BIGINT NOT NULL COMMENT '医生ID',
   `role` VARCHAR(16) NOT NULL DEFAULT 'ATTENDING' COMMENT '角色：ATTENDING/RESIDENT/CONSULTANT',
@@ -257,7 +256,7 @@ CREATE TABLE IF NOT EXISTS `doctor_assignment` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='责任医生分配：记录住院医生的责任关系和历史；当前医生同时冗余在住院记录中。';
 
 CREATE TABLE IF NOT EXISTS `ai_recommendation` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `encounter_id` BIGINT COMMENT '住院记录ID',
   `application_id` BIGINT COMMENT '申请单ID',
   `recommendation_type` VARCHAR(32) NOT NULL COMMENT '类型：BED_ASSIGNMENT/DOCTOR_ASSIGNMENT/ADD_BED/CARE_LEVEL/PATHWAY',
@@ -286,7 +285,7 @@ CREATE TABLE IF NOT EXISTS `ai_recommendation` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI/规则推荐记录：保存床位、医生、加床等候选及理由；仅作建议，必须人工确认后才产生业务记录。';
 
 CREATE TABLE IF NOT EXISTS `inpatient_order` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `order_no` VARCHAR(32) NOT NULL COMMENT '医嘱号',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `doctor_id` BIGINT NOT NULL COMMENT '开立医生ID',
@@ -320,7 +319,7 @@ CREATE TABLE IF NOT EXISTS `inpatient_order` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='住院医嘱：长期/临时医嘱主记录；医嘱提交后拆分成执行计划。AI/路径只生成建议，经医生确认后写入。';
 
 CREATE TABLE IF NOT EXISTS `order_item` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `order_id` BIGINT NOT NULL COMMENT '医嘱ID',
   `item_type` VARCHAR(16) NOT NULL COMMENT '类型：DRUG/LAB/EXAM/TREATMENT/NURSING/BED/CONSULT',
   `item_code` VARCHAR(64) NOT NULL COMMENT '项目编码',
@@ -353,7 +352,7 @@ CREATE TABLE IF NOT EXISTS `order_item` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='医嘱明细：药品、检验、检查、治疗、护理、床位、会诊等项目明细；类型特有字段放入detail_json。';
 
 CREATE TABLE IF NOT EXISTS `order_execution_plan` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `order_id` BIGINT NOT NULL COMMENT '医嘱ID',
   `order_item_id` BIGINT NOT NULL COMMENT '医嘱明细ID',
   `plan_date` DATE NOT NULL COMMENT '计划日期',
@@ -373,7 +372,7 @@ CREATE TABLE IF NOT EXISTS `order_execution_plan` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='医嘱执行计划：长期医嘱按频次和疗程拆分为计划；例如5天输液拆成5条日计划，供护士站分派。';
 
 CREATE TABLE IF NOT EXISTS `execution_task` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `plan_id` BIGINT NOT NULL COMMENT '执行计划ID',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `ward_id` BIGINT NOT NULL COMMENT '病区ID快照',
@@ -405,7 +404,7 @@ CREATE TABLE IF NOT EXISTS `execution_task` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='护理执行任务：护士站工作队列的最小任务；由执行计划生成，可分派、执行、跳过并留痕。';
 
 CREATE TABLE IF NOT EXISTS `nurse_workload_daily` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `ward_id` BIGINT NOT NULL COMMENT '病区ID',
   `nurse_id` BIGINT NOT NULL COMMENT '护士ID',
   `stat_date` DATE NOT NULL COMMENT '统计日期',
@@ -427,7 +426,7 @@ CREATE TABLE IF NOT EXISTS `nurse_workload_daily` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='护士工作量日统计：按病区、护士、日期、班次预聚合任务数量与工作量点数，供护士站统筹。';
 
 CREATE TABLE IF NOT EXISTS `inpatient_charge_item` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `charge_key` VARCHAR(128) NOT NULL COMMENT '幂等键，唯一，防重复计费',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `source_type` VARCHAR(32) NOT NULL COMMENT '来源：BED_DAILY/CARE_DAILY/ORDER_ITEM/EXECUTION/PROCEDURE/OTHER',
@@ -459,7 +458,7 @@ CREATE TABLE IF NOT EXISTS `inpatient_charge_item` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='住院费用项：本模块根据床位、护理级别、医嘱执行等生成费用项；结算、发票与支付由财务域负责。';
 
 CREATE TABLE IF NOT EXISTS `clinical_pathway` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `code` VARCHAR(32) NOT NULL COMMENT '路径编码',
   `name` VARCHAR(128) NOT NULL COMMENT '路径名称',
   `department_id` BIGINT COMMENT '适用科室ID',
@@ -481,7 +480,7 @@ CREATE TABLE IF NOT EXISTS `clinical_pathway` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='临床路径：按诊断/科室配置的预设诊疗路径，定义标准检查、检验、治疗、护理与出院条件；带版本。';
 
 CREATE TABLE IF NOT EXISTS `pathway_item` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `pathway_id` BIGINT NOT NULL COMMENT '路径ID',
   `category` VARCHAR(32) NOT NULL COMMENT '分类：ORDER/LAB/EXAM/NURSING/MONITORING/EDUCATION/DISCHARGE_CRITERIA',
   `title` VARCHAR(255) NOT NULL COMMENT '项目标题',
@@ -502,7 +501,7 @@ CREATE TABLE IF NOT EXISTS `pathway_item` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='路径项目：路径中的标准动作；条件、时限、动作内容以JSON保存，避免为每条规则改表。';
 
 CREATE TABLE IF NOT EXISTS `patient_pathway` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `pathway_id` BIGINT NOT NULL COMMENT '路径ID',
   `pathway_version` VARCHAR(16) NOT NULL COMMENT '路径版本',
@@ -524,7 +523,7 @@ CREATE TABLE IF NOT EXISTS `patient_pathway` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='患者路径实例：患者实际执行的个性化路径；来源于医生确认或AI建议，可按患者情况调整。';
 
 CREATE TABLE IF NOT EXISTS `patient_pathway_item` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `patient_pathway_id` BIGINT NOT NULL COMMENT '患者路径实例ID',
   `pathway_item_id` BIGINT COMMENT '来源路径项目ID',
   `title` VARCHAR(255) NOT NULL COMMENT '项目标题',
@@ -545,7 +544,7 @@ CREATE TABLE IF NOT EXISTS `patient_pathway_item` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='患者路径项目：患者级待办/已完成路径项；与路径项目模板分离，允许个体化调整。';
 
 CREATE TABLE IF NOT EXISTS `doctor_intent` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `doctor_id` BIGINT NOT NULL COMMENT '医生ID',
   `utterance` TEXT NOT NULL COMMENT '医生输入原话（临床文本，按敏感数据保护）',
@@ -570,7 +569,7 @@ CREATE TABLE IF NOT EXISTS `doctor_intent` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='医生意图：保存医生自然语言意图的解析结果、确认与执行状态；写入前必须经医生确认。';
 
 CREATE TABLE IF NOT EXISTS `emr_template` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `code` VARCHAR(32) NOT NULL COMMENT '模板编码，如 ADMISSION_RECORD',
   `record_type` VARCHAR(40) NOT NULL COMMENT '文书类型',
   `name` VARCHAR(128) NOT NULL COMMENT '模板名称',
@@ -591,7 +590,7 @@ CREATE TABLE IF NOT EXISTS `emr_template` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病历模板：住院病历模板定义；section_schema_json保存章节、字段、必填项与JSON Schema；带版本。';
 
 CREATE TABLE IF NOT EXISTS `emr_record` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `record_no` VARCHAR(32) NOT NULL COMMENT '病历编号',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `patient_id` BIGINT NOT NULL COMMENT '患者ID',
@@ -628,7 +627,7 @@ CREATE TABLE IF NOT EXISTS `emr_record` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='电子病历主记录：一次住院中某类文书的元数据；实际内容在版本表，主记录只指向当前版本与签名/归档状态。';
 
 CREATE TABLE IF NOT EXISTS `emr_record_version` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `record_id` BIGINT NOT NULL COMMENT '病历主记录ID',
   `version_no` INT NOT NULL COMMENT '版本号，从1递增',
   `content_json` JSON NOT NULL COMMENT '章节/字段/证据ID等结构化内容',
@@ -649,7 +648,7 @@ CREATE TABLE IF NOT EXISTS `emr_record_version` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病历版本：每次保存生成新版本；内容不可变；AI生成、医生编辑、修订均留版本与变更原因。';
 
 CREATE TABLE IF NOT EXISTS `emr_evidence` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `version_id` BIGINT NOT NULL COMMENT '病历版本ID',
   `section_code` VARCHAR(64) NOT NULL COMMENT '章节编码',
   `field_code` VARCHAR(64) COMMENT '字段编码',
@@ -669,7 +668,7 @@ CREATE TABLE IF NOT EXISTS `emr_evidence` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病历证据：字段/章节级来源与证据，支撑医生查看、审计和 AI 生成追溯。';
 
 CREATE TABLE IF NOT EXISTS `emr_ai_generation` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `generation_no` VARCHAR(40) NOT NULL COMMENT '任务编号',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `record_id` BIGINT COMMENT '目标病历ID',
@@ -706,7 +705,7 @@ CREATE TABLE IF NOT EXISTS `emr_ai_generation` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI生成任务：异步病历生成任务；记录状态、模型、Token、耗时、失败原因与产物版本。';
 
 CREATE TABLE IF NOT EXISTS `ai_context_snapshot` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `generation_id` BIGINT NOT NULL COMMENT '生成任务ID',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `snapshot_hash` CHAR(64) NOT NULL COMMENT '上下文哈希',
@@ -723,7 +722,7 @@ CREATE TABLE IF NOT EXISTS `ai_context_snapshot` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI上下文快照：记录一次生成使用的来源清单、哈希与可选的加密上下文；用于审计，非业务主数据。';
 
 CREATE TABLE IF NOT EXISTS `ai_tool_call` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `trace_id` VARCHAR(64) NOT NULL COMMENT '链路ID',
   `generation_id` BIGINT COMMENT '生成任务ID',
   `doctor_intent_id` BIGINT COMMENT '意图ID',
@@ -752,7 +751,7 @@ CREATE TABLE IF NOT EXISTS `ai_tool_call` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI工具调用：记录Tool Calling的读/写工具调用、参数摘要、结果、确认人与耗时；写工具必须带确认。';
 
 CREATE TABLE IF NOT EXISTS `emr_signature` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `record_id` BIGINT NOT NULL COMMENT '病历ID',
   `version_id` BIGINT NOT NULL COMMENT '版本ID',
   `signer_id` BIGINT NOT NULL COMMENT '签名医生ID',
@@ -775,7 +774,7 @@ CREATE TABLE IF NOT EXISTS `emr_signature` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病历签名：记录医生对某个病历版本的审核签名、内容哈希与签名信息；不宣称具备真实CA法律效力。';
 
 CREATE TABLE IF NOT EXISTS `emr_archive` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `archive_no` VARCHAR(40) NOT NULL COMMENT '归档号',
   `record_id` BIGINT NOT NULL COMMENT '病历ID',
   `version_id` BIGINT NOT NULL COMMENT '版本ID',
@@ -800,7 +799,7 @@ CREATE TABLE IF NOT EXISTS `emr_archive` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病历归档：签名版本的归档快照；保存哈希、存储位置与状态；归档内容不可原地改写。';
 
 CREATE TABLE IF NOT EXISTS `inpatient_discharge` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `discharge_no` VARCHAR(32) NOT NULL COMMENT '出院流程号',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `status` VARCHAR(32) NOT NULL DEFAULT 'PLANNED' COMMENT '状态：PLANNED/SUMMARY_PENDING/SETTLEMENT_PENDING/COMPLETED/CANCELLED',
@@ -834,7 +833,7 @@ CREATE TABLE IF NOT EXISTS `inpatient_discharge` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='出院流程：医生发起出院、出院小结签名、财务结算完成与床位释放的状态载体。';
 
 CREATE TABLE IF NOT EXISTS `critical_value_alert` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `alert_no` VARCHAR(40) NOT NULL COMMENT '危急值报告号',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `inpatient_no` VARCHAR(32) NOT NULL COMMENT '住院号快照',
@@ -861,7 +860,7 @@ CREATE TABLE IF NOT EXISTS `critical_value_alert` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='危急值报告：危急值报告与限时处置闭环';
 
 CREATE TABLE IF NOT EXISTS `ward_floor_layout` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `ward_id` BIGINT NOT NULL COMMENT '病区ID',
   `floor_code` VARCHAR(16) NOT NULL COMMENT '楼层编码，如 3F/4F',
   `layout_version` INT NOT NULL DEFAULT 1 COMMENT '布局版本号',
@@ -876,7 +875,7 @@ CREATE TABLE IF NOT EXISTS `ward_floor_layout` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病区楼层布局：病区 CAD 平面图与房间编制配置持久化';
 
 CREATE TABLE IF NOT EXISTS `nurse_zone` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `ward_id` BIGINT NOT NULL COMMENT '病区ID',
   `zone_code` VARCHAR(16) NOT NULL COMMENT '分区编码：A/B/C',
   `zone_name` VARCHAR(32) NOT NULL COMMENT '分区名称：A区/B区/C区',
@@ -891,7 +890,7 @@ CREATE TABLE IF NOT EXISTS `nurse_zone` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='责任护士分区：责任护士分区配置';
 
 CREATE TABLE IF NOT EXISTS `nurse_zone_room` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `zone_id` BIGINT NOT NULL COMMENT '分区ID',
   `room_id` BIGINT NOT NULL COMMENT '病房ID',
   `room_no` VARCHAR(16) NOT NULL COMMENT '病房号快照',
@@ -901,7 +900,7 @@ CREATE TABLE IF NOT EXISTS `nurse_zone_room` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='分区病房：责任分区所辖病房关联';
 
 CREATE TABLE IF NOT EXISTS `emr_conflict` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `record_id` BIGINT NOT NULL COMMENT '病历主记录ID',
   `version_id` BIGINT NOT NULL COMMENT '病历版本ID',
   `section_code` VARCHAR(64) NOT NULL COMMENT '冲突所在章节编码',
@@ -918,7 +917,7 @@ CREATE TABLE IF NOT EXISTS `emr_conflict` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='病历冲突：病历跨源事实冲突拦截记录';
 
 CREATE TABLE IF NOT EXISTS `rag_knowledge_doc` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `doc_code` VARCHAR(64) NOT NULL COMMENT '知识文档编码',
   `doc_title` VARCHAR(255) NOT NULL COMMENT '文档标题',
   `source_type` VARCHAR(24) NOT NULL COMMENT '类型：GUIDELINE/DRUG_KB/EMR_HISTORY/QC_RULE',
@@ -943,7 +942,7 @@ CREATE TABLE IF NOT EXISTS `rag_knowledge_doc` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='RAG 知识文档：RAG 知识库文档与 Abstract 索引';
 
 CREATE TABLE IF NOT EXISTS `rag_skill` (
-  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `skill_code` VARCHAR(64) NOT NULL COMMENT 'Skill 编码',
   `skill_name` VARCHAR(128) NOT NULL COMMENT 'Skill 名称',
   `abstract_text` VARCHAR(1000) NOT NULL COMMENT '轻量触发描述（先读判断是否相关）',

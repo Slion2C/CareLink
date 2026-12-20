@@ -3,10 +3,10 @@
 
 数据库设计说明书
 AI 智慧云脑诊疗平台 · 住院域
-描述 inpatient_emr schema v1.1 的 38 张表、状态机、索引、数据归属和安全边界；配套可执行 DDL 位于 database/inpatient_emr_schema.sql，增量迁移位于 database/inpatient_emr_v1_1_migration.sql。
+描述 inpatient_emr schema v1.2 的 38 张表、状态机、索引、数据归属和安全边界；配套可执行 DDL 位于 database/inpatient_emr_schema.sql，增量迁移位于 database/inpatient_emr_v1_1_migration.sql 和 database/inpatient_emr_v1_2_id_convention.sql。
 
 | 文档编号 | T4-3 / IP-EMR / DBD |
-| 版本 / 日期 | v1.1  /  2026-12-19 |
+| 版本 / 日期 | v1.2  /  2026-12-20 |
 | 编制 | T4-3 病历助手（住院）小组 |
 | 适用范围 | 病历助手（住院域）的需求、设计、开发与团队联调 |
 | 文档状态 | 评审稿 |
@@ -89,7 +89,7 @@ rag_skill · RAG 技能	36
 | 项目 | 内容 |
 | 数据库 | inpatient_emr（MySQL 8.0+ / InnoDB / utf8mb4） |
 | 表数量 | 38 张业务表（v1.0 31 张 + v1.1 新增 7 张）；本模块独占；无跨域物理外键 |
-| 配套脚本 | database/inpatient_emr_schema.sql（v1.1 全量）；database/inpatient_emr_v1_1_migration.sql（v1.0→v1.1 增量） |
+| 配套脚本 | database/inpatient_emr_schema.sql（v1.2 全量）；database/inpatient_emr_v1_1_migration.sql（v1.0→v1.1 增量）；database/inpatient_emr_v1_2_id_convention.sql（v1.2 主键生成迁移） |
 | 数据归属 | 住院申请、住院记录、病区床位、医嘱护理、病历版本、AI任务、出院流程 |
 | 公共引用 | 患者、员工/科室、门诊、药房、LIS/PACS、财务、AI、文件、通知、审计 |
 | 适用范围 | 开发建表、接口字段确认、代码生成、性能优化与答辩说明 |
@@ -99,17 +99,18 @@ rag_skill · RAG 技能	36
 | 版本 | 日期 | 变更说明 | 编制/确认 |
 | 1.0 | 2026-12-18 | 初稿：31 张表、状态机、索引与安全说明。 | 病历助手（住院）小组 |
 | 1.1 | 2026-12-19 | 对齐 v1.1 真实医院闭环：新增 7 张表与增量字段，补危急值、布局/分区、冲突与 RAG 知识库。 | 病历助手（住院）小组 |
+| 1.2 | 2026-12-20 | 统一技术栈：MySQL 8 + MyBatis-Plus + Flyway；时间统一 UTC；主键改为服务生成，新增 v1.2 主键迁移脚本。 | 病历助手（住院）小组 |
 
 
 | 阅读提示  阅读顺序建议：需求规格说明书 → 技术栈确认与选型说明书 → 公共与独有边界清单 → 接口设计说明书 → 数据库设计说明书 → 类定义说明书。如需直接开发，请以接口与数据库文档为契约，先冻结字段和错误码，再拆任务。 |
 
 
-| 通用说明  表结构以 v1.1 DDL 为准；所有基础表沿用 created_by/created_at/updated_by/updated_at/version 审计模型，v1.1 新增的 7 张表按迁移脚本显式列出的时间与版本字段为准。患者姓名、身份证号、手机号等身份信息不在本 schema 中另存一份，展示时通过患者服务获取；归档版本需要保留的临床显示数据按最小必要原则保存。 |
+| 通用说明  表结构以 v1.2 DDL 为准；所有基础表沿用 created_by/created_at/updated_by/updated_at/version 审计模型，v1.1 新增的 7 张表按迁移脚本显式列出的时间与版本字段为准。患者姓名、身份证号、手机号等身份信息不在本 schema 中另存一份，展示时通过患者服务获取；归档版本需要保留的临床显示数据按最小必要原则保存。 |
 
 
 [1] 1 设计目标与原则
 数据库要解决的问题不是把界面字段一股脑存下来，而是让住院业务的四个关键事实有唯一来源：谁收治了谁、谁占用哪张床、医生最终签了什么、费用有没有重复。住院周期长、角色多、AI 生成内容多，如果主记录直接覆盖更新，签名和审计就无从谈起；因此本设计把住院记录、床位分配、医嘱执行和病历版本分开建模。
-数据库层面沿用平台基线 MySQL 8 + Spring Data JPA + Flyway，本模块独立使用 inpatient_emr schema；Java 17、Spring Boot 3、Redis 7、AI 平台与 MinIO 等技术栈确认项见《技术栈确认与选型说明书》和《公共与独有边界清单》2.3。
+数据库层面采用统一基线 MySQL 8 + MyBatis-Plus + Flyway，本模块独立使用 inpatient_emr schema；Java 21、Spring Boot 3.3.6、Nacos、OpenFeign、Redis 7、AI 平台与 MinIO 等技术栈确认项见《技术栈确认与选型说明书》和《公共与独有边界清单》2.3。
 单一事实来源：一次住院一条 inpatient_encounter；占床以 bed_assignment 的 ACTIVE 记录为准；病历内容以 emr_record_version 的某版本为准。
 历史可追溯：转床、转医生、医嘱停止、病历修订都新增历史记录或版本，不覆盖旧值；签名/归档绑定版本与哈希。
 写操作可幂等：住院号、费用项、病区任务、AI 生成与归档均设计幂等键或唯一约束，重复请求不产生重复数据。
@@ -121,9 +122,9 @@ AI 只写草稿：AI 生成结果只能落到 DRAFT/版本；状态迁移到 SIG
 
 | 项目 | 约定 |
 | 数据库 / 引擎 / 字符集 | MySQL 8.0+，InnoDB，utf8mb4，utf8mb4_0900_ai_ci |
-| 主键 | BIGINT AUTO_INCREMENT；跨团队合并如需雪花ID，可只改ID生成器，不改字段类型 |
+| 主键 | BIGINT；由服务生成（MyBatis-Plus ASSIGN_ID/雪花 ID）；不使用 AUTO_INCREMENT；JSON 中为字符串 |
 | 业务编号 | 申请号 ZYSQ…、住院号 IP…（v1.1 统一）、医嘱号 YZ…、病历号 EMR…、出院号 CY…；唯一键约束，重试不重复 |
-| 时间 | DATETIME(3)，应用与数据库统一 Asia/Shanghai；接口使用 ISO 8601 带时区 |
+| 时间 | DATETIME(3)，应用、数据库连接与存储统一 UTC；接口使用 ISO 8601 带时区 |
 | 金额 | DECIMAL(12,2) / 数量 DECIMAL(12,3)；禁止用浮点数 |
 | 状态/枚举 | VARCHAR(16/32) 保存大写代码；值由应用校验，不使用 MySQL ENUM；v1.1 枚举见《前后端契约与业务规则定稿》 |
 | 审计字段 | 可变表：created_by、created_at、updated_by、updated_at、version；不可变表：created_by、created_at |
@@ -140,7 +141,7 @@ AI 只写草稿：AI 生成结果只能落到 DRAFT/版本；状态迁移到 SIG
 图 2  医嘱、护理与费用数据关系（ER）
 图 3  EMR 文书与 AI 生成数据关系（ER）
 
-| v1.1 ER 说明  v1.1 新增的 7 张表（危急值、病区 CAD 布局、责任分区/分区病房、病历冲突、RAG 文档/RAG 技能）以第 5.10–5.12 节的字段表为准；v1.0 的三张 ER 图只用于核心平台关系，未包含这些增量表。增量迁移脚本仍保留，便于从 v1.0 升到 v1.1。 |
+| v1.1/v1.2 ER 说明  v1.1 新增的 7 张表（危急值、病区 CAD 布局、责任分区/分区病房、病历冲突、RAG 文档/RAG 技能）以第 5.10–5.12 节的字段表为准；v1.0 的三张 ER 图只用于核心平台关系，未包含这些增量表。v1.2 不改表结构，只把主键的 AUTO_INCREMENT 改为服务生成；主键迁移脚本单独提供。 |
 
 
 | 跨域说明  本模块与公共域的关系是“引用 ID + 接口取数”。例如 inpatient_encounter.patient_id 指向患者服务，绝不指向一个本 schema 内的 patient 表；如果未来成立独立患者服务，只需要改适配器，不需要改库结构。 |
@@ -157,7 +158,7 @@ AI 只写草稿：AI 生成结果只能落到 DRAFT/版本；状态迁移到 SIG
 表 3-1 通用字段
 
 | 字段 | 类型 | 必填 | 说明 |
-| id | BIGINT | 是 | 主键，自增 |
+| id | BIGINT | 是 | 主键，由服务生成 |
 | created_by | BIGINT | 否 | 创建人ID；系统任务可为空 |
 | created_at | DATETIME(3) | 是 | 创建时间 |
 | updated_by | BIGINT | 否 | 更新人ID |
@@ -1069,8 +1070,9 @@ AI 生成任务日志、工具调用日志保留 180 天以上；超过保留期
 生产化前必须补充：字段加密、密钥轮换、备份恢复演练、访问审计、数据分级和脱敏规范；本文只给出教学原型的边界。
 
 [1] 9 初始化、迁移与备份
-初始化：执行 database/inpatient_emr_schema.sql（v1.1 全量，38 张表）建库建表；种子数据（病区/病房/房型/护理级别/病历模板/系统账号）应由幂等的 seed 脚本导入。
+初始化：执行 database/inpatient_emr_schema.sql（v1.2 全量，38 张表）建库建表；种子数据（病区/病房/房型/护理级别/病历模板/系统账号）应由幂等的 seed 脚本导入。
 v1.0→v1.1 升级：在备份后执行 database/inpatient_emr_v1_1_migration.sql；该脚本新增 7 张表和现有表增量字段，重复执行应保持幂等参考。
+v1.1→v1.2 升级：停止写入并备份后执行 database/inpatient_emr_v1_2_id_convention.sql，将 38 张表主键的 AUTO_INCREMENT 移除；应用切换为 MyBatis-Plus ASSIGN_ID/雪花 ID 生成后再开写入。时间统一 UTC 通过连接串和会话设置，不需要改列类型。
 迁移：使用 Flyway 或等价迁移工具，脚本按 V1__init.sql、V2__… 递增；禁止手工改生产库结构后补脚本。
 兼容：给字段加列优先可空或给默认值；不要直接改字段类型/重命名；跨团队合库先做字段映射评审。
 备份：MySQL 逻辑备份 + 定期全量/增量；恢复时验证住院号、床位、费用唯一约束与版本哈希。
@@ -1091,4 +1093,4 @@ v1.0→v1.1 升级：在备份后执行 database/inpatient_emr_v1_1_migration.sq
 | 文件/通知/审计 | 归档元数据、引用 ID | 对象存储文件本体、通知内容正文、审计原始库 | 公共文件/通知/审计接口 |
 
 
-| 交付说明  完整建表脚本见 database/inpatient_emr_schema.sql（v1.1 全量）；增量迁移见 database/inpatient_emr_v1_1_migration.sql。脚本已按本文字段生成并与 38 张表清单一一对应；若你在开发中修改列，请同时更新数据库文档、接口 DTO 与类定义，并提交迁移脚本。 |
+| 交付说明  完整建表脚本见 database/inpatient_emr_schema.sql（v1.2 全量）；增量迁移见 database/inpatient_emr_v1_1_migration.sql 和 database/inpatient_emr_v1_2_id_convention.sql。脚本已按本文字段生成并与 38 张表清单一一对应；若你在开发中修改列，请同时更新数据库文档、接口 DTO 与类定义，并提交迁移脚本。 |
