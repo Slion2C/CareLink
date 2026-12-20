@@ -75,6 +75,9 @@ carelink:
     jwt-secret: ${CARELINK_JWT_SECRET:}
     trust-gateway-headers: ${CARELINK_TRUST_GATEWAY_HEADERS:false}
     gateway-secret: ${CARELINK_GATEWAY_SECRET:}
+    demo-auth-enabled: ${CARELINK_DEMO_AUTH_ENABLED:false}
+  seed:
+    enabled: ${CARELINK_SEED_ENABLED:false}
   common-base-url: ${CARELINK_COMMON_BASE_URL:http://localhost:8081}
   registration-base-url: ${CARELINK_REGISTRATION_BASE_URL:http://localhost:8081}
   pay-base-url: ${CARELINK_PAY_BASE_URL:http://localhost:8081}

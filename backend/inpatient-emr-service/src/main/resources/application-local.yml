@@ -1,0 +1,8 @@
+# 本地演示 profile。启动时追加 --spring.profiles.active=local。
+# JWT 密钥仍从环境变量读取，本文件不放密钥。
+# 演示登录与种子默认在主配置中关闭；打开 local profile 后才会签发演示 JWT 并写入基础字典。
+carelink:
+  security:
+    demo-auth-enabled: true
+  seed:
+    enabled: true

@@ -1,0 +1,577 @@
+package com.carelink.inpatient.application.config;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.carelink.inpatient.application.config.ConfigModels.BedLayoutCommand;
+import com.carelink.inpatient.application.config.ConfigModels.BedLayoutView;
+import com.carelink.inpatient.application.config.ConfigModels.BedView;
+import com.carelink.inpatient.application.config.ConfigModels.RoomLayoutCommand;
+import com.carelink.inpatient.application.config.ConfigModels.RoomLayoutView;
+import com.carelink.inpatient.application.config.ConfigModels.WardCommand;
+import com.carelink.inpatient.application.config.ConfigModels.WardLayoutCommand;
+import com.carelink.inpatient.application.config.ConfigModels.WardLayoutView;
+import com.carelink.inpatient.application.config.ConfigModels.WardView;
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
+import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.infrastructure.security.ActorContext;
+import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.ibatis.session.SqlSession;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+
+@Service
+public class WardConfigService {
+
+    static final Set<String> WARD_STATUS = Set.of("ACTIVE", "INACTIVE");
+    static final Set<String> GENDER = Set.of("MIXED", "MALE", "FEMALE");
+    static final Set<String> ISOLATION = Set.of("NONE", "CONTACT", "DROPLET", "AIRBORNE");
+    static final Set<String> BED_TYPES = Set.of("STANDARD", "TEMPORARY", "ICU");
+    static final Set<String> LAYOUT_BED_STATUS = Set.of("AVAILABLE", "MAINTENANCE", "DISABLED");
+    private static final Set<String> PROTECTED = Set.of("OCCUPIED", "RESERVED");
+    private static final Set<String> UNAVAILABLE = Set.of("DISABLED", "MAINTENANCE", "CLEANING");
+
+    private final WardMapper wardMapper;
+    private final RoomMapper roomMapper;
+    private final BedMapper bedMapper;
+    private final RoomTypeMapper roomTypeMapper;
+    private final StaffPort staffPort;
+    private final IdempotencyGuard idempotencyGuard;
+    private final ObjectMapper objectMapper;
+    private final SqlSession sqlSession;
+    private final TransactionTemplate transactionTemplate;
+
+    public WardConfigService(
+            WardMapper wardMapper,
+            RoomMapper roomMapper,
+            BedMapper bedMapper,
+            RoomTypeMapper roomTypeMapper,
+            StaffPort staffPort,
+            IdempotencyGuard idempotencyGuard,
+            ObjectMapper objectMapper,
+            SqlSession sqlSession,
+            PlatformTransactionManager transactionManager
+    ) {
+        this.wardMapper = wardMapper;
+        this.roomMapper = roomMapper;
+        this.bedMapper = bedMapper;
+        this.roomTypeMapper = roomTypeMapper;
+        this.staffPort = staffPort;
+        this.idempotencyGuard = idempotencyGuard;
+        this.objectMapper = objectMapper;
+        this.sqlSession = sqlSession;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
+
+    public List<WardView> listWards(String departmentId, String status) {
+        ActorContext.requireActor();
+        LambdaQueryWrapper<WardEntity> query = new LambdaQueryWrapper<WardEntity>()
+                .orderByAsc(WardEntity::getSortNo)
+                .orderByAsc(WardEntity::getId);
+        if (departmentId != null && !departmentId.isBlank()) {
+            query.eq(WardEntity::getDepartmentId, ConfigChecks.requiredId(departmentId, "科室编号"));
+        }
+        if (status != null && !status.isBlank()) {
+            query.eq(WardEntity::getStatus, status.trim());
+        }
+        return wardMapper.selectList(query).stream().map(this::toWard).toList();
+    }
+
+    public WardView createWard(String idempotencyKey, WardCommand command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.ADMIN);
+        validateWardShape(command);
+        return idempotencyGuard.execute(actor.userId(), "I-13", idempotencyKey, ConfigChecks.canonical(objectMapper, command),
+                () -> {
+                    requireDepartment(command);
+                    ensureWardCode(command.wardCode(), null);
+                    return write(() -> insertWard(actor, command));
+                });
+    }
+
+    public WardView updateWard(String wardId, String idempotencyKey, WardCommand command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.ADMIN);
+        long id = ConfigChecks.requiredId(wardId, "病区编号");
+        validateWardShape(command);
+        return idempotencyGuard.execute(actor.userId(), "I-14:" + id, idempotencyKey, ConfigChecks.canonical(objectMapper, command),
+                () -> {
+                    requireDepartment(command);
+                    WardEntity entity = requireWard(id);
+                    ensureWardCode(command.wardCode(), id);
+                    return write(() -> updateWard(actor, entity, command));
+                });
+    }
+
+    public WardLayoutView saveLayout(String wardId, String idempotencyKey, WardLayoutCommand command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.ADMIN);
+        long id = ConfigChecks.requiredId(wardId, "病区编号");
+        return idempotencyGuard.execute(actor.userId(), "I-15:" + id, idempotencyKey, ConfigChecks.canonical(objectMapper, command),
+                () -> {
+                    LayoutPlan plan = prepareLayout(actor, id, command);
+                    return write(() -> applyLayout(actor, plan));
+                });
+    }
+
+    public List<BedView> listBeds(String wardId, String status, String roomTypeId, String bedType) {
+        ActorContext.requireActor();
+        long id = ConfigChecks.requiredId(wardId, "病区编号");
+        if (wardMapper.selectById(id) == null) {
+            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
+        }
+        Long typeFilter = roomTypeId == null || roomTypeId.isBlank() ? null : ConfigChecks.requiredId(roomTypeId, "房型编号");
+        Map<Long, RoomEntity> rooms = roomsOf(id);
+        Map<Long, RoomTypeEntity> types = roomTypes(rooms.values());
+        return bedsOf(id).stream()
+                .filter(bed -> status == null || status.isBlank() || status.trim().equals(bed.getStatus()))
+                .filter(bed -> bedType == null || bedType.isBlank() || bedType.trim().equals(bed.getBedType()))
+                .filter(bed -> typeFilter == null || typeFilter.equals(roomOf(rooms, bed).getRoomTypeId()))
+                .sorted(Comparator.comparing(BedEntity::getBedNo, Comparator.nullsLast(String::compareTo))
+                        .thenComparing(BedEntity::getRoomId, Comparator.nullsLast(Long::compareTo)))
+                .map(bed -> toBed(bed, rooms, types))
+                .toList();
+    }
+
+    private WardView insertWard(AuthenticatedActor actor, WardCommand command) {
+        WardEntity entity = new WardEntity();
+        entity.setVersion(0);
+        entity.setCreatedBy(ConfigChecks.actorId(actor));
+        copyWard(entity, actor, command);
+        PersistenceFailures.insert(() -> wardMapper.insert(entity), "病区编码已存在");
+        return toWard(entity);
+    }
+
+    private WardView updateWard(AuthenticatedActor actor, WardEntity entity, WardCommand command) {
+        copyWard(entity, actor, command);
+        PersistenceFailures.update(() -> wardMapper.updateById(entity), "病区编码已存在");
+        return toWard(wardMapper.selectById(entity.getId()));
+    }
+
+    private void copyWard(WardEntity entity, AuthenticatedActor actor, WardCommand command) {
+        entity.setWardCode(command.wardCode().trim());
+        entity.setWardName(command.wardName().trim());
+        entity.setDepartmentId(ConfigChecks.requiredId(command.departmentId(), "科室编号"));
+        entity.setLocation(ConfigChecks.optional(command.location()));
+        entity.setGenderPolicy(command.genderPolicy().trim());
+        entity.setIsolationSupported(Boolean.TRUE.equals(command.isolationSupported()) ? 1 : 0);
+        entity.setStatus(command.status().trim());
+        entity.setSortNo(ConfigChecks.sortNo(command.sortNo()));
+        entity.setUpdatedBy(ConfigChecks.actorId(actor));
+    }
+
+    private void validateWardShape(WardCommand command) {
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("病区不能为空");
+        }
+        ConfigChecks.required(command.wardCode(), "病区编码");
+        ConfigChecks.required(command.wardName(), "病区名称");
+        ConfigChecks.required(command.departmentId(), "科室编号");
+        ConfigChecks.requiredId(command.departmentId(), "科室编号");
+        ConfigChecks.oneOf(command.genderPolicy(), GENDER, "收治性别");
+        if (command.isolationSupported() == null) {
+            throw new DomainExceptions.ValidationException("是否支持隔离不能为空");
+        }
+        ConfigChecks.oneOf(command.status(), WARD_STATUS, "病区状态");
+        ConfigChecks.sortNo(command.sortNo());
+    }
+
+    private void requireDepartment(WardCommand command) {
+        staffPort.getDepartment(command.departmentId().trim());
+    }
+
+    private void ensureWardCode(String wardCode, Long excludeId) {
+        WardEntity existing = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
+                .eq(WardEntity::getWardCode, wardCode.trim()));
+        if (existing != null && (excludeId == null || !existing.getId().equals(excludeId))) {
+            throw new DomainExceptions.StateConflictException("病区编码已存在");
+        }
+    }
+
+    private LayoutPlan prepareLayout(AuthenticatedActor actor, long wardId, WardLayoutCommand command) {
+        sqlSession.clearCache();
+        WardEntity ward = requireWard(wardId);
+        if (command == null || command.rooms() == null) {
+            throw new DomainExceptions.ValidationException("病房布局不能为空");
+        }
+        Map<String, RoomEntity> roomsByNo = new HashMap<>();
+        for (RoomEntity room : roomsOf(wardId).values()) {
+            roomsByNo.put(room.getRoomNo(), room);
+        }
+        Map<Long, List<BedEntity>> bedsByRoom = new HashMap<>();
+        for (BedEntity bed : bedsOf(wardId)) {
+            bedsByRoom.computeIfAbsent(bed.getRoomId(), ignored -> new ArrayList<>()).add(bed);
+        }
+        Map<Long, RoomTypeEntity> roomTypes = requireRoomTypes(command.rooms());
+        Set<String> requestedRoomNos = new HashSet<>();
+        for (RoomLayoutCommand room : command.rooms()) {
+            validateRoom(room, roomTypes);
+            if (!requestedRoomNos.add(room.roomNo().trim())) {
+                throw new DomainExceptions.ValidationException("同一病区的病房号不能重复");
+            }
+            Set<String> codesInRoom = new HashSet<>();
+            for (BedLayoutCommand bed : room.beds()) {
+                if (!codesInRoom.add(bed.bedCode().trim())) {
+                    throw new DomainExceptions.ValidationException("同一病房内床位号不能重复");
+                }
+            }
+        }
+        for (RoomEntity room : roomsByNo.values()) {
+            long requestedType = requestedTypeId(command.rooms(), room.getRoomNo());
+            boolean typeChange = requestedType > 0 && !room.getRoomTypeId().equals(requestedType);
+            for (BedEntity bed : bedsByRoom.getOrDefault(room.getId(), List.of())) {
+                if (!protectedStatus(bed.getStatus())) {
+                    continue;
+                }
+                RoomLayoutCommand requestedRoom = roomCommand(command.rooms(), room.getRoomNo());
+                if (requestedRoom == null) {
+                    throw new DomainExceptions.StateConflictException("病房仍有占用或预留床位，不能移出布局");
+                }
+                if (typeChange) {
+                    throw new DomainExceptions.StateConflictException("有在院占用时不能修改病房类型");
+                }
+                BedLayoutCommand requestedBed = bedCommand(requestedRoom, bed.getBedNo());
+                if (requestedBed == null) {
+                    throw new DomainExceptions.StateConflictException("占用或预留床位不能从布局中移除");
+                }
+                if (!bed.getBedType().equals(requestedBed.bedType().trim())) {
+                    throw new DomainExceptions.StateConflictException("占用或预留床位不能修改床位类型");
+                }
+                if (!"AVAILABLE".equals(requestedBed.status().trim())) {
+                    throw new DomainExceptions.StateConflictException("占用或预留床位不能改为停用或维修");
+                }
+            }
+        }
+        ward.setUpdatedBy(ConfigChecks.actorId(actor));
+        return new LayoutPlan(ward, roomsByNo, bedsByRoom, List.copyOf(command.rooms()));
+    }
+
+    private WardLayoutView applyLayout(AuthenticatedActor actor, LayoutPlan plan) {
+        PersistenceFailures.update(() -> wardMapper.updateById(plan.ward()), "病区布局保存冲突");
+        Set<String> requestedRoomNos = new HashSet<>();
+        for (RoomLayoutCommand roomCommand : plan.rooms()) {
+            String roomNo = roomCommand.roomNo().trim();
+            requestedRoomNos.add(roomNo);
+            RoomEntity existingRoom = plan.roomsByNo().get(roomNo);
+            RoomEntity room = upsertRoom(actor, plan.ward().getId(), existingRoom, roomCommand);
+            List<BedEntity> existingBeds = existingRoom == null
+                    ? List.of()
+                    : plan.bedsByRoom().getOrDefault(existingRoom.getId(), List.of());
+            Set<String> keep = new HashSet<>();
+            for (BedLayoutCommand bedCommand : roomCommand.beds()) {
+                String code = bedCommand.bedCode().trim();
+                keep.add(code);
+                upsertBed(actor, plan.ward().getId(), room, bedInRoom(existingBeds, code), bedCommand);
+            }
+            for (BedEntity existing : existingBeds) {
+                if (!keep.contains(existing.getBedNo()) && !protectedStatus(existing.getStatus())) {
+                    disableBed(actor, existing);
+                }
+            }
+        }
+        for (RoomEntity existing : plan.roomsByNo().values()) {
+            if (requestedRoomNos.contains(existing.getRoomNo())) {
+                continue;
+            }
+            for (BedEntity bed : plan.bedsByRoom().getOrDefault(existing.getId(), List.of())) {
+                if (!protectedStatus(bed.getStatus())) {
+                    disableBed(actor, bed);
+                }
+            }
+            existing.setStatus("INACTIVE");
+            existing.setUpdatedBy(ConfigChecks.actorId(actor));
+            PersistenceFailures.update(() -> roomMapper.updateById(existing), "病房保存冲突");
+        }
+        return layoutOf(wardMapper.selectById(plan.ward().getId()));
+    }
+
+    private RoomEntity upsertRoom(AuthenticatedActor actor, long wardId, RoomEntity existing, RoomLayoutCommand command) {
+        RoomEntity room = existing == null ? new RoomEntity() : existing;
+        if (existing == null) {
+            room.setVersion(0);
+            room.setCreatedBy(ConfigChecks.actorId(actor));
+            room.setWardId(wardId);
+        }
+        room.setRoomNo(command.roomNo().trim());
+        room.setRoomTypeId(ConfigChecks.requiredId(command.roomTypeId(), "房型编号"));
+        room.setFloorNo(ConfigChecks.optional(command.floorNo()));
+        room.setGenderRestriction(command.genderRestriction().trim());
+        room.setIsolationLevel(command.isolationLevel().trim());
+        room.setStatus("ACTIVE");
+        room.setUpdatedBy(ConfigChecks.actorId(actor));
+        if (existing == null) {
+            PersistenceFailures.insert(() -> roomMapper.insert(room), "病房号已存在");
+        } else {
+            PersistenceFailures.update(() -> roomMapper.updateById(room), "病房号已存在");
+        }
+        return room;
+    }
+
+    private void upsertBed(AuthenticatedActor actor, long wardId, RoomEntity room, BedEntity existing, BedLayoutCommand command) {
+        if (existing != null && protectedStatus(existing.getStatus())) {
+            return;
+        }
+        BedEntity bed = existing == null ? new BedEntity() : existing;
+        if (existing == null) {
+            bed.setVersion(0);
+            bed.setCreatedBy(ConfigChecks.actorId(actor));
+            bed.setAddedBed(0);
+            bed.setLocked(0);
+        }
+        bed.setWardId(wardId);
+        bed.setRoomId(room.getId());
+        bed.setBedNo(command.bedCode().trim());
+        bed.setBedType(command.bedType().trim());
+        bed.setStatus(command.status().trim());
+        bed.setUpdatedBy(ConfigChecks.actorId(actor));
+        if (existing == null) {
+            PersistenceFailures.insert(() -> bedMapper.insert(bed), "床位号已存在");
+        } else {
+            PersistenceFailures.update(() -> bedMapper.updateById(bed), "床位号已存在");
+        }
+    }
+
+    private void disableBed(AuthenticatedActor actor, BedEntity bed) {
+        if ("DISABLED".equals(bed.getStatus())) {
+            return;
+        }
+        bed.setStatus("DISABLED");
+        bed.setUpdatedBy(ConfigChecks.actorId(actor));
+        PersistenceFailures.update(() -> bedMapper.updateById(bed), "床位保存冲突");
+    }
+
+    private BedEntity bedInRoom(List<BedEntity> beds, String bedNo) {
+        for (BedEntity bed : beds) {
+            if (bedNo.equals(bed.getBedNo())) {
+                return bed;
+            }
+        }
+        return null;
+    }
+
+    private RoomLayoutCommand roomCommand(List<RoomLayoutCommand> rooms, String roomNo) {
+        for (RoomLayoutCommand room : rooms) {
+            if (room != null && room.roomNo() != null && roomNo.equals(room.roomNo().trim())) {
+                return room;
+            }
+        }
+        return null;
+    }
+
+    private BedLayoutCommand bedCommand(RoomLayoutCommand room, String bedNo) {
+        for (BedLayoutCommand bed : room.beds()) {
+            if (bed != null && bed.bedCode() != null && bedNo.equals(bed.bedCode().trim())) {
+                return bed;
+            }
+        }
+        return null;
+    }
+
+    private long requestedTypeId(List<RoomLayoutCommand> rooms, String roomNo) {
+        RoomLayoutCommand room = roomCommand(rooms, roomNo);
+        if (room == null || room.roomTypeId() == null || room.roomTypeId().isBlank()) {
+            return -1L;
+        }
+        return ConfigChecks.requiredId(room.roomTypeId(), "房型编号");
+    }
+
+    private boolean protectedStatus(String status) {
+        return status != null && PROTECTED.contains(status);
+    }
+
+    private void validateRoom(RoomLayoutCommand room, Map<Long, RoomTypeEntity> roomTypes) {
+        if (room == null) {
+            throw new DomainExceptions.ValidationException("病房不能为空");
+        }
+        ConfigChecks.required(room.roomNo(), "病房号");
+        long roomTypeId = ConfigChecks.requiredId(room.roomTypeId(), "房型编号");
+        if (!roomTypes.containsKey(roomTypeId)) {
+            throw new DomainExceptions.ResourceNotFoundException("病房类型不存在");
+        }
+        ConfigChecks.oneOf(room.genderRestriction(), GENDER, "病房性别限制");
+        ConfigChecks.oneOf(room.isolationLevel(), ISOLATION, "隔离等级");
+        if (room.beds() == null) {
+            throw new DomainExceptions.ValidationException("床位列表不能为空");
+        }
+        for (BedLayoutCommand bed : room.beds()) {
+            if (bed == null) {
+                throw new DomainExceptions.ValidationException("床位不能包含空行");
+            }
+            ConfigChecks.required(bed.bedCode(), "床位号");
+            ConfigChecks.oneOf(bed.bedType(), BED_TYPES, "床位类型");
+            ConfigChecks.oneOf(bed.status(), LAYOUT_BED_STATUS, "床位状态");
+        }
+    }
+
+    private Map<Long, RoomTypeEntity> requireRoomTypes(List<RoomLayoutCommand> rooms) {
+        Set<Long> ids = new HashSet<>();
+        for (RoomLayoutCommand room : rooms) {
+            if (room != null && room.roomTypeId() != null && !room.roomTypeId().isBlank()) {
+                ids.add(ConfigChecks.requiredId(room.roomTypeId(), "房型编号"));
+            }
+        }
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, RoomTypeEntity> found = new HashMap<>();
+        for (RoomTypeEntity entity : roomTypeMapper.selectList(new LambdaQueryWrapper<RoomTypeEntity>().in(RoomTypeEntity::getId, ids))) {
+            found.put(entity.getId(), entity);
+        }
+        return found;
+    }
+
+    private WardLayoutView layoutOf(WardEntity ward) {
+        sqlSession.clearCache();
+        Map<Long, RoomEntity> rooms = roomsOf(ward.getId());
+        List<BedEntity> beds = bedsOf(ward.getId());
+        List<RoomLayoutView> roomViews = new ArrayList<>();
+        rooms.values().stream()
+                .filter(room -> "ACTIVE".equals(room.getStatus()))
+                .sorted(Comparator.comparing(RoomEntity::getRoomNo, Comparator.nullsLast(String::compareTo)))
+                .forEach(room -> {
+                    List<BedLayoutView> bedViews = beds.stream()
+                            .filter(bed -> room.getId().equals(bed.getRoomId()))
+                            .filter(bed -> !"DISABLED".equals(bed.getStatus()))
+                            .sorted(Comparator.comparing(BedEntity::getBedNo, Comparator.nullsLast(String::compareTo)))
+                            .map(bed -> new BedLayoutView(bed.getBedNo(), bed.getBedType(), bed.getStatus()))
+                            .toList();
+                    roomViews.add(new RoomLayoutView(
+                            room.getRoomNo(),
+                            ConfigChecks.idText(room.getRoomTypeId()),
+                            room.getFloorNo(),
+                            room.getGenderRestriction(),
+                            room.getIsolationLevel(),
+                            bedViews
+                    ));
+                });
+        WardEntity fresh = wardMapper.selectById(ward.getId());
+        WardEntity shown = fresh == null ? ward : fresh;
+        return new WardLayoutView(
+                ConfigChecks.idText(shown.getId()),
+                shown.getWardName(),
+                List.copyOf(roomViews),
+                ConfigChecks.utc(shown.getUpdatedAt())
+        );
+    }
+
+    private BedView toBed(BedEntity bed, Map<Long, RoomEntity> rooms, Map<Long, RoomTypeEntity> types) {
+        RoomEntity room = roomOf(rooms, bed);
+        RoomTypeEntity type = room.getRoomTypeId() == null ? null : types.get(room.getRoomTypeId());
+        return new BedView(
+                ConfigChecks.idText(bed.getId()),
+                ConfigChecks.idText(bed.getWardId()),
+                ConfigChecks.idText(bed.getRoomId()),
+                room.getRoomNo(),
+                bed.getBedNo(),
+                bed.getBedType(),
+                bed.getStatus(),
+                ConfigChecks.flag(bed.getAddedBed()),
+                ConfigChecks.flag(bed.getLocked()),
+                bed.getLockReason(),
+                ConfigChecks.idText(bed.getCurrentEncounterId()),
+                ConfigChecks.utc(bed.getCleaningUntil()),
+                ConfigChecks.utc(bed.getArchivedAt()),
+                type == null ? null : ConfigChecks.moneyView(type.getDailyFee()),
+                unavailableReason(bed)
+        );
+    }
+
+    private String unavailableReason(BedEntity bed) {
+        if (bed.getStatus() == null || !UNAVAILABLE.contains(bed.getStatus())) {
+            return null;
+        }
+        if (bed.getRemark() != null && !bed.getRemark().isBlank()) {
+            return bed.getRemark();
+        }
+        return bed.getStatus();
+    }
+
+    private RoomEntity roomOf(Map<Long, RoomEntity> rooms, BedEntity bed) {
+        RoomEntity room = rooms.get(bed.getRoomId());
+        if (room == null) {
+            throw new DomainExceptions.ResourceNotFoundException("床位所属病房不存在");
+        }
+        return room;
+    }
+
+    private Map<Long, RoomEntity> roomsOf(long wardId) {
+        Map<Long, RoomEntity> rooms = new HashMap<>();
+        for (RoomEntity room : roomMapper.selectList(new LambdaQueryWrapper<RoomEntity>().eq(RoomEntity::getWardId, wardId))) {
+            rooms.put(room.getId(), room);
+        }
+        return rooms;
+    }
+
+    private List<BedEntity> bedsOf(long wardId) {
+        return bedMapper.selectList(new LambdaQueryWrapper<BedEntity>().eq(BedEntity::getWardId, wardId));
+    }
+
+    private Map<Long, RoomTypeEntity> roomTypes(Iterable<RoomEntity> rooms) {
+        Set<Long> ids = new HashSet<>();
+        for (RoomEntity room : rooms) {
+            if (room.getRoomTypeId() != null) {
+                ids.add(room.getRoomTypeId());
+            }
+        }
+        Map<Long, RoomTypeEntity> found = new HashMap<>();
+        if (!ids.isEmpty()) {
+            for (RoomTypeEntity entity : roomTypeMapper.selectList(new LambdaQueryWrapper<RoomTypeEntity>().in(RoomTypeEntity::getId, ids))) {
+                found.put(entity.getId(), entity);
+            }
+        }
+        return found;
+    }
+
+    private WardEntity requireWard(long id) {
+        WardEntity ward = wardMapper.selectById(id);
+        if (ward == null) {
+            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
+        }
+        return ward;
+    }
+
+    private WardView toWard(WardEntity entity) {
+        return new WardView(
+                ConfigChecks.idText(entity.getId()),
+                entity.getWardCode(),
+                entity.getWardName(),
+                ConfigChecks.idText(entity.getDepartmentId()),
+                entity.getLocation(),
+                entity.getGenderPolicy(),
+                ConfigChecks.flag(entity.getIsolationSupported()),
+                entity.getStatus()
+        );
+    }
+
+    private <T> T write(Supplier<T> action) {
+        T result = transactionTemplate.execute(status -> action.get());
+        if (result == null) {
+            throw new IllegalStateException("写入事务没有返回结果");
+        }
+        return result;
+    }
+
+    private record LayoutPlan(
+            WardEntity ward,
+            Map<String, RoomEntity> roomsByNo,
+            Map<Long, List<BedEntity>> bedsByRoom,
+            List<RoomLayoutCommand> rooms
+    ) {
+    }
+}

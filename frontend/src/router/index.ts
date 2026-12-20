@@ -1,19 +1,72 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import {
+  createMemoryHistory,
+  createRouter,
+  createWebHistory,
+  type RouteRecordRaw,
+  type Router,
+} from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { homePathFor, useAuthStore } from '@/stores/auth'
 import WorkbenchHomeView from '@/views/WorkbenchHomeView.vue'
+import LoginView from '@/views/LoginView.vue'
+import ConfigManagementView from '@/views/ConfigManagementView.vue'
+
+export const routes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    name: 'login',
+    component: LoginView,
+    meta: { public: true, title: '登录' },
+  },
+  {
+    path: '/',
+    name: 'workbench',
+    component: WorkbenchHomeView,
+    meta: { title: '住院工作台' },
+  },
+  {
+    path: '/config',
+    name: 'config',
+    component: ConfigManagementView,
+    meta: { requiresAdmin: true, title: '基础配置' },
+  },
+]
+
+export function applyAuthGuards(router: Router): void {
+  router.beforeEach((to) => {
+    const auth = useAuthStore()
+    if (to.meta.public) {
+      if (to.path === '/login' && auth.isAuthenticated) {
+        return homePathFor(auth.roles)
+      }
+      return true
+    }
+    if (!auth.isAuthenticated) {
+      return { path: '/login', query: { redirect: to.fullPath } }
+    }
+    if (to.meta.requiresAdmin && !auth.canManageConfig) {
+      try {
+        ElMessage.warning('仅管理员可以进入基础配置')
+      } catch {
+        // 没有消息容器时仍然拦截路由。
+      }
+      return '/'
+    }
+    return true
+  })
+}
 
 const router = createRouter({
-  history: createWebHistory(),
-  routes: [
-    {
-      path: '/',
-      name: 'workbench',
-      component: WorkbenchHomeView,
-      meta: { title: '住院工作台' },
-    },
-  ],
+  history: typeof window === 'undefined' ? createMemoryHistory() : createWebHistory(),
+  routes,
 })
 
+applyAuthGuards(router)
+
 router.afterEach((to) => {
+  if (typeof document === 'undefined') {
+    return
+  }
   const title = typeof to.meta.title === 'string' ? to.meta.title : '住院病历助手'
   document.title = `${title} · 住院病历助手`
 })

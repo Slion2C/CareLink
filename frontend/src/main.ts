@@ -13,7 +13,12 @@ import { useAuthStore } from './stores/auth'
 const pinia = createPinia()
 setTokenProvider(() => useAuthStore(pinia).token)
 onUnauthorized(() => {
-  useAuthStore(pinia).clearSession()
+  const auth = useAuthStore(pinia)
+  auth.clearSession()
+  const current = router.currentRoute.value
+  if (current.path !== '/login') {
+    void router.replace({ path: '/login', query: { redirect: current.fullPath } })
+  }
 })
 
 const app = createApp(App)

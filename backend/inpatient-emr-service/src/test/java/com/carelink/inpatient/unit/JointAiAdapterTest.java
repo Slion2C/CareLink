@@ -14,6 +14,8 @@ import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
+import reactor.core.scheduler.Schedulers;
+
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -76,6 +78,54 @@ class JointAiAdapterTest {
                 DomainExceptions.IdempotencyConflictException.class, "幂等冲突");
         assertStatus(HttpStatus.INTERNAL_SERVER_ERROR, MediaType.TEXT_PLAIN_VALUE, "",
                 DomainExceptions.ExternalServiceException.class, null);
+    }
+
+    @Test
+    void streamDoesNotLeakTraceIdOntoReactorThreads() {
+        AtomicReference<org.springframework.web.reactive.function.client.ClientRequest> captured = new AtomicReference<>();
+        JointAiAdapter adapter = adapter(captured, HttpStatus.OK, MediaType.TEXT_EVENT_STREAM_VALUE,
+                "event: delta\ndata: {\"delta\":\"ok\"}\n\n", "", "");
+        MDC.put(TraceContext.MDC_TRACE_ID, "tr-sse-mdc");
+        AtomicReference<String> workerTrace = new AtomicReference<>("missing");
+        try {
+            adapter.chatStream(chat())
+                    .publishOn(Schedulers.parallel())
+                    .doOnNext(event -> workerTrace.set(MDC.get(TraceContext.MDC_TRACE_ID)))
+                    .blockLast(Duration.ofSeconds(5));
+            assertThat(captured.get().headers().getFirst("X-Request-Id")).isEqualTo("tr-sse-mdc");
+            assertThat(workerTrace.get()).isNotEqualTo("tr-sse-mdc");
+            assertThat(MDC.get(TraceContext.MDC_TRACE_ID)).isEqualTo("tr-sse-mdc");
+        } finally {
+            MDC.remove(TraceContext.MDC_TRACE_ID);
+        }
+
+        MDC.put(TraceContext.MDC_TRACE_ID, "tr-sse-error");
+        try {
+            JointAiAdapter failing = adapter(new AtomicReference<>(), HttpStatus.INTERNAL_SERVER_ERROR,
+                    MediaType.TEXT_PLAIN_VALUE, "", "", "");
+            assertThatThrownBy(() -> failing.chatStream(chat())
+                    .publishOn(Schedulers.parallel())
+                    .doOnNext(event -> MDC.put(TraceContext.MDC_TRACE_ID, "should-not-run"))
+                    .blockLast(Duration.ofSeconds(5)))
+                    .isInstanceOf(DomainExceptions.ExternalServiceException.class);
+            assertThat(MDC.get(TraceContext.MDC_TRACE_ID)).isEqualTo("tr-sse-error");
+        } finally {
+            MDC.remove(TraceContext.MDC_TRACE_ID);
+        }
+
+        MDC.put(TraceContext.MDC_TRACE_ID, "tr-sse-cancel");
+        AtomicReference<String> cancelledWorker = new AtomicReference<>("missing");
+        try {
+            adapter.chatStream(chat())
+                    .publishOn(Schedulers.parallel())
+                    .doOnNext(event -> cancelledWorker.set(MDC.get(TraceContext.MDC_TRACE_ID)))
+                    .subscribe()
+                    .dispose();
+            assertThat(cancelledWorker.get()).isNotEqualTo("tr-sse-cancel");
+            assertThat(MDC.get(TraceContext.MDC_TRACE_ID)).isEqualTo("tr-sse-cancel");
+        } finally {
+            MDC.remove(TraceContext.MDC_TRACE_ID);
+        }
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.carelink.inpatient.infrastructure.integration.port;
 
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +36,9 @@ public interface NotificationPort {
             String bizType,
             String bizId
     ) {
+        if (templateCode == null || bizType == null) {
+            throw new DomainExceptions.ValidationException("通知请求不能为空");
+        }
         String biz = bizId == null ? "" : bizId;
         return sendBatch(userIds, templateCode, params, bizType, bizId,
                 IdempotencyKeys.fit(templateCode + ":" + bizType + ":" + biz));

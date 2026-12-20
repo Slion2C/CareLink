@@ -15,6 +15,11 @@ import java.util.List;
 public class StubStaffPort implements StaffPort {
 
     private static final String DEPT = "D01";
+    private static final List<DepartmentBrief> DEPARTMENTS = List.of(
+            new DepartmentBrief("D01", "CARD", "心内科", null, "ACTIVE"),
+            new DepartmentBrief("1001", "CARD-IP", "心内科", null, "ACTIVE"),
+            new DepartmentBrief("1002", "RESP-IP", "呼吸内科", null, "ACTIVE")
+    );
     private final List<NurseBrief> nurses = List.of(
             nurse("N-INP", "U-NURSE-INP", "INPATIENT"),
             nurse("N-BOTH", "U-NURSE-BOTH", "BOTH"),
@@ -37,22 +42,22 @@ public class StubStaffPort implements StaffPort {
 
     @Override
     public List<DepartmentBrief> listDepartments(Boolean enabled, String keyword) {
-        DepartmentBrief department = department();
-        if (keyword != null && !keyword.isBlank() && !department.departmentName().contains(keyword)) {
-            return List.of();
-        }
         if (Boolean.FALSE.equals(enabled)) {
             return List.of();
         }
-        return List.of(department);
+        return DEPARTMENTS.stream()
+                .filter(department -> keyword == null || keyword.isBlank()
+                        || department.departmentName().contains(keyword)
+                        || department.departmentCode().contains(keyword))
+                .toList();
     }
 
     @Override
     public DepartmentBrief getDepartment(String departmentId) {
-        if (DEPT.equals(departmentId)) {
-            return department();
-        }
-        throw new DomainExceptions.ResourceNotFoundException("科室不存在: " + departmentId);
+        return DEPARTMENTS.stream()
+                .filter(department -> department.departmentId().equals(departmentId))
+                .findFirst()
+                .orElseThrow(() -> new DomainExceptions.ResourceNotFoundException("科室不存在: " + departmentId));
     }
 
     @Override
@@ -126,10 +131,6 @@ public class StubStaffPort implements StaffPort {
 
     private static NurseBrief nurse(String nurseId, String userId, String nurseType) {
         return new NurseBrief(nurseId, userId, "EMP-" + nurseId, nurseId, DEPT, "心内科", nurseType, "NURSE", "ACTIVE");
-    }
-
-    private static DepartmentBrief department() {
-        return new DepartmentBrief(DEPT, "CARD", "心内科", null, "ACTIVE");
     }
 
     private static DoctorBrief doctor() {

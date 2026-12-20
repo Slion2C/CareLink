@@ -7,6 +7,7 @@ import com.carelink.inpatient.infrastructure.security.SecurityProperties;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.carelink.inpatient.interfaces.rest.ApiResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -59,7 +60,8 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             ObjectMapper objectMapper,
-            InpatientAuthenticationFilter inpatientAuthenticationFilter
+            InpatientAuthenticationFilter inpatientAuthenticationFilter,
+            @Value("${carelink.security.demo-auth-enabled:false}") boolean demoAuthEnabled
     ) throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -67,15 +69,18 @@ public class SecurityConfig {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(inpatientAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(
-                                "/api/inpatient/v1/health",
-                                "/actuator/health",
-                                "/v3/api-docs/**",
-                                "/swagger-ui/**"
-                        ).permitAll()
-                        .anyRequest().authenticated()
-                )
+                .authorizeHttpRequests(auth -> {
+                    auth.requestMatchers(
+                            "/api/inpatient/v1/health",
+                            "/actuator/health",
+                            "/v3/api-docs/**",
+                            "/swagger-ui/**"
+                    ).permitAll();
+                    if (demoAuthEnabled) {
+                        auth.requestMatchers("/api/inpatient/v1/demo-auth/**").permitAll();
+                    }
+                    auth.anyRequest().authenticated();
+                })
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((req, resp, e) -> {
                             resp.setStatus(ErrorCode.UNAUTHORIZED.getHttpStatus().value());

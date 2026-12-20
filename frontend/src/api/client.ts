@@ -135,6 +135,13 @@ export async function apiPost<T>(url: string, body: unknown, idempotencyKey?: st
   return unwrapApiResponse(response.data)
 }
 
+export async function apiPut<T>(url: string, body: unknown, idempotencyKey?: string | null): Promise<T> {
+  const response = await http.put<ApiResponse<T>>(url, body, {
+    headers: buildWriteHeaders(idempotencyKey),
+  })
+  return unwrapApiResponse(response.data)
+}
+
 function resolveIdempotencyKey(idempotencyKey?: string | null): string {
   if (idempotencyKey == null) {
     return createRequestId()
@@ -165,7 +172,14 @@ function createRequestId(): string {
 }
 
 function isApiEnvelope(payload: unknown): payload is ApiResponse<unknown> {
-  return Boolean(payload) && typeof payload === 'object' && Number.isInteger((payload as { code?: unknown }).code)
+  if (!payload || typeof payload !== 'object') {
+    return false
+  }
+  const record = payload as Record<string, unknown>
+  return Number.isInteger(record.code)
+    && typeof record.message === 'string'
+    && typeof record.traceId === 'string'
+    && typeof record.timestamp === 'string'
 }
 
 function invalidEnvelope(payload: unknown): ApiError {

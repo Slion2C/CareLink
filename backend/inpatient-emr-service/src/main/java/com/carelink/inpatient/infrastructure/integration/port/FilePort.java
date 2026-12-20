@@ -1,5 +1,7 @@
 package com.carelink.inpatient.infrastructure.integration.port;
 
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+
 import java.time.OffsetDateTime;
 
 /**
@@ -20,6 +22,9 @@ public interface FilePort {
      * 兼容入口。同一业务对象的上传键固定为 {@code bizType:bizId}。
      */
     default FileMeta uploadFile(FileUpload upload) {
+        if (upload == null || upload.bizType() == null || upload.bizId() == null) {
+            throw new DomainExceptions.ValidationException("文件上传请求不能为空");
+        }
         return uploadFile(upload, IdempotencyKeys.fit(upload.bizType() + ":" + upload.bizId()));
     }
 

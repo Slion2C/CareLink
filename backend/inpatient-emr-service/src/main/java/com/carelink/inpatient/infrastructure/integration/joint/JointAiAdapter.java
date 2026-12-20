@@ -2,6 +2,7 @@ package com.carelink.inpatient.infrastructure.integration.joint;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -59,9 +60,10 @@ public class JointAiAdapter implements AiPort {
 
     @Override
     public Flux<AiStreamEvent> chatStream(AiChatRequest request) {
+        String traceId = TraceContext.currentTraceId();
         return webClient.post()
                 .uri("/internal/v1/ai/chat/stream")
-                .headers(headers -> JointOutboundHeaders.apply(headers::set, serviceId, serviceSecret))
+                .headers(headers -> JointOutboundHeaders.apply(headers::set, serviceId, serviceSecret, traceId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.TEXT_EVENT_STREAM)
                 .bodyValue(request)

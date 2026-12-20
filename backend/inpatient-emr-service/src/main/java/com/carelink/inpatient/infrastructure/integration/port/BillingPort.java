@@ -22,6 +22,9 @@ public interface BillingPort {
      * 兼容入口。幂等键由结算批次号确定性派生，重试不会换成新键。
      */
     default PayOrderView createPayOrder(PaymentCreateRequest request) {
+        if (request == null) {
+            throw new DomainExceptions.ValidationException("缴费请求不能为空");
+        }
         return createPayOrder(request, IdempotencyKeys.fit(request.bizOrderNo()));
     }
 
@@ -33,6 +36,9 @@ public interface BillingPort {
      * 兼容入口。同一支付单的退款键固定为 {@code refund:} 加支付单号。
      */
     default RefundView refundPayOrder(RefundRequest request) {
+        if (request == null || request.payOrderNo() == null || request.payOrderNo().isBlank()) {
+            throw new DomainExceptions.ValidationException("退款请求不能为空");
+        }
         return refundPayOrder(request, IdempotencyKeys.fit("refund:" + request.payOrderNo()));
     }
 

@@ -1,0 +1,99 @@
+import { ROLE_CODES, type RoleCode } from '../types/api'
+
+export class JwtRejected extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'JwtRejected'
+  }
+}
+
+export interface ParsedAccessToken {
+  token: string
+  userId: string
+  username: string
+  roles: RoleCode[]
+  wardIds: string[]
+  departmentId: string | null
+}
+
+export function parseAccessToken(raw: string, nowSeconds = Date.now() / 1000): ParsedAccessToken {
+  const token = stripBearer(raw)
+  const parts = token.split('.')
+  if (parts.length !== 3 || parts.some((part) => part.length === 0)) {
+    throw new JwtRejected('令牌必须是三段 JWT')
+  }
+  let payload: unknown
+  try {
+    payload = JSON.parse(decodeBase64UrlUtf8(parts[1]))
+  } catch {
+    throw new JwtRejected('令牌无法解析，请粘贴完整 JWT')
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new JwtRejected('令牌载荷无效')
+  }
+  const claims = payload as Record<string, unknown>
+  if (typeof claims.exp === 'number' && claims.exp <= nowSeconds) {
+    throw new JwtRejected('令牌已过期')
+  }
+  if (typeof claims.nbf === 'number' && claims.nbf > nowSeconds) {
+    throw new JwtRejected('令牌尚未生效')
+  }
+  const roles = readRoles(claims.roles)
+  if (roles.length === 0) {
+    throw new JwtRejected('令牌里没有有效的住院角色')
+  }
+  return {
+    token,
+    userId: textClaim(claims.sub) || 'manual-user',
+    username: textClaim(claims.username) || '联调用户',
+    roles,
+    wardIds: readWards(claims.wards),
+    departmentId: textClaim(claims.departmentId),
+  }
+}
+
+export function sessionTokenUsable(token: string, nowSeconds = Date.now() / 1000): boolean {
+  const stripped = stripBearer(token)
+  if (stripped.split('.').length !== 3) {
+    return stripped.length > 0
+  }
+  try {
+    parseAccessToken(stripped, nowSeconds)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function decodeBase64UrlUtf8(segment: string): string {
+  const base64 = segment.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+  const binary = atob(padded)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index)
+  }
+  return new TextDecoder('utf-8').decode(bytes)
+}
+
+function stripBearer(raw: string): string {
+  return raw.trim().replace(/^Bearer\s+/i, '')
+}
+
+function readRoles(value: unknown): RoleCode[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value.filter((role): role is RoleCode => ROLE_CODES.includes(role as RoleCode))
+}
+
+function readWards(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value.filter((item): item is string => typeof item === 'string')
+}
+
+function textClaim(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}

@@ -16,7 +16,12 @@ public final class JointOutboundHeaders {
     }
 
     public static void apply(HeaderSink sink, String serviceId, String serviceSecret) {
-        sink.set(TraceContext.HEADER_REQUEST_ID, TraceContext.currentTraceId());
+        apply(sink, serviceId, serviceSecret, TraceContext.currentTraceId());
+    }
+
+    public static void apply(HeaderSink sink, String serviceId, String serviceSecret, String traceId) {
+        String requestId = traceId == null || traceId.isBlank() ? TraceContext.currentTraceId() : traceId;
+        sink.set(TraceContext.HEADER_REQUEST_ID, requestId);
         if (present(serviceId)) {
             sink.set(HEADER_SERVICE_ID, serviceId);
         }
