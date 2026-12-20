@@ -1,12 +1,14 @@
 -- ============================================================
--- 住院病历助手（Inpatient EMR Assistant）数据库脚本 v1.2
+-- 住院病历助手（Inpatient EMR Assistant）数据库脚本 v1.3（余沈联合设计对齐）
 -- Schema: inpatient_emr   MySQL 8.0+ / InnoDB / utf8mb4
--- 生成日期: 2026-12-20  |  Version: 1.2
--- 表数量: 38 张（v1.0 的 31 张 + v1.1 新增 7 张；v1.2 统一技术栈约定）
--- v1.2 增量内容:
---   1. 主键改为服务生成（雪花/MyBatis-Plus ASSIGN_ID），所有表移除 AUTO_INCREMENT；
---   2. 时间统一 UTC 存储，接口使用 ISO 8601 带时区时间；
---   3. 表结构与 v1.1 的 38 张表一致，v1.0→v1.1 迁移脚本保留。
+-- 生成日期: 2026-12-20  |  Version: 1.3
+-- 表数量: 38 张（v1.0 的 31 张 + v1.1 新增 7 张；v1.2 统一技术栈；v1.3 对齐余沈联合设计）
+-- v1.3 联合设计增量内容:
+--   1. inpatient_application / inpatient_encounter 新增 source_registration_id，insurance_type 改为可空（未知留空，禁止默认 SELF_PAY）；
+--   2. inpatient_charge_item 新增 pay_order_no，settlement_no 对齐为住院结算批次号 batchNo；
+--   3. inpatient_discharge 新增 pay_order_no、payer_user_id 及唯一索引 uk_discharge_settlement_no / uk_discharge_pay_order_no；
+--   4. emr_archive / rag_knowledge_doc 新增受控文件 file_id（COM-12），emr_archive.status 默认值改为 PENDING_UPLOAD，storage_uri 仅历史兼容；
+--   5. 全量对齐 v1.1/联合稿枚举注释（inpatient_no IP 前缀、order_type、status、record_type、ai_tool_call.status 等）。
 -- 注意:
 --   - 本 schema 由住院病历助手模块独占；患者、员工、药房、LIS/PACS、
 --     财务等共享域只保存逻辑 ID，不建立跨域外键，不允许跨库 JOIN。
@@ -138,7 +140,7 @@ CREATE TABLE IF NOT EXISTS `inpatient_application` (
   `preferred_room_type_id` BIGINT COMMENT '房型偏好ID',
   `isolation_required` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否需要隔离',
   `isolation_type` VARCHAR(16) COMMENT '隔离类型',
-  `status` VARCHAR(32) NOT NULL DEFAULT 'DRAFT' COMMENT '状态：DRAFT/SUBMITTED/ACCEPTED/WAIT_BED/ADMITTED/REJECTED/CANCELLED',
+  `status` VARCHAR(32) NOT NULL DEFAULT 'DRAFT' COMMENT '状态：DRAFT/SUBMITTED/ACCEPTED/WAIT_BED/ADMITTED/DISCHARGED/REJECTED/CANCELLED',
   `submitted_at` DATETIME(3) COMMENT '提交时间',
   `accepted_at` DATETIME(3) COMMENT '护士站接收时间',
   `accepted_by` BIGINT COMMENT '接收人ID',
@@ -150,8 +152,9 @@ CREATE TABLE IF NOT EXISTS `inpatient_application` (
   `green_channel` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '急诊绿色通道（先抢救后补资料）',
   `missing_info_flag` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '关键资料待补标识',
   `severity` VARCHAR(16) NOT NULL DEFAULT 'STABLE' COMMENT '病情等级：STABLE/SERIOUS/CRITICAL',
-  `insurance_type` VARCHAR(24) NOT NULL DEFAULT 'SELF_PAY' COMMENT '医保类型：EMPLOYEE_MI/RESIDENT_MI/SELF_PAY/COMMERCIAL/CROSS_PROVINCE',
+  `insurance_type` VARCHAR(24) NULL DEFAULT NULL COMMENT 'COM-02 医保类型快照：EMPLOYEE_MI/RESIDENT_MI/SELF_PAY/COMMERCIAL/CROSS_PROVINCE；未知留空，禁止默认自费',
   `insurance_overridden` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否人工修改过公共域读取的医保类型',
+  `source_registration_id` BIGINT COMMENT '来源挂号单ID（余组挂号单；门诊转入关联，急诊或院内申请可空）',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -166,7 +169,7 @@ CREATE TABLE IF NOT EXISTS `inpatient_application` (
 
 CREATE TABLE IF NOT EXISTS `inpatient_encounter` (
   `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
-  `inpatient_no` VARCHAR(32) NOT NULL COMMENT '住院号，如 ZY202612180001',
+  `inpatient_no` VARCHAR(32) NOT NULL COMMENT '住院号，以 IP 开头，如 IP20261219001',
   `application_id` BIGINT NOT NULL COMMENT '来源住院申请ID',
   `patient_id` BIGINT NOT NULL COMMENT '患者ID（公共患者域）',
   `source_visit_id` BIGINT COMMENT '来源门诊/急诊就诊ID',
@@ -188,8 +191,9 @@ CREATE TABLE IF NOT EXISTS `inpatient_encounter` (
   `close_reason` VARCHAR(255) COMMENT '关闭/取消原因',
   `replaced_by_encounter_id` BIGINT COMMENT '作废重发住院号后的新住院记录ID（仅无医嘱/费用前允许）',
   `reissue_reason` VARCHAR(500) COMMENT '住院号重新生成原因',
-  `insurance_type` VARCHAR(24) NOT NULL DEFAULT 'SELF_PAY' COMMENT '医保类型：EMPLOYEE_MI/RESIDENT_MI/SELF_PAY/COMMERCIAL/CROSS_PROVINCE',
+  `insurance_type` VARCHAR(24) NULL DEFAULT NULL COMMENT 'COM-02 医保类型快照：EMPLOYEE_MI/RESIDENT_MI/SELF_PAY/COMMERCIAL/CROSS_PROVINCE；未知留空，禁止默认自费',
   `severity` VARCHAR(16) NOT NULL DEFAULT 'STABLE' COMMENT '病情等级：STABLE/SERIOUS/CRITICAL',
+  `source_registration_id` BIGINT COMMENT '来源挂号单ID（余组挂号单；门诊转入关联，急诊或院内申请可空）',
   `created_by` BIGINT COMMENT '创建人ID，系统任务可为空',
   `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `updated_by` BIGINT COMMENT '更新人ID',
@@ -289,8 +293,8 @@ CREATE TABLE IF NOT EXISTS `inpatient_order` (
   `order_no` VARCHAR(32) NOT NULL COMMENT '医嘱号',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `doctor_id` BIGINT NOT NULL COMMENT '开立医生ID',
-  `order_type` VARCHAR(16) NOT NULL COMMENT '类型：LONG_TERM/TEMPORARY',
-  `status` VARCHAR(16) NOT NULL DEFAULT 'DRAFT' COMMENT '状态：DRAFT/SUBMITTED/ACTIVE/STOPPED/COMPLETED/CANCELLED',
+  `order_type` VARCHAR(16) NOT NULL COMMENT '类型：LONG/STAT/PRN',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'DRAFT' COMMENT '状态：DRAFT/PENDING_VERIFY/ACTIVE/RETURNED/STOPPED/COMPLETED/CANCELLED',
   `source` VARCHAR(16) NOT NULL DEFAULT 'MANUAL' COMMENT '来源：MANUAL/AI_SUGGESTED/PATHWAY',
   `related_intent_id` BIGINT COMMENT '关联医生意图ID',
   `start_time` DATETIME(3) COMMENT '开始时间',
@@ -382,7 +386,7 @@ CREATE TABLE IF NOT EXISTS `execution_task` (
   `assigned_nurse_id` BIGINT COMMENT '执行护士ID',
   `shift_code` VARCHAR(16) COMMENT '班次：DAY/EVENING/NIGHT',
   `planned_at` DATETIME(3) NOT NULL COMMENT '计划执行时间',
-  `status` VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT '状态：PENDING/ASSIGNED/IN_PROGRESS/COMPLETED/SKIPPED/PARTIAL/CANCELLED',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT '状态：PENDING/ASSIGNED/IN_PROGRESS/COMPLETED/PARTIAL/PATIENT_REFUSED/DELAYED/SKIPPED/CANCELLED',
   `started_at` DATETIME(3) COMMENT '开始时间',
   `executed_at` DATETIME(3) COMMENT '执行时间',
   `execution_note` VARCHAR(1000) COMMENT '执行备注',
@@ -438,9 +442,10 @@ CREATE TABLE IF NOT EXISTS `inpatient_charge_item` (
   `unit_price` DECIMAL(12,2) NOT NULL COMMENT '单价',
   `amount` DECIMAL(12,2) NOT NULL COMMENT '金额',
   `charge_date` DATE NOT NULL COMMENT '费用发生日期',
-  `status` VARCHAR(16) NOT NULL DEFAULT 'UNBILLED' COMMENT '状态：UNBILLED/SUBMITTED/SETTLED/VOID',
-  `external_batch_no` VARCHAR(64) COMMENT '财务域提交批次号',
-  `settlement_no` VARCHAR(64) COMMENT '结算单号',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'UNBILLED' COMMENT '状态：UNBILLED/SUBMITTED/REFUND_PENDING/SETTLED/VOID',
+  `external_batch_no` VARCHAR(64) COMMENT '原外部财务批次号（保留兼容；当前用 settlement_no 关联余组公共缴费）',
+  `settlement_no` VARCHAR(64) COMMENT '住院结算批次号 batchNo（与余组 PAY-C01 的 bizOrderNo 一致）',
+  `pay_order_no` VARCHAR(32) COMMENT '该费用批次对应的公共缴费单号（PAY-C01 返回）',
   `submitted_at` DATETIME(3) COMMENT '提交时间',
   `settled_at` DATETIME(3) COMMENT '结算时间',
   `void_reason` VARCHAR(500) COMMENT '作废原因',
@@ -594,7 +599,7 @@ CREATE TABLE IF NOT EXISTS `emr_record` (
   `record_no` VARCHAR(32) NOT NULL COMMENT '病历编号',
   `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
   `patient_id` BIGINT NOT NULL COMMENT '患者ID',
-  `record_type` VARCHAR(40) NOT NULL COMMENT '类型：ADMISSION_RECORD/FIRST_COURSE_NOTE/DAILY_COURSE_NOTE/DISCHARGE_SUMMARY/JOURNEY_SUMMARY/PROGRESS_NOTE等',
+  `record_type` VARCHAR(40) NOT NULL COMMENT '类型：ADMISSION/FIRST_COURSE/WARD_ROUND/DAILY_COURSE/RESCUE/DISCHARGE/SUMMARY',
   `title` VARCHAR(255) NOT NULL COMMENT '病历标题',
   `record_date` DATE NOT NULL COMMENT '病历日期',
   `record_seq` INT NOT NULL DEFAULT 1 COMMENT '同一住院、类型、日期的序号',
@@ -732,7 +737,7 @@ CREATE TABLE IF NOT EXISTS `ai_tool_call` (
   `call_mode` VARCHAR(16) NOT NULL COMMENT '模式：READ/WRITE_SUGGEST/WRITE_COMMIT',
   `request_args_json` JSON COMMENT '参数摘要（脱敏）',
   `response_summary_json` JSON COMMENT '结果摘要',
-  `status` VARCHAR(16) NOT NULL DEFAULT 'PENDING_CONFIRM' COMMENT '状态：PENDING_CONFIRM/SUCCEEDED/FAILED/BLOCKED',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'PENDING_CONFIRM' COMMENT '状态：PENDING_CONFIRM/SUCCEEDED/FAILED/BLOCKED/SUPERSEDED',
   `confirmation_id` VARCHAR(64) COMMENT '确认令牌ID',
   `confirmed_by` BIGINT COMMENT '确认人ID',
   `started_at` DATETIME(3) COMMENT '开始时间',
@@ -780,9 +785,10 @@ CREATE TABLE IF NOT EXISTS `emr_archive` (
   `version_id` BIGINT NOT NULL COMMENT '版本ID',
   `archive_type` VARCHAR(16) NOT NULL COMMENT '方式：JSON/PDF',
   `content_hash` CHAR(64) NOT NULL COMMENT '归档内容哈希',
-  `storage_uri` VARCHAR(500) COMMENT '对象存储地址',
+  `storage_uri` VARCHAR(500) COMMENT '原存储URI（仅兼容历史记录，新文件使用 file_id，禁止对外暴露）',
+  `file_id` BIGINT COMMENT 'COM-12 返回的受控文件ID，未上传时可空',
   `archive_scope` VARCHAR(16) NOT NULL DEFAULT 'SINGLE' COMMENT '范围：SINGLE/PACKAGE',
-  `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '状态：ACTIVE/SUPERSEDED/VOID',
+  `status` VARCHAR(16) NOT NULL DEFAULT 'PENDING_UPLOAD' COMMENT '状态：PENDING_UPLOAD/ACTIVE/SUPERSEDED/VOID（新建 PENDING_UPLOAD，COM-12 成功并校验版本后置 ACTIVE）',
   `archived_by` BIGINT NOT NULL COMMENT '归档触发人ID',
   `archived_at` DATETIME(3) NOT NULL COMMENT '归档时间',
   `tool_call_id` BIGINT COMMENT '归档工具调用ID',
@@ -810,7 +816,9 @@ CREATE TABLE IF NOT EXISTS `inpatient_discharge` (
   `completed_at` DATETIME(3) COMMENT '完成时间',
   `discharge_summary_record_id` BIGINT COMMENT '出院小结病历ID',
   `journey_summary_record_id` BIGINT COMMENT '全病程摘要病历ID',
-  `settlement_no` VARCHAR(64) COMMENT '财务结算单号',
+  `settlement_no` VARCHAR(64) COMMENT '住院结算批次号 batchNo（单次出院唯一，与 PAY-C01 的 bizOrderNo 一致）',
+  `pay_order_no` VARCHAR(32) COMMENT 'PAY-C01 返回的公共缴费单号',
+  `payer_user_id` BIGINT COMMENT '已校验授权的付款账号ID（非患者主键）',
   `settlement_amount` DECIMAL(12,2) COMMENT '结算金额快照',
   `settlement_status` VARCHAR(16) NOT NULL DEFAULT 'UNSETTLED' COMMENT '结算状态：UNSETTLED/SETTLING/SETTLED',
   `settled_at` DATETIME(3) COMMENT '结算完成时间',
@@ -829,6 +837,8 @@ CREATE TABLE IF NOT EXISTS `inpatient_discharge` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_discharge_no` (`discharge_no`),
   UNIQUE KEY `uk_discharge_encounter` (`encounter_id`),
+  UNIQUE KEY `uk_discharge_settlement_no` (`settlement_no`),
+  UNIQUE KEY `uk_discharge_pay_order_no` (`pay_order_no`),
   KEY `idx_discharge_status` (`status`, `settlement_status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='出院流程：医生发起出院、出院小结签名、财务结算完成与床位释放的状态载体。';
 
@@ -928,7 +938,8 @@ CREATE TABLE IF NOT EXISTS `rag_knowledge_doc` (
   `risk_tags_json` JSON COMMENT '风险标签列表',
   `authority_score` DECIMAL(4,3) NOT NULL DEFAULT 0.900 COMMENT '权威度权重 0-1',
   `owner_dept` VARCHAR(64) NOT NULL COMMENT '上传维护归属：药学部/质控科',
-  `storage_uri` VARCHAR(500) COMMENT '对象存储原文件URI',
+  `storage_uri` VARCHAR(500) COMMENT '原存储URI（仅兼容历史记录，新文件使用 file_id，禁止对外暴露）',
+  `file_id` BIGINT COMMENT 'COM-12 返回的受控文件ID，未上传时可空',
   `chroma_collection` VARCHAR(64) COMMENT 'Chroma 集合名',
   `chunk_count` INT NOT NULL DEFAULT 0 COMMENT '切片数量',
   `status` VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' COMMENT '状态：DRAFT/ACTIVE/DEPRECATED',
