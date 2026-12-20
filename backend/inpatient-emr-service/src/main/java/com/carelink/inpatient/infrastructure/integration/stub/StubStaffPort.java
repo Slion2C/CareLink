@@ -26,8 +26,10 @@ public class StubStaffPort implements StaffPort {
             nurse("N-INP", "U-NURSE-INP", "INPATIENT"),
             nurse("N-BOTH", "U-NURSE-BOTH", "BOTH"),
             nurse("N-OUT", "U-NURSE-OUT", "OUTPATIENT"),
-            numericNurse("4010", "2010", "护士长", "HEAD_NURSE"),
-            numericNurse("4011", "2011", "护士", "NURSE")
+            numericNurse("4010", "2010", "护士长", "HEAD_NURSE", "INPATIENT"),
+            numericNurse("4011", "2011", "护士", "NURSE", "INPATIENT"),
+            numericNurse("4012", "2012", "住院护士", "NURSE", "BOTH"),
+            numericNurse("4013", "2013", "门诊护士", "NURSE", "OUTPATIENT")
     );
 
     @Override
@@ -42,8 +44,12 @@ public class StubStaffPort implements StaffPort {
             case "U-NURSE-OUT" -> new UserBrief(userId, "门诊护士", "ACTIVE");
             case "2001" -> new UserBrief(userId, "住院医生甲", "ACTIVE");
             case "2002" -> new UserBrief(userId, "住院医生乙", "ACTIVE");
+            case "2003" -> new UserBrief(userId, "主治医生丙", "ACTIVE");
+            case "2004" -> new UserBrief(userId, "主任医师", "ACTIVE");
             case "2010" -> new UserBrief(userId, "护士长", "ACTIVE");
             case "2011" -> new UserBrief(userId, "护士", "ACTIVE");
+            case "2012" -> new UserBrief(userId, "住院护士", "ACTIVE");
+            case "2013" -> new UserBrief(userId, "门诊护士", "ACTIVE");
             default -> throw new DomainExceptions.ResourceNotFoundException("用户不存在: " + userId);
         };
     }
@@ -88,12 +94,39 @@ public class StubStaffPort implements StaffPort {
             }
             return doctor3002();
         }
+        if ("3003".equals(doctorId)) {
+            if (departmentId != null && !departmentId.isBlank() && !"1001".equals(departmentId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("医生未授权该科室");
+            }
+            return doctor3003();
+        }
+        if ("3004".equals(doctorId)) {
+            if (departmentId != null && !departmentId.isBlank() && !"1001".equals(departmentId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("医生未授权该科室");
+            }
+            return doctor3004();
+        }
         throw new DomainExceptions.ResourceNotFoundException("医生不存在: " + doctorId);
     }
 
     @Override
     public PortPage<DoctorBrief> searchDoctors(DoctorSearchQuery query) {
-        return new PortPage<>(List.of(doctor()), 1, 20, 1);
+        DoctorSearchQuery safe = query == null
+                ? new DoctorSearchQuery(null, null, null, 1, 20)
+                : query;
+        List<DoctorBrief> matched = allDoctors().stream()
+                .filter(doctor -> safe.doctorIds() == null || safe.doctorIds().isEmpty()
+                        || safe.doctorIds().contains(doctor.doctorId()))
+                .filter(doctor -> departmentMatches(safe.departmentIds(), doctor))
+                .filter(doctor -> enabledMatches(safe.enabled(), doctor))
+                .toList();
+        int page = safe.page() == null || safe.page() < 1 ? 1 : safe.page();
+        int size = safe.size() == null || safe.size() < 1 ? 20 : safe.size();
+        int from = (page - 1) * size;
+        List<DoctorBrief> pageItems = from >= matched.size()
+                ? List.of()
+                : matched.subList(from, Math.min(from + size, matched.size()));
+        return new PortPage<>(pageItems, page, size, matched.size());
     }
 
     @Override
@@ -106,6 +139,12 @@ public class StubStaffPort implements StaffPort {
         }
         if ("2002".equals(userId)) {
             return new DoctorIdentity("3002", "ACTIVE");
+        }
+        if ("2003".equals(userId)) {
+            return new DoctorIdentity("3003", "ACTIVE");
+        }
+        if ("2004".equals(userId)) {
+            return new DoctorIdentity("3004", "ACTIVE");
         }
         throw new DomainExceptions.ResourceNotFoundException("该账号没有医生档案: " + userId);
     }
@@ -159,8 +198,40 @@ public class StubStaffPort implements StaffPort {
         return new NurseBrief(nurseId, userId, "EMP-" + nurseId, nurseId, DEPT, "心内科", nurseType, "NURSE", "ACTIVE");
     }
 
-    private static NurseBrief numericNurse(String nurseId, String userId, String nurseName, String title) {
-        return new NurseBrief(nurseId, userId, "EMP-" + nurseId, nurseName, "1001", "心内科", "INPATIENT", title, "ACTIVE");
+    private static boolean departmentMatches(List<String> departmentIds, DoctorBrief doctor) {
+        if (departmentIds == null || departmentIds.isEmpty()) {
+            return true;
+        }
+        if (doctor.departments() == null) {
+            return false;
+        }
+        for (DoctorDepartment department : doctor.departments()) {
+            if (departmentIds.contains(department.departmentId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean enabledMatches(Boolean enabled, DoctorBrief doctor) {
+        if (enabled == null) {
+            return true;
+        }
+        return enabled == "ACTIVE".equals(doctor.status());
+    }
+
+    private static List<DoctorBrief> allDoctors() {
+        return List.of(doctor(), doctor3001(), doctor3002(), doctor3003(), doctor3004());
+    }
+
+    private static NurseBrief numericNurse(
+            String nurseId,
+            String userId,
+            String nurseName,
+            String title,
+            String nurseType
+    ) {
+        return new NurseBrief(nurseId, userId, "EMP-" + nurseId, nurseName, "1001", "心内科", nurseType, title, "ACTIVE");
     }
 
     private static DoctorBrief doctor() {
@@ -184,6 +255,22 @@ public class StubStaffPort implements StaffPort {
                 "3002", "住院医生乙", "RESIDENT", "呼吸", List.of("呼吸"), "ACTIVE",
                 List.of(new DoctorDepartment("1002", "呼吸内科", true)),
                 "2002", "EMP-3002"
+        );
+    }
+
+    private static DoctorBrief doctor3003() {
+        return new DoctorBrief(
+                "3003", "主治医生丙", "ATTENDING", "心血管", List.of("心内", "冠脉"), "ACTIVE",
+                List.of(new DoctorDepartment("1001", "心内科", true)),
+                "2003", "EMP-3003"
+        );
+    }
+
+    private static DoctorBrief doctor3004() {
+        return new DoctorBrief(
+                "3004", "主任医师", "CHIEF", "心血管", List.of("心内", "危重"), "ACTIVE",
+                List.of(new DoctorDepartment("1001", "心内科", true)),
+                "2004", "EMP-3004"
         );
     }
 }

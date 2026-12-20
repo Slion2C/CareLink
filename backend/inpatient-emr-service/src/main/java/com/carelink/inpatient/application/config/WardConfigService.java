@@ -496,8 +496,9 @@ public class WardConfigService {
         if (bed.getStatus() == null || !UNAVAILABLE.contains(bed.getStatus())) {
             return null;
         }
-        if (bed.getRemark() != null && !bed.getRemark().isBlank()) {
-            return bed.getRemark();
+        String remark = BedApprovalMarks.visible(bed.getRemark());
+        if (remark != null && !remark.isBlank()) {
+            return remark;
         }
         return bed.getStatus();
     }

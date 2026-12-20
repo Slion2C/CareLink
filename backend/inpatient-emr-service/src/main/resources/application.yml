@@ -78,6 +78,8 @@ carelink:
     demo-auth-enabled: ${CARELINK_DEMO_AUTH_ENABLED:false}
   seed:
     enabled: ${CARELINK_SEED_ENABLED:false}
+  bed:
+    ward-temp-bed-limit: ${CARELINK_BED_WARD_TEMP_BED_LIMIT:2}
   common-base-url: ${CARELINK_COMMON_BASE_URL:http://localhost:8081}
   registration-base-url: ${CARELINK_REGISTRATION_BASE_URL:http://localhost:8081}
   pay-base-url: ${CARELINK_PAY_BASE_URL:http://localhost:8081}
