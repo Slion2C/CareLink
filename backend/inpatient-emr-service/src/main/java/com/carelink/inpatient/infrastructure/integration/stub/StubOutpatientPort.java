@@ -13,10 +13,18 @@ public class StubOutpatientPort implements OutpatientPort {
 
     static final String REGISTRATION_ID = "REG-10001";
     static final String PATIENT_ID = "P-10001";
+    static final String NUMERIC_REGISTRATION_ID = "50001";
+    static final String NUMERIC_PATIENT_ID = "10001";
     private static final LocalDate VISIT_DATE = LocalDate.of(2026, 12, 20);
 
     @Override
     public VisitValidity isVisitValid(String registrationId, String patientId, LocalDate visitDate) {
+        if (NUMERIC_REGISTRATION_ID.equals(registrationId)) {
+            if (NUMERIC_PATIENT_ID.equals(patientId)) {
+                return new VisitValidity(true, NUMERIC_REGISTRATION_ID, NUMERIC_PATIENT_ID, "3001", "1001", VISIT_DATE, "SLOT-1", "VISITED");
+            }
+            return new VisitValidity(false, registrationId, patientId, null, null, visitDate, null, "MISMATCH");
+        }
         if (!REGISTRATION_ID.equals(registrationId) || !PATIENT_ID.equals(patientId)) {
             return new VisitValidity(false, registrationId, patientId, null, null, visitDate, null, "MISMATCH");
         }
@@ -25,6 +33,14 @@ public class StubOutpatientPort implements OutpatientPort {
 
     @Override
     public RegistrationSummary getRegistrationSummary(String registrationId, String patientId) {
+        if (NUMERIC_REGISTRATION_ID.equals(registrationId)) {
+            if (!NUMERIC_PATIENT_ID.equals(patientId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("挂号单与患者不匹配");
+            }
+            return new RegistrationSummary(
+                    NUMERIC_REGISTRATION_ID, NUMERIC_PATIENT_ID, "3001", "1001", VISIT_DATE, "09:00", "09:15", "VISITED"
+            );
+        }
         if (!REGISTRATION_ID.equals(registrationId)) {
             throw new DomainExceptions.ResourceNotFoundException("挂号单不存在: " + registrationId);
         }

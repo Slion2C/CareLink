@@ -1,4 +1,4 @@
 /**
- * 入院申请用例编排占位（交接文档 3.5 AdmissionAppService）。Controller 不得绕过本包直连 Repository。
+ * 入院申请用例（A-01～A-07）。Controller 不得绕过本包直连 Mapper。
  */
 package com.carelink.inpatient.application.admission;

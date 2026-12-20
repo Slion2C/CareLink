@@ -1,6 +1,7 @@
 package com.carelink.inpatient.unit;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubPatientPort;
 import org.junit.jupiter.api.Test;
@@ -30,5 +31,13 @@ class StubPatientPortAllergyTest {
                 .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
         assertThatThrownBy(() -> port.getAllergies("P-FAIL", access))
                 .isInstanceOf(DomainExceptions.ExternalServiceException.class);
+    }
+
+    @Test
+    void numericForbiddenPatientIsDeniedByVerifyAccess() {
+        assertThatThrownBy(() -> port.verifyAccess("10003", access))
+                .isInstanceOfSatisfying(DomainExceptions.AccessDeniedForResourceException.class, ex ->
+                        assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+        assertThat(port.verifyAccess("10001", access).allowed()).isTrue();
     }
 }

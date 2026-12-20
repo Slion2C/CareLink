@@ -1,0 +1,619 @@
+package com.carelink.inpatient.application.admission;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.carelink.inpatient.application.admission.AdmissionModels.AcceptApplicationCommand;
+import com.carelink.inpatient.application.admission.AdmissionModels.AdmissionAcceptResult;
+import com.carelink.inpatient.application.admission.AdmissionModels.AdmissionApplicationView;
+import com.carelink.inpatient.application.admission.AdmissionModels.CreateApplicationCommand;
+import com.carelink.inpatient.application.admission.AdmissionModels.ReasonCommand;
+import com.carelink.inpatient.application.admission.AdmissionModels.VersionedActionCommand;
+import com.carelink.inpatient.application.admission.AdmissionRules.InsuranceSnapshot;
+import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
+import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.infrastructure.security.ActorContext;
+import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
+import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.ibatis.session.SqlSession;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
+
+@Service
+public class AdmissionApplicationService {
+
+    private final InpatientApplicationMapper applicationMapper;
+    private final InpatientEncounterMapper encounterMapper;
+    private final CareLevelMapper careLevelMapper;
+    private final RoomTypeMapper roomTypeMapper;
+    private final WardMapper wardMapper;
+    private final BedMapper bedMapper;
+    private final StaffPort staffPort;
+    private final PatientPort patientPort;
+    private final OutpatientPort outpatientPort;
+    private final IdempotencyGuard idempotencyGuard;
+    private final ObjectMapper objectMapper;
+    private final SqlSession sqlSession;
+    private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
+    private final AtomicInteger sequences = new AtomicInteger();
+    private final String nodeToken;
+
+    public AdmissionApplicationService(
+            InpatientApplicationMapper applicationMapper,
+            InpatientEncounterMapper encounterMapper,
+            CareLevelMapper careLevelMapper,
+            RoomTypeMapper roomTypeMapper,
+            WardMapper wardMapper,
+            BedMapper bedMapper,
+            StaffPort staffPort,
+            PatientPort patientPort,
+            OutpatientPort outpatientPort,
+            IdempotencyGuard idempotencyGuard,
+            ObjectMapper objectMapper,
+            SqlSession sqlSession,
+            Clock clock,
+            PlatformTransactionManager transactionManager
+    ) {
+        this.applicationMapper = applicationMapper;
+        this.encounterMapper = encounterMapper;
+        this.careLevelMapper = careLevelMapper;
+        this.roomTypeMapper = roomTypeMapper;
+        this.wardMapper = wardMapper;
+        this.bedMapper = bedMapper;
+        this.staffPort = staffPort;
+        this.patientPort = patientPort;
+        this.outpatientPort = outpatientPort;
+        this.idempotencyGuard = idempotencyGuard;
+        this.objectMapper = objectMapper;
+        this.sqlSession = sqlSession;
+        this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.nodeToken = AdmissionRules.nodeToken(new SecureRandom());
+    }
+
+    public AdmissionApplicationView create(String idempotencyKey, CreateApplicationCommand command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        validateCreate(command);
+        return idempotencyGuard.execute(actor.userId(), "A-01", idempotencyKey, canonical(command), () -> {
+            PreparedCreate prepared = prepareCreate(actor, command);
+            return write(() -> insertApplication(actor, command, prepared));
+        });
+    }
+
+    public PageResult<AdmissionApplicationView> list(
+            String patientId,
+            String status,
+            String targetDepartmentId,
+            String keyword,
+            int page,
+            int size
+    ) {
+        ActorContext.requireActor();
+        if (page < 1 || size < 1 || size > 100) {
+            throw new DomainExceptions.ValidationException("分页参数必须满足 page>=1 且 1<=size<=100");
+        }
+        Long patient = AdmissionRules.optionalId(patientId, "患者编号");
+        Long department = AdmissionRules.optionalId(targetDepartmentId, "拟收治科室编号");
+        LambdaQueryWrapper<InpatientApplicationEntity> query = new LambdaQueryWrapper<InpatientApplicationEntity>()
+                .orderByDesc(InpatientApplicationEntity::getCreatedAt)
+                .orderByDesc(InpatientApplicationEntity::getId);
+        if (patient != null) {
+            query.eq(InpatientApplicationEntity::getPatientId, patient);
+        }
+        if (status != null && !status.isBlank()) {
+            String normalized = status.trim();
+            if (!AdmissionRules.APPLICATION_STATUSES.contains(normalized)) {
+                throw new DomainExceptions.ValidationException("申请状态不在允许范围内");
+            }
+            query.eq(InpatientApplicationEntity::getStatus, normalized);
+        }
+        if (department != null) {
+            query.eq(InpatientApplicationEntity::getTargetDepartmentId, department);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String pattern = AdmissionRules.likePattern(keyword);
+            query.and(nested -> nested
+                    .apply("apply_no LIKE {0} ESCAPE '!'", pattern)
+                    .or().apply("preliminary_diagnosis_name LIKE {0} ESCAPE '!'", pattern)
+                    .or().apply("admission_reason LIKE {0} ESCAPE '!'", pattern));
+        }
+        Page<InpatientApplicationEntity> result = applicationMapper.selectPage(new Page<>(page, size), query);
+        List<AdmissionApplicationView> items = result.getRecords().stream().map(this::toView).toList();
+        return PageResult.of(items, page, size, result.getTotal());
+    }
+
+    public AdmissionApplicationView get(String applicationId) {
+        ActorContext.requireActor();
+        return toView(requireApplication(AdmissionRules.requiredId(applicationId, "申请单编号")));
+    }
+
+    public AdmissionApplicationView submit(String applicationId, String idempotencyKey, VersionedActionCommand command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        long id = AdmissionRules.requiredId(applicationId, "申请单编号");
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("version 必填且不能为负");
+        }
+        AdmissionRules.requireVersion(command.version());
+        return idempotencyGuard.execute(actor.userId(), "A-04:" + id, idempotencyKey, canonical(command), () -> {
+            InpatientApplicationEntity entity = requireApplication(id);
+            requireApplicantOrSenior(actor, entity, "提交");
+            requireStatus(entity, "DRAFT", "只有草稿可以提交");
+            requireCurrentVersion(entity, command.version());
+            return write(() -> {
+                entity.setStatus("SUBMITTED");
+                entity.setSubmittedAt(AdmissionRules.utcNow(clock));
+                entity.setUpdatedBy(AdmissionRules.actorId(actor));
+                touch(entity);
+                return reload(id);
+            });
+        });
+    }
+
+    public AdmissionAcceptResult accept(String applicationId, String idempotencyKey, AcceptApplicationCommand command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.HEAD_NURSE);
+        long id = AdmissionRules.requiredId(applicationId, "申请单编号");
+        AcceptApplicationCommand safe = command == null ? new AcceptApplicationCommand(null, null, null) : command;
+        Long wardId = AdmissionRules.optionalId(safe.targetWardId(), "病区编号");
+        Long bedId = AdmissionRules.optionalId(safe.preferredBedId(), "床位编号");
+        return idempotencyGuard.execute(actor.userId(), "A-05:" + id, idempotencyKey, canonical(safe), () -> {
+            InpatientApplicationEntity entity = requireApplication(id);
+            requireStatus(entity, "SUBMITTED", "只有已提交的申请可以接收");
+            requirePlacement(entity.getTargetDepartmentId(), wardId, bedId);
+            return write(() -> acceptInTransaction(actor, entity, wardId, bedId));
+        });
+    }
+
+    public AdmissionApplicationView reject(String applicationId, String idempotencyKey, ReasonCommand command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.HEAD_NURSE);
+        long id = AdmissionRules.requiredId(applicationId, "申请单编号");
+        String reason = reasonOf(command);
+        AdmissionRules.optionalVersion(command.version());
+        return idempotencyGuard.execute(actor.userId(), "A-06:" + id, idempotencyKey, canonical(command), () -> {
+            InpatientApplicationEntity entity = requireApplication(id);
+            requireExpectedStatus(entity, command.expectedStatus());
+            requireStatus(entity, "SUBMITTED", "只有已提交的申请可以拒收");
+            requireOptionalVersion(entity, command.version());
+            return write(() -> {
+                entity.setStatus("REJECTED");
+                entity.setRejectedAt(AdmissionRules.utcNow(clock));
+                entity.setRejectReason(reason);
+                entity.setUpdatedBy(AdmissionRules.actorId(actor));
+                touch(entity);
+                return reload(id);
+            });
+        });
+    }
+
+    public AdmissionApplicationView cancel(String applicationId, String idempotencyKey, ReasonCommand command) {
+        AuthenticatedActor actor = ActorContext.requireRole(
+                RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.HEAD_NURSE);
+        long id = AdmissionRules.requiredId(applicationId, "申请单编号");
+        String reason = reasonOf(command);
+        AdmissionRules.optionalVersion(command.version());
+        return idempotencyGuard.execute(actor.userId(), "A-07:" + id, idempotencyKey, canonical(command), () -> {
+            InpatientApplicationEntity entity = requireApplication(id);
+            requireCanceller(actor, entity);
+            requireExpectedStatus(entity, command.expectedStatus());
+            if (!AdmissionRules.CANCELLABLE.contains(entity.getStatus())) {
+                throw new DomainExceptions.StateConflictException("当前状态不能取消");
+            }
+            requireOptionalVersion(entity, command.version());
+            return write(() -> cancelInTransaction(actor, entity, reason));
+        });
+    }
+
+    private PreparedCreate prepareCreate(AuthenticatedActor actor, CreateApplicationCommand command) {
+        StaffPort.DoctorIdentity identity = requireActiveDoctor(actor.userId());
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(identity.doctorId(), command.applicantDepartmentId().trim());
+        if (doctor == null || !"ACTIVE".equals(doctor.status())) {
+            throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
+        }
+        StaffPort.DepartmentBrief department = staffPort.getDepartment(command.targetDepartmentId().trim());
+        if (department == null || !"ACTIVE".equals(department.status())) {
+            throw new DomainExceptions.StateConflictException("拟收治科室未启用");
+        }
+        String registrationId = AdmissionRules.blankToNull(command.sourceRegistrationId());
+        PatientPort.PatientBasic patient = patientPort.getPatientBasic(
+                command.patientId().trim(),
+                new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_APPLICATION, null, null, registrationId)
+        );
+        if (patient == null) {
+            throw new DomainExceptions.ResourceNotFoundException("患者不存在");
+        }
+        if (registrationId != null) {
+            outpatientPort.getRegistrationSummary(registrationId, command.patientId().trim());
+        }
+        requireActiveCareLevel(AdmissionRules.optionalId(command.expectedCareLevelId(), "护理级别编号"));
+        requireActiveRoomType(AdmissionRules.optionalId(command.preferredRoomTypeId(), "房型编号"));
+        InsuranceSnapshot insurance = AdmissionRules.insurance(command.insuranceType(), patient.insuranceType());
+        return new PreparedCreate(AdmissionRules.requiredId(identity.doctorId(), "医生编号"), insurance);
+    }
+
+    private AdmissionApplicationView insertApplication(
+            AuthenticatedActor actor,
+            CreateApplicationCommand command,
+            PreparedCreate prepared
+    ) {
+        InpatientApplicationEntity entity = new InpatientApplicationEntity();
+        entity.setVersion(0);
+        entity.setPatientId(AdmissionRules.requiredId(command.patientId(), "患者编号"));
+        entity.setSourceVisitId(AdmissionRules.optionalId(command.sourceVisitId(), "来源就诊编号"));
+        entity.setSourceType(command.sourceType().trim());
+        entity.setApplicantDoctorId(prepared.doctorId());
+        entity.setApplicantDepartmentId(AdmissionRules.requiredId(command.applicantDepartmentId(), "申请科室编号"));
+        entity.setTargetDepartmentId(AdmissionRules.requiredId(command.targetDepartmentId(), "拟收治科室编号"));
+        entity.setPreliminaryDiagnosisCode(AdmissionRules.limit(command.preliminaryDiagnosisCode(), 32, "初步诊断编码"));
+        entity.setPreliminaryDiagnosisName(AdmissionRules.limit(command.preliminaryDiagnosisName(), 255, "初步诊断名称"));
+        entity.setAdmissionReason(command.admissionReason().trim());
+        entity.setPriority(command.priority() == null || command.priority().isBlank() ? "NORMAL" : command.priority().trim());
+        entity.setExpectedCareLevelId(AdmissionRules.optionalId(command.expectedCareLevelId(), "护理级别编号"));
+        entity.setPreferredRoomTypeId(AdmissionRules.optionalId(command.preferredRoomTypeId(), "房型编号"));
+        entity.setIsolationRequired(AdmissionRules.flag(command.isolationRequired()));
+        entity.setIsolationType(AdmissionRules.limit(command.isolationType(), 16, "隔离类型"));
+        entity.setStatus("DRAFT");
+        entity.setGreenChannel(AdmissionRules.flag(command.greenChannel()));
+        entity.setMissingInfoFlag(AdmissionRules.flag(command.missingInfoFlag()));
+        entity.setSeverity(command.severity() == null || command.severity().isBlank() ? "STABLE" : command.severity().trim());
+        entity.setInsuranceType(prepared.insurance().insuranceType());
+        entity.setInsuranceOverridden(prepared.insurance().overridden() ? 1 : 0);
+        entity.setSourceRegistrationId(AdmissionRules.optionalId(command.sourceRegistrationId(), "挂号单编号"));
+        Long actorId = AdmissionRules.actorId(actor);
+        entity.setCreatedBy(actorId);
+        entity.setUpdatedBy(actorId);
+        insertRetryingNumber(entity);
+        return toView(entity);
+    }
+
+    private void insertRetryingNumber(InpatientApplicationEntity entity) {
+        AdmissionRules.insertRetryingNumber(
+                () -> {
+                    entity.setId(null);
+                    entity.setApplyNo(AdmissionRules.applyNo(clock.instant(), nodeToken, sequences.incrementAndGet()));
+                },
+                () -> applicationMapper.insert(entity),
+                entity::getApplyNo,
+                "申请单号已存在",
+                "申请单已存在"
+        );
+    }
+
+    private AdmissionAcceptResult acceptInTransaction(
+            AuthenticatedActor actor,
+            InpatientApplicationEntity application,
+            Long wardId,
+            Long bedId
+    ) {
+        sqlSession.clearCache();
+        Long resolvedWardId = requirePlacement(application.getTargetDepartmentId(), wardId, bedId);
+        LocalDateTime now = AdmissionRules.utcNow(clock);
+        InpatientEncounterEntity encounter = new InpatientEncounterEntity();
+        encounter.setVersion(0);
+        encounter.setApplicationId(application.getId());
+        encounter.setPatientId(application.getPatientId());
+        encounter.setSourceVisitId(application.getSourceVisitId());
+        encounter.setAdmittingDepartmentId(application.getTargetDepartmentId());
+        encounter.setWardId(resolvedWardId);
+        encounter.setCareLevelId(application.getExpectedCareLevelId());
+        encounter.setAdmissionType(AdmissionRules.admissionType(application.getSourceType()));
+        encounter.setAdmissionDiagnosisCode(application.getPreliminaryDiagnosisCode());
+        encounter.setAdmissionDiagnosisName(application.getPreliminaryDiagnosisName());
+        encounter.setStatus("PRE_ADMISSION");
+        encounter.setInsuranceType(application.getInsuranceType());
+        encounter.setSeverity(application.getSeverity() == null ? "STABLE" : application.getSeverity());
+        encounter.setSourceRegistrationId(application.getSourceRegistrationId());
+        Long actorId = AdmissionRules.actorId(actor);
+        encounter.setCreatedBy(actorId);
+        encounter.setUpdatedBy(actorId);
+        AdmissionRules.insertRetryingNumber(
+                () -> {
+                    encounter.setId(null);
+                    encounter.setInpatientNo(AdmissionRules.inpatientNo(
+                            clock.instant(), nodeToken, sequences.incrementAndGet()));
+                },
+                () -> encounterMapper.insert(encounter),
+                encounter::getInpatientNo,
+                "住院号已存在",
+                "该申请已生成住院记录"
+        );
+        application.setStatus("ACCEPTED");
+        application.setCurrentEncounterId(encounter.getId());
+        application.setAcceptedAt(now);
+        application.setAcceptedBy(actorId);
+        application.setUpdatedBy(actorId);
+        touch(application);
+        return new AdmissionAcceptResult(
+                AdmissionRules.text(application.getId()),
+                application.getApplyNo(),
+                "ACCEPTED",
+                encounter.getInpatientNo(),
+                AdmissionRules.text(encounter.getId()),
+                "PRE_ADMISSION"
+        );
+    }
+
+    private AdmissionApplicationView cancelInTransaction(
+            AuthenticatedActor actor,
+            InpatientApplicationEntity entity,
+            String reason
+    ) {
+        entity.setStatus("CANCELLED");
+        entity.setCancelledAt(AdmissionRules.utcNow(clock));
+        entity.setCancelReason(reason);
+        entity.setUpdatedBy(AdmissionRules.actorId(actor));
+        touch(entity);
+        if (entity.getCurrentEncounterId() != null) {
+            sqlSession.clearCache();
+            InpatientEncounterEntity encounter = encounterMapper.selectById(entity.getCurrentEncounterId());
+            if (encounter == null) {
+                throw new DomainExceptions.ResourceNotFoundException("关联住院记录不存在");
+            }
+            if (!Objects.equals(encounter.getApplicationId(), entity.getId())) {
+                throw new DomainExceptions.StateConflictException("住院记录不属于该申请");
+            }
+            if (!"PRE_ADMISSION".equals(encounter.getStatus())) {
+                throw new DomainExceptions.StateConflictException("住院记录已不是预住院，不能取消");
+            }
+            encounter.setStatus("CANCELLED");
+            encounter.setCloseReason(AdmissionRules.clip(reason, 255));
+            encounter.setUpdatedBy(AdmissionRules.actorId(actor));
+            PersistenceFailures.update(() -> encounterMapper.updateById(encounter), "住院记录更新冲突");
+        }
+        return reload(entity.getId());
+    }
+
+    private void validateCreate(CreateApplicationCommand command) {
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("申请内容不能为空");
+        }
+        AdmissionRules.requiredId(command.patientId(), "患者编号");
+        AdmissionRules.oneOf(command.sourceType(), AdmissionRules.SOURCE_TYPES, "来源类型");
+        AdmissionRules.requiredId(command.targetDepartmentId(), "拟收治科室编号");
+        AdmissionRules.requiredId(command.applicantDepartmentId(), "申请科室编号");
+        String reason = AdmissionRules.required(command.admissionReason(), "入院理由");
+        if (reason.length() > 1000) {
+            throw new DomainExceptions.ValidationException("入院理由不能超过 1000 字");
+        }
+        AdmissionRules.optionalOneOf(command.priority(), AdmissionRules.PRIORITIES, "优先级");
+        AdmissionRules.optionalOneOf(command.severity(), AdmissionRules.SEVERITIES, "病情等级");
+        AdmissionRules.optionalOneOf(command.insuranceType(), AdmissionRules.INSURANCE_TYPES, "医保类型");
+        AdmissionRules.optionalId(command.sourceVisitId(), "来源就诊编号");
+        AdmissionRules.optionalId(command.sourceRegistrationId(), "挂号单编号");
+        AdmissionRules.optionalId(command.expectedCareLevelId(), "护理级别编号");
+        AdmissionRules.optionalId(command.preferredRoomTypeId(), "房型编号");
+        AdmissionRules.limit(command.preliminaryDiagnosisCode(), 32, "初步诊断编码");
+        AdmissionRules.limit(command.preliminaryDiagnosisName(), 255, "初步诊断名称");
+        AdmissionRules.limit(command.isolationType(), 16, "隔离类型");
+    }
+
+    private Long requirePlacement(Long targetDepartmentId, Long wardId, Long bedId) {
+        if (wardId != null) {
+            WardEntity ward = wardMapper.selectById(wardId);
+            if (ward == null) {
+                throw new DomainExceptions.ResourceNotFoundException("病区不存在");
+            }
+            if (!"ACTIVE".equals(ward.getStatus())) {
+                throw new DomainExceptions.StateConflictException("病区未启用");
+            }
+            if (!Objects.equals(ward.getDepartmentId(), targetDepartmentId)) {
+                throw new DomainExceptions.StateConflictException("病区不属于拟收治科室");
+            }
+        }
+        if (bedId == null) {
+            return wardId;
+        }
+        BedEntity bed = bedMapper.selectById(bedId);
+        if (bed == null) {
+            throw new DomainExceptions.ResourceNotFoundException("床位不存在");
+        }
+        WardEntity bedWard = bed.getWardId() == null ? null : wardMapper.selectById(bed.getWardId());
+        if (bedWard == null || !"ACTIVE".equals(bedWard.getStatus())
+                || !Objects.equals(bedWard.getDepartmentId(), targetDepartmentId)) {
+            throw new DomainExceptions.StateConflictException("床位所属病区不可用");
+        }
+        if (wardId != null && !Objects.equals(bed.getWardId(), wardId)) {
+            throw new DomainExceptions.StateConflictException("床位不属于指定病区");
+        }
+        if (!"AVAILABLE".equals(bed.getStatus())) {
+            throw new DomainExceptions.StateConflictException("床位不可用");
+        }
+        return wardId != null ? wardId : bed.getWardId();
+    }
+
+    private void requireActiveCareLevel(Long id) {
+        if (id == null) {
+            return;
+        }
+        CareLevelEntity level = careLevelMapper.selectById(id);
+        if (level == null) {
+            throw new DomainExceptions.ResourceNotFoundException("护理级别不存在");
+        }
+        if (!"ACTIVE".equals(level.getStatus())) {
+            throw new DomainExceptions.StateConflictException("护理级别未启用");
+        }
+    }
+
+    private void requireActiveRoomType(Long id) {
+        if (id == null) {
+            return;
+        }
+        RoomTypeEntity roomType = roomTypeMapper.selectById(id);
+        if (roomType == null) {
+            throw new DomainExceptions.ResourceNotFoundException("房型不存在");
+        }
+        if (!"ACTIVE".equals(roomType.getStatus())) {
+            throw new DomainExceptions.StateConflictException("房型未启用");
+        }
+    }
+
+    private StaffPort.DoctorIdentity requireActiveDoctor(String userId) {
+        StaffPort.DoctorIdentity identity;
+        try {
+            identity = staffPort.getDoctorByUser(userId);
+        } catch (DomainExceptions.ResourceNotFoundException ex) {
+            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
+        }
+        if (identity == null || identity.doctorId() == null || identity.doctorId().isBlank()
+                || !"ACTIVE".equals(identity.status())) {
+            throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
+        }
+        return identity;
+    }
+
+    private void requireApplicantOrSenior(AuthenticatedActor actor, InpatientApplicationEntity entity, String action) {
+        StaffPort.DoctorIdentity identity = requireActiveDoctor(actor.userId());
+        if (identity.doctorId().equals(AdmissionRules.text(entity.getApplicantDoctorId()))) {
+            return;
+        }
+        if (!(actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF))) {
+            throw new DomainExceptions.AccessDeniedForResourceException("只有申请医生本人或同科室上级医生可以" + action);
+        }
+        try {
+            staffPort.getDoctor(identity.doctorId(), AdmissionRules.text(entity.getApplicantDepartmentId()));
+        } catch (DomainExceptions.ResourceNotFoundException | DomainExceptions.AccessDeniedForResourceException ex) {
+            throw new DomainExceptions.AccessDeniedForResourceException("只有申请医生本人或同科室上级医生可以" + action);
+        }
+    }
+
+    private void requireCanceller(AuthenticatedActor actor, InpatientApplicationEntity entity) {
+        if (actor.hasRole(RoleCode.HEAD_NURSE)) {
+            return;
+        }
+        requireApplicantOrSenior(actor, entity, "取消");
+    }
+
+    private void requireStatus(InpatientApplicationEntity entity, String expected, String message) {
+        if (!expected.equals(entity.getStatus())) {
+            throw new DomainExceptions.StateConflictException(message);
+        }
+    }
+
+    private void requireExpectedStatus(InpatientApplicationEntity entity, String expectedStatus) {
+        if (expectedStatus != null && !expectedStatus.isBlank() && !expectedStatus.trim().equals(entity.getStatus())) {
+            throw new DomainExceptions.StateConflictException("申请状态与预期不一致");
+        }
+    }
+
+    private void requireCurrentVersion(InpatientApplicationEntity entity, long version) {
+        if (entity.getVersion() == null || entity.getVersion().longValue() != version) {
+            throw DomainExceptions.ConcurrencyConflictException.versionConflict(PersistenceFailures.VERSION_CONFLICT_MESSAGE);
+        }
+    }
+
+    private void requireOptionalVersion(InpatientApplicationEntity entity, Long version) {
+        if (version != null) {
+            requireCurrentVersion(entity, version);
+        }
+    }
+
+    private InpatientApplicationEntity requireApplication(long id) {
+        sqlSession.clearCache();
+        InpatientApplicationEntity entity = applicationMapper.selectById(id);
+        if (entity == null) {
+            throw new DomainExceptions.ResourceNotFoundException("住院申请不存在");
+        }
+        return entity;
+    }
+
+    private void touch(InpatientApplicationEntity entity) {
+        PersistenceFailures.update(() -> applicationMapper.updateById(entity), "住院申请更新冲突");
+    }
+
+    private AdmissionApplicationView reload(long id) {
+        sqlSession.clearCache();
+        InpatientApplicationEntity entity = applicationMapper.selectById(id);
+        if (entity == null) {
+            throw new DomainExceptions.ResourceNotFoundException("住院申请不存在");
+        }
+        return toView(entity);
+    }
+
+    private String reasonOf(ReasonCommand command) {
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("原因不能为空");
+        }
+        return AdmissionRules.reason(command.reason());
+    }
+
+    private <T> T write(Supplier<T> action) {
+        T result = transactionTemplate.execute(status -> action.get());
+        if (result == null) {
+            throw new IllegalStateException("写事务没有返回结果");
+        }
+        return result;
+    }
+
+    private String canonical(Object body) {
+        try {
+            return objectMapper.writeValueAsString(body);
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ValidationException("请求体无法序列化");
+        }
+    }
+
+    private AdmissionApplicationView toView(InpatientApplicationEntity entity) {
+        return new AdmissionApplicationView(
+                AdmissionRules.text(entity.getId()),
+                entity.getApplyNo(),
+                AdmissionRules.text(entity.getPatientId()),
+                AdmissionRules.text(entity.getSourceVisitId()),
+                entity.getSourceType(),
+                AdmissionRules.text(entity.getApplicantDoctorId()),
+                AdmissionRules.text(entity.getApplicantDepartmentId()),
+                AdmissionRules.text(entity.getTargetDepartmentId()),
+                entity.getPreliminaryDiagnosisCode(),
+                entity.getPreliminaryDiagnosisName(),
+                entity.getAdmissionReason(),
+                entity.getPriority(),
+                AdmissionRules.text(entity.getExpectedCareLevelId()),
+                AdmissionRules.text(entity.getPreferredRoomTypeId()),
+                AdmissionRules.on(entity.getIsolationRequired()),
+                entity.getIsolationType(),
+                AdmissionRules.on(entity.getGreenChannel()),
+                AdmissionRules.on(entity.getMissingInfoFlag()),
+                entity.getSeverity(),
+                entity.getInsuranceType(),
+                AdmissionRules.on(entity.getInsuranceOverridden()),
+                entity.getStatus(),
+                AdmissionRules.text(entity.getCurrentEncounterId()),
+                AdmissionRules.utc(entity.getSubmittedAt()),
+                AdmissionRules.utc(entity.getAcceptedAt()),
+                AdmissionRules.text(entity.getAcceptedBy()),
+                AdmissionRules.text(entity.getSourceRegistrationId()),
+                entity.getVersion() == null ? 0 : entity.getVersion(),
+                AdmissionRules.utc(entity.getCreatedAt()),
+                AdmissionRules.utc(entity.getUpdatedAt())
+        );
+    }
+
+    private record PreparedCreate(long doctorId, InsuranceSnapshot insurance) {
+    }
+}

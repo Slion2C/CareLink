@@ -30,7 +30,7 @@ public class StubPatientPort implements PatientPort {
     @Override
     public AccessCheckResult verifyAccess(String patientId, PatientAccessContext access) {
         requireAccess(access);
-        if (FORBIDDEN.equals(patientId)) {
+        if (FORBIDDEN.equals(patientId) || "10003".equals(patientId)) {
             throw new DomainExceptions.AccessDeniedForResourceException("无权访问患者 " + patientId);
         }
         if (FAIL.equals(patientId)) {
@@ -71,11 +71,14 @@ public class StubPatientPort implements PatientPort {
         if (FORBIDDEN.equals(patientId)) {
             throw new DomainExceptions.AccessDeniedForResourceException("无权查询患者过敏 " + patientId);
         }
-        if (UNKNOWN.equals(patientId)) {
+        if (UNKNOWN.equals(patientId) || "10002".equals(patientId)) {
             return new AllergyProfile("UNKNOWN", List.of());
         }
-        if (NORMAL.equals(patientId)) {
+        if (NORMAL.equals(patientId) || "10001".equals(patientId)) {
             return new AllergyProfile("NONE_KNOWN", List.of());
+        }
+        if ("10003".equals(patientId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权查询患者过敏 " + patientId);
         }
         throw new DomainExceptions.ResourceNotFoundException("患者不存在: " + patientId);
     }
@@ -99,6 +102,15 @@ public class StubPatientPort implements PatientPort {
         }
         if (NORMAL.equals(patientId)) {
             return new PatientBasic(NORMAL, "PT-10001", "张测试", "M", LocalDate.of(1990, 1, 1), 36, "YEAR", "URBAN_EMPLOYEE", "NONE_KNOWN");
+        }
+        if ("10003".equals(patientId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权访问患者 " + patientId);
+        }
+        if ("10001".equals(patientId)) {
+            return new PatientBasic("10001", "PT-10001", "张心内", "M", LocalDate.of(1980, 5, 1), 46, "YEAR", "EMPLOYEE_MI", "NONE_KNOWN");
+        }
+        if ("10002".equals(patientId)) {
+            return new PatientBasic("10002", "PT-10002", "李未知", "F", null, null, null, null, "UNKNOWN");
         }
         throw new DomainExceptions.ResourceNotFoundException("患者不存在: " + patientId);
     }
