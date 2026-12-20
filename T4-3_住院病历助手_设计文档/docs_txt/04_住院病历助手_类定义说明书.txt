@@ -3,10 +3,10 @@
 
 类定义说明书
 AI 智慧云脑诊疗平台 · 住院域
-定义住院病历助手 v1.1 的包结构、聚合、领域服务、应用服务、端口/适配器、AI 工具与 DTO，说明状态不变量和事务边界。
+定义住院病历助手 v1.2 的包结构、聚合、领域服务、应用服务、端口/适配器、AI 工具与 DTO，说明状态不变量和事务边界。
 
 | 文档编号 | T4-3 / IP-EMR / CLS |
-| 版本 / 日期 | v1.1  /  2026-12-19 |
+| 版本 / 日期 | v1.2  /  2026-12-20 |
 | 编制 | T4-3 病历助手（住院）小组 |
 | 适用范围 | 病历助手（住院域）的需求、设计、开发与团队联调 |
 | 文档状态 | 评审稿 |
@@ -14,10 +14,10 @@ AI 智慧云脑诊疗平台 · 住院域
 内部资料  ·  团队协作文档  ·  仅用于教学实训项目
 目  录
 文档控制	3
-1 设计原则与包结构	3
-1.1 设计原则	3
+1 设计原则与包结构	4
+1.1 设计原则	4
 1.2 包结构	4
-1.3 分层与调用方向	4
+1.3 分层与调用方向	5
 2 领域类图	5
 3 聚合与实体	7
 3.1 聚合清单	7
@@ -49,19 +49,20 @@ AI 智慧云脑诊疗平台 · 住院域
 | 设计方法 | 轻量 DDD + 分层架构；聚合根保护状态，应用服务编排事务，端口隔离外部依赖 |
 | 图表 | 领域类图、AI 工具执行接口、核心服务方法表 |
 | 配套 | 接口设计说明书、数据库设计说明书、需求规格说明书 |
-| 版本状态 | v1.1 评审稿；类名/方法名在团队联调后冻结 |
+| 版本状态 | v1.2 评审稿；类名/方法名在团队联调后冻结 |
 
 表 0-2 修订记录
 
 | 版本 | 日期 | 变更说明 | 编制/确认 |
 | 1.0 | 2026-12-18 | 初稿：类图、包结构、核心类、AI 工具与 DTO。 | 病历助手（住院）小组 |
 | 1.1 | 2026-12-19 | 对齐 v1.1：危急值、病区布局/责任分区、冲突、RAG 知识库、审签/质控、支付端口。 | 病历助手（住院）小组 |
+| 1.2 | 2026-12-20 | 同步统一技术栈：Java 21、OpenFeign、MyBatis-Plus、UTC、服务生成 ID、SSE、OpenPDF。 | 病历助手（住院）小组 |
 
 
 | 阅读提示  阅读顺序建议：需求规格说明书 → 技术栈确认与选型说明书 → 公共与独有边界清单 → 接口设计说明书 → 数据库设计说明书 → 类定义说明书。如需直接开发，请以接口与数据库文档为契约，先冻结字段和错误码，再拆任务。 |
 
 
-| 说明  类定义服务于实现和评审，不等同于源码。方法名可能因团队现有命名习惯微调，但聚合边界、状态迁移和 AI 工具的安全约束不应改变。运行技术栈沿用 Java 17 + Spring Boot 3 + Vue 3 + Pinia 的现有平台基线，逐项确认见《技术栈确认与选型说明书》和《公共与独有边界清单》2.3。 |
+| 说明  类定义服务于实现和评审，不等同于源码。方法名可能因团队现有命名习惯微调，但聚合边界、状态迁移和 AI 工具的安全约束不应改变。运行技术栈采用统一基线 Java 21 + Spring Boot 3.3.6 + Nacos + OpenFeign + MyBatis-Plus + Vue 3 + Pinia，逐项确认见《技术栈确认与选型说明书》和《公共与独有边界清单》2.3。 |
 
 
 [1] 1 设计原则与包结构
@@ -76,7 +77,7 @@ AI 隔离：AiGenerationJob 是后台任务；AiTool 是受控端口；模型输
 1.2 包结构
 建议包结构
 
-| com.neu.cloudbrain.inpatient ├── interfaces.rest              // Controller / DTO / 参数校验 ├── application                  // 应用服务（事务与用例编排） │   ├── admission │   ├── bed │   ├── order │   ├── emr │   ├── ai │   └── discharge ├── domain │   ├── admission                // 申请 / 住院 / 出院 │   ├── bed                      // 病区 / 床位 / 分配 │   ├── order                    // 医嘱 / 计划 / 任务 │   ├── emr                      // 病历 / 版本 / 签名 / 归档 │   ├── ai                       // 意图 / 路径 / 生成任务 │   ├── service                  // 领域服务 │   └── exception                // 领域异常 ├── infrastructure │   ├── persistence              // Repository / JPA 实现 │   ├── integration              // 公共域适配器 │   ├── config                   // 配置 / 时钟 / ID / 事务 │   └── security                 // 用户上下文 / 权限解析 └── ai.tool                      // 工具注册表 / 守卫 / 执行器 |
+| com.neu.cloudbrain.inpatient ├── interfaces.rest              // Controller / DTO / 参数校验 ├── application                  // 应用服务（事务与用例编排） │   ├── admission │   ├── bed │   ├── order │   ├── emr │   ├── ai │   └── discharge ├── domain │   ├── admission                // 申请 / 住院 / 出院 │   ├── bed                      // 病区 / 床位 / 分配 │   ├── order                    // 医嘱 / 计划 / 任务 │   ├── emr                      // 病历 / 版本 / 签名 / 归档 │   ├── ai                       // 意图 / 路径 / 生成任务 │   ├── service                  // 领域服务 │   └── exception                // 领域异常 ├── infrastructure │   ├── persistence              // Repository / MyBatis-Plus 实现 │   ├── integration              // 公共域适配器 │   ├── config                   // 配置 / 时钟 / ID / 事务 │   └── security                 // 用户上下文 / 权限解析 └── ai.tool                      // 工具注册表 / 守卫 / 执行器 |
 
 Controller 只负责参数绑定、权限入口和响应转换；应用服务是事务边界；领域层不依赖 Spring Web 或外部 HTTP 客户端。AI 工具执行器放在 ai.tool 包，但它用到的权限、确认令牌、病历校验仍由应用/领域层提供，避免工具绕过业务规则。
 1.3 分层与调用方向
@@ -86,7 +87,7 @@ Controller 只负责参数绑定、权限入口和响应转换；应用服务是
 | 接口层 | AdmissionApplicationController、EmrRecordController | 应用服务、DTO Assembler | 直接访问 Repository 或外部 HTTP |
 | 应用层 | AdmissionAppService、EmrAppService、AiAssistantAppService | 领域服务、聚合、Port | 拼 SQL、直接读写公共域数据库 |
 | 领域层 | EmrRecord、BedAssignment、BedRecommendationService | 领域对象、领域服务、领域异常 | 依赖 Controller、HTTP、Redis 客户端 |
-| 基础设施 | BedRecommendationAdapter、AiPortAdapter、JpaRepositories | 数据库、公共接口、缓存 | 反向调用 Controller |
+| 基础设施 | BedRecommendationAdapter、AiPortAdapter、MyBatisPlusRepositories | 数据库、公共接口、缓存 | 反向调用 Controller |
 
 
 [1] 2 领域类图
