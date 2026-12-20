@@ -1,0 +1,200 @@
+import axios, { type AxiosRequestConfig } from 'axios'
+import { InpatientErrorCode, type ApiResponse } from '../types/api'
+
+const REQUEST_ID_HEADER = 'X-Request-Id'
+const IDEMPOTENCY_HEADER = 'Idempotency-Key'
+
+/** 传输失败或信封无法识别时使用。不占用 50001～50012。 */
+export const TRANSPORT_FAILURE_CODE = 0
+
+type TokenProvider = () => string | null | undefined
+type UnauthorizedHandler = () => void
+
+let tokenProvider: TokenProvider | null = null
+const unauthorizedHandlers = new Set<UnauthorizedHandler>()
+
+export class ApiError extends Error {
+  readonly code: number
+  readonly traceId: string
+  readonly timestamp: string
+
+  constructor(payload: Pick<ApiResponse<unknown>, 'code' | 'message' | 'traceId' | 'timestamp'>) {
+    super(payload.message)
+    this.name = 'ApiError'
+    this.code = payload.code
+    this.traceId = payload.traceId
+    this.timestamp = payload.timestamp
+    Object.setPrototypeOf(this, new.target.prototype)
+  }
+}
+
+export function setTokenProvider(provider: TokenProvider | null): void {
+  tokenProvider = provider
+}
+
+export function onUnauthorized(handler: UnauthorizedHandler): () => void {
+  unauthorizedHandlers.add(handler)
+  return () => {
+    unauthorizedHandlers.delete(handler)
+  }
+}
+
+export function resetApiClientForTests(): void {
+  tokenProvider = null
+  unauthorizedHandlers.clear()
+}
+
+export function unwrapApiResponse<T>(payload: ApiResponse<T>): T {
+  if (!isApiEnvelope(payload)) {
+    throw invalidEnvelope(payload)
+  }
+  if (payload.code !== 200) {
+    throw new ApiError(payload)
+  }
+  return payload.data
+}
+
+export function buildWriteHeaders(idempotencyKey?: string | null, requestId?: string | null): Record<string, string> {
+  return {
+    [REQUEST_ID_HEADER]: resolveRequestId(requestId),
+    [IDEMPOTENCY_HEADER]: resolveIdempotencyKey(idempotencyKey),
+  }
+}
+
+export const http = axios.create({
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api/inpatient/v1',
+  timeout: 15_000,
+})
+
+http.interceptors.request.use((config) => {
+  const currentRequestId = config.headers.get(REQUEST_ID_HEADER)
+  if (currentRequestId == null || currentRequestId === '') {
+    config.headers.set(REQUEST_ID_HEADER, createRequestId())
+  }
+  const token = tokenProvider?.()
+  if (typeof token === 'string' && token.length > 0) {
+    config.headers.set('Authorization', `Bearer ${token}`)
+  }
+  return config
+})
+
+http.interceptors.response.use(
+  (response) => response,
+  (error: unknown) => {
+    if (!axios.isAxiosError(error)) {
+      return Promise.reject(error)
+    }
+    if (!error.response) {
+      const timedOut = error.code === 'ECONNABORTED'
+      return Promise.reject(new ApiError({
+        code: TRANSPORT_FAILURE_CODE,
+        message: timedOut ? '请求超时' : '网络不可用',
+        traceId: '',
+        timestamp: new Date().toISOString(),
+      }))
+    }
+    const body = parseBody(error.response.data)
+    if (isApiEnvelope(body)) {
+      if (error.response.status === 401 || body.code === InpatientErrorCode.UNAUTHORIZED) {
+        notifyUnauthorized()
+      }
+      return Promise.reject(new ApiError({
+        code: body.code,
+        message: typeof body.message === 'string' ? body.message : '',
+        traceId: typeof body.traceId === 'string' ? body.traceId : '',
+        timestamp: typeof body.timestamp === 'string' ? body.timestamp : '',
+      }))
+    }
+    if (error.response.status === 401) {
+      notifyUnauthorized()
+      return Promise.reject(new ApiError({
+        code: InpatientErrorCode.UNAUTHORIZED,
+        message: '未登录或登录已失效',
+        traceId: '',
+        timestamp: new Date().toISOString(),
+      }))
+    }
+    return Promise.reject(new ApiError({
+      code: TRANSPORT_FAILURE_CODE,
+      message: `HTTP ${error.response.status} 响应无法识别`,
+      traceId: '',
+      timestamp: new Date().toISOString(),
+    }))
+  },
+)
+
+export async function apiGet<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
+  const response = await http.get<ApiResponse<T>>(url, config)
+  return unwrapApiResponse(response.data)
+}
+
+export async function apiPost<T>(url: string, body: unknown, idempotencyKey?: string | null): Promise<T> {
+  const response = await http.post<ApiResponse<T>>(url, body, {
+    headers: buildWriteHeaders(idempotencyKey),
+  })
+  return unwrapApiResponse(response.data)
+}
+
+function resolveIdempotencyKey(idempotencyKey?: string | null): string {
+  if (idempotencyKey == null) {
+    return createRequestId()
+  }
+  if (idempotencyKey.length < 1 || idempotencyKey.length > 64) {
+    throw new ApiError({
+      code: InpatientErrorCode.INVALID_PARAMETER,
+      message: 'Idempotency-Key 长度必须为 1～64',
+      traceId: '',
+      timestamp: new Date().toISOString(),
+    })
+  }
+  return idempotencyKey
+}
+
+function resolveRequestId(requestId?: string | null): string {
+  if (requestId == null || requestId.length === 0) {
+    return createRequestId()
+  }
+  return requestId
+}
+
+function createRequestId(): string {
+  const randomUuid = globalThis.crypto?.randomUUID?.()
+  const raw = randomUuid ?? `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`
+  const compact = raw.replace(/-/g, '')
+  return compact.length >= 1 ? compact.slice(0, 64) : 'req'
+}
+
+function isApiEnvelope(payload: unknown): payload is ApiResponse<unknown> {
+  return Boolean(payload) && typeof payload === 'object' && Number.isInteger((payload as { code?: unknown }).code)
+}
+
+function invalidEnvelope(payload: unknown): ApiError {
+  const record = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
+  return new ApiError({
+    code: TRANSPORT_FAILURE_CODE,
+    message: '响应信封不合法',
+    traceId: typeof record.traceId === 'string' ? record.traceId : '',
+    timestamp: typeof record.timestamp === 'string' ? record.timestamp : '',
+  })
+}
+
+function parseBody(data: unknown): unknown {
+  if (typeof data !== 'string') {
+    return data
+  }
+  try {
+    return JSON.parse(data) as unknown
+  } catch {
+    return data
+  }
+}
+
+function notifyUnauthorized(): void {
+  for (const handler of [...unauthorizedHandlers]) {
+    try {
+      handler()
+    } catch {
+      // 钩子失败不能挡住原始 ApiError。
+    }
+  }
+}

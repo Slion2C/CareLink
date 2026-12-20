@@ -1,0 +1,73 @@
+# 住院病历助手运行配置。密钥只从环境变量读取，不在本文件写入真实口令。
+server:
+  port: ${SERVER_PORT:8082}
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+spring:
+  application:
+    name: inpatient-emr-service
+  jackson:
+    time-zone: UTC
+    serialization:
+      write-dates-as-timestamps: false
+  datasource:
+    url: ${INPATIENT_DB_URL:jdbc:mysql://localhost:3306/inpatient_emr?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true}
+    username: ${INPATIENT_DB_USER:inpatient}
+    password: ${INPATIENT_DB_PASSWORD:}
+    hikari:
+      pool-name: inpatient-emr
+      maximum-pool-size: 10
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    encoding: UTF-8
+  data:
+    redis:
+      host: ${INPATIENT_REDIS_HOST:localhost}
+      port: ${INPATIENT_REDIS_PORT:6379}
+      password: ${INPATIENT_REDIS_PASSWORD:}
+  cloud:
+    nacos:
+      discovery:
+        enabled: ${NACOS_ENABLED:false}
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:carelink-dev}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        fail-fast: false
+      config:
+        enabled: ${NACOS_ENABLED:false}
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:carelink-dev}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        file-extension: yaml
+        import-check:
+          enabled: false
+  sql:
+    init:
+      mode: never
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: assign_id
+
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+
+carelink:
+  redis-key-prefix: ${REDIS_KEY_PREFIX:ip:}
+  common-base-url: ${CARELINK_COMMON_BASE_URL:http://localhost:8081}
+  registration-base-url: ${CARELINK_REGISTRATION_BASE_URL:http://localhost:8081}
+  pay-base-url: ${CARELINK_PAY_BASE_URL:http://localhost:8081}
+  ai-base-url: ${CARELINK_AI_BASE_URL:http://localhost:8081}

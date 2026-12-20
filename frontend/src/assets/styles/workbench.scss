@@ -1,0 +1,70 @@
+.workbench {
+  min-height: 100vh;
+
+  &__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--header-h);
+    padding: 0 24px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+
+  &__brand {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  &__subtitle {
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  &__clock {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 13px;
+  }
+
+  &__main {
+    display: grid;
+    grid-template-columns: minmax(280px, 420px) minmax(280px, 1fr);
+    gap: 16px;
+    padding: 24px;
+  }
+
+  &__meta {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+  }
+
+  &__meta div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  &__meta dt {
+    color: var(--muted);
+  }
+
+  &__meta dd {
+    margin: 0;
+    font-family: var(--font-mono);
+  }
+}
+
+@media (max-width: 800px) {
+  .workbench__main {
+    grid-template-columns: 1fr;
+  }
+}

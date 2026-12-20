@@ -1,0 +1,85 @@
+package com.carelink.inpatient.infrastructure.integration.port;
+
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.fasterxml.jackson.databind.JsonNode;
+import reactor.core.publisher.Flux;
+
+import java.util.List;
+
+/**
+ * 公共 AI 防腐层。AI-001 走 SSE，AI-002 读取结构化 output。
+ * 场景字段仍在对接评审中，本端口只携带 sceneCode 与不透明 JSON，不在这里发明临床字段。
+ * 模型不直接写病历；脱敏、证据和确认令牌由住院服务负责。
+ */
+public interface AiPort {
+
+    Flux<AiStreamEvent> chatStream(AiChatRequest request);
+
+    AiStructuredResponse structured(AiStructuredRequest request);
+
+    /**
+     * 联合设计冻结的 7 个住院 sceneCode。未注册场景不得调用。
+     */
+    enum InpatientAiScene {
+        EMR_GENERATION,
+        DOCTOR_INTENT,
+        INPATIENT_DOCTOR_RANK,
+        PATHWAY_RECOMMEND,
+        ORDER_REVIEW,
+        HANDOVER_SUMMARY,
+        EMR_CHAT
+    }
+
+    record AiMessage(String role, String content) {
+        public AiMessage {
+            if (!"user".equals(role) && !"assistant".equals(role)) {
+                throw new DomainExceptions.ValidationException("AI 消息 role 仅允许 user 或 assistant");
+            }
+        }
+    }
+
+    record AiChatRequest(
+            String requestId,
+            InpatientAiScene sceneCode,
+            List<AiMessage> messages,
+            String promptVersion
+    ) {
+    }
+
+    record AiStructuredRequest(
+            String requestId,
+            InpatientAiScene sceneCode,
+            String schemaVersion,
+            JsonNode input
+    ) {
+        public AiStructuredRequest {
+            if (schemaVersion == null || schemaVersion.isBlank()) {
+                schemaVersion = "1";
+            }
+            if (!"1".equals(schemaVersion)) {
+                throw new DomainExceptions.ValidationException("AI schemaVersion 仅支持 \"1\"");
+            }
+        }
+    }
+
+    record AiStructuredResponse(
+            String requestId,
+            String modelVersion,
+            String promptVersion,
+            JsonNode output
+    ) {
+    }
+
+    /**
+     * SSE 事件。delta 为增量，done 带 finishReason，error 带错误码与 traceId。
+     */
+    record AiStreamEvent(
+            String event,
+            String requestId,
+            String delta,
+            String finishReason,
+            String errorCode,
+            String traceId
+    ) {
+    }
+}

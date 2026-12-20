@@ -1,0 +1,109 @@
+package com.carelink.inpatient.infrastructure.integration.port;
+
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * 患者与过敏防腐层，对接余组 COM-02、COM-03、COM-04、COM-13。
+ * 查询失败必须抛出异常，禁止返回空列表冒充无过敏。医保类型未知保持 null，禁止默认 SELF_PAY。
+ */
+public interface PatientPort {
+
+    PatientBasic getPatientBasic(String patientId, PatientAccessContext access);
+
+    AccessCheckResult verifyAccess(String patientId, PatientAccessContext access);
+
+    List<PatientBasic> batchGetBasic(String purpose, List<PatientBatchItem> items);
+
+    AllergyProfile getAllergies(String patientId, PatientAccessContext access);
+
+    /**
+     * 与 patientId 同层传递。purpose 必填。
+     * INPATIENT_RECORD、NURSING 必须带 encounterId。
+     * INPATIENT_APPLICATION 在 A-01 建单前允许暂无 applicationId 与 registrationId，调用方仍须有可核验的受理依据。
+     */
+    record PatientAccessContext(
+            String purpose,
+            String applicationId,
+            String encounterId,
+            String registrationId
+    ) {
+        public static final String PURPOSE_INPATIENT_APPLICATION = "INPATIENT_APPLICATION";
+        public static final String PURPOSE_INPATIENT_RECORD = "INPATIENT_RECORD";
+        public static final String PURPOSE_NURSING = "NURSING";
+
+        public PatientAccessContext {
+            if (purpose == null || purpose.isBlank()) {
+                throw new DomainExceptions.ValidationException("患者访问必须携带 purpose");
+            }
+            validate(purpose, encounterId);
+        }
+
+        public void validate() {
+            validate(purpose, encounterId);
+        }
+
+        private static void validate(String purpose, String encounterId) {
+            switch (purpose) {
+                case PURPOSE_INPATIENT_RECORD, PURPOSE_NURSING -> {
+                    if (encounterId == null || encounterId.isBlank()) {
+                        throw new DomainExceptions.ValidationException("purpose=" + purpose + " 必须携带 encounterId");
+                    }
+                }
+                case PURPOSE_INPATIENT_APPLICATION -> {
+                    // 建单前可以没有 applicationId / registrationId。
+                }
+                default -> throw new DomainExceptions.ValidationException("住院域不支持的患者访问 purpose: " + purpose);
+            }
+        }
+    }
+
+    record PatientBatchItem(
+            String patientId,
+            String registrationId,
+            String encounterId,
+            String applicationId
+    ) {
+    }
+
+    /**
+     * allergyStatus：UNKNOWN / NONE_KNOWN / HAS_ALLERGY。UNKNOWN 不得显示为无过敏。
+     */
+    record PatientBasic(
+            String patientId,
+            String patientNo,
+            String patientName,
+            String gender,
+            LocalDate birthDate,
+            Integer age,
+            String ageUnit,
+            String insuranceType,
+            String allergyStatus
+    ) {
+    }
+
+    record AccessCheckResult(boolean allowed, String patientId, String relationType) {
+    }
+
+    record AllergyItem(
+            String allergyId,
+            String allergyType,
+            String allergenName,
+            String reaction,
+            String severity,
+            String sourceType,
+            String status
+    ) {
+    }
+
+    record AllergyProfile(String allergyStatus, List<AllergyItem> items) {
+        public AllergyProfile {
+            if (items == null) {
+                throw new DomainExceptions.ValidationException("过敏查询失败时禁止用空列表冒充无过敏");
+            }
+            items = List.copyOf(items);
+        }
+    }
+}

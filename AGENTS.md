@@ -45,24 +45,28 @@
    - **Grok → OpenCode（交付单）**：改动文件清单 + 关键实现说明 + 自测命令与输出 + 已知边界；
    - **OpenCode → AGY/Grok（审查单）**：`APPROVE` / `REQUEST_CHANGES` + 按 `BLOCKER/MAJOR/MINOR` 列出 `文件:行号` 与修复要求。
 
-### 2.3 Herdr 统一视图跨 Pane `idle` 协同规范
+### 2.3 Herdr-Core（`hc`）统一视图跨 Pane `idle` 协同规范
 
-当各 Agent 运行在同一 Herdr Workspace / Tab 的不同 Pane 内时，跨 Pane 调度必须严格遵守 `herdr` skill 规则：
+当 AGY / Grok / OpenCode 运行在同一 `herdr-core` Tab 的不同 Pane 内时，跨 Pane 调度必须严格遵守 `hc --skill` 规则（**本机使用 `herdr-core` 的 `hc` CLI，不是旧版 desktop `herdr`**）：
 
-1. **环境前置检查**：执行任何 `herdr` 控制命令前先确认当前处于 Herdr 托管环境（PowerShell：`$env:HERDR_ENV -eq "1"`；bash：`test "${HERDR_ENV:-}" = 1`）；非 Herdr 环境不得尝试控制外部会话。
-2. **统一视图发现与命名**：
-   - 先通过 `herdr agent list` 与 `herdr pane list --workspace "$HERDR_WORKSPACE_ID"` 从 JSON 输出读取真实 `pane_id` 与存活 agent 名称（禁止凭侧边栏顺序猜测 ID）。
-   - 如需在同一 Tab 内拉起缺失的同级 Pane，使用 `--current --cwd "$PWD" --no-focus`（保持统一视图与当前焦点不被打断），Agent 命名使用唯一小写标识（正则 `[a-z][a-z0-9_-]{0,31}`，建议：`agy-lead`、`grok-coder`、`opencode-reviewer`）。
+1. **环境前置检查**：执行任何 `hc` 控制命令前先确认当前处于 `herdr-core` 托管环境（PowerShell：`$env:HC_TERMINAL_ID` 与 `$env:HC_TERMINAL_SOCKET` 非空）；`$env:HC_TERMINAL_ID` 即当前 Agent 自身地址。
+2. **统一视图发现**：
+   - 执行 `hc ls --table`（或 `hc ls` 读取 JSON）查看同一 Tab（`WHERE`）内的活跃终端、Agent 类型与实时状态（例如 `t1m` = `antigravity`、`t1q` = `grok`、`t1p` = `opencode`），禁止凭印象猜测终端 ID。
+   - 如需补充新终端，使用 `hc run --bg --name <role> --cwd <repo-path> ...`；但若同 Tab 内已有对应的存活 Agent Pane，直接复用现有终端，不重复拉起。
 3. **`idle` / `done` 状态门禁（空闲再派发）**：
-   - 派发前先执行 `herdr agent get <agent-name>` 检查生命周期状态：
-     - **`idle` 或 `done`**：就绪，可直接下发交接单：`herdr agent prompt <agent-name> "<交接单内容>" --wait --timeout 180000`；
-     - **`working`**：目标 Pane 正在执行中，**禁止直接打断或重复塞 Prompt**，先等待其落稳：`herdr agent wait <agent-name> --timeout 180000`；
-     - **`blocked`**：目标 Agent 正在等待用户审批/提问（`agent prompt` 会返回 `agent_blocked`），先用 `herdr agent read <agent-name> --source recent-unwrapped --lines 120` 读取界面内容并上报用户，不得擅自代答敏感确认；
-     - **`unknown`**：不代表已完成，必须先 `agent read` 核对当前屏幕状态再决定动作。
-4. **结果回读与异常防重**：
-   - 等待结束后通过 `herdr agent read <agent-name> --source recent-unwrapped --lines 120` 读取完整回报；若滚动缓冲被截断，再要求目标 Agent 将结论写入临时 Markdown 文件并仅回复文件路径。
-   - 若返回 `timeout` 或 `agent_prompt_stalled`，**严禁盲目重发同一 Prompt**，必须先 `agent get` + `agent read` 确认是否已送达或卡在审批界面。
-5. **Herdr 安全红线**：禁止关闭非自己创建的 Workspace / Tab / Pane；禁止运行 `herdr server stop` 或杀死主 Herdr 进程；单 Agent 非 Herdr 会话时，由当前 Agent 依次履行上述三角色职责并完成自审。
+   - 派发前先执行 `hc get <t>` 检查目标 Pane 生命周期状态（来自 OSC 7501 报告，不凭屏幕文本猜测）：
+     - **`idle` 或 `done`**：就绪，可直接下发交接单（长任务单建议先写入 `.agent-handoff/` 临时文件，再传路径）：
+       `hc send <t> "<简洁指令与任务单路径>。完成或阻塞时请执行 hc send $env:HC_TERMINAL_ID 汇报结果。"`
+     - **`working`**：目标 Pane 正在执行中，**禁止打断或重复塞消息**，先用 `hc wait <t>` 等待其停止工作（每次工具调用最多一次 `hc wait`，禁止在循环里轮询或 `sleep`）；
+     - **`blocked`**：目标 Agent 正在等待用户审批/提问（`hc send` 会拒绝），先用 `hc read --lines 100 <t>` 查看界面并上报用户，**严禁使用 `--force` 绕过权限确认**；
+     - **`error`**：先 `hc read --lines 100 <t>` 定位原因再决定后续动作。
+4. **结果回读与防双向互等死锁（实战铁律）**：
+   - **主控派发**给子 Agent 前先 `hc get <t>` 确认 `idle`/`done` 再 `hc send <t>`，随后**结束本轮释放主控为 `idle`**，避免长期阻塞导致子 Agent 回报排队；
+   - **子 Agent 回报**给主控时，**直接执行 `hc send <主控ID> "..."`，严禁先执行 `hc wait <主控ID>`**（否则会与主控形成双向互等死锁）。
+   - 收到 `<hc from="<t> ...">...</hc>` 子 Agent 回报后，必须先阅读实际改动或报告文件再做结论，禁止凭预期臆断成功。
+   - 若子 Agent 回报被截断，用 `hc read --lines 120 <t>` 读取完整输出，或要求其把长报告写入 `.agent-handoff/` 文件并仅回传路径。
+   - 若 `send --wait` 返回 `not_started` 或超时，**严禁盲目重发**，先 `hc get <t>` + `hc read --lines 100 <t>` 核实是否已送达。
+5. **Herdr-Core 安全红线**：禁止执行 `hc server stop` / `hc server restart` 影响用户全部终端；禁止 `hc kill` 非自己启动的同级 Pane；单 Agent 非 `herdr-core` 环境时，由当前 Agent 依次履行三角色职责并完成自审。
 
 ---
 
@@ -87,9 +91,9 @@
 | 查阅联合设计总文档 | `git show main:docs/余沈两组联合设计/02_服务间接口.md` | 随时核对跨组权威契约 |
 | 原型类型检查 | `cd inpatient-emr-prototype; npm run type-check` | `vue-tsc --noEmit` |
 | 原型构建检查 | `cd inpatient-emr-prototype; npm run build` | `vite build` |
-| 正式后端全量测试 | `cd backend; mvn -B test` | 脚手架就绪后按实际路径更新 |
-| 正式后端单测（定点） | `cd backend; mvn -B test -Dtest=<ClassName> -Dsurefire.failIfNoSpecifiedTests=false` | 快速反馈循环 |
-| 正式前端测试与构建 | `cd frontend; npm run type-check; npm run test; npm run build` | 脚手架就绪后按实际路径更新 |
+| 正式后端全量测试 | `$env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot"; cd backend; mvn -B test` | 显式指定本机 JDK 21，避免回落到 JDK 17 |
+| 正式后端单测（定点） | `$env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot"; cd backend; mvn -B test -Dtest=<ClassName> -Dsurefire.failIfNoSpecifiedTests=false` | 快速反馈循环 |
+| 正式前端测试与构建 | `cd frontend; npm run type-check; npm run test; npm run build` | 含 `vue-tsc`、Vitest 与 `vite build` |
 
 **退出条件（Definition of Done）**：改动对应的编译、类型检查、单元测试全部退出码 `0`；无未解释的警告/跳过用例；数据库变更附带可重复验证的 Flyway / SQL 迁移脚本。
 

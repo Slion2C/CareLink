@@ -1,0 +1,23 @@
+:root {
+  --bg: oklch(97.5% 0.006 160);
+  --surface: oklch(99% 0.004 160);
+  --fg: oklch(18% 0.015 160);
+  --muted: oklch(48% 0.01 160);
+  --border: oklch(89% 0.007 160);
+  --accent: oklch(54% 0.12 160);
+  --accent-soft: color-mix(in oklch, var(--accent) 14%, transparent);
+  --success: oklch(54% 0.16 145);
+  --danger: oklch(54% 0.18 35);
+  --header-h: 56px;
+  --radius-md: 10px;
+  --shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.05);
+  --font-body: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+}

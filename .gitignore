@@ -1,0 +1,42 @@
+# OS & Editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+~$*.docx
+~$*.xlsx
+
+# Environment & Secrets (NEVER commit real secrets)
+.env
+.env.*
+!.env.example
+application-local-secret.yml
+
+# Java / Maven
+target/
+*.jar
+*.war
+*.ear
+*.log
+hs_err_pid*
+
+# Node / Frontend
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.local
+.vite/
+*.tsbuildinfo
+
+# Test & Temporary outputs
+.pytest_cache/
+.agent-handoff/
+tmp/
+*.tmp
