@@ -58,6 +58,8 @@ function logout() {
         <el-menu-item index="/">住院工作台</el-menu-item>
         <el-menu-item v-if="showClinicalNav" index="/admissions">入院申请与接收</el-menu-item>
         <el-menu-item v-if="showClinicalNav" index="/beds">病区床位看板</el-menu-item>
+        <el-menu-item v-if="showClinicalNav" index="/orders">住院医嘱</el-menu-item>
+        <el-menu-item v-if="showClinicalNav" index="/nursing">护理任务与工作量</el-menu-item>
         <el-menu-item v-if="auth.canManageConfig" index="/config">基础配置管理</el-menu-item>
       </el-menu>
       <div v-if="showDemoSwitch" class="shell__demo">

@@ -1,0 +1,671 @@
+package com.carelink.inpatient.application.nursing;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.carelink.inpatient.application.admission.AdmissionRules;
+import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
+import com.carelink.inpatient.application.nursing.NursingModels.TaskAssignRequest;
+import com.carelink.inpatient.application.nursing.NursingModels.TaskCompleteRequest;
+import com.carelink.inpatient.application.order.OrderModels.ReasonRequest;
+import com.carelink.inpatient.application.order.OrderModels.VersionedActionRequest;
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.domain.service.InpatientNursePolicy;
+import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
+import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.NurseZoneEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.OrderExecutionPlanEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.NurseZoneMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPlanMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.infrastructure.security.ActorContext;
+import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.ibatis.session.SqlSession;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.Supplier;
+
+/**
+ * 护理任务写操作。角色校验在幂等门禁之前；会让同一事务继续的 400/403/409 在进入写事务前抛出。
+ */
+@Service
+public class NursingCommandService {
+
+    private static final String DUPLICATE_TASK = "护理任务冲突";
+    private static final String DUPLICATE_PLAN = "执行计划已存在";
+    private static final String DUPLICATE_ORDER = "医嘱编号冲突";
+    private static final String DUPLICATE_CHARGE = "费用项已存在";
+
+    private final ExecutionTaskMapper taskMapper;
+    private final OrderExecutionPlanMapper planMapper;
+    private final InpatientOrderMapper orderMapper;
+    private final InpatientChargeItemMapper chargeMapper;
+    private final WardMapper wardMapper;
+    private final NurseZoneMapper zoneMapper;
+    private final NursingWorkloadService workload;
+    private final StaffPort staffPort;
+    private final InpatientNursePolicy nursePolicy;
+    private final IdempotencyGuard idempotencyGuard;
+    private final ObjectMapper objectMapper;
+    private final SqlSession sqlSession;
+    private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
+
+    public NursingCommandService(
+            ExecutionTaskMapper taskMapper,
+            OrderExecutionPlanMapper planMapper,
+            InpatientOrderMapper orderMapper,
+            InpatientChargeItemMapper chargeMapper,
+            WardMapper wardMapper,
+            NurseZoneMapper zoneMapper,
+            NursingWorkloadService workload,
+            StaffPort staffPort,
+            InpatientNursePolicy nursePolicy,
+            IdempotencyGuard idempotencyGuard,
+            ObjectMapper objectMapper,
+            SqlSession sqlSession,
+            Clock clock,
+            PlatformTransactionManager transactionManager
+    ) {
+        this.taskMapper = taskMapper;
+        this.planMapper = planMapper;
+        this.orderMapper = orderMapper;
+        this.chargeMapper = chargeMapper;
+        this.wardMapper = wardMapper;
+        this.zoneMapper = zoneMapper;
+        this.workload = workload;
+        this.staffPort = staffPort;
+        this.nursePolicy = nursePolicy;
+        this.idempotencyGuard = idempotencyGuard;
+        this.objectMapper = objectMapper;
+        this.sqlSession = sqlSession;
+        this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
+
+    public ExecutionTask assign(String taskId, String idempotencyKey, TaskAssignRequest command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.HEAD_NURSE);
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("请求体不能为空");
+        }
+        NursingRules.requireVersion(command.version());
+        long id = NursingRules.parseId(taskId, "护理任务编号");
+        long nurseId = NursingRules.nurseKey(command.nurseId());
+        String shift = NursingRules.oneOf(command.shiftCode(), NursingRules.SHIFTS, "班次");
+        return idempotencyGuard.execute(actor.userId(), "E-02:" + id, idempotencyKey, canonical(command), () -> {
+            previewAssign(actor, id, nurseId, command.version());
+            return named(write(() -> applyAssign(actor, id, nurseId, shift, command.version())));
+        });
+    }
+
+    public ExecutionTask start(String taskId, String idempotencyKey, VersionedActionRequest command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.NURSE, RoleCode.HEAD_NURSE);
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("请求体不能为空");
+        }
+        NursingRules.requireVersion(command.version());
+        long id = NursingRules.parseId(taskId, "护理任务编号");
+        return idempotencyGuard.execute(actor.userId(), "E-03:" + id, idempotencyKey, canonical(command), () -> {
+            previewExecutable(actor, id, command.version(), NursingRules.STARTABLE, "当前状态不能开始护理任务");
+            return named(write(() -> applyStart(actor, id, command.version())));
+        });
+    }
+
+    public ExecutionTask complete(String taskId, String idempotencyKey, TaskCompleteRequest command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.NURSE, RoleCode.HEAD_NURSE);
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("请求体不能为空");
+        }
+        NursingRules.requireVersion(command.version());
+        String outcome = NursingRules.oneOf(command.status(), NursingRules.COMPLETE_STATUSES, "执行状态");
+        String note = resolveNote(outcome, command.note());
+        long id = NursingRules.parseId(taskId, "护理任务编号");
+        return idempotencyGuard.execute(actor.userId(), "E-04:" + id, idempotencyKey, canonical(command), () -> {
+            previewComplete(actor, id, command.version(), outcome, note, command.result());
+            return named(write(() -> applyComplete(actor, id, command.version(), outcome, note, command.result())));
+        });
+    }
+
+    public ExecutionTask skip(String taskId, String idempotencyKey, ReasonRequest command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.NURSE, RoleCode.HEAD_NURSE);
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("请求体不能为空");
+        }
+        NursingRules.requireVersion(command.version());
+        String reason = AdmissionRules.reason(command.reason());
+        long id = NursingRules.parseId(taskId, "护理任务编号");
+        return idempotencyGuard.execute(actor.userId(), "E-05:" + id, idempotencyKey, canonical(command), () -> {
+            previewExecutable(actor, id, command.version(), NursingRules.SUBMITTABLE, "当前状态不能跳过护理任务");
+            assertExpectedStatus(id, command.expectedStatus());
+            return named(write(() -> applySkip(actor, id, command.version(), reason, command.expectedStatus())));
+        });
+    }
+
+    private void previewAssign(AuthenticatedActor actor, long id, long nurseId, Long version) {
+        Loaded loaded = loadWritable(actor, id, version, NursingRules.ASSIGNABLE, "当前状态不能分派护理任务");
+        nursePolicy.requireEligibleInpatientNurse(Long.toString(nurseId), departmentOf(loaded.ward()));
+    }
+
+    private ExecutionTask applyAssign(AuthenticatedActor actor, long id, long nurseId, String shift, Long version) {
+        Loaded loaded = loadWritable(actor, id, version, NursingRules.ASSIGNABLE, "当前状态不能分派护理任务");
+        nursePolicy.requireEligibleInpatientNurse(Long.toString(nurseId), departmentOf(loaded.ward()));
+        workload.lockWard(loaded.task().getWardId());
+        ExecutionTaskEntity task = loaded.task();
+        Long previousNurse = task.getAssignedNurseId();
+        String previousShift = task.getShiftCode();
+        task.setAssignedNurseId(nurseId);
+        task.setShiftCode(shift);
+        if ("PENDING".equals(task.getStatus())) {
+            task.setStatus("ASSIGNED");
+        }
+        task.setUpdatedBy(NursingRules.actorId(actor));
+        touchTask(task);
+        refreshAssign(task, previousNurse, previousShift, actor);
+        return present(task.getId());
+    }
+
+    private void previewExecutable(
+            AuthenticatedActor actor,
+            long id,
+            Long version,
+            java.util.Set<String> allowed,
+            String message
+    ) {
+        Loaded loaded = loadWritable(actor, id, version, allowed, message);
+        ActingNurse nurse = actingNurse(actor, loaded.ward());
+        assertCanExecute(loaded.task(), nurse);
+    }
+
+    private ExecutionTask applyStart(AuthenticatedActor actor, long id, Long version) {
+        Loaded loaded = loadWritable(actor, id, version, NursingRules.STARTABLE, "当前状态不能开始护理任务");
+        ActingNurse nurse = actingNurse(actor, loaded.ward());
+        assertCanExecute(loaded.task(), nurse);
+        workload.lockWard(loaded.task().getWardId());
+        ExecutionTaskEntity task = loaded.task();
+        claim(task, nurse);
+        task.setStatus("IN_PROGRESS");
+        task.setStartedAt(AdmissionRules.utcNow(clock));
+        task.setUpdatedBy(NursingRules.actorId(actor));
+        touchTask(task);
+        refreshCurrent(task, actor);
+        return present(task.getId());
+    }
+
+    private void previewComplete(
+            AuthenticatedActor actor,
+            long id,
+            Long version,
+            String outcome,
+            String note,
+            JsonNode result
+    ) {
+        Loaded loaded = loadWritable(actor, id, version, NursingRules.SUBMITTABLE, "当前状态不能提交护理任务");
+        ActingNurse nurse = actingNurse(actor, loaded.ward());
+        assertCanExecute(loaded.task(), nurse);
+        resolveDoubleCheck(loaded.task(), outcome, result, nurse.id(), departmentOf(loaded.ward()));
+        if (("PATIENT_REFUSED".equals(outcome) || "DELAYED".equals(outcome)) && note == null) {
+            throw new DomainExceptions.ValidationException("该执行状态必须填写说明");
+        }
+    }
+
+    private ExecutionTask applyComplete(
+            AuthenticatedActor actor,
+            long id,
+            Long version,
+            String outcome,
+            String note,
+            JsonNode result
+    ) {
+        Loaded loaded = loadWritable(actor, id, version, NursingRules.SUBMITTABLE, "当前状态不能提交护理任务");
+        ActingNurse nurse = actingNurse(actor, loaded.ward());
+        assertCanExecute(loaded.task(), nurse);
+        Long checker = resolveDoubleCheck(loaded.task(), outcome, result, nurse.id(), departmentOf(loaded.ward()));
+        workload.lockWard(loaded.task().getWardId());
+        lockParentOrder(loaded.task());
+        ExecutionTaskEntity task = reloadTask(id, version, NursingRules.SUBMITTABLE, "当前状态不能提交护理任务");
+        assertCanExecute(task, nurse);
+        claim(task, nurse);
+        task.setStatus(outcome);
+        task.setExecutionNote(note);
+        task.setResultJson(ConfigJson.write(objectMapper, result));
+        if (checker != null) {
+            task.setDoubleCheckBy(checker);
+            task.setDoubleCheckAt(AdmissionRules.utcNow(clock));
+        }
+        if (!"DELAYED".equals(outcome)) {
+            task.setExecutedAt(AdmissionRules.utcNow(clock));
+        }
+        task.setUpdatedBy(NursingRules.actorId(actor));
+        touchTask(task);
+        linkPlan(task, outcome, actor);
+        refreshCurrent(task, actor);
+        return present(task.getId());
+    }
+
+    private ExecutionTask applySkip(AuthenticatedActor actor, long id, Long version, String reason, String expectedStatus) {
+        Loaded loaded = loadWritable(actor, id, version, NursingRules.SUBMITTABLE, "当前状态不能跳过护理任务");
+        if (expectedStatus != null && !expectedStatus.isBlank() && !expectedStatus.equals(loaded.task().getStatus())) {
+            throw new DomainExceptions.StateConflictException("护理任务状态已变化");
+        }
+        ActingNurse nurse = actingNurse(actor, loaded.ward());
+        assertCanExecute(loaded.task(), nurse);
+        workload.lockWard(loaded.task().getWardId());
+        lockParentOrder(loaded.task());
+        ExecutionTaskEntity task = reloadTask(id, version, NursingRules.SUBMITTABLE, "当前状态不能跳过护理任务");
+        if (expectedStatus != null && !expectedStatus.isBlank() && !expectedStatus.equals(task.getStatus())) {
+            throw new DomainExceptions.StateConflictException("护理任务状态已变化");
+        }
+        assertCanExecute(task, nurse);
+        claim(task, nurse);
+        task.setStatus("SKIPPED");
+        task.setSkipReason(reason);
+        task.setExecutedAt(AdmissionRules.utcNow(clock));
+        task.setUpdatedBy(NursingRules.actorId(actor));
+        touchTask(task);
+        linkPlan(task, "SKIPPED", actor);
+        refreshCurrent(task, actor);
+        return present(task.getId());
+    }
+
+    private Loaded loadWritable(
+            AuthenticatedActor actor,
+            long id,
+            Long version,
+            java.util.Set<String> allowed,
+            String message
+    ) {
+        refreshSession();
+        ExecutionTaskEntity task = requireTask(id);
+        WardEntity ward = requireWard(task.getWardId());
+        assertWard(actor, ward);
+        NursingRules.assertStatus(task, allowed, message);
+        NursingRules.requireMatch(task.getVersion(), version);
+        return new Loaded(task, ward);
+    }
+
+    private ActingNurse actingNurse(AuthenticatedActor actor, WardEntity ward) {
+        StaffPort.NurseIdentity identity;
+        try {
+            identity = staffPort.getNurseByUser(actor.userId());
+        } catch (DomainExceptions.ResourceNotFoundException ex) {
+            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的护士档案");
+        }
+        if (identity == null) {
+            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的护士档案");
+        }
+        long nurseId = NursingRules.nurseKey(identity.nurseId());
+        nursePolicy.requireEligibleInpatientNurse(Long.toString(nurseId), departmentOf(ward));
+        return new ActingNurse(nurseId, actor.hasRole(RoleCode.HEAD_NURSE));
+    }
+
+    private void assertExpectedStatus(long id, String expectedStatus) {
+        if (expectedStatus == null || expectedStatus.isBlank()) {
+            return;
+        }
+        refreshSession();
+        ExecutionTaskEntity current = requireTask(id);
+        if (!expectedStatus.equals(current.getStatus())) {
+            throw new DomainExceptions.StateConflictException("护理任务状态已变化");
+        }
+    }
+
+    private static void assertCanExecute(ExecutionTaskEntity task, ActingNurse nurse) {
+        if (task.getAssignedNurseId() != null
+                && !task.getAssignedNurseId().equals(nurse.id())
+                && !nurse.headNurse()) {
+            throw new DomainExceptions.AccessDeniedForResourceException("不能执行其他护士的护理任务");
+        }
+    }
+
+    private static void claim(ExecutionTaskEntity task, ActingNurse nurse) {
+        if (task.getAssignedNurseId() == null) {
+            task.setAssignedNurseId(nurse.id());
+        }
+    }
+
+    private Long resolveDoubleCheck(ExecutionTaskEntity task, String outcome, JsonNode result, long executorId, String departmentId) {
+        boolean highRisk = task.getHighRisk() != null && task.getHighRisk() == 1;
+        if (!highRisk || (!"COMPLETED".equals(outcome) && !"PARTIAL".equals(outcome))) {
+            return null;
+        }
+        String raw = doubleCheckText(result);
+        if (raw == null) {
+            if (!soloAllowed(task.getWardId(), executorId)) {
+                throw new DomainExceptions.ValidationException("高危操作需要第二名护士核对");
+            }
+            return null;
+        }
+        long checker;
+        try {
+            checker = Long.parseLong(raw);
+        } catch (NumberFormatException ex) {
+            throw new DomainExceptions.ValidationException("双核护士编号格式错误");
+        }
+        if (checker == executorId) {
+            throw new DomainExceptions.ValidationException("高危操作不能由执行护士本人核对");
+        }
+        nursePolicy.requireEligibleInpatientNurse(Long.toString(checker), departmentId);
+        return checker;
+    }
+
+    private boolean soloAllowed(Long wardId, long nurseId) {
+        if (wardId == null) {
+            return false;
+        }
+        Long count = zoneMapper.selectCount(new LambdaQueryWrapper<NurseZoneEntity>()
+                .eq(NurseZoneEntity::getWardId, wardId)
+                .eq(NurseZoneEntity::getPrimaryNurseId, nurseId)
+                .eq(NurseZoneEntity::getStatus, "ACTIVE")
+                .eq(NurseZoneEntity::getAllowSoloHighRisk, 1));
+        return count != null && count > 0;
+    }
+
+    private static String doubleCheckText(JsonNode result) {
+        if (result == null || result.isNull() || !result.isObject()) {
+            return null;
+        }
+        JsonNode node = result.get("doubleCheckBy");
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        String text = node.asText().trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    private static String resolveNote(String outcome, String note) {
+        String text = note == null ? "" : note.trim();
+        if (("PATIENT_REFUSED".equals(outcome) || "DELAYED".equals(outcome)) && text.isEmpty()) {
+            throw new DomainExceptions.ValidationException("该执行状态必须填写说明");
+        }
+        if (text.isEmpty()) {
+            return null;
+        }
+        if (text.length() > 1000) {
+            throw new DomainExceptions.ValidationException("执行说明不能超过 1000 字");
+        }
+        return text;
+    }
+
+    private void linkPlan(ExecutionTaskEntity task, String outcome, AuthenticatedActor actor) {
+        if (task.getPlanId() == null || "DELAYED".equals(outcome)) {
+            return;
+        }
+        OrderExecutionPlanEntity plan = reloadPlan(task.getPlanId());
+        if ("COMPLETED".equals(outcome) || "PARTIAL".equals(outcome)) {
+            plan.setStatus("EXECUTED");
+        } else if ("PATIENT_REFUSED".equals(outcome) || "SKIPPED".equals(outcome)) {
+            plan.setStatus("SKIPPED");
+        } else {
+            return;
+        }
+        plan.setUpdatedBy(NursingRules.actorId(actor));
+        touchPlan(plan);
+        if ("SKIPPED".equals(plan.getStatus())) {
+            refund(plan.getId(), actor);
+        }
+        maybeCompleteOrder(plan.getOrderId(), actor);
+    }
+
+    private void refund(Long planId, AuthenticatedActor actor) {
+        List<InpatientChargeItemEntity> charges = chargeMapper.selectList(new LambdaQueryWrapper<InpatientChargeItemEntity>()
+                .eq(InpatientChargeItemEntity::getSourceType, "ORDER_ITEM")
+                .eq(InpatientChargeItemEntity::getSourceId, planId)
+                .in(InpatientChargeItemEntity::getStatus, NursingRules.REFUNDABLE));
+        for (InpatientChargeItemEntity charge : charges) {
+            charge.setStatus("REFUND_PENDING");
+            charge.setUpdatedBy(NursingRules.actorId(actor));
+            touchCharge(charge);
+        }
+    }
+
+    private void maybeCompleteOrder(Long orderId, AuthenticatedActor actor) {
+        if (orderId == null) {
+            return;
+        }
+        sqlSession.flushStatements();
+        sqlSession.clearCache();
+        List<OrderExecutionPlanEntity> plans = planMapper.selectList(new LambdaQueryWrapper<OrderExecutionPlanEntity>()
+                .eq(OrderExecutionPlanEntity::getOrderId, orderId)
+                .last("FOR UPDATE"));
+        if (plans.isEmpty()) {
+            return;
+        }
+        for (OrderExecutionPlanEntity plan : plans) {
+            if (!NursingRules.TERMINAL_PLANS.contains(plan.getStatus())) {
+                return;
+            }
+        }
+        InpatientOrderEntity order = lockOrder(orderId);
+        if (order == null || !"ACTIVE".equals(order.getStatus())) {
+            return;
+        }
+        order.setStatus("COMPLETED");
+        order.setUpdatedBy(NursingRules.actorId(actor));
+        touchOrder(order);
+    }
+
+    // 先不加锁读出医嘱编号，再锁父医嘱。计划行的 FOR UPDATE 放在医嘱锁之后，避免和停嘱的 order → plan 交叉。
+    private void lockParentOrder(ExecutionTaskEntity task) {
+        if (task.getPlanId() == null) {
+            return;
+        }
+        OrderExecutionPlanEntity plan = planMapper.selectById(task.getPlanId());
+        if (plan == null) {
+            throw new DomainExceptions.StateConflictException("执行计划不存在");
+        }
+        if (plan.getOrderId() == null) {
+            return;
+        }
+        if (lockOrder(plan.getOrderId()) == null) {
+            throw new DomainExceptions.StateConflictException("医嘱不存在");
+        }
+    }
+
+    private ExecutionTaskEntity reloadTask(
+            long id,
+            Long version,
+            java.util.Set<String> allowed,
+            String message
+    ) {
+        refreshSession();
+        List<ExecutionTaskEntity> rows = taskMapper.selectList(new LambdaQueryWrapper<ExecutionTaskEntity>()
+                .eq(ExecutionTaskEntity::getId, id)
+                .last("FOR UPDATE"));
+        if (rows.isEmpty()) {
+            throw new DomainExceptions.ResourceNotFoundException("护理任务不存在");
+        }
+        ExecutionTaskEntity task = rows.get(0);
+        NursingRules.assertStatus(task, allowed, message);
+        NursingRules.requireMatch(task.getVersion(), version);
+        return task;
+    }
+
+    private InpatientOrderEntity lockOrder(long orderId) {
+        sqlSession.flushStatements();
+        sqlSession.clearCache();
+        List<InpatientOrderEntity> rows = orderMapper.selectList(new LambdaQueryWrapper<InpatientOrderEntity>()
+                .eq(InpatientOrderEntity::getId, orderId)
+                .last("FOR UPDATE"));
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private OrderExecutionPlanEntity reloadPlan(long planId) {
+        sqlSession.flushStatements();
+        sqlSession.clearCache();
+        List<OrderExecutionPlanEntity> rows = planMapper.selectList(new LambdaQueryWrapper<OrderExecutionPlanEntity>()
+                .eq(OrderExecutionPlanEntity::getId, planId)
+                .last("FOR UPDATE"));
+        if (rows.isEmpty()) {
+            throw new DomainExceptions.StateConflictException("执行计划不存在");
+        }
+        return rows.get(0);
+    }
+
+    private void refreshAssign(
+            ExecutionTaskEntity task,
+            Long previousNurse,
+            String previousShift,
+            AuthenticatedActor actor
+    ) {
+        LocalDate day = NursingRules.businessDate(task.getPlannedAt());
+        Long actorId = NursingRules.actorId(actor);
+        workload.refreshBucket(task.getWardId(), day, previousNurse, previousShift, actorId);
+        if (sameBucket(previousNurse, previousShift, task.getAssignedNurseId(), task.getShiftCode())) {
+            return;
+        }
+        workload.refreshBucket(task.getWardId(), day, task.getAssignedNurseId(), task.getShiftCode(), actorId);
+    }
+
+    private void refreshCurrent(ExecutionTaskEntity task, AuthenticatedActor actor) {
+        LocalDate day = NursingRules.businessDate(task.getPlannedAt());
+        workload.refreshBucket(
+                task.getWardId(),
+                day,
+                task.getAssignedNurseId(),
+                task.getShiftCode(),
+                NursingRules.actorId(actor)
+        );
+    }
+
+    private static boolean sameBucket(Long leftNurse, String leftShift, Long rightNurse, String rightShift) {
+        return Objects.equals(leftNurse, rightNurse) && Objects.equals(leftShift, rightShift);
+    }
+
+    private ExecutionTask present(long id) {
+        refreshSession();
+        ExecutionTaskEntity saved = requireTask(id);
+        return NursingViews.task(saved, null, objectMapper);
+    }
+
+    private ExecutionTask named(ExecutionTask task) {
+        return new ExecutionTask(
+                task.taskId(),
+                task.planId(),
+                task.encounterId(),
+                task.wardId(),
+                task.taskType(),
+                task.title(),
+                task.description(),
+                task.assignedNurseId(),
+                nurseName(task.assignedNurseId()),
+                task.shiftCode(),
+                task.plannedAt(),
+                task.status(),
+                task.highRisk(),
+                task.doubleCheckBy(),
+                task.doubleCheckAt(),
+                task.points(),
+                task.startedAt(),
+                task.executedAt(),
+                task.executionNote(),
+                task.result(),
+                task.skipReason(),
+                task.version()
+        );
+    }
+
+    private String nurseName(String nurseId) {
+        if (nurseId == null || nurseId.isBlank()) {
+            return null;
+        }
+        try {
+            StaffPort.NurseBrief nurse = staffPort.getNurse(nurseId);
+            if (nurse == null || nurse.nurseName() == null || nurse.nurseName().isBlank()) {
+                return null;
+            }
+            return nurse.nurseName();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private ExecutionTaskEntity requireTask(long id) {
+        ExecutionTaskEntity task = taskMapper.selectById(id);
+        if (task == null) {
+            throw new DomainExceptions.ResourceNotFoundException("护理任务不存在");
+        }
+        return task;
+    }
+
+    private WardEntity requireWard(Long wardId) {
+        if (wardId == null) {
+            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
+        }
+        WardEntity ward = wardMapper.selectById(wardId);
+        if (ward == null) {
+            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
+        }
+        return ward;
+    }
+
+    private static void assertWard(AuthenticatedActor actor, WardEntity ward) {
+        String id = Long.toString(ward.getId());
+        if (!actor.canAccessWard(id) && !actor.canAccessWard(ward.getWardCode())) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+        }
+    }
+
+    private static String departmentOf(WardEntity ward) {
+        return ward.getDepartmentId() == null ? null : Long.toString(ward.getDepartmentId());
+    }
+
+    private void touchTask(ExecutionTaskEntity task) {
+        PersistenceFailures.update(() -> taskMapper.updateById(task), DUPLICATE_TASK);
+    }
+
+    private void touchPlan(OrderExecutionPlanEntity plan) {
+        PersistenceFailures.update(() -> planMapper.updateById(plan), DUPLICATE_PLAN);
+    }
+
+    private void touchOrder(InpatientOrderEntity order) {
+        PersistenceFailures.update(() -> orderMapper.updateById(order), DUPLICATE_ORDER);
+    }
+
+    private void touchCharge(InpatientChargeItemEntity charge) {
+        PersistenceFailures.update(() -> chargeMapper.updateById(charge), DUPLICATE_CHARGE);
+    }
+
+    private String canonical(Object body) {
+        try {
+            return objectMapper.writeValueAsString(body);
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ValidationException("请求体无法序列化");
+        }
+    }
+
+    private void refreshSession() {
+        sqlSession.flushStatements();
+        sqlSession.clearCache();
+    }
+
+    private <T> T write(Supplier<T> action) {
+        T result = transactionTemplate.execute(status -> action.get());
+        if (result == null) {
+            throw new IllegalStateException("写事务没有返回结果");
+        }
+        return result;
+    }
+
+    private record Loaded(ExecutionTaskEntity task, WardEntity ward) {
+    }
+
+    private record ActingNurse(long id, boolean headNurse) {
+    }
+}

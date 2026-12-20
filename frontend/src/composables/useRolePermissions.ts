@@ -18,6 +18,10 @@ export interface RolePermissionFlags {
   canRecommendDoctor: boolean
   canAssignDoctor: boolean
   canAcceptDoctor: boolean
+  canManageOrders: boolean
+  canVerifyOrders: boolean
+  canAssignNursingTasks: boolean
+  canExecuteNursingTasks: boolean
 }
 
 export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags {
@@ -37,6 +41,10 @@ export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags
     canRecommendDoctor: has('RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HEAD_NURSE'),
     canAssignDoctor: has('HEAD_NURSE', 'CHIEF', 'ATTENDING'),
     canAcceptDoctor: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canManageOrders: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canVerifyOrders: has('NURSE', 'HEAD_NURSE'),
+    canAssignNursingTasks: has('HEAD_NURSE'),
+    canExecuteNursingTasks: has('NURSE', 'HEAD_NURSE'),
   }
 }
 
@@ -61,5 +69,9 @@ export function useRolePermissions() {
     canRecommendDoctor: computed(() => flags.value.canRecommendDoctor),
     canAssignDoctor: computed(() => flags.value.canAssignDoctor),
     canAcceptDoctor: computed(() => flags.value.canAcceptDoctor),
+    canManageOrders: computed(() => flags.value.canManageOrders),
+    canVerifyOrders: computed(() => flags.value.canVerifyOrders),
+    canAssignNursingTasks: computed(() => flags.value.canAssignNursingTasks),
+    canExecuteNursingTasks: computed(() => flags.value.canExecuteNursingTasks),
   }
 }

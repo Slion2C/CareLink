@@ -12,6 +12,8 @@ import LoginView from '@/views/LoginView.vue'
 import ConfigManagementView from '@/views/ConfigManagementView.vue'
 import AdmissionListView from '@/views/AdmissionListView.vue'
 import BedBoardView from '@/views/BedBoardView.vue'
+import OrderManagementView from '@/views/OrderManagementView.vue'
+import NursingWorkbenchView from '@/views/NursingWorkbenchView.vue'
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -37,6 +39,18 @@ export const routes: RouteRecordRaw[] = [
     name: 'beds',
     component: BedBoardView,
     meta: { title: '病区床位看板' },
+  },
+  {
+    path: '/orders',
+    name: 'orders',
+    component: OrderManagementView,
+    meta: { title: '住院医嘱' },
+  },
+  {
+    path: '/nursing',
+    name: 'nursing',
+    component: NursingWorkbenchView,
+    meta: { title: '护理任务与工作量' },
   },
   {
     path: '/config',

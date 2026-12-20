@@ -1,0 +1,168 @@
+package com.carelink.inpatient.application.nursing;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
+import com.carelink.inpatient.application.nursing.NursingModels.NurseWorkload;
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.infrastructure.security.ActorContext;
+import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.ibatis.session.SqlSession;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+@Service
+public class NursingQueryService {
+
+    private final ExecutionTaskMapper taskMapper;
+    private final WardMapper wardMapper;
+    private final NursingWorkloadService workload;
+    private final StaffPort staffPort;
+    private final ObjectMapper objectMapper;
+    private final SqlSession sqlSession;
+    private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
+
+    public NursingQueryService(
+            ExecutionTaskMapper taskMapper,
+            WardMapper wardMapper,
+            NursingWorkloadService workload,
+            StaffPort staffPort,
+            ObjectMapper objectMapper,
+            SqlSession sqlSession,
+            Clock clock,
+            PlatformTransactionManager transactionManager
+    ) {
+        this.taskMapper = taskMapper;
+        this.wardMapper = wardMapper;
+        this.workload = workload;
+        this.staffPort = staffPort;
+        this.objectMapper = objectMapper;
+        this.sqlSession = sqlSession;
+        this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
+
+    public PageResult<ExecutionTask> list(
+            String wardId,
+            String date,
+            String shiftCode,
+            String status,
+            String nurseId,
+            int page,
+            int size
+    ) {
+        AuthenticatedActor actor = ActorContext.requireActor();
+        long wardKey = NursingRules.parseId(wardId, "病区编号");
+        LocalDate day = NursingRules.dateOrToday(date, clock);
+        String shift = NursingRules.optionalOneOf(shiftCode, NursingRules.SHIFTS, "班次");
+        String taskStatus = NursingRules.optionalOneOf(status, NursingRules.TASK_STATUSES, "任务状态");
+        Long nurse = NursingRules.optionalNurseFilter(nurseId);
+        int pageNo = NursingRules.page(page);
+        int pageSize = NursingRules.size(size);
+        sqlSession.flushStatements();
+        sqlSession.clearCache();
+        WardEntity ward = requireWard(wardKey);
+        assertWard(actor, ward);
+        Page<ExecutionTaskEntity> result = taskMapper.selectPage(new Page<>(pageNo, pageSize), taskQuery(
+                wardKey, day, shift, taskStatus, nurse));
+        Map<Long, String> names = new HashMap<>();
+        List<ExecutionTask> items = new ArrayList<>();
+        for (ExecutionTaskEntity entity : result.getRecords()) {
+            items.add(NursingViews.task(entity, nurseName(entity.getAssignedNurseId(), names), objectMapper));
+        }
+        return PageResult.of(items, pageNo, pageSize, result.getTotal());
+    }
+
+    public List<NurseWorkload> workload(String wardId, String date, String shiftCode) {
+        AuthenticatedActor actor = ActorContext.requireActor();
+        long wardKey = NursingRules.parseId(wardId, "病区编号");
+        LocalDate day = NursingRules.dateOrToday(date, clock);
+        String shift = NursingRules.optionalOneOf(shiftCode, NursingRules.SHIFTS, "班次");
+        sqlSession.flushStatements();
+        sqlSession.clearCache();
+        WardEntity ward = requireWard(wardKey);
+        assertWard(actor, ward);
+        Long actorId = NursingRules.actorId(actor);
+        List<NurseWorkload> rows = transactionTemplate.execute(status -> workload.recompute(wardKey, day, shift, actorId));
+        if (rows == null) {
+            throw new IllegalStateException("工作量统计没有返回结果");
+        }
+        return workload.withNurseNames(rows);
+    }
+
+    private static LambdaQueryWrapper<ExecutionTaskEntity> taskQuery(
+            long wardId,
+            LocalDate day,
+            String shift,
+            String status,
+            Long nurseId
+    ) {
+        LambdaQueryWrapper<ExecutionTaskEntity> query = new LambdaQueryWrapper<ExecutionTaskEntity>()
+                .eq(ExecutionTaskEntity::getWardId, wardId)
+                .ge(ExecutionTaskEntity::getPlannedAt, NursingRules.windowStart(day))
+                .lt(ExecutionTaskEntity::getPlannedAt, NursingRules.windowEnd(day))
+                .orderByAsc(ExecutionTaskEntity::getPlannedAt)
+                .orderByAsc(ExecutionTaskEntity::getId);
+        if (shift != null) {
+            query.eq(ExecutionTaskEntity::getShiftCode, shift);
+        }
+        if (status != null) {
+            query.eq(ExecutionTaskEntity::getStatus, status);
+        }
+        if (nurseId != null) {
+            query.eq(ExecutionTaskEntity::getAssignedNurseId, nurseId);
+        }
+        return query;
+    }
+
+    private WardEntity requireWard(long wardId) {
+        WardEntity ward = wardMapper.selectById(wardId);
+        if (ward == null) {
+            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
+        }
+        return ward;
+    }
+
+    private static void assertWard(AuthenticatedActor actor, WardEntity ward) {
+        String id = Long.toString(ward.getId());
+        if (!actor.canAccessWard(id) && !actor.canAccessWard(ward.getWardCode())) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+        }
+    }
+
+    private String nurseName(Long nurseId, Map<Long, String> names) {
+        if (nurseId == null) {
+            return null;
+        }
+        if (names.containsKey(nurseId)) {
+            return names.get(nurseId);
+        }
+        String name = null;
+        try {
+            StaffPort.NurseBrief nurse = staffPort.getNurse(Long.toString(nurseId));
+            if (nurse != null && nurse.nurseName() != null && !nurse.nurseName().isBlank()) {
+                name = nurse.nurseName();
+            }
+        } catch (RuntimeException ex) {
+            name = null;
+        }
+        names.put(nurseId, name);
+        return name;
+    }
+}

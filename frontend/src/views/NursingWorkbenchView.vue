@@ -1,0 +1,321 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import dayjs from 'dayjs'
+import { ElMessage } from 'element-plus'
+import AppShell from '@/components/AppShell.vue'
+import NurseWorkloadChart from '@/components/NurseWorkloadChart.vue'
+import { useAuthStore } from '@/stores/auth'
+import { useNursing, type ExecutionTask } from '@/composables/useNursing'
+import { nursingActionVisibility, visibleWards, workloadRowKey } from '@/composables/useNursing'
+import { useRolePermissions } from '@/composables/useRolePermissions'
+
+const nursing = useNursing()
+const auth = useAuthStore()
+const { canAssignNursingTasks, canExecuteNursingTasks } = useRolePermissions()
+const wardOptions = computed(() => visibleWards(nursing.wards.value, auth.wardIds))
+
+const assignOpen = ref(false)
+const completeOpen = ref(false)
+const skipOpen = ref(false)
+const activeTask = ref<ExecutionTask | null>(null)
+const nurseId = ref('')
+const shiftCode = ref('DAY')
+const comment = ref('')
+const outcome = ref('COMPLETED')
+const note = ref('')
+const pdaChecked = ref(false)
+const doubleCheckBy = ref('')
+const skipReason = ref('')
+
+function actions(task: ExecutionTask) {
+  return nursingActionVisibility(
+    {
+      showClinicalNav: false,
+      showConfig: false,
+      canCreateAdmission: false,
+      canAcceptAdmission: false,
+      canCancelAdmission: false,
+      canRecommendBed: false,
+      canManageBed: false,
+      canApproveOverflowBed: false,
+      canAdmit: false,
+      canTransferOrReissue: false,
+      canRecommendDoctor: false,
+      canAssignDoctor: false,
+      canAcceptDoctor: false,
+      canManageOrders: false,
+      canVerifyOrders: false,
+      canAssignNursingTasks: canAssignNursingTasks.value,
+      canExecuteNursingTasks: canExecuteNursingTasks.value,
+    },
+    task.status,
+  )
+}
+
+onMounted(async () => {
+  try {
+    await nursing.loadWards()
+    const allowed = wardOptions.value
+    if (auth.wardIds.length > 0 && allowed.length === 0) {
+      ElMessage.error('当前账号没有授权病区')
+      return
+    }
+    nursing.selectedWardId.value = allowed[0]?.wardId || ''
+    if (!nursing.filters.date) {
+      nursing.filters.date = dayjs().format('YYYY-MM-DD')
+    }
+    if (nursing.selectedWardId.value) {
+      await nursing.reload()
+    }
+  } catch {
+    ElMessage.error(nursing.errorMessage.value || '护理工作台加载失败')
+  }
+})
+
+async function changeWard(wardId: string) {
+  nursing.selectedWardId.value = wardId
+  try {
+    await nursing.reload()
+  } catch {
+    ElMessage.error(nursing.errorMessage.value || '病区任务加载失败')
+  }
+}
+
+async function applyFilter() {
+  try {
+    await nursing.reload()
+  } catch {
+    ElMessage.error(nursing.errorMessage.value || '筛选失败')
+  }
+}
+
+function openAssign(task: ExecutionTask) {
+  activeTask.value = task
+  nurseId.value = task.assignedNurseId || ''
+  shiftCode.value = task.shiftCode || 'DAY'
+  comment.value = ''
+  assignOpen.value = true
+}
+
+async function confirmAssign() {
+  if (!activeTask.value || !nurseId.value.trim()) {
+    ElMessage.warning('请填写责任护士')
+    return
+  }
+  try {
+    await nursing.assignTask(activeTask.value, {
+      nurseId: nurseId.value.trim(),
+      shiftCode: shiftCode.value,
+      comment: comment.value.trim() || undefined,
+    })
+    assignOpen.value = false
+    ElMessage.success('已分派')
+  } catch {
+    ElMessage.error(nursing.errorMessage.value || '分派失败')
+  }
+}
+
+async function start(task: ExecutionTask) {
+  try {
+    await nursing.startTask(task)
+    ElMessage.success('已开始执行')
+  } catch {
+    ElMessage.error(nursing.errorMessage.value || '开始失败')
+  }
+}
+
+function openComplete(task: ExecutionTask) {
+  activeTask.value = task
+  outcome.value = 'COMPLETED'
+  note.value = ''
+  pdaChecked.value = false
+  doubleCheckBy.value = ''
+  completeOpen.value = true
+}
+
+async function confirmComplete() {
+  if (!activeTask.value) {
+    return
+  }
+  if ((outcome.value === 'DELAYED' || outcome.value === 'PATIENT_REFUSED') && !note.value.trim()) {
+    ElMessage.warning('该状态必须填写说明')
+    return
+  }
+  try {
+    await nursing.completeTask(activeTask.value, {
+      status: outcome.value,
+      note: note.value.trim(),
+      pdaChecked: pdaChecked.value,
+      doubleCheckBy: doubleCheckBy.value,
+    })
+    completeOpen.value = false
+    ElMessage.success('已登记执行结果')
+  } catch {
+    ElMessage.error(nursing.errorMessage.value || '登记失败')
+  }
+}
+
+function openSkip(task: ExecutionTask) {
+  activeTask.value = task
+  skipReason.value = ''
+  skipOpen.value = true
+}
+
+async function confirmSkip() {
+  if (!activeTask.value || !skipReason.value.trim()) {
+    ElMessage.warning('请填写跳过原因')
+    return
+  }
+  try {
+    await nursing.skipTask(activeTask.value, skipReason.value.trim())
+    skipOpen.value = false
+    ElMessage.success('已跳过任务')
+  } catch {
+    ElMessage.error(nursing.errorMessage.value || '跳过失败')
+  }
+}
+</script>
+
+<template>
+  <AppShell title="护理任务与工作量">
+    <div class="nursing__toolbar">
+      <el-select
+        :model-value="nursing.selectedWardId.value"
+        placeholder="选择病区"
+        style="width: 220px"
+        @change="changeWard"
+      >
+        <el-option
+          v-for="ward in wardOptions"
+          :key="ward.wardId"
+          :label="`${ward.wardName} ${ward.wardCode}`"
+          :value="ward.wardId"
+        />
+      </el-select>
+      <el-date-picker
+        v-model="nursing.filters.date"
+        type="date"
+        value-format="YYYY-MM-DD"
+        placeholder="业务日期"
+        @change="applyFilter"
+      />
+      <el-select v-model="nursing.filters.shiftCode" clearable placeholder="班次" style="width: 120px" @change="applyFilter">
+        <el-option label="白班" value="DAY" />
+        <el-option label="小夜" value="EVENING" />
+        <el-option label="大夜" value="NIGHT" />
+      </el-select>
+      <el-select v-model="nursing.filters.status" clearable placeholder="状态" style="width: 140px" @change="applyFilter">
+        <el-option label="待分派" value="PENDING" />
+        <el-option label="已分派" value="ASSIGNED" />
+        <el-option label="执行中" value="IN_PROGRESS" />
+        <el-option label="已完成" value="COMPLETED" />
+        <el-option label="部分完成" value="PARTIAL" />
+        <el-option label="患者拒绝" value="PATIENT_REFUSED" />
+        <el-option label="暂缓" value="DELAYED" />
+        <el-option label="已跳过" value="SKIPPED" />
+        <el-option label="已取消" value="CANCELLED" />
+      </el-select>
+      <el-input v-model="nursing.filters.nurseId" placeholder="责任护士 ID" style="width: 160px" @change="applyFilter" />
+    </div>
+    <el-alert v-if="nursing.errorMessage.value" :title="nursing.errorMessage.value" type="error" show-icon />
+    <NurseWorkloadChart :rows="nursing.workloads.value" />
+    <el-table v-loading="nursing.loading.value" :data="nursing.workloads.value" :row-key="workloadRowKey" class="nursing__stats">
+      <el-table-column prop="nurseName" label="护士" />
+      <el-table-column prop="shiftCode" label="班次" width="100" />
+      <el-table-column prop="taskTotal" label="总数" width="80" />
+      <el-table-column prop="taskCompleted" label="已完成" width="90" />
+      <el-table-column prop="taskPending" label="待执行" width="90" />
+      <el-table-column prop="taskSkipped" label="已跳过" width="90" />
+      <el-table-column prop="workloadPoints" label="点数" width="90" />
+    </el-table>
+    <el-table v-loading="nursing.loading.value" :data="nursing.tasks.value" row-key="taskId">
+      <el-table-column prop="plannedAt" label="计划时间" min-width="180" />
+      <el-table-column prop="title" label="任务" min-width="180" />
+      <el-table-column prop="status" label="状态" width="130" />
+      <el-table-column prop="shiftCode" label="班次" width="100" />
+      <el-table-column prop="assignedNurseName" label="责任护士" width="120" />
+      <el-table-column label="高危" width="80">
+        <template #default="{ row }">
+          <el-tag v-if="row.highRisk" type="danger" size="small">高危</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" min-width="240">
+        <template #default="{ row }">
+          <el-button v-if="actions(row).canAssign" link @click="openAssign(row)">派工</el-button>
+          <el-button v-if="actions(row).canStart" link :disabled="nursing.saving.value" @click="start(row)">开始</el-button>
+          <el-button v-if="actions(row).canComplete" link type="success" @click="openComplete(row)">登记</el-button>
+          <el-button v-if="actions(row).canSkip" link type="warning" @click="openSkip(row)">跳过</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <el-dialog v-model="assignOpen" title="分派护理任务" width="420px">
+      <el-form label-width="96px">
+        <el-form-item label="护士 ID">
+          <el-input v-model="nurseId" />
+        </el-form-item>
+        <el-form-item label="班次">
+          <el-select v-model="shiftCode">
+            <el-option label="白班" value="DAY" />
+            <el-option label="小夜" value="EVENING" />
+            <el-option label="大夜" value="NIGHT" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="comment" type="textarea" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="assignOpen = false">取消</el-button>
+        <el-button type="primary" :loading="nursing.saving.value" @click="confirmAssign">确认分派</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="completeOpen" title="执行登记" width="480px">
+      <el-form label-width="120px">
+        <el-form-item label="结果">
+          <el-select v-model="outcome">
+            <el-option label="完成" value="COMPLETED" />
+            <el-option label="部分完成" value="PARTIAL" />
+            <el-option label="患者拒绝" value="PATIENT_REFUSED" />
+            <el-option label="暂缓" value="DELAYED" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="PDA 核对">
+          <el-checkbox v-model="pdaChecked">已在床旁核对</el-checkbox>
+        </el-form-item>
+        <el-form-item v-if="activeTask?.highRisk && (outcome === 'COMPLETED' || outcome === 'PARTIAL')" label="第二核对护士">
+          <el-input v-model="doubleCheckBy" placeholder="高危任务填写另一名护士 ID" />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model="note" type="textarea" maxlength="1000" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="completeOpen = false">取消</el-button>
+        <el-button type="primary" :loading="nursing.saving.value" @click="confirmComplete">提交登记</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="skipOpen" title="跳过任务" width="420px">
+      <el-input v-model="skipReason" type="textarea" maxlength="500" placeholder="跳过原因必填" />
+      <template #footer>
+        <el-button @click="skipOpen = false">取消</el-button>
+        <el-button type="warning" :loading="nursing.saving.value" @click="confirmSkip">确认跳过</el-button>
+      </template>
+    </el-dialog>
+  </AppShell>
+</template>
+
+<style scoped>
+.nursing__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.nursing__stats {
+  margin: 12px 0;
+}
+</style>
