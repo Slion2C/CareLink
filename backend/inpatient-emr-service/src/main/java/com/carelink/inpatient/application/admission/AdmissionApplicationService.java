@@ -313,6 +313,12 @@ public class AdmissionApplicationService {
             Long bedId
     ) {
         sqlSession.clearCache();
+        Long live = encounterMapper.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
+                .eq(InpatientEncounterEntity::getApplicationId, application.getId())
+                .ne(InpatientEncounterEntity::getStatus, "CANCELLED"));
+        if (live != null && live > 0) {
+            throw new DomainExceptions.StateConflictException("该申请已生成住院记录");
+        }
         Long resolvedWardId = requirePlacement(application.getTargetDepartmentId(), wardId, bedId);
         LocalDateTime now = AdmissionRules.utcNow(clock);
         InpatientEncounterEntity encounter = new InpatientEncounterEntity();

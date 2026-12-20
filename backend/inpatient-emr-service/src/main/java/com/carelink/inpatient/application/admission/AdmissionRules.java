@@ -19,7 +19,7 @@ import java.util.Set;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
-final class AdmissionRules {
+public final class AdmissionRules {
 
     static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
     static final Set<String> SOURCE_TYPES = Set.of("OUTPATIENT", "EMERGENCY", "INTERNAL");
@@ -63,7 +63,7 @@ final class AdmissionRules {
         };
     }
 
-    static String nodeToken(SecureRandom random) {
+    public static String nodeToken(SecureRandom random) {
         byte[] bytes = new byte[6];
         random.nextBytes(bytes);
         char[] token = new char[6];
@@ -77,7 +77,7 @@ final class AdmissionRules {
         return numbered("ZYSQ", instant, nodeToken, sequence);
     }
 
-    static String inpatientNo(Instant instant, String nodeToken, int sequence) {
+    public static String inpatientNo(Instant instant, String nodeToken, int sequence) {
         return numbered("IP", instant, nodeToken, sequence);
     }
 
@@ -96,7 +96,7 @@ final class AdmissionRules {
     /**
      * 单号唯一冲突最多重试 3 次。uk_encounter_application 以及无法识别的唯一冲突立即失败，不重试。
      */
-    static void insertRetryingNumber(
+    public static void insertRetryingNumber(
             Runnable prepareAttempt,
             IntSupplier insert,
             Supplier<String> generatedNumber,
@@ -165,7 +165,7 @@ final class AdmissionRules {
         return DuplicateKind.OTHER;
     }
 
-    static LocalDateTime utcNow(Clock clock) {
+    public static LocalDateTime utcNow(Clock clock) {
         return LocalDateTime.ofInstant(clock.instant().truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
     }
 
@@ -218,19 +218,19 @@ final class AdmissionRules {
         return requiredId(raw, label);
     }
 
-    static void requireVersion(Long version) {
+    public static void requireVersion(Long version) {
         if (version == null || version < 0) {
             throw new DomainExceptions.ValidationException("version 必填且不能为负");
         }
     }
 
-    static void optionalVersion(Long version) {
+    public static void optionalVersion(Long version) {
         if (version != null && version < 0) {
             throw new DomainExceptions.ValidationException("version 不能为负");
         }
     }
 
-    static String reason(String raw) {
+    public static String reason(String raw) {
         String text = required(raw, "原因");
         if (text.length() > 500) {
             throw new DomainExceptions.ValidationException("原因不能超过 500 字");

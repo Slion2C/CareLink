@@ -1,0 +1,65 @@
+import { computed } from 'vue'
+import { useAuthStore } from '../stores/auth'
+import type { RoleCode } from '../types/api'
+
+const CLINICAL_NAV: RoleCode[] = ['RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HEAD_NURSE', 'QC_OFFICER']
+
+export interface RolePermissionFlags {
+  showClinicalNav: boolean
+  showConfig: boolean
+  canCreateAdmission: boolean
+  canAcceptAdmission: boolean
+  canCancelAdmission: boolean
+  canRecommendBed: boolean
+  canManageBed: boolean
+  canApproveOverflowBed: boolean
+  canAdmit: boolean
+  canTransferOrReissue: boolean
+  canRecommendDoctor: boolean
+  canAssignDoctor: boolean
+  canAcceptDoctor: boolean
+}
+
+export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags {
+  const has = (...wanted: RoleCode[]) => wanted.some((role) => roles.includes(role))
+  const clinicalNav = has(...CLINICAL_NAV) && !has('ADMIN')
+  return {
+    showClinicalNav: clinicalNav,
+    showConfig: has('ADMIN'),
+    canCreateAdmission: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canAcceptAdmission: has('HEAD_NURSE'),
+    canCancelAdmission: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE'),
+    canRecommendBed: has('RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HEAD_NURSE'),
+    canManageBed: has('HEAD_NURSE', 'CHIEF'),
+    canApproveOverflowBed: has('CHIEF'),
+    canAdmit: has('HEAD_NURSE', 'NURSE', 'ATTENDING', 'CHIEF'),
+    canTransferOrReissue: has('HEAD_NURSE', 'CHIEF'),
+    canRecommendDoctor: has('RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HEAD_NURSE'),
+    canAssignDoctor: has('HEAD_NURSE', 'CHIEF', 'ATTENDING'),
+    canAcceptDoctor: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+  }
+}
+
+export function canCancelAdmissionStatus(status: string): boolean {
+  return status === 'DRAFT' || status === 'SUBMITTED' || status === 'ACCEPTED' || status === 'WAIT_BED'
+}
+
+export function useRolePermissions() {
+  const auth = useAuthStore()
+  const flags = computed(() => rolePermissions(auth.roles))
+  return {
+    showClinicalNav: computed(() => flags.value.showClinicalNav),
+    showConfig: computed(() => flags.value.showConfig),
+    canCreateAdmission: computed(() => flags.value.canCreateAdmission),
+    canAcceptAdmission: computed(() => flags.value.canAcceptAdmission),
+    canCancelAdmission: computed(() => flags.value.canCancelAdmission),
+    canRecommendBed: computed(() => flags.value.canRecommendBed),
+    canManageBed: computed(() => flags.value.canManageBed),
+    canApproveOverflowBed: computed(() => flags.value.canApproveOverflowBed),
+    canAdmit: computed(() => flags.value.canAdmit),
+    canTransferOrReissue: computed(() => flags.value.canTransferOrReissue),
+    canRecommendDoctor: computed(() => flags.value.canRecommendDoctor),
+    canAssignDoctor: computed(() => flags.value.canAssignDoctor),
+    canAcceptDoctor: computed(() => flags.value.canAcceptDoctor),
+  }
+}

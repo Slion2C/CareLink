@@ -1,0 +1,366 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import AppShell from '@/components/AppShell.vue'
+import { useAdmissions } from '@/composables/useAdmissions'
+import { canCancelAdmissionStatus, useRolePermissions } from '@/composables/useRolePermissions'
+import type { AdmissionApplication, CreateAdmissionBody } from '@/api/admissions'
+import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '@/utils/stableWriteKey'
+
+const STATUS_OPTIONS = ['', 'DRAFT', 'SUBMITTED', 'ACCEPTED', 'WAIT_BED', 'ADMITTED', 'REJECTED', 'CANCELLED']
+const router = useRouter()
+const admissions = useAdmissions()
+const { canCreateAdmission, canAcceptAdmission, canCancelAdmission } = useRolePermissions()
+const keyword = ref('')
+const status = ref('')
+const drawerOpen = ref(false)
+const acceptOpen = ref(false)
+const resultOpen = ref(false)
+const activeId = ref('')
+const targetWardId = ref('')
+const accepted = ref<{ inpatientNo: string; encounterId: string } | null>(null)
+const draftKey = reactive(emptyWriteKey())
+const submitKey = reactive(emptyWriteKey())
+const acceptKey = reactive(emptyWriteKey())
+const rejectKey = reactive(emptyWriteKey())
+const cancelKey = reactive(emptyWriteKey())
+
+const draft = reactive({
+  patientId: '',
+  sourceType: 'OUTPATIENT',
+  sourceRegistrationId: '',
+  targetDepartmentId: '',
+  applicantDepartmentId: '',
+  admissionReason: '',
+  preliminaryDiagnosisName: '',
+  priority: 'NORMAL',
+  severity: 'STABLE',
+  insuranceType: '',
+  greenChannel: false,
+  missingInfoFlag: false,
+})
+
+onMounted(() => {
+  void reload()
+})
+
+async function reload() {
+  try {
+    await admissions.loadApplications({
+      status: status.value || undefined,
+      keyword: keyword.value || undefined,
+      page: 1,
+      size: 20,
+    })
+  } catch {
+    ElMessage.error(admissions.errorMessage.value || '申请列表加载失败')
+  }
+}
+
+function resetDraft() {
+  draft.patientId = ''
+  draft.sourceType = 'OUTPATIENT'
+  draft.sourceRegistrationId = ''
+  draft.targetDepartmentId = ''
+  draft.applicantDepartmentId = ''
+  draft.admissionReason = ''
+  draft.preliminaryDiagnosisName = ''
+  draft.priority = 'NORMAL'
+  draft.severity = 'STABLE'
+  draft.insuranceType = ''
+  draft.greenChannel = false
+  draft.missingInfoFlag = false
+}
+
+function requireField(value: string, label: string, max = 500): string | null {
+  const text = value.trim()
+  if (!text) {
+    ElMessage.warning(`请填写${label}`)
+    return null
+  }
+  if (text.length > max) {
+    ElMessage.warning(`${label}不能超过 ${max} 字`)
+    return null
+  }
+  return text
+}
+
+async function createDraft() {
+  const patientId = requireField(draft.patientId, '患者编号', 32)
+  const targetDepartmentId = requireField(draft.targetDepartmentId, '拟收治科室', 32)
+  const applicantDepartmentId = requireField(draft.applicantDepartmentId, '申请科室', 32)
+  const admissionReason = requireField(draft.admissionReason, '入院理由')
+  if (!patientId || !targetDepartmentId || !applicantDepartmentId || !admissionReason) {
+    return
+  }
+  const body: CreateAdmissionBody = {
+    patientId,
+    sourceType: draft.sourceType,
+    targetDepartmentId,
+    applicantDepartmentId,
+    admissionReason,
+    preliminaryDiagnosisName: draft.preliminaryDiagnosisName.trim() || undefined,
+    priority: draft.priority,
+    severity: draft.severity,
+    insuranceType: draft.insuranceType || undefined,
+  }
+  if (draft.sourceType === 'OUTPATIENT') {
+    body.sourceRegistrationId = draft.sourceRegistrationId.trim() || undefined
+  } else {
+    body.greenChannel = draft.greenChannel
+    body.missingInfoFlag = draft.missingInfoFlag
+  }
+  const key = stableWriteKey(draftKey, body)
+  try {
+    await admissions.createDraft(body, key)
+    resetWriteKey(draftKey)
+    drawerOpen.value = false
+    resetDraft()
+    ElMessage.success('草稿已保存')
+  } catch {
+    ElMessage.error(admissions.errorMessage.value || '保存失败')
+  }
+}
+
+async function submit(row: AdmissionApplication) {
+  const key = stableWriteKey(submitKey, { id: row.applicationId, version: row.version })
+  try {
+    await admissions.submit(row, key)
+    resetWriteKey(submitKey)
+    ElMessage.success('已提交')
+  } catch {
+    ElMessage.error(admissions.errorMessage.value || '提交失败')
+  }
+}
+
+function openAccept(row: AdmissionApplication) {
+  activeId.value = row.applicationId
+  targetWardId.value = ''
+  acceptOpen.value = true
+}
+
+async function confirmAccept() {
+  const ward = targetWardId.value.trim()
+  if (ward && !/^\d+$/.test(ward)) {
+    ElMessage.warning('拟收治病区请填写数字编号，或留空稍后分床')
+    return
+  }
+  const key = stableWriteKey(acceptKey, { id: activeId.value, ward })
+  try {
+    const result = await admissions.accept(activeId.value, {
+      targetWardId: ward || undefined,
+    }, key)
+    resetWriteKey(acceptKey)
+    accepted.value = { inpatientNo: result.inpatientNo, encounterId: result.encounterId }
+    acceptOpen.value = false
+    resultOpen.value = true
+  } catch {
+    ElMessage.error(admissions.errorMessage.value || '接收失败')
+  }
+}
+
+function goBeds() {
+  if (!accepted.value) {
+    return
+  }
+  resultOpen.value = false
+  void router.push({ path: '/beds', query: { encounterId: accepted.value.encounterId } })
+}
+
+async function askReason(title: string, bag: WriteKeyBag, row: AdmissionApplication): Promise<string | null> {
+  try {
+    const result = await ElMessageBox.prompt(`请填写${title}`, title, {
+      inputPattern: /\S+/,
+      inputErrorMessage: '原因不能为空',
+    })
+    const reason = result.value.trim()
+    if (reason.length > 500) {
+      ElMessage.warning(`${title}不能超过 500 字`)
+      return null
+    }
+    return stableWriteKey(bag, { id: row.applicationId, version: row.version, reason })
+      ? reason
+      : null
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') {
+      return null
+    }
+    throw error
+  }
+}
+
+async function reject(row: AdmissionApplication) {
+  const reason = await askReason('拒收原因', rejectKey, row)
+  if (!reason) {
+    return
+  }
+  const key = stableWriteKey(rejectKey, { id: row.applicationId, version: row.version, reason })
+  try {
+    await admissions.reject(row.applicationId, reason, row.version, key)
+    resetWriteKey(rejectKey)
+    ElMessage.success('已拒收')
+  } catch {
+    ElMessage.error(admissions.errorMessage.value || '拒收失败')
+  }
+}
+
+async function cancel(row: AdmissionApplication) {
+  const reason = await askReason('取消原因', cancelKey, row)
+  if (!reason) {
+    return
+  }
+  const key = stableWriteKey(cancelKey, { id: row.applicationId, version: row.version, reason })
+  try {
+    await admissions.cancel(row.applicationId, reason, row.version, key)
+    resetWriteKey(cancelKey)
+    ElMessage.success('已取消')
+  } catch {
+    ElMessage.error(admissions.errorMessage.value || '取消失败')
+  }
+}
+</script>
+
+<template>
+  <AppShell title="入院申请与接收">
+    <div class="toolbar">
+      <el-radio-group v-model="status" @change="reload">
+        <el-radio-button v-for="item in STATUS_OPTIONS" :key="item || 'all'" :value="item">
+          {{ item || '全部' }}
+        </el-radio-button>
+      </el-radio-group>
+      <el-input v-model="keyword" placeholder="申请号 / 诊断 / 理由" clearable @keyup.enter="reload" />
+      <el-button @click="reload">搜索</el-button>
+      <el-button v-if="canCreateAdmission" type="primary" @click="drawerOpen = true">新建申请</el-button>
+    </div>
+    <p v-if="admissions.errorMessage.value" class="error">{{ admissions.errorMessage.value }}</p>
+    <el-table v-loading="admissions.loading.value" :data="admissions.applications.value" row-key="applicationId">
+      <el-table-column prop="applyNo" label="申请号" min-width="160" />
+      <el-table-column prop="patientId" label="患者" width="100" />
+      <el-table-column prop="sourceType" label="来源" width="120" />
+      <el-table-column prop="status" label="状态" width="120">
+        <template #default="{ row }">
+          <el-tag>{{ row.status }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="admissionReason" label="入院理由" min-width="180" />
+      <el-table-column label="操作" width="280">
+        <template #default="{ row }">
+          <el-button
+            v-if="row.status === 'DRAFT' && canCreateAdmission"
+            link
+            type="primary"
+            :loading="admissions.saving.value"
+            :disabled="admissions.saving.value"
+            @click="submit(row)"
+          >提交</el-button>
+          <el-button
+            v-if="row.status === 'SUBMITTED' && canAcceptAdmission"
+            link
+            type="primary"
+            :disabled="admissions.saving.value"
+            @click="openAccept(row)"
+          >接收</el-button>
+          <el-button
+            v-if="row.status === 'SUBMITTED' && canAcceptAdmission"
+            link
+            :loading="admissions.saving.value"
+            :disabled="admissions.saving.value"
+            @click="reject(row)"
+          >拒收</el-button>
+          <el-button
+            v-if="canCancelAdmission && canCancelAdmissionStatus(row.status)"
+            link
+            type="danger"
+            :loading="admissions.saving.value"
+            :disabled="admissions.saving.value"
+            @click="cancel(row)"
+          >取消</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <el-drawer v-model="drawerOpen" title="新建入院申请" size="420px">
+      <el-form label-position="top">
+        <el-form-item label="患者编号" required><el-input v-model="draft.patientId" /></el-form-item>
+        <el-form-item label="来源">
+          <el-radio-group v-model="draft.sourceType">
+            <el-radio value="OUTPATIENT">门诊</el-radio>
+            <el-radio value="EMERGENCY">急诊</el-radio>
+            <el-radio value="INTERNAL">院内</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="draft.sourceType === 'OUTPATIENT'" label="挂号单号">
+          <el-input v-model="draft.sourceRegistrationId" placeholder="门诊转入填写 sourceRegistrationId" />
+        </el-form-item>
+        <template v-else>
+          <el-form-item label="绿通"><el-switch v-model="draft.greenChannel" /></el-form-item>
+          <el-form-item label="资料待补"><el-switch v-model="draft.missingInfoFlag" /></el-form-item>
+        </template>
+        <el-form-item label="拟收治科室" required><el-input v-model="draft.targetDepartmentId" /></el-form-item>
+        <el-form-item label="申请科室" required><el-input v-model="draft.applicantDepartmentId" /></el-form-item>
+        <el-form-item label="入院理由" required><el-input v-model="draft.admissionReason" type="textarea" /></el-form-item>
+        <el-form-item label="初步诊断"><el-input v-model="draft.preliminaryDiagnosisName" /></el-form-item>
+        <el-form-item label="医保类型">
+          <el-select v-model="draft.insuranceType" clearable placeholder="未知请留空">
+            <el-option label="职工医保" value="EMPLOYEE_MI" />
+            <el-option label="居民医保" value="RESIDENT_MI" />
+            <el-option label="自费" value="SELF_PAY" />
+            <el-option label="商业保险" value="COMMERCIAL" />
+            <el-option label="跨省" value="CROSS_PROVINCE" />
+          </el-select>
+          <p class="hint">医保未知时留空，不要默认成自费。</p>
+        </el-form-item>
+        <el-button
+          type="primary"
+          :loading="admissions.saving.value"
+          :disabled="admissions.saving.value"
+          @click="createDraft"
+        >保存草稿</el-button>
+      </el-form>
+    </el-drawer>
+
+    <el-dialog v-model="acceptOpen" title="护士长接收" width="420px">
+      <el-input v-model="targetWardId" placeholder="拟收治病区，可稍后再分床" />
+      <template #footer>
+        <el-button @click="acceptOpen = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="admissions.saving.value"
+          :disabled="admissions.saving.value"
+          @click="confirmAccept"
+        >确认接收</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="resultOpen" title="已生成住院号" width="420px">
+      <p>住院号 {{ accepted?.inpatientNo }}</p>
+      <template #footer>
+        <el-button type="primary" @click="goBeds">去床位看板分床</el-button>
+      </template>
+    </el-dialog>
+  </AppShell>
+</template>
+
+<style scoped>
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.toolbar .el-input {
+  width: 220px;
+}
+
+.hint,
+.error {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.error {
+  color: var(--danger);
+}
+</style>

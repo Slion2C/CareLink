@@ -10,6 +10,8 @@ import { homePathFor, useAuthStore } from '@/stores/auth'
 import WorkbenchHomeView from '@/views/WorkbenchHomeView.vue'
 import LoginView from '@/views/LoginView.vue'
 import ConfigManagementView from '@/views/ConfigManagementView.vue'
+import AdmissionListView from '@/views/AdmissionListView.vue'
+import BedBoardView from '@/views/BedBoardView.vue'
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -23,6 +25,18 @@ export const routes: RouteRecordRaw[] = [
     name: 'workbench',
     component: WorkbenchHomeView,
     meta: { title: '住院工作台' },
+  },
+  {
+    path: '/admissions',
+    name: 'admissions',
+    component: AdmissionListView,
+    meta: { title: '入院申请与接收' },
+  },
+  {
+    path: '/beds',
+    name: 'beds',
+    component: BedBoardView,
+    meta: { title: '病区床位看板' },
   },
   {
     path: '/config',

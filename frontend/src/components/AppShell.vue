@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ROLE_CODES, type RoleCode } from '@/types/api'
 import { homePathFor, useAuthStore } from '@/stores/auth'
 import { useDemoAuth } from '@/composables/useDemoAuth'
+import { useRolePermissions } from '@/composables/useRolePermissions'
 
 defineProps<{ title: string }>()
 
@@ -18,6 +19,7 @@ const ROLE_LABEL: Record<RoleCode, string> = {
 }
 
 const auth = useAuthStore()
+const { showClinicalNav } = useRolePermissions()
 const route = useRoute()
 const router = useRouter()
 const demo = useDemoAuth()
@@ -53,7 +55,9 @@ function logout() {
     <aside class="shell__side">
       <div class="shell__brand">住院病历助手</div>
       <el-menu :default-active="route.path" router class="shell__menu">
-        <el-menu-item index="/">工作台</el-menu-item>
+        <el-menu-item index="/">住院工作台</el-menu-item>
+        <el-menu-item v-if="showClinicalNav" index="/admissions">入院申请与接收</el-menu-item>
+        <el-menu-item v-if="showClinicalNav" index="/beds">病区床位看板</el-menu-item>
         <el-menu-item v-if="auth.canManageConfig" index="/config">基础配置管理</el-menu-item>
       </el-menu>
       <div v-if="showDemoSwitch" class="shell__demo">
