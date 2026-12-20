@@ -1,0 +1,36 @@
+package com.carelink.inpatient.infrastructure.integration.joint;
+
+import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
+import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+
+/**
+ * PAY-C01～03。
+ */
+@FeignClient(
+        name = "carelink-pay-internal",
+        contextId = "payInternal",
+        url = "${carelink.pay-base-url}",
+        configuration = JointFeignConfig.class
+)
+public interface PayInternalFeignClient {
+
+    @PostMapping("/internal/v1/pay/orders")
+    RemoteEnvelope<BillingPort.PayOrderView> createPayOrder(
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestBody BillingPort.PaymentCreateRequest request
+    );
+
+    @GetMapping("/internal/v1/pay/orders/{payOrderNo}")
+    RemoteEnvelope<BillingPort.PayOrderStatusView> queryPayOrder(@PathVariable("payOrderNo") String payOrderNo);
+
+    @PostMapping("/internal/v1/pay/refunds")
+    RemoteEnvelope<BillingPort.RefundView> refund(
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestBody BillingPort.RefundRequest request
+    );
+}

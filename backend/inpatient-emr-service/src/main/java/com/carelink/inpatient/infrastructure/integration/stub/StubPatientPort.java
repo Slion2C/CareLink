@@ -1,0 +1,105 @@
+package com.carelink.inpatient.infrastructure.integration.stub;
+
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 本地患者桩。P-UNKNOWN 的医保保持 null，过敏状态保持 UNKNOWN，查询失败不返回空列表冒充无过敏。
+ */
+@Component
+@ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "local-stub", matchIfMissing = true)
+public class StubPatientPort implements PatientPort {
+
+    static final String NORMAL = "P-10001";
+    static final String UNKNOWN = "P-UNKNOWN";
+    static final String FORBIDDEN = "P-FORBIDDEN";
+    static final String FAIL = "P-FAIL";
+
+    @Override
+    public PatientBasic getPatientBasic(String patientId, PatientAccessContext access) {
+        requireAccess(access);
+        return basic(patientId);
+    }
+
+    @Override
+    public AccessCheckResult verifyAccess(String patientId, PatientAccessContext access) {
+        requireAccess(access);
+        if (FORBIDDEN.equals(patientId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权访问患者 " + patientId);
+        }
+        if (FAIL.equals(patientId)) {
+            throw new DomainExceptions.ExternalServiceException("患者访问校验失败");
+        }
+        return new AccessCheckResult(true, patientId, "SELF");
+    }
+
+    @Override
+    public List<PatientBasic> batchGetBasic(String purpose, List<PatientBatchItem> items) {
+        if (purpose == null || purpose.isBlank()) {
+            throw new DomainExceptions.ValidationException("批量查人缺少 purpose");
+        }
+        if (items == null || items.isEmpty()) {
+            throw new DomainExceptions.ValidationException("批量查人缺少明细");
+        }
+        for (PatientBatchItem item : items) {
+            if (item == null || FORBIDDEN.equals(item.patientId())) {
+                throw new DomainExceptions.AccessDeniedForResourceException("批量查人存在越权患者，整批拒绝");
+            }
+        }
+        List<PatientBasic> result = new ArrayList<>();
+        for (PatientBatchItem item : items) {
+            result.add(basic(item.patientId()));
+        }
+        return List.copyOf(result);
+    }
+
+    @Override
+    public AllergyProfile getAllergies(String patientId, PatientAccessContext access) {
+        requireAccess(access);
+        if (patientId == null || patientId.isBlank()) {
+            throw new DomainExceptions.ValidationException("患者编号不能为空");
+        }
+        if (FAIL.equals(patientId)) {
+            throw new DomainExceptions.ExternalServiceException("过敏查询失败");
+        }
+        if (FORBIDDEN.equals(patientId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权查询患者过敏 " + patientId);
+        }
+        if (UNKNOWN.equals(patientId)) {
+            return new AllergyProfile("UNKNOWN", List.of());
+        }
+        if (NORMAL.equals(patientId)) {
+            return new AllergyProfile("NONE_KNOWN", List.of());
+        }
+        throw new DomainExceptions.ResourceNotFoundException("患者不存在: " + patientId);
+    }
+
+    private static void requireAccess(PatientAccessContext access) {
+        if (access == null) {
+            throw new DomainExceptions.ValidationException("患者访问缺少上下文");
+        }
+        access.validate();
+    }
+
+    private static PatientBasic basic(String patientId) {
+        if (FORBIDDEN.equals(patientId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权访问患者 " + patientId);
+        }
+        if (FAIL.equals(patientId)) {
+            throw new DomainExceptions.ExternalServiceException("患者查询失败");
+        }
+        if (UNKNOWN.equals(patientId)) {
+            return new PatientBasic(UNKNOWN, "PT-UNKNOWN", "未知医保患者", "U", null, null, null, null, "UNKNOWN");
+        }
+        if (NORMAL.equals(patientId)) {
+            return new PatientBasic(NORMAL, "PT-10001", "张测试", "M", LocalDate.of(1990, 1, 1), 36, "YEAR", "URBAN_EMPLOYEE", "NONE_KNOWN");
+        }
+        throw new DomainExceptions.ResourceNotFoundException("患者不存在: " + patientId);
+    }
+}

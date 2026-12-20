@@ -67,6 +67,14 @@ springdoc:
 
 carelink:
   redis-key-prefix: ${REDIS_KEY_PREFIX:ip:}
+  integration:
+    mode: ${CARELINK_INTEGRATION_MODE:local-stub}
+    internal-service-id: ${CARELINK_INTERNAL_SERVICE_ID:}
+    internal-service-secret: ${CARELINK_INTERNAL_SERVICE_SECRET:}
+  security:
+    jwt-secret: ${CARELINK_JWT_SECRET:}
+    trust-gateway-headers: ${CARELINK_TRUST_GATEWAY_HEADERS:false}
+    gateway-secret: ${CARELINK_GATEWAY_SECRET:}
   common-base-url: ${CARELINK_COMMON_BASE_URL:http://localhost:8081}
   registration-base-url: ${CARELINK_REGISTRATION_BASE_URL:http://localhost:8081}
   pay-base-url: ${CARELINK_PAY_BASE_URL:http://localhost:8081}

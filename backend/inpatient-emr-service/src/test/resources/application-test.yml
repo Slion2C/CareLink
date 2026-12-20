@@ -28,3 +28,11 @@ mybatis-plus:
   global-config:
     db-config:
       id-type: assign_id
+
+carelink:
+  integration:
+    mode: local-stub
+  security:
+    jwt-secret: carelink-test-jwt-secret-key-at-least-32-bytes-long-2026
+    trust-gateway-headers: true
+    gateway-secret: test-gateway-secret-key

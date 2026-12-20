@@ -14,7 +14,14 @@ public interface FilePort {
 
     FileMeta getFileMeta(String fileId, String bizType, String bizId);
 
-    FileMeta uploadFile(FileUpload upload);
+    FileMeta uploadFile(FileUpload upload, String idempotencyKey);
+
+    /**
+     * 兼容入口。同一业务对象的上传键固定为 {@code bizType:bizId}。
+     */
+    default FileMeta uploadFile(FileUpload upload) {
+        return uploadFile(upload, IdempotencyKeys.fit(upload.bizType() + ":" + upload.bizId()));
+    }
 
     FileDownload downloadFile(String fileId, String bizType, String bizId);
 

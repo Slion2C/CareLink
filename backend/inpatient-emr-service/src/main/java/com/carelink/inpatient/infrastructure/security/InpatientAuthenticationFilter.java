@@ -1,0 +1,177 @@
+package com.carelink.inpatient.infrastructure.security;
+
+import com.carelink.inpatient.domain.exception.ErrorCode;
+import com.carelink.inpatient.domain.exception.InpatientException;
+import com.carelink.inpatient.interfaces.rest.ApiResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.MediaType;
+import org.springframework.lang.NonNull;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.LinkedHashSet;
+import java.util.Set;
+
+/**
+ * Bearer JWT 优先。令牌无效时立即 401，不降级到网关头。
+ * 只有 trustGatewayHeaders 打开且共享密钥匹配时，才读取网关注入的身份头。
+ */
+public class InpatientAuthenticationFilter extends OncePerRequestFilter {
+
+    public static final String HEADER_AUTHORIZATION = "Authorization";
+    public static final String HEADER_GATEWAY_SECRET = "X-Gateway-Secret";
+    public static final String HEADER_USER_ID = "X-User-Id";
+    public static final String HEADER_USER_NAME = "X-User-Name";
+    public static final String HEADER_USER_ROLES = "X-User-Roles";
+    public static final String HEADER_USER_WARDS = "X-User-Wards";
+    public static final String HEADER_USER_DEPARTMENT = "X-User-Department";
+    public static final String AUTH_SOURCE_GATEWAY = "GATEWAY";
+
+    private final JwtTokenService jwtTokenService;
+    private final SecurityProperties properties;
+    private final ObjectMapper objectMapper;
+
+    public InpatientAuthenticationFilter(
+            JwtTokenService jwtTokenService,
+            SecurityProperties properties,
+            ObjectMapper objectMapper
+    ) {
+        this.jwtTokenService = jwtTokenService;
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    protected void doFilterInternal(
+            @NonNull HttpServletRequest request,
+            @NonNull HttpServletResponse response,
+            @NonNull FilterChain filterChain
+    ) throws ServletException, IOException {
+        String authorization = request.getHeader(HEADER_AUTHORIZATION);
+        if (hasBearer(authorization)) {
+            String token = authorization.substring(authorization.indexOf(' ') + 1).trim();
+            try {
+                AuthenticatedActor actor = jwtTokenService.parseToken(token);
+                SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(actor));
+            } catch (InpatientException ex) {
+                writeUnauthorized(response);
+                return;
+            }
+            filterChain.doFilter(request, response);
+            return;
+        }
+        if (properties.isTrustGatewayHeaders() && hasGatewayHeaders(request)) {
+            try {
+                AuthenticatedActor actor = actorFromGateway(request);
+                SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(actor));
+            } catch (InpatientException ex) {
+                writeUnauthorized(response);
+                return;
+            }
+        }
+        filterChain.doFilter(request, response);
+    }
+
+    private AuthenticatedActor actorFromGateway(HttpServletRequest request) {
+        if (!secretMatches(request.getHeader(HEADER_GATEWAY_SECRET))) {
+            throw new InpatientException(ErrorCode.UNAUTHORIZED, "网关签名无效");
+        }
+        String userId = trimToNull(request.getHeader(HEADER_USER_ID));
+        String rolesHeader = request.getHeader(HEADER_USER_ROLES);
+        if (userId == null || rolesHeader == null || rolesHeader.isBlank()) {
+            throw new InpatientException(ErrorCode.UNAUTHORIZED, "网关身份缺少用户或角色");
+        }
+        return new AuthenticatedActor(
+                userId,
+                trimToNull(request.getHeader(HEADER_USER_NAME)),
+                parseRoles(rolesHeader),
+                parseWards(request.getHeader(HEADER_USER_WARDS)),
+                trimToNull(request.getHeader(HEADER_USER_DEPARTMENT)),
+                AUTH_SOURCE_GATEWAY
+        );
+    }
+
+    private boolean secretMatches(String provided) {
+        String expected = properties.getGatewaySecret();
+        if (expected == null || expected.isBlank()) {
+            return false;
+        }
+        byte[] expectedBytes = expected.getBytes(StandardCharsets.UTF_8);
+        byte[] providedBytes = provided == null ? new byte[0] : provided.getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(expectedBytes, providedBytes);
+    }
+
+    private static boolean hasBearer(String authorization) {
+        if (authorization == null) {
+            return false;
+        }
+        return authorization.regionMatches(true, 0, "Bearer ", 0, 7);
+    }
+
+    private static boolean hasGatewayHeaders(HttpServletRequest request) {
+        return request.getHeader(HEADER_GATEWAY_SECRET) != null
+                || request.getHeader(HEADER_USER_ID) != null
+                || request.getHeader(HEADER_USER_NAME) != null
+                || request.getHeader(HEADER_USER_ROLES) != null
+                || request.getHeader(HEADER_USER_WARDS) != null
+                || request.getHeader(HEADER_USER_DEPARTMENT) != null;
+    }
+
+    private static Set<RoleCode> parseRoles(String raw) {
+        Set<RoleCode> roles = new LinkedHashSet<>();
+        for (String part : raw.split(",")) {
+            String token = part.trim();
+            if (token.isEmpty()) {
+                continue;
+            }
+            try {
+                roles.add(RoleCode.valueOf(token));
+            } catch (IllegalArgumentException ex) {
+                throw new InpatientException(ErrorCode.UNAUTHORIZED, "网关角色无效", ex);
+            }
+        }
+        if (roles.isEmpty()) {
+            throw new InpatientException(ErrorCode.UNAUTHORIZED, "网关身份缺少角色");
+        }
+        return Set.copyOf(roles);
+    }
+
+    private static Set<String> parseWards(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Set.of();
+        }
+        Set<String> wards = new LinkedHashSet<>();
+        for (String part : raw.split(",")) {
+            String wardId = part.trim();
+            if (!wardId.isEmpty()) {
+                wards.add(wardId);
+            }
+        }
+        return Set.copyOf(wards);
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private void writeUnauthorized(HttpServletResponse response) throws IOException {
+        response.setStatus(ErrorCode.UNAUTHORIZED.getHttpStatus().value());
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        objectMapper.writeValue(
+                response.getWriter(),
+                ApiResponse.error(ErrorCode.UNAUTHORIZED, null, TraceContext.currentTraceId())
+        );
+    }
+}

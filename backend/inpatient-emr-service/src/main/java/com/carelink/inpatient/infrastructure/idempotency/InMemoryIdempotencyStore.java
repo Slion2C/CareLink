@@ -3,32 +3,50 @@ package com.carelink.inpatient.infrastructure.idempotency;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 单机幂等存储。写入前清扫已过期快照，并用容量上限丢掉最旧记录。多实例部署需替换为 Redis。
+ * 单机幂等存储。每 64 次写入或容量顶满时清扫过期快照，避免每次 save 全表扫描。
+ * 多实例部署需替换为 Redis。
  */
 @Component
 public class InMemoryIdempotencyStore implements IdempotencyStore {
 
     static final int DEFAULT_MAX_CAPACITY = 10_000;
+    static final int SWEEP_EVERY_WRITES = 64;
 
     private final ConcurrentHashMap<Slot, IdempotencyRecord> records = new ConcurrentHashMap<>();
     private final int maxCapacity;
+    private final Clock clock;
+    private final AtomicInteger writes = new AtomicInteger();
 
-    @Autowired
     public InMemoryIdempotencyStore() {
-        this(DEFAULT_MAX_CAPACITY);
+        this(DEFAULT_MAX_CAPACITY, Clock.systemUTC());
     }
 
     public InMemoryIdempotencyStore(int maxCapacity) {
+        this(maxCapacity, Clock.systemUTC());
+    }
+
+    @Autowired
+    public InMemoryIdempotencyStore(Clock clock) {
+        this(DEFAULT_MAX_CAPACITY, clock);
+    }
+
+    public InMemoryIdempotencyStore(int maxCapacity, Clock clock) {
         if (maxCapacity < 1) {
             throw new IllegalArgumentException("幂等存储容量必须为正数");
         }
+        if (clock == null) {
+            throw new IllegalArgumentException("clock");
+        }
         this.maxCapacity = maxCapacity;
+        this.clock = clock;
     }
 
     @Override
@@ -47,9 +65,12 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
 
     @Override
     public void save(IdempotencyRecord record) {
-        Instant now = record.createdAt() == null ? Instant.now() : record.createdAt();
-        evictExpired(now);
         Slot slot = new Slot(record.actor(), record.operation(), record.key());
+        int writeCount = writes.incrementAndGet();
+        boolean capacityPressure = records.size() >= maxCapacity && !records.containsKey(slot);
+        if (Math.floorMod(writeCount, SWEEP_EVERY_WRITES) == 0 || capacityPressure) {
+            evictExpired(clock.instant());
+        }
         int guard = records.size();
         while (records.size() >= maxCapacity && !records.containsKey(slot) && guard-- > 0) {
             if (!evictOldest()) {

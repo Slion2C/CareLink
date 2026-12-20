@@ -1,0 +1,103 @@
+package com.carelink.inpatient.unit;
+
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
+import com.carelink.inpatient.infrastructure.integration.stub.StubBillingPort;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class StubBillingPortSafetyTest {
+
+    private final StubBillingPort port = new StubBillingPort();
+
+    @Test
+    void pipeCharactersCannotHideADifferentPayerOrPatient() {
+        BillingPort.PaymentItem item = line("100.00", "2", "200.00");
+        BillingPort.PaymentCreateRequest first = order("JS-PIPE", "u", "p|x", "t", item);
+        BillingPort.PaymentCreateRequest collided = order("JS-PIPE", "u|p", "x", "t", item);
+
+        BillingPort.PayOrderView created = port.createPayOrder(first);
+        assertThatThrownBy(() -> port.createPayOrder(collided))
+                .isInstanceOf(DomainExceptions.IdempotencyConflictException.class);
+        assertThat(port.queryPayOrder(created.payOrderNo()).status()).isEqualTo("PENDING_PAYMENT");
+    }
+
+    @Test
+    void markPaidIsVisibleAndConcurrentRefundsReturnTheOriginalRefund() throws Exception {
+        BillingPort.PaymentItem item = line("100.00", "2", "200.00");
+        BillingPort.PayOrderView created = port.createPayOrder(order("JS-RACE", "U-10001", "P-10001", "住院结算费用", item));
+        port.markPaid(created.payOrderNo());
+        assertThat(port.queryPayOrder(created.payOrderNo()).status()).isEqualTo("PAID");
+
+        BillingPort.RefundRequest refund = new BillingPort.RefundRequest(
+                created.payOrderNo(), BillingPort.BIZ_TYPE_INPATIENT_SETTLEMENT, "JS-RACE",
+                BillingPort.REFUND_REASON_INPATIENT_CANCEL, "取消"
+        );
+        int threads = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CyclicBarrier barrier = new CyclicBarrier(threads);
+        try {
+            List<Future<BillingPort.RefundView>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    barrier.await();
+                    return port.refundPayOrder(refund);
+                }));
+            }
+            String refundNo = null;
+            for (Future<BillingPort.RefundView> future : futures) {
+                BillingPort.RefundView view = future.get();
+                assertThat(view.status()).isEqualTo("SUCCESS");
+                assertThat(view.payOrderNo()).isEqualTo(created.payOrderNo());
+                if (refundNo == null) {
+                    refundNo = view.refundNo();
+                }
+                assertThat(view.refundNo()).isEqualTo(refundNo);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(port.queryPayOrder(created.payOrderNo()).status()).isEqualTo("REFUNDED");
+        assertThat(port.refundPayOrder(refund).refundNo()).startsWith("RF-");
+    }
+
+    @Test
+    void explicitIdempotencyKeyMustBeOneToSixtyFourCharacters() {
+        BillingPort.PaymentItem item = line("100.00", "2", "200.00");
+        BillingPort.PaymentCreateRequest request = order("JS-KEY", "U-10001", "P-10001", "住院结算费用", item);
+        assertThatThrownBy(() -> port.createPayOrder(request, ""))
+                .isInstanceOf(DomainExceptions.ValidationException.class);
+        assertThatThrownBy(() -> port.createPayOrder(request, "k".repeat(65)))
+                .isInstanceOf(DomainExceptions.ValidationException.class);
+
+        String longBatch = "B".repeat(80);
+        BillingPort.PaymentCreateRequest longRequest = order(longBatch, "U-10001", "P-10001", "住院结算费用", item);
+        BillingPort.PayOrderView first = port.createPayOrder(longRequest);
+        BillingPort.PayOrderView replay = port.createPayOrder(longRequest);
+        assertThat(replay.payOrderNo()).isEqualTo(first.payOrderNo());
+    }
+
+    private static BillingPort.PaymentItem line(String price, String quantity, String amount) {
+        return new BillingPort.PaymentItem("81001", "BED_FEE", "床位费",
+                new BigDecimal(price), new BigDecimal(quantity), new BigDecimal(amount));
+    }
+
+    private static BillingPort.PaymentCreateRequest order(
+            String bizOrderNo, String userId, String patientId, String title, BillingPort.PaymentItem item
+    ) {
+        return new BillingPort.PaymentCreateRequest(
+                BillingPort.BIZ_TYPE_INPATIENT_SETTLEMENT, bizOrderNo, userId, patientId,
+                title, item.amount(), List.of(item)
+        );
+    }
+}

@@ -1,9 +1,14 @@
 package com.carelink.inpatient.infrastructure.config;
 
 import com.carelink.inpatient.domain.exception.ErrorCode;
+import com.carelink.inpatient.infrastructure.security.InpatientAuthenticationFilter;
+import com.carelink.inpatient.infrastructure.security.JwtTokenService;
+import com.carelink.inpatient.infrastructure.security.SecurityProperties;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.carelink.inpatient.interfaces.rest.ApiResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
@@ -12,22 +17,56 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 import java.nio.charset.StandardCharsets;
 
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
+@EnableConfigurationProperties(SecurityProperties.class)
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectMapper objectMapper) throws Exception {
+    public UserDetailsService userDetailsService() {
+        return username -> {
+            throw new UsernameNotFoundException("住院域不使用本地口令登录");
+        };
+    }
+
+    @Bean
+    public InpatientAuthenticationFilter inpatientAuthenticationFilter(
+            JwtTokenService jwtTokenService,
+            SecurityProperties securityProperties,
+            ObjectMapper objectMapper
+    ) {
+        return new InpatientAuthenticationFilter(jwtTokenService, securityProperties, objectMapper);
+    }
+
+    @Bean
+    public FilterRegistrationBean<InpatientAuthenticationFilter> inpatientAuthenticationFilterRegistration(
+            InpatientAuthenticationFilter filter
+    ) {
+        FilterRegistrationBean<InpatientAuthenticationFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            ObjectMapper objectMapper,
+            InpatientAuthenticationFilter inpatientAuthenticationFilter
+    ) throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .addFilterBefore(inpatientAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
                                 "/api/inpatient/v1/health",

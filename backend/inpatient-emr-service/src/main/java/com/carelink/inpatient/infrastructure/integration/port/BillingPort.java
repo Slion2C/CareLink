@@ -3,6 +3,7 @@ package com.carelink.inpatient.infrastructure.integration.port;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -15,11 +16,25 @@ public interface BillingPort {
     String BIZ_TYPE_INPATIENT_SETTLEMENT = "INPATIENT_SETTLEMENT";
     String REFUND_REASON_INPATIENT_CANCEL = "INPATIENT_CANCEL";
 
-    PayOrderView createPayOrder(PaymentCreateRequest request);
+    PayOrderView createPayOrder(PaymentCreateRequest request, String idempotencyKey);
+
+    /**
+     * 兼容入口。幂等键由结算批次号确定性派生，重试不会换成新键。
+     */
+    default PayOrderView createPayOrder(PaymentCreateRequest request) {
+        return createPayOrder(request, IdempotencyKeys.fit(request.bizOrderNo()));
+    }
 
     PayOrderStatusView queryPayOrder(String payOrderNo);
 
-    RefundView refundPayOrder(RefundRequest request);
+    RefundView refundPayOrder(RefundRequest request, String idempotencyKey);
+
+    /**
+     * 兼容入口。同一支付单的退款键固定为 {@code refund:} 加支付单号。
+     */
+    default RefundView refundPayOrder(RefundRequest request) {
+        return refundPayOrder(request, IdempotencyKeys.fit("refund:" + request.payOrderNo()));
+    }
 
     /**
      * 住院费用来源到 PAY-C01 itemType 的冻结映射。未知来源拒绝转换，避免误记成 OTHER。
@@ -45,6 +60,39 @@ public interface BillingPort {
             BigDecimal quantity,
             BigDecimal amount
     ) {
+        public PaymentItem {
+            if (isBlank(sourceId) || isBlank(itemType) || isBlank(itemName)
+                    || unitPrice == null || quantity == null || amount == null) {
+                throw new DomainExceptions.ValidationException("缴费明细缺少必填字段");
+            }
+            if (!ITEM_TYPES.contains(itemType)) {
+                throw new DomainExceptions.ValidationException("缴费明细类型必须是 BED_FEE、CARE_FEE、TREATMENT_FEE 或 OTHER");
+            }
+            if (unitPrice.signum() < 0) {
+                throw new DomainExceptions.ValidationException("单价不能为负");
+            }
+            if (unitPrice.scale() > 2) {
+                throw new DomainExceptions.ValidationException("单价最多两位小数");
+            }
+            if (quantity.signum() <= 0) {
+                throw new DomainExceptions.ValidationException("数量必须大于 0");
+            }
+            if (quantity.scale() > 3) {
+                throw new DomainExceptions.ValidationException("数量最多三位小数");
+            }
+            BigDecimal expected = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
+            if (amount.compareTo(expected) != 0) {
+                throw new DomainExceptions.ValidationException("明细金额与单价乘数量不一致");
+            }
+        }
+
+        private static final java.util.Set<String> ITEM_TYPES = java.util.Set.of(
+                "BED_FEE", "CARE_FEE", "TREATMENT_FEE", "OTHER"
+        );
+
+        private static boolean isBlank(String value) {
+            return value == null || value.isBlank();
+        }
     }
 
     record PaymentCreateRequest(
@@ -63,6 +111,22 @@ public interface BillingPort {
             }
             if (amount.signum() <= 0) {
                 throw new DomainExceptions.ValidationException("缴费金额必须为正数");
+            }
+            if (!BIZ_TYPE_INPATIENT_SETTLEMENT.equals(bizType)) {
+                throw new DomainExceptions.ValidationException("住院缴费 bizType 必须为 INPATIENT_SETTLEMENT");
+            }
+            if (items.isEmpty()) {
+                throw new DomainExceptions.ValidationException("缴费明细至少一行");
+            }
+            BigDecimal sum = BigDecimal.ZERO;
+            for (PaymentItem item : items) {
+                if (item == null) {
+                    throw new DomainExceptions.ValidationException("缴费明细不能包含空行");
+                }
+                sum = sum.add(item.amount());
+            }
+            if (amount.compareTo(sum) != 0) {
+                throw new DomainExceptions.ValidationException("缴费总额与明细合计不一致");
             }
             items = List.copyOf(items);
         }
@@ -103,6 +167,18 @@ public interface BillingPort {
             String reasonCode,
             String reason
     ) {
+        public RefundRequest {
+            if (isBlank(payOrderNo) || isBlank(bizType) || isBlank(bizOrderNo)) {
+                throw new DomainExceptions.ValidationException("退款缺少支付单号、业务类型或批次号");
+            }
+            if (!BillingPort.REFUND_REASON_INPATIENT_CANCEL.equals(reasonCode)) {
+                throw new DomainExceptions.ValidationException("住院撤销退款的 reasonCode 必须为 INPATIENT_CANCEL");
+            }
+        }
+
+        private static boolean isBlank(String value) {
+            return value == null || value.isBlank();
+        }
     }
 
     record RefundView(

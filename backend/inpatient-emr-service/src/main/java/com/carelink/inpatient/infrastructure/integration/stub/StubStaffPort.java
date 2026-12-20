@@ -1,0 +1,142 @@
+package com.carelink.inpatient.infrastructure.integration.stub;
+
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
+/**
+ * 本地医护桩。userId、doctorId、nurseId 使用不同编号。住院护士筛选包含 BOTH，排除 OUTPATIENT。
+ */
+@Component
+@ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "local-stub", matchIfMissing = true)
+public class StubStaffPort implements StaffPort {
+
+    private static final String DEPT = "D01";
+    private final List<NurseBrief> nurses = List.of(
+            nurse("N-INP", "U-NURSE-INP", "INPATIENT"),
+            nurse("N-BOTH", "U-NURSE-BOTH", "BOTH"),
+            nurse("N-OUT", "U-NURSE-OUT", "OUTPATIENT")
+    );
+
+    @Override
+    public UserBrief getUser(String userId) {
+        if (userId == null || userId.isBlank()) {
+            throw new DomainExceptions.ValidationException("用户编号不能为空");
+        }
+        return switch (userId) {
+            case "U-DOC-01" -> new UserBrief(userId, "王医生", "ACTIVE");
+            case "U-NURSE-INP" -> new UserBrief(userId, "李护士", "ACTIVE");
+            case "U-NURSE-BOTH" -> new UserBrief(userId, "赵护士", "ACTIVE");
+            case "U-NURSE-OUT" -> new UserBrief(userId, "门诊护士", "ACTIVE");
+            default -> throw new DomainExceptions.ResourceNotFoundException("用户不存在: " + userId);
+        };
+    }
+
+    @Override
+    public List<DepartmentBrief> listDepartments(Boolean enabled, String keyword) {
+        DepartmentBrief department = department();
+        if (keyword != null && !keyword.isBlank() && !department.departmentName().contains(keyword)) {
+            return List.of();
+        }
+        if (Boolean.FALSE.equals(enabled)) {
+            return List.of();
+        }
+        return List.of(department);
+    }
+
+    @Override
+    public DepartmentBrief getDepartment(String departmentId) {
+        if (DEPT.equals(departmentId)) {
+            return department();
+        }
+        throw new DomainExceptions.ResourceNotFoundException("科室不存在: " + departmentId);
+    }
+
+    @Override
+    public DoctorBrief getDoctor(String doctorId, String departmentId) {
+        if (!"DOC-01".equals(doctorId)) {
+            throw new DomainExceptions.ResourceNotFoundException("医生不存在: " + doctorId);
+        }
+        if (departmentId != null && !DEPT.equals(departmentId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("医生未授权该科室");
+        }
+        return doctor();
+    }
+
+    @Override
+    public PortPage<DoctorBrief> searchDoctors(DoctorSearchQuery query) {
+        return new PortPage<>(List.of(doctor()), 1, 20, 1);
+    }
+
+    @Override
+    public DoctorIdentity getDoctorByUser(String userId) {
+        if (!"U-DOC-01".equals(userId)) {
+            throw new DomainExceptions.ResourceNotFoundException("该账号没有医生档案: " + userId);
+        }
+        return new DoctorIdentity("DOC-01", "ACTIVE");
+    }
+
+    @Override
+    public NurseBrief getNurse(String nurseId) {
+        return nurses.stream()
+                .filter(nurse -> nurse.nurseId().equals(nurseId))
+                .findFirst()
+                .orElseThrow(() -> new DomainExceptions.ResourceNotFoundException("护士不存在: " + nurseId));
+    }
+
+    @Override
+    public PortPage<NurseBrief> listNurses(NurseSearchQuery query) {
+        NurseSearchQuery safe = query == null ? new NurseSearchQuery(null, null, null, 1, 20) : query;
+        List<NurseBrief> matched = nurses.stream()
+                .filter(nurse -> safe.departmentId() == null || safe.departmentId().isBlank()
+                        || safe.departmentId().equals(nurse.departmentId()))
+                .filter(nurse -> safe.status() == null || safe.status().isBlank() || safe.status().equals(nurse.status()))
+                .filter(nurse -> matchesNurseType(safe.nurseType(), nurse.nurseType()))
+                .toList();
+        int page = safe.page() == null || safe.page() < 1 ? 1 : safe.page();
+        int size = safe.size() == null || safe.size() < 1 ? 20 : safe.size();
+        int from = (page - 1) * size;
+        List<NurseBrief> pageItems = from >= matched.size()
+                ? List.of()
+                : matched.subList(from, Math.min(from + size, matched.size()));
+        return new PortPage<>(pageItems, page, size, matched.size());
+    }
+
+    @Override
+    public NurseIdentity getNurseByUser(String userId) {
+        NurseBrief nurse = nurses.stream()
+                .filter(item -> item.userId().equals(userId))
+                .findFirst()
+                .orElseThrow(() -> new DomainExceptions.ResourceNotFoundException("该账号没有护士档案: " + userId));
+        return new NurseIdentity(nurse.nurseId(), nurse.departmentId(), nurse.nurseType(), nurse.status());
+    }
+
+    private static boolean matchesNurseType(String requested, String actual) {
+        if (requested == null || requested.isBlank()) {
+            return true;
+        }
+        if ("INPATIENT".equals(requested)) {
+            return "INPATIENT".equals(actual) || "BOTH".equals(actual);
+        }
+        return requested.equals(actual);
+    }
+
+    private static NurseBrief nurse(String nurseId, String userId, String nurseType) {
+        return new NurseBrief(nurseId, userId, "EMP-" + nurseId, nurseId, DEPT, "心内科", nurseType, "NURSE", "ACTIVE");
+    }
+
+    private static DepartmentBrief department() {
+        return new DepartmentBrief(DEPT, "CARD", "心内科", null, "ACTIVE");
+    }
+
+    private static DoctorBrief doctor() {
+        return new DoctorBrief(
+                "DOC-01", "王医生", "ATTENDING", "心血管", List.of("心内"), "ACTIVE",
+                List.of(new DoctorDepartment(DEPT, "心内科", true)),
+                "U-DOC-01", "EMP-DOC-01"
+        );
+    }
+}

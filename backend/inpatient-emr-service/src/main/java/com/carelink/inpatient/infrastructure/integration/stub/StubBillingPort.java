@@ -1,0 +1,197 @@
+package com.carelink.inpatient.infrastructure.integration.stub;
+
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
+import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * 按 (bizType, bizOrderNo) 幂等。同内容返回原单，金额、明细、患者或付款人变化返回 50008。
+ * 内容指纹是字段分开的不可变对象，不用分隔符拼接，避免标题里的竖线造成碰撞。
+ */
+@Component
+@ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "local-stub", matchIfMissing = true)
+public class StubBillingPort implements BillingPort {
+
+    private final ConcurrentHashMap<String, Order> byBatch = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Order> byPayOrderNo = new ConcurrentHashMap<>();
+    private final AtomicLong sequence = new AtomicLong(1);
+
+    @Override
+    public PayOrderView createPayOrder(PaymentCreateRequest request, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        String batchKey = batchKey(request.bizType(), request.bizOrderNo());
+        ChargeFingerprint fingerprint = fingerprint(request);
+        Order existing = byBatch.get(batchKey);
+        if (existing != null) {
+            return replay(existing, fingerprint);
+        }
+        Order created = new Order(request, fingerprint, "PAY-" + sequence.getAndIncrement());
+        Order raced = byBatch.putIfAbsent(batchKey, created);
+        if (raced != null) {
+            return replay(raced, fingerprint);
+        }
+        byPayOrderNo.put(created.payOrderNo, created);
+        synchronized (created) {
+            return created.view();
+        }
+    }
+
+    @Override
+    public PayOrderStatusView queryPayOrder(String payOrderNo) {
+        Order order = require(payOrderNo);
+        synchronized (order) {
+            return order.statusView();
+        }
+    }
+
+    @Override
+    public RefundView refundPayOrder(RefundRequest request, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        Order order = byBatch.get(batchKey(request.bizType(), request.bizOrderNo()));
+        if (order == null || !order.payOrderNo.equals(request.payOrderNo())) {
+            throw new DomainExceptions.ResourceNotFoundException("支付单不存在或不属于该批次");
+        }
+        synchronized (order) {
+            if (order.refund != null) {
+                return order.refund;
+            }
+            if (!"PAID".equals(order.status)) {
+                throw new DomainExceptions.StateConflictException("只有已支付订单可以退款");
+            }
+            order.status = "REFUNDED";
+            order.refundedAmount = order.paidAmount;
+            order.refund = new RefundView(
+                    "RF-" + order.payOrderNo,
+                    order.payOrderNo,
+                    order.paidAmount,
+                    OffsetDateTime.now(ZoneOffset.UTC),
+                    "SUCCESS"
+            );
+            return order.refund;
+        }
+    }
+
+    public void markPaid(String payOrderNo) {
+        Order order = require(payOrderNo);
+        synchronized (order) {
+            if ("REFUNDED".equals(order.status)) {
+                throw new DomainExceptions.StateConflictException("已退款订单不能再次标记支付");
+            }
+            order.status = "PAID";
+            order.paidAmount = order.request.amount();
+            order.paidAt = OffsetDateTime.now(ZoneOffset.UTC);
+        }
+    }
+
+    private PayOrderView replay(Order order, ChargeFingerprint fingerprint) {
+        synchronized (order) {
+            if (!order.fingerprint.equals(fingerprint)) {
+                throw new DomainExceptions.IdempotencyConflictException("同一结算批次的金额、明细、患者或付款人发生变化");
+            }
+            return order.view();
+        }
+    }
+
+    private Order require(String payOrderNo) {
+        Order order = byPayOrderNo.get(payOrderNo);
+        if (order == null) {
+            throw new DomainExceptions.ResourceNotFoundException("支付单不存在: " + payOrderNo);
+        }
+        return order;
+    }
+
+    private static String batchKey(String bizType, String bizOrderNo) {
+        return bizType + "\n" + bizOrderNo;
+    }
+
+    private static ChargeFingerprint fingerprint(PaymentCreateRequest request) {
+        List<LineFingerprint> lines = new ArrayList<>();
+        for (PaymentItem item : request.items()) {
+            lines.add(new LineFingerprint(
+                    item.sourceId(),
+                    item.itemType(),
+                    item.itemName(),
+                    canon(item.unitPrice()),
+                    canon(item.quantity()),
+                    canon(item.amount())
+            ));
+        }
+        return new ChargeFingerprint(
+                request.userId(),
+                request.patientId(),
+                request.title(),
+                canon(request.amount()),
+                List.copyOf(lines)
+        );
+    }
+
+    private static String canon(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
+    }
+
+    private record ChargeFingerprint(
+            String userId,
+            String patientId,
+            String title,
+            String amount,
+            List<LineFingerprint> items
+    ) {
+    }
+
+    private record LineFingerprint(
+            String sourceId,
+            String itemType,
+            String itemName,
+            String unitPrice,
+            String quantity,
+            String amount
+    ) {
+    }
+
+    private static final class Order {
+        private final PaymentCreateRequest request;
+        private final ChargeFingerprint fingerprint;
+        private final String payOrderNo;
+        private String status = "PENDING_PAYMENT";
+        private BigDecimal paidAmount = BigDecimal.ZERO.setScale(2);
+        private BigDecimal refundedAmount = BigDecimal.ZERO.setScale(2);
+        private OffsetDateTime paidAt;
+        private RefundView refund;
+
+        private Order(PaymentCreateRequest request, ChargeFingerprint fingerprint, String payOrderNo) {
+            this.request = request;
+            this.fingerprint = fingerprint;
+            this.payOrderNo = payOrderNo;
+        }
+
+        private PayOrderView view() {
+            return new PayOrderView(payOrderNo, request.bizType(), request.bizOrderNo(), request.amount(), status);
+        }
+
+        private PayOrderStatusView statusView() {
+            return new PayOrderStatusView(
+                    payOrderNo,
+                    request.bizType(),
+                    request.bizOrderNo(),
+                    request.patientId(),
+                    request.amount(),
+                    paidAmount,
+                    refundedAmount,
+                    status,
+                    paidAt,
+                    "PAID".equals(status) || "REFUNDED".equals(status) ? "TX-" + payOrderNo : null,
+                    refund == null ? null : refund.refundNo()
+            );
+        }
+    }
+}

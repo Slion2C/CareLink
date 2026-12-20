@@ -20,8 +20,24 @@ public interface NotificationPort {
             String templateCode,
             Map<String, String> params,
             String bizType,
-            String bizId
+            String bizId,
+            String idempotencyKey
     );
+
+    /**
+     * 兼容入口。通知键由模板、业务类型和业务编号确定性派生。
+     */
+    default NotificationBatchResult sendBatch(
+            List<String> userIds,
+            String templateCode,
+            Map<String, String> params,
+            String bizType,
+            String bizId
+    ) {
+        String biz = bizId == null ? "" : bizId;
+        return sendBatch(userIds, templateCode, params, bizType, bizId,
+                IdempotencyKeys.fit(templateCode + ":" + bizType + ":" + biz));
+    }
 
     record NotificationItem(String userId, String notificationId, OffsetDateTime createTime) {
     }

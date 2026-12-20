@@ -107,6 +107,26 @@ class IdempotencyResourceTest {
         assertThat(store.size()).isEqualTo(2);
     }
 
+    @Test
+    void saveSweepsExpiredRecordsOnThe64thWriteNotBefore() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-20T12:00:00Z"));
+        InMemoryIdempotencyStore store = new InMemoryIdempotencyStore(10_000, clock);
+        Instant expiredAt = clock.instant().minus(Duration.ofHours(25));
+        store.save(record("fresh", clock.instant()));
+        for (int i = 1; i <= 62; i++) {
+            store.save(record("k" + i, expiredAt));
+        }
+
+        assertThat(store.size()).isEqualTo(63);
+
+        store.save(record("k63", expiredAt));
+
+        assertThat(store.size()).isEqualTo(2);
+        assertThat(store.find("u", "op", "fresh", clock.instant())).isPresent();
+        assertThat(store.find("u", "op", "k1", clock.instant())).isEmpty();
+        assertThat(store.size()).isEqualTo(2);
+    }
+
     private static IdempotencyRecord record(String key, Instant createdAt) {
         return new IdempotencyRecord("u", "op", key, "hash", "result", createdAt, createdAt.plus(Duration.ofHours(24)));
     }

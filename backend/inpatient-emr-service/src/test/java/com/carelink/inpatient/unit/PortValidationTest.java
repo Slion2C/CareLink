@@ -73,6 +73,10 @@ class PortValidationTest {
     }
 
     private static BillingPort.PaymentCreateRequest payment(BigDecimal amount) {
+        BigDecimal lineAmount = amount != null && amount.signum() > 0 ? amount : new BigDecimal("1.00");
+        BillingPort.PaymentItem item = new BillingPort.PaymentItem(
+                "81001", "BED_FEE", "床位费", lineAmount, BigDecimal.ONE, lineAmount
+        );
         return new BillingPort.PaymentCreateRequest(
                 BillingPort.BIZ_TYPE_INPATIENT_SETTLEMENT,
                 "SETTLE-1",
@@ -80,6 +84,6 @@ class PortValidationTest {
                 "patient-1",
                 "住院结算",
                 amount,
-                List.of());
+                List.of(item));
     }
 }
