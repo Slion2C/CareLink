@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>T4-3 住院病历助手 · 设计文档包</title>
+<style>
+  :root {
+    --navy:#123b66; --blue:#2f6fed; --teal:#0e7490; --amber:#b45309;
+    --slate:#334155; --muted:#64748b; --line:#dbe5f0; --paper:#ffffff; --soft:#f5f8fc;
+  }
+  * { box-sizing:border-box; }
+  @page { size:A4; margin:14mm 13mm 12mm; }
+  body {
+    margin:0; background:#eef3f8; color:var(--slate);
+    font-family:"Microsoft YaHei","Segoe UI",Arial,sans-serif; line-height:1.65;
+    -webkit-print-color-adjust:exact; print-color-adjust:exact;
+  }
+  .page { max-width:920px; margin:24px auto; background:var(--paper); padding:42px 48px 36px; box-shadow:0 14px 48px rgba(15,23,42,.12); }
+  .hero { display:flex; justify-content:space-between; gap:28px; border-bottom:2px solid var(--line); padding-bottom:24px; }
+  .kicker { color:var(--blue); font-size:13px; font-weight:700; letter-spacing:.08em; }
+  h1 { margin:8px 0 8px; color:var(--navy); font-size:34px; line-height:1.2; letter-spacing:.01em; }
+  .sub { color:var(--muted); font-size:15px; margin:0; }
+  .seal { text-align:right; min-width:150px; color:var(--muted); font-size:12px; }
+  .seal b { display:block; color:var(--navy); font-size:15px; margin-bottom:4px; }
+  .hero-tag { display:inline-block; background:#eaf2ff; color:var(--blue); border:1px solid #d3e3ff; border-radius:999px; padding:4px 12px; font-size:12px; font-weight:700; margin-top:12px; }
+  .stats { display:grid; grid-template-columns:repeat(5,1fr); gap:12px; margin:24px 0; }
+  .stat { border:1px solid var(--line); border-radius:12px; padding:14px 16px; background:var(--soft); }
+  .stat b { display:block; color:var(--navy); font-size:24px; line-height:1.2; }
+  .stat span { color:var(--muted); font-size:12px; }
+  h2 { color:var(--navy); font-size:19px; margin:28px 0 12px; border-left:5px solid var(--blue); padding-left:11px; }
+  p { margin:8px 0; font-size:14px; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th { background:var(--navy); color:#fff; text-align:left; padding:9px 10px; font-weight:600; }
+  td { border-bottom:1px solid var(--line); padding:9px 10px; vertical-align:top; }
+  tr:nth-child(even) td { background:#fafcff; }
+  .links a { display:inline-block; margin-right:8px; color:var(--blue); font-weight:700; text-decoration:none; white-space:nowrap; }
+  .links a.pdf { color:var(--teal); }
+  .note { border-left:4px solid var(--amber); background:#fffaf0; padding:10px 14px; margin:16px 0; font-size:13px; color:#7c4a06; }
+  .cards { display:grid; grid-template-columns:repeat(2,1fr); gap:14px; margin:12px 0; }
+  .card { border:1px solid var(--line); border-radius:10px; overflow:hidden; background:var(--paper); }
+  .card img { width:100%; display:block; border-bottom:1px solid var(--line); background:#fff; }
+  .card .cap { padding:10px 12px; }
+  .card .cap b { color:var(--navy); font-size:13px; display:block; }
+  .card .cap span { color:var(--muted); font-size:12px; }
+  .pill { display:inline-block; padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; margin-right:4px; }
+  .own { background:#eaf2ff; color:var(--blue); }
+  .public { background:#fff4df; color:var(--amber); }
+  .lead { font-size:14px; }
+  .conclusion { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+  .box { border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:#fbfdff; }
+  .box b { color:var(--navy); display:block; margin-bottom:4px; font-size:13px; }
+  .box span { color:var(--muted); font-size:12px; }
+  .foot { border-top:1px solid var(--line); margin-top:28px; padding-top:12px; color:#8a99ab; font-size:11px; display:flex; justify-content:space-between; }
+  @media (max-width:700px) { .hero { display:block; } .seal { text-align:left; margin-top:14px; } .stats { grid-template-columns:1fr 1fr; } .cards { grid-template-columns:1fr; } .conclusion { grid-template-columns:1fr; } }
+  @media print { body { background:#fff; } .page { margin:0; box-shadow:none; padding:0; max-width:none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="hero">
+    <div>
+      <div class="kicker">T4-3 云脑诊疗（病历助手）</div>
+      <h1>住院病历助手 · 设计文档包</h1>
+      <p class="sub">AI 智慧云脑诊疗平台 · 住院域</p>
+      <span class="hero-tag">团队协作文档 · v1.2 · 2026-12-20</span>
+    </div>
+    <div class="seal">
+      <b>设计输出</b>
+      需求 / 边界 / 接口<br>数据库 / 类定义 / 图表
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><b>6</b><span>核心 Word 文档</span></div>
+    <div class="stat"><b>12</b><span>系统 / 用例 / 流程 / 时序 / ER / 类图 / 技术全景</span></div>
+    <div class="stat"><b>87</b><span>P0/P1/P2 技术清单项</span></div>
+    <div class="stat"><b>38</b><span>张本模块独有数据表</span></div>
+    <div class="stat"><b>111 / 100</b><span>接口 / 输入输出 Schema</span></div>
+  </div>
+
+  <h2>文档</h2>
+  <table>
+    <thead><tr><th style="width:30%">文档</th><th>内容</th><th style="width:18%">格式</th></tr></thead>
+    <tbody>
+      <tr><td><b>01 需求规格说明书</b></td><td>v1.2：范围、七角色、流程、功能编号、非功能需求、验收与追踪</td><td class="links"><a href="docs/01_住院病历助手_需求规格说明书.docx">DOCX</a><a class="pdf" href="docs/01_住院病历助手_需求规格说明书.pdf">PDF</a></td></tr>
+      <tr><td><b>02 数据库设计说明书</b></td><td>v1.2：38 张表、ER 图、状态机、索引、安全、UTC/服务生成 ID、DDL</td><td class="links"><a href="docs/02_住院病历助手_数据库设计说明书.docx">DOCX</a><a class="pdf" href="docs/02_住院病历助手_数据库设计说明书.pdf">PDF</a></td></tr>
+      <tr><td><b>03 接口设计说明书</b></td><td>v1.2：111 个完整端点、100 个输入/输出 Schema、公共依赖、错误码、AI 工具、时序</td><td class="links"><a href="docs/03_住院病历助手_接口设计说明书.docx">DOCX</a><a class="pdf" href="docs/03_住院病历助手_接口设计说明书.pdf">PDF</a></td></tr>
+      <tr><td><b>04 类定义说明书</b></td><td>v1.2：包结构、聚合、领域/应用服务、端口、AI 工具、DTO、七角色与支付边界</td><td class="links"><a href="docs/04_住院病历助手_类定义说明书.docx">DOCX</a><a class="pdf" href="docs/04_住院病历助手_类定义说明书.pdf">PDF</a></td></tr>
+      <tr><td><b>05 公共与独有边界清单</b></td><td>v1.2：归属矩阵、公共依赖、对外能力、合并步骤、支付/RAG/角色边界</td><td class="links"><a href="docs/05_住院病历助手_公共与独有边界清单.docx">DOCX</a><a class="pdf" href="docs/05_住院病历助手_公共与独有边界清单.pdf">PDF</a></td></tr>
+      <tr><td><b>06 技术栈确认与选型说明书</b></td><td>v1.2：87 项全栈清单、技术栈全景、实验要求对照、Pinia、技术栈确认记录</td><td class="links"><a href="docs/06_住院病历助手_技术栈确认与选型说明书.docx">DOCX</a><a class="pdf" href="docs/06_住院病历助手_技术栈确认与选型说明书.pdf">PDF</a></td></tr>
+    </tbody>
+  </table>
+  <p class="lead">配套：<a href="database/inpatient_emr_schema.sql">database/inpatient_emr_schema.sql</a> · <a href="database/inpatient_emr_v1_1_migration.sql">v1.1 增量迁移</a> · <a href="database/inpatient_emr_v1_2_id_convention.sql">v1.2 主键迁移</a> · <a href="docs/T4-3_统一技术栈.md">统一技术栈</a> · <a href="docs/T4-3_v1_1_前后端契约与业务规则定稿.md">v1.1 契约与业务规则</a> · <a href="T4-3_住院病历助手_交接文档.md">单文件交接</a> · <a href="diagrams/">diagrams/（PNG + SVG）</a></p>
+
+  <h2>关键设计</h2>
+  <div class="conclusion">
+    <div class="box"><b><span class="pill own">独有</span>住院域状态机</b><span>住院申请 → 住院号 → 床位/责任医生 → 医嘱/护理 → 病历版本 → 签名/归档 → 出院；v1.1 增加危急值、审签质控、医嘱校对、RAG 与分区布局，v1.2 统一 UTC/服务生成 ID，38 张表由本模块拥有。</span></div>
+    <div class="box"><b><span class="pill public">公共</span>跨域只走接口</b><span>患者、员工/科室、门诊、药房、LIS/PACS、财务、AI、文件、通知、审计；本模块只存 ID，不跨库 JOIN。</span></div>
+    <div class="box"><b>传统分层</b><span>前端 → 共享 API 网关 → 住院病历助手服务 → inpatient_emr；后续与团队统一网关、认证、响应体和错误码。</span></div>
+    <div class="box"><b>AI 安全闭环</b><span>AI 只写草稿；医生审核签名；医生确认后由归档工具执行；未确认写工具拒绝，签名后病历只读。</span></div>
+  </div>
+
+  <h2>技术栈确认</h2>
+  <p class="lead">完整 87 项统一技术栈见<a href="docs/06_住院病历助手_技术栈确认与选型说明书.docx">技术栈确认与选型说明书</a>和<a href="docs/T4-3_统一技术栈.md">统一技术栈</a>；<a href="docs/05_住院病历助手_公共与独有边界清单.docx">边界清单 2.3</a> 是联调摘要。Vue Router、<b>Pinia</b>、Axios、Vite、Element Plus 等前端基础组件均列入 P0。</p>
+  <table>
+    <thead><tr><th style="width:18%">层次</th><th>建议基线</th><th style="width:21%">确认状态</th></tr></thead>
+    <tbody>
+      <tr><td><b>前端</b></td><td>Vue 3.5 + TypeScript 5.7 + Vite 5.4 + Vue Router 4 + Pinia 2 + Element Plus 2.14 + ECharts 6</td><td>已确认；接护士站/医生工作站形态待确认</td></tr>
+      <tr><td><b>接入/后端</b></td><td>Spring Cloud Gateway + Nacos + OpenFeign；Java 21 + Spring Boot 3.3.6 + Spring Cloud 2023.0.4 + Maven；inpatient-emr-service</td><td>已确认；服务命名待统一</td></tr>
+      <tr><td><b>注册/认证</b></td><td>Nacos Discovery + Config（Spring Cloud Alibaba）；Spring Security + JJWT 0.12.6 + RBAC</td><td>已确认；Eureka 仅历史说明</td></tr>
+      <tr><td><b>数据/文件</b></td><td>MySQL 8 + MyBatis-Plus + Flyway（独立 schema inpatient_emr）；UTC；服务生成 ID；Redis 7；MinIO；OpenPDF</td><td>已确认；迁移、前缀、bucket 待统一</td></tr>
+      <tr><td><b>AI</b></td><td>Spring AI 1.0.0-M6 经公共 AI 平台；Qwen + Chroma 0.5.23；Function Calling + JSON Schema + SSE</td><td>已确认；模型/限流/超时待平台确认；MCP 可选</td></tr>
+      <tr><td><b>部署/质量</b></td><td>Docker Compose + Nginx；JUnit 5 + MockMvc + H2 + JaCoCo；OpenAPI 3；Vitest</td><td>沿用</td></tr>
+      <tr><td><b>P1 增强</b></td><td>Sentinel、Seata、RocketMQ（可选）、Redisson、Caffeine、SkyWalking、ELK、Prometheus/Grafana、Testcontainers、Playwright、Whisper</td><td>可开关、按阶段接入，不阻塞主流程</td></tr>
+      <tr><td><b>P2 选做</b></td><td>Kubernetes、Flowable/Camunda、Drools、LangChain4j、PaddleOCR、Milvus/Qdrant、Three.js、Tiptap</td><td>仅文档/原型，不进本轮验收</td></tr>
+    </tbody>
+  </table>
+
+  <h2>图表示意</h2>
+  <div class="cards">
+    <div class="card"><a href="diagrams/01_系统架构图.png"><img src="diagrams/01_系统架构图.png" alt="系统架构"></a><div class="cap"><b>系统架构</b><span>前端 → 网关 → 服务 → 数据库；公共域接口参与</span></div></div>
+    <div class="card"><a href="diagrams/04_住院业务总体流程.png"><img src="diagrams/04_住院业务总体流程.png" alt="住院业务总体流程"></a><div class="cap"><b>住院业务总体流程</b><span>五个阶段与阶段产出</span></div></div>
+    <div class="card"><a href="diagrams/06_AI病历生成与归档流程.png"><img src="diagrams/06_AI病历生成与归档流程.png" alt="AI 病历生成与归档"></a><div class="cap"><b>AI 病历生成与归档</b><span>医生审核 → 签名 → Tool Calling 归档</span></div></div>
+    <div class="card"><a href="diagrams/12_技术栈全景图.png"><img src="diagrams/12_技术栈全景图.png" alt="技术栈全景"></a><div class="cap"><b>技术栈全景</b><span>P0 主链路 / P1 增强 / P2 选做，共 87 项</span></div></div>
+  </div>
+  <p><a href="diagrams/">查看全部 12 张图（PNG / SVG）</a></p>
+
+  <div class="note">
+    复杂图采用横向整页以保证可读性；Word 中目录为动态域（已更新），后续改标题可在 Word 中按 Ctrl+A、F9 更新。接口路径里的公共域部分为逻辑契约，最终以团队统一服务清单为准。
+  </div>
+
+  <div class="foot">
+    <span>T4-3 病历助手（住院）小组 · 设计包 v1.2</span>
+    <span>教学实训使用 · 不含真实患者数据</span>
+  </div>
+</div>
+</body>
+</html>
