@@ -25,6 +25,12 @@ public class StubOutpatientPort implements OutpatientPort {
             }
             return new VisitValidity(false, registrationId, patientId, null, null, visitDate, null, "MISMATCH");
         }
+        if ("50005".equals(registrationId)) {
+            if ("10005".equals(patientId)) {
+                return new VisitValidity(true, "50005", "10005", "3001", "1001", VISIT_DATE, "SLOT-1", "VISITED");
+            }
+            return new VisitValidity(false, registrationId, patientId, null, null, visitDate, null, "MISMATCH");
+        }
         if (!REGISTRATION_ID.equals(registrationId) || !PATIENT_ID.equals(patientId)) {
             return new VisitValidity(false, registrationId, patientId, null, null, visitDate, null, "MISMATCH");
         }
@@ -39,6 +45,14 @@ public class StubOutpatientPort implements OutpatientPort {
             }
             return new RegistrationSummary(
                     NUMERIC_REGISTRATION_ID, NUMERIC_PATIENT_ID, "3001", "1001", VISIT_DATE, "09:00", "09:15", "VISITED"
+            );
+        }
+        if ("50005".equals(registrationId)) {
+            if (!"10005".equals(patientId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("挂号单与患者不匹配");
+            }
+            return new RegistrationSummary(
+                    "50005", "10005", "3001", "1001", VISIT_DATE, "09:00", "09:15", "VISITED"
             );
         }
         if (!REGISTRATION_ID.equals(registrationId)) {

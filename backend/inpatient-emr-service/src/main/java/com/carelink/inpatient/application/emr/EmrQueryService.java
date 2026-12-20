@@ -1,0 +1,257 @@
+package com.carelink.inpatient.application.emr;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.carelink.inpatient.application.emr.EmrDocuments.Section;
+import com.carelink.inpatient.application.emr.EmrModels.EmrConflict;
+import com.carelink.inpatient.application.emr.EmrModels.EmrDiff;
+import com.carelink.inpatient.application.emr.EmrModels.EmrEvidence;
+import com.carelink.inpatient.application.emr.EmrModels.EmrRecord;
+import com.carelink.inpatient.application.emr.EmrModels.EmrVersion;
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrEvidenceEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrConflictMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrEvidenceMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.infrastructure.security.ActorContext;
+import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.ibatis.session.SqlSession;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
+import java.util.List;
+
+@Service
+public class EmrQueryService {
+
+    private final EmrRecordMapper recordMapper;
+    private final EmrRecordVersionMapper versionMapper;
+    private final EmrEvidenceMapper evidenceMapper;
+    private final EmrConflictMapper conflictMapper;
+    private final EmrArchiveMapper archiveMapper;
+    private final InpatientEncounterMapper encounterMapper;
+    private final ObjectMapper objectMapper;
+    private final SqlSession sqlSession;
+
+    public EmrQueryService(
+            EmrRecordMapper recordMapper,
+            EmrRecordVersionMapper versionMapper,
+            EmrEvidenceMapper evidenceMapper,
+            EmrConflictMapper conflictMapper,
+            EmrArchiveMapper archiveMapper,
+            InpatientEncounterMapper encounterMapper,
+            ObjectMapper objectMapper,
+            SqlSession sqlSession
+    ) {
+        this.recordMapper = recordMapper;
+        this.versionMapper = versionMapper;
+        this.evidenceMapper = evidenceMapper;
+        this.conflictMapper = conflictMapper;
+        this.archiveMapper = archiveMapper;
+        this.encounterMapper = encounterMapper;
+        this.objectMapper = objectMapper;
+        this.sqlSession = sqlSession;
+    }
+
+    public PageResult<EmrRecord> listInpatient(
+            String encounterId,
+            String recordType,
+            String status,
+            LocalDate fromDate,
+            LocalDate toDate,
+            int page,
+            int size
+    ) {
+        ActorContext.requireActor();
+        long id = EmrRules.parseId(encounterId, "住院记录编号");
+        int safePage = EmrRules.page(page);
+        int safeSize = EmrRules.size(size);
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new DomainExceptions.ValidationException("开始日期不能晚于结束日期");
+        }
+        flush();
+        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        if (encounter == null) {
+            throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
+        }
+        LambdaQueryWrapper<EmrRecordEntity> query = new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getEncounterId, id)
+                .eq(EmrRecordEntity::getEmrCategory, EmrRules.INPATIENT);
+        applyFilters(query, recordType, status, fromDate, toDate);
+        return page(query, safePage, safeSize);
+    }
+
+    public PageResult<EmrRecord> listOutpatient(String registrationId, String recordType, String status, int page, int size) {
+        ActorContext.requireActor();
+        long id = EmrRules.parseId(registrationId, "挂号单编号");
+        int safePage = EmrRules.page(page);
+        int safeSize = EmrRules.size(size);
+        flush();
+        LambdaQueryWrapper<EmrRecordEntity> query = new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getRegistrationId, id)
+                .eq(EmrRecordEntity::getEmrCategory, EmrRules.OUTPATIENT);
+        applyFilters(query, recordType, status, null, null);
+        return page(query, safePage, safeSize);
+    }
+
+    public EmrRecord get(String recordId) {
+        ActorContext.requireActor();
+        flush();
+        EmrRecordEntity record = requireRecord(EmrRules.parseId(recordId, "病历编号"));
+        return EmrViews.record(record, notice(record));
+    }
+
+    public List<EmrVersion> versions(String recordId) {
+        ActorContext.requireActor();
+        long id = EmrRules.parseId(recordId, "病历编号");
+        flush();
+        requireRecord(id);
+        return versionMapper.selectList(new LambdaQueryWrapper<EmrRecordVersionEntity>()
+                        .eq(EmrRecordVersionEntity::getRecordId, id)
+                        .orderByAsc(EmrRecordVersionEntity::getVersionNo))
+                .stream()
+                .map(version -> EmrViews.version(objectMapper, version))
+                .toList();
+    }
+
+    public EmrVersion version(String recordId, int versionNo) {
+        ActorContext.requireActor();
+        if (versionNo < 1) {
+            throw new DomainExceptions.ValidationException("版本号必须大于等于 1");
+        }
+        long id = EmrRules.parseId(recordId, "病历编号");
+        flush();
+        requireRecord(id);
+        return EmrViews.version(objectMapper, requireVersion(id, versionNo));
+    }
+
+    public EmrDiff diff(String recordId, int fromVersion, int toVersion) {
+        ActorContext.requireActor();
+        if (fromVersion < 1 || toVersion < 1) {
+            throw new DomainExceptions.ValidationException("版本号必须大于等于 1");
+        }
+        long id = EmrRules.parseId(recordId, "病历编号");
+        flush();
+        requireRecord(id);
+        EmrRecordVersionEntity from = requireVersion(id, fromVersion);
+        EmrRecordVersionEntity to = requireVersion(id, toVersion);
+        List<Section> left = EmrDocuments.read(objectMapper, from.getContentJson());
+        List<Section> right = EmrDocuments.read(objectMapper, to.getContentJson());
+        return new EmrDiff(EmrRules.text(id), fromVersion, toVersion, EmrDocuments.diff(left, right));
+    }
+
+    public List<EmrEvidence> evidence(String recordId, Integer versionNo) {
+        ActorContext.requireActor();
+        long id = EmrRules.parseId(recordId, "病历编号");
+        flush();
+        EmrRecordEntity record = requireRecord(id);
+        long versionId;
+        if (versionNo == null) {
+            if (record.getCurrentVersionId() == null) {
+                throw new DomainExceptions.ResourceNotFoundException("病历版本不存在");
+            }
+            versionId = record.getCurrentVersionId();
+        } else {
+            if (versionNo < 1) {
+                throw new DomainExceptions.ValidationException("版本号必须大于等于 1");
+            }
+            versionId = requireVersion(id, versionNo).getId();
+        }
+        return evidenceMapper.selectList(new LambdaQueryWrapper<EmrEvidenceEntity>()
+                        .eq(EmrEvidenceEntity::getVersionId, versionId)
+                        .orderByAsc(EmrEvidenceEntity::getId))
+                .stream()
+                .map(EmrViews::evidence)
+                .toList();
+    }
+
+    public List<EmrConflict> conflicts(String recordId) {
+        ActorContext.requireActor();
+        long id = EmrRules.parseId(recordId, "病历编号");
+        flush();
+        requireRecord(id);
+        return conflictMapper.selectList(new LambdaQueryWrapper<EmrConflictEntity>()
+                        .eq(EmrConflictEntity::getRecordId, id)
+                        .orderByDesc(EmrConflictEntity::getCreatedAt)
+                        .orderByDesc(EmrConflictEntity::getId))
+                .stream()
+                .map(EmrViews::conflict)
+                .toList();
+    }
+
+    private PageResult<EmrRecord> page(LambdaQueryWrapper<EmrRecordEntity> query, int page, int size) {
+        query.orderByDesc(EmrRecordEntity::getCreatedAt).orderByDesc(EmrRecordEntity::getId);
+        Page<EmrRecordEntity> result = recordMapper.selectPage(new Page<>(page, size), query);
+        List<EmrRecord> items = result.getRecords().stream()
+                .map(record -> EmrViews.record(record, notice(record)))
+                .toList();
+        return PageResult.of(items, page, size, result.getTotal());
+    }
+
+    private static void applyFilters(
+            LambdaQueryWrapper<EmrRecordEntity> query,
+            String recordType,
+            String status,
+            LocalDate fromDate,
+            LocalDate toDate
+    ) {
+        String type = EmrRules.optionalToken(recordType);
+        String state = EmrRules.optionalToken(status);
+        if (type != null) {
+            query.eq(EmrRecordEntity::getRecordType, type);
+        }
+        if (state != null) {
+            if (!EmrRules.RECORD_STATUSES.contains(state)) {
+                throw new DomainExceptions.ValidationException("病历状态不在允许范围内");
+            }
+            query.eq(EmrRecordEntity::getStatus, state);
+        }
+        if (fromDate != null) {
+            query.ge(EmrRecordEntity::getRecordDate, fromDate);
+        }
+        if (toDate != null) {
+            query.le(EmrRecordEntity::getRecordDate, toDate);
+        }
+    }
+
+    private EmrRecordEntity requireRecord(long id) {
+        EmrRecordEntity entity = recordMapper.selectById(id);
+        if (entity == null) {
+            throw new DomainExceptions.ResourceNotFoundException("病历不存在");
+        }
+        return entity;
+    }
+
+    private EmrRecordVersionEntity requireVersion(long recordId, int versionNo) {
+        EmrRecordVersionEntity version = versionMapper.selectOne(new LambdaQueryWrapper<EmrRecordVersionEntity>()
+                .eq(EmrRecordVersionEntity::getRecordId, recordId)
+                .eq(EmrRecordVersionEntity::getVersionNo, versionNo));
+        if (version == null) {
+            throw new DomainExceptions.ResourceNotFoundException("病历版本不存在");
+        }
+        return version;
+    }
+
+    private boolean notice(EmrRecordEntity record) {
+        if (EmrRules.RETURNED_QC.equals(record.getReviewStage())) {
+            return true;
+        }
+        Long count = archiveMapper.selectCount(new LambdaQueryWrapper<EmrArchiveEntity>()
+                .eq(EmrArchiveEntity::getRecordId, record.getId())
+                .eq(EmrArchiveEntity::getQcRevisionNotice, 1));
+        return count != null && count > 0;
+    }
+
+    private void flush() {
+        sqlSession.clearCache();
+    }
+}

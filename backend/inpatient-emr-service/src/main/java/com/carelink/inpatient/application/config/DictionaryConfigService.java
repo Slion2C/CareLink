@@ -47,7 +47,8 @@ public class DictionaryConfigService {
     static final Set<String> ACTIVE_STATUS = Set.of("ACTIVE", "INACTIVE");
     static final Set<String> TEMPLATE_STATUS = Set.of("DRAFT", "ACTIVE", "DISABLED");
     static final Set<String> RECORD_TYPES = Set.of(
-            "ADMISSION", "FIRST_COURSE", "WARD_ROUND", "DAILY_COURSE", "RESCUE", "DISCHARGE", "SUMMARY");
+            "ADMISSION", "FIRST_COURSE", "WARD_ROUND", "DAILY_COURSE", "RESCUE", "DISCHARGE", "SUMMARY",
+            "OUTPATIENT_INITIAL", "OUTPATIENT_FOLLOWUP", "EMERGENCY_NOTE");
     static final Set<String> PATHWAY_STATUS = Set.of("DRAFT", "ACTIVE", "INACTIVE");
     static final Set<String> ITEM_CATEGORIES = Set.of(
             "ORDER", "LAB", "EXAM", "NURSING", "MONITORING", "EDUCATION", "DISCHARGE_CRITERIA");

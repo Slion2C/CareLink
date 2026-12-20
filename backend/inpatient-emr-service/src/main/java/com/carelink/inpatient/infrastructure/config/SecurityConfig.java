@@ -28,7 +28,7 @@ import java.nio.charset.StandardCharsets;
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties({SecurityProperties.class, BedProperties.class})
+@EnableConfigurationProperties({SecurityProperties.class, BedProperties.class, EmrProperties.class})
 public class SecurityConfig {
 
     @Bean

@@ -22,6 +22,7 @@ public interface PatientPort {
     /**
      * 与 patientId 同层传递。purpose 必填。
      * INPATIENT_RECORD、NURSING 必须带 encounterId。
+     * OUTPATIENT 必须带 registrationId。
      * INPATIENT_APPLICATION 在 A-01 建单前允许暂无 applicationId 与 registrationId，调用方仍须有可核验的受理依据。
      */
     record PatientAccessContext(
@@ -33,19 +34,20 @@ public interface PatientPort {
         public static final String PURPOSE_INPATIENT_APPLICATION = "INPATIENT_APPLICATION";
         public static final String PURPOSE_INPATIENT_RECORD = "INPATIENT_RECORD";
         public static final String PURPOSE_NURSING = "NURSING";
+        public static final String PURPOSE_OUTPATIENT = "OUTPATIENT";
 
         public PatientAccessContext {
             if (purpose == null || purpose.isBlank()) {
                 throw new DomainExceptions.ValidationException("患者访问必须携带 purpose");
             }
-            validate(purpose, encounterId);
+            validate(purpose, encounterId, registrationId);
         }
 
         public void validate() {
-            validate(purpose, encounterId);
+            validate(purpose, encounterId, registrationId);
         }
 
-        private static void validate(String purpose, String encounterId) {
+        private static void validate(String purpose, String encounterId, String registrationId) {
             switch (purpose) {
                 case PURPOSE_INPATIENT_RECORD, PURPOSE_NURSING -> {
                     if (encounterId == null || encounterId.isBlank()) {
@@ -54,6 +56,11 @@ public interface PatientPort {
                 }
                 case PURPOSE_INPATIENT_APPLICATION -> {
                     // 建单前可以没有 applicationId / registrationId。
+                }
+                case PURPOSE_OUTPATIENT -> {
+                    if (registrationId == null || registrationId.isBlank()) {
+                        throw new DomainExceptions.ValidationException("purpose=OUTPATIENT 必须携带 registrationId");
+                    }
                 }
                 default -> throw new DomainExceptions.ValidationException("住院域不支持的患者访问 purpose: " + purpose);
             }

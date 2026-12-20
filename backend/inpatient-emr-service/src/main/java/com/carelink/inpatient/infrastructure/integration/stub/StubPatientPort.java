@@ -80,6 +80,14 @@ public class StubPatientPort implements PatientPort {
         if ("10003".equals(patientId)) {
             throw new DomainExceptions.AccessDeniedForResourceException("无权查询患者过敏 " + patientId);
         }
+        if ("10004".equals(patientId)) {
+            throw new DomainExceptions.ExternalServiceException("过敏服务暂不可用");
+        }
+        if ("10005".equals(patientId)) {
+            return new AllergyProfile("HAS_ALLERGY", List.of(new AllergyItem(
+                    "ALG-10005", "DRUG", "青霉素", "皮疹伴呼吸困难", "SEVERE", "CLINICAL", "ACTIVE"
+            )));
+        }
         throw new DomainExceptions.ResourceNotFoundException("患者不存在: " + patientId);
     }
 
@@ -111,6 +119,12 @@ public class StubPatientPort implements PatientPort {
         }
         if ("10002".equals(patientId)) {
             return new PatientBasic("10002", "PT-10002", "李未知", "F", null, null, null, null, "UNKNOWN");
+        }
+        if ("10004".equals(patientId)) {
+            return new PatientBasic("10004", "PT-10004", "孙降级", "M", null, null, null, "EMPLOYEE_MI", "UNKNOWN");
+        }
+        if ("10005".equals(patientId)) {
+            return new PatientBasic("10005", "PT-10005", "周过敏", "F", null, null, null, "EMPLOYEE_MI", "HAS_ALLERGY");
         }
         throw new DomainExceptions.ResourceNotFoundException("患者不存在: " + patientId);
     }
