@@ -59,6 +59,7 @@ function actions(task: ExecutionTask) {
       canManageCharges: false,
       canCompleteDischarge: false,
       canCancelDischarge: false,
+      canAckCriticalValue: false,
     },
     task.status,
   )

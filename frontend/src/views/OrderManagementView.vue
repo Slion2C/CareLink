@@ -81,6 +81,7 @@ function actions(order: Order) {
       canManageCharges: false,
       canCompleteDischarge: false,
       canCancelDischarge: false,
+      canAckCriticalValue: false,
     },
     order.status,
   )

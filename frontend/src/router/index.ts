@@ -18,6 +18,7 @@ import ConsultationView from '@/views/ConsultationView.vue'
 import EmrWorkbenchView from '@/views/EmrWorkbenchView.vue'
 import QualityControlView from '@/views/QualityControlView.vue'
 import DischargeSettlementView from '@/views/DischargeSettlementView.vue'
+import HandoverSafetyView from '@/views/HandoverSafetyView.vue'
 import { rolePermissions } from '@/composables/useRolePermissions'
 
 declare module 'vue-router' {
@@ -96,6 +97,12 @@ export const routes: RouteRecordRaw[] = [
     name: 'discharge',
     component: DischargeSettlementView,
     meta: { requiresClinical: true, title: '出院准备与结算' },
+  },
+  {
+    path: '/handover',
+    name: 'handover',
+    component: HandoverSafetyView,
+    meta: { requiresClinical: true, title: '危急值与交接班' },
   },
 ]
 

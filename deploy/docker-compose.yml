@@ -1,0 +1,120 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-inpatient_emr}
+      MYSQL_USER: ${MYSQL_USER:-inpatient}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+00:00
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - carelink
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - carelink
+
+  inpatient-emr-service:
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: "8082"
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local}
+      INPATIENT_DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-inpatient_emr}?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
+      INPATIENT_DB_USER: ${MYSQL_USER:-inpatient}
+      INPATIENT_DB_PASSWORD: ${MYSQL_PASSWORD}
+      INPATIENT_REDIS_HOST: redis
+      INPATIENT_REDIS_PORT: "6379"
+      INPATIENT_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-ip:}
+      NACOS_ENABLED: ${NACOS_ENABLED:-false}
+      NACOS_SERVER_ADDR: ${NACOS_SERVER_ADDR:-localhost:8848}
+      NACOS_NAMESPACE: ${NACOS_NAMESPACE:-carelink-dev}
+      NACOS_GROUP: ${NACOS_GROUP:-DEFAULT_GROUP}
+      CARELINK_INTEGRATION_MODE: ${CARELINK_INTEGRATION_MODE:-local-stub}
+      CARELINK_INTERNAL_SERVICE_ID: ${CARELINK_INTERNAL_SERVICE_ID:-inpatient-emr-service}
+      CARELINK_INTERNAL_SERVICE_SECRET: ${CARELINK_INTERNAL_SERVICE_SECRET}
+      CARELINK_JWT_SECRET: ${CARELINK_JWT_SECRET}
+      CARELINK_GATEWAY_SECRET: ${CARELINK_GATEWAY_SECRET:-}
+      CARELINK_TRUST_GATEWAY_HEADERS: ${CARELINK_TRUST_GATEWAY_HEADERS:-false}
+      CARELINK_DEMO_AUTH_ENABLED: ${CARELINK_DEMO_AUTH_ENABLED:-true}
+      CARELINK_SEED_ENABLED: ${CARELINK_SEED_ENABLED:-true}
+      CARELINK_EMR_SIGNATURE_SECRET: ${CARELINK_EMR_SIGNATURE_SECRET}
+      CARELINK_COMMON_BASE_URL: ${CARELINK_COMMON_BASE_URL:-http://host.docker.internal:8081}
+      CARELINK_REGISTRATION_BASE_URL: ${CARELINK_REGISTRATION_BASE_URL:-http://host.docker.internal:8081}
+      CARELINK_PAY_BASE_URL: ${CARELINK_PAY_BASE_URL:-http://host.docker.internal:8081}
+      CARELINK_AI_BASE_URL: ${CARELINK_AI_BASE_URL:-http://host.docker.internal:8081}
+    ports:
+      - "${BACKEND_PORT:-8082}:8082"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    networks:
+      - carelink
+
+  inpatient-frontend:
+    build:
+      context: ..
+      dockerfile: deploy/frontend.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-8080}:8080"
+    depends_on:
+      inpatient-emr-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - carelink
+
+volumes:
+  mysql_data:
+  redis_data:
+
+networks:
+  carelink:
+    driver: bridge

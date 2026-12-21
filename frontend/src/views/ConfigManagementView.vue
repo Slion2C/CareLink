@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import AdvancedConfigPanels from '@/components/AdvancedConfigPanels.vue'
 import { useConfig } from '@/composables/useConfig'
 import type { BedResource, PathwayItem, RoomLayout, WardLayout } from '@/api/config'
 import { buildPathwayPayload } from '@/utils/pathwayPayload'
@@ -655,6 +656,18 @@ interface LayoutRoom {
             </template>
           </el-table-column>
         </el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="楼层 CAD 布局">
+        <AdvancedConfigPanels mode="floor" />
+      </el-tab-pane>
+
+      <el-tab-pane label="责任护士分区">
+        <AdvancedConfigPanels mode="zone" />
+      </el-tab-pane>
+
+      <el-tab-pane label="RAG 知识与 Skill">
+        <AdvancedConfigPanels mode="rag" />
       </el-tab-pane>
     </el-tabs>
 

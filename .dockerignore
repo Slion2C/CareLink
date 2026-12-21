@@ -1,0 +1,19 @@
+# 构建上下文忽略清单：避免宿主机依赖、构建产物、本地环境与文档污染容器镜像。
+**/node_modules
+frontend/dist
+frontend/dist-ssr
+backend/target
+**/target
+.git
+.gitignore
+.env
+.env.local
+.env.*.local
+deploy/.env
+.agent-handoff
+inpatient-emr-prototype
+T4-3_住院病历助手_设计文档
+.vscode
+.idea
+*.log
+*.tmp

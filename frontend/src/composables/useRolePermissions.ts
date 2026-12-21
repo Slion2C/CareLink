@@ -34,6 +34,7 @@ export interface RolePermissionFlags {
   canManageCharges: boolean
   canCompleteDischarge: boolean
   canCancelDischarge: boolean
+  canAckCriticalValue: boolean
 }
 
 export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags {
@@ -69,6 +70,7 @@ export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags
     canManageCharges: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
     canCompleteDischarge: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
     canCancelDischarge: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
+    canAckCriticalValue: has('RESIDENT', 'ATTENDING', 'CHIEF') && !has('ADMIN'),
   }
 }
 
@@ -109,5 +111,6 @@ export function useRolePermissions() {
     canManageCharges: computed(() => flags.value.canManageCharges),
     canCompleteDischarge: computed(() => flags.value.canCompleteDischarge),
     canCancelDischarge: computed(() => flags.value.canCancelDischarge),
+    canAckCriticalValue: computed(() => flags.value.canAckCriticalValue),
   }
 }

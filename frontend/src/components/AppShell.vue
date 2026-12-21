@@ -64,6 +64,7 @@ function logout() {
         <el-menu-item v-if="showClinicalNav" index="/emr">电子病历</el-menu-item>
         <el-menu-item v-if="showClinicalNav" index="/qc">质控看板</el-menu-item>
         <el-menu-item v-if="showClinicalNav" index="/discharge">出院准备与结算</el-menu-item>
+        <el-menu-item v-if="showClinicalNav" index="/handover">危急值与交接班</el-menu-item>
         <el-menu-item v-if="auth.canManageConfig" index="/config">基础配置管理</el-menu-item>
       </el-menu>
       <div v-if="showDemoSwitch" class="shell__demo">
