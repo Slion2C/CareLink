@@ -1,0 +1,1054 @@
+| T4-3  云脑诊疗（病历助手） 住院病历助手 AI EMR Assistant · Inpatient Care |
+数据库设计说明书
+AI 智慧云脑诊疗平台 · 住院域
+描述 inpatient_emr schema v1.4（余沈联合设计 + 医生问病模块 M + 双轨 EMR）的 39 张表、状态机、索引、数据归属和安全边界；配套可执行 DDL 位于 database/inpatient_emr_schema.sql，增量迁移位于 database/inpatient_emr_v1_1_migration.sql、database/inpatient_emr_v1_2_id_convention.sql、database/inpatient_emr_v1_3_joint_migration.sql 和 database/inpatient_emr_v1_4_migration.sql。
+| 文档编号 | T4-3 / IP-EMR / DBD |
+| 版本 / 日期 | v1.4  /  2026-12-21 |
+| 编制 | T4-3 病历助手（住院）小组 |
+| 适用范围 | 病历助手（住院域）的需求、设计、开发与团队联调 |
+| 文档状态 | 评审稿 |
+内部资料  ·  团队协作文档  ·  仅用于教学实训项目
+
+目  录
+文档控制	5
+1 设计目标与原则	5
+1.1 技术约定	6
+2 领域数据关系	7
+3 公共字段与命名规则	11
+3.1 字段命名	11
+3.2 通用字段	11
+3.3 索引策略	11
+4 表清单	12
+5 表结构详细设计	14
+5.1 病区、病房与床位	14
+ward · 病区	14
+room_type · 病房类型	14
+room · 病房	15
+bed · 床位	15
+care_level · 护理级别	16
+5.2 住院申请与住院记录	16
+inpatient_application · 住院申请单	16
+inpatient_encounter · 住院记录	17
+bed_assignment · 床位分配	18
+doctor_assignment · 责任医生分配	19
+ai_recommendation · AI/规则推荐记录	19
+5.3 医嘱、执行计划与护理任务	20
+inpatient_order · 住院医嘱	20
+order_item · 医嘱明细	21
+order_execution_plan · 医嘱执行计划	21
+execution_task · 护理执行任务	22
+nurse_workload_daily · 护士工作量日统计	23
+5.4 住院费用	23
+inpatient_charge_item · 住院费用项	23
+5.5 临床路径与医生意图	24
+clinical_pathway · 临床路径	24
+pathway_item · 路径项目	24
+patient_pathway · 患者路径实例	25
+patient_pathway_item · 患者路径项目	25
+doctor_intent · 医生意图	26
+5.6 病历模板、版本与证据	26
+emr_template · 病历模板	26
+emr_record · 电子病历主记录	27
+emr_record_version · 病历版本	28
+emr_evidence · 病历证据	28
+5.7 AI 生成任务与工具调用	29
+emr_ai_generation · AI生成任务	29
+ai_context_snapshot · AI上下文快照	30
+ai_tool_call · AI工具调用	30
+5.8 病历签名与归档	31
+emr_signature · 病历签名	31
+emr_archive · 病历归档	32
+5.9 出院流程	32
+inpatient_discharge · 出院流程	32
+5.10 危急值闭环（v1.1）	33
+critical_value_alert · 危急值报告	33
+5.11 病区布局与责任分区（v1.1）	34
+ward_floor_layout · 病区楼层布局	34
+nurse_zone · 责任护士分区	34
+nurse_zone_room · 分区病房	35
+5.12 病历冲突与 RAG 知识库（v1.1）	35
+emr_conflict · 病历冲突	35
+rag_knowledge_doc · RAG 知识文档	36
+rag_skill · RAG 技能	36
+6 状态机与枚举	37
+7 一致性、事务与并发	38
+7.1 关键唯一约束	38
+8 数据安全与生命周期	39
+8.1 敏感数据	39
+8.2 保留与清理	40
+9 初始化、迁移与备份	40
+10 与公共数据域的边界	40
+
+
+文档控制
+本文件是住院病历助手设计包的一部分。文档中的“本模块”指住院病历助手（住院域）服务；与其他团队共享的患者、员工、药房、医技、财务和 AI 平台能力，均以公共依赖或对外共享能力标注。接口名称、领域边界和表结构在团队联调会上确认后，再进入编码与迁移。
+表 0-1 文档控制信息
+| 项目 | 内容 |
+| 数据库 | inpatient_emr（MySQL 8.0+ / InnoDB / utf8mb4） |
+| 表数量 | 39 张业务表（v1.0 31 张 + v1.1 新增 7 张 + v1.4 新增 consultation_record 1 张）；本模块独占；无跨域物理外键 |
+| 配套脚本 | database/inpatient_emr_schema.sql（v1.4 全量 39 表）；database/inpatient_emr_v1_1_migration.sql（v1.0→v1.1）；database/inpatient_emr_v1_2_id_convention.sql（v1.1→v1.2）；database/inpatient_emr_v1_3_joint_migration.sql（v1.2→v1.3 联合设计对齐）；database/inpatient_emr_v1_4_migration.sql（v1.3→v1.4，汇总 Flyway V2～V4） |
+| 数据归属 | 住院申请、住院记录、病区床位、医嘱护理、病历版本、AI任务、出院流程 |
+| 公共引用 | 患者、员工/科室、门诊、药房、LIS/PACS、财务、AI、文件、通知、审计 |
+| 适用范围 | 开发建表、接口字段确认、代码生成、性能优化与答辩说明 |
+
+表 0-2 修订记录
+| 版本 | 日期 | 变更说明 | 编制/确认 |
+| 1.0 | 2026-12-18 | 初稿：31 张表、状态机、索引与安全说明。 | 病历助手（住院）小组 |
+| 1.1 | 2026-12-19 | 对齐 v1.1 真实医院闭环：新增 7 张表与增量字段，补危急值、布局/分区、冲突与 RAG 知识库。 | 病历助手（住院）小组 |
+| 1.2 | 2026-12-20 | 统一技术栈：MySQL 8 + MyBatis-Plus + Flyway；时间统一 UTC；主键改为服务生成，新增 v1.2 主键迁移脚本。 | 病历助手（住院）小组 |
+| 1.3 | 2026-12-20 | 对齐 main 分支《余组与沈组联合设计》：新增 source_registration_id、pay_order_no、payer_user_id、file_id；insurance_type 改可空；emr_archive.status 默认改 PENDING_UPLOAD；新增 uk_discharge_settlement_no/pay_order_no 及 v1.3 迁移脚本。 | 病历助手（住院）小组 |
+
+| 阅读提示  阅读顺序建议：需求规格说明书 → 技术栈确认与选型说明书 → 公共与独有边界清单 → 接口设计说明书 → 数据库设计说明书 → 类定义说明书。如需直接开发，请以接口与数据库文档为契约，先冻结字段和错误码，再拆任务。 |
+
+| 通用说明  表结构以 v1.3 DDL 为准；所有基础表沿用 created_by/created_at/updated_by/updated_at/version 审计模型，v1.1 新增的 7 张表按迁移脚本显式列出的时间与版本字段为准。患者姓名、身份证号、手机号等身份信息不在本 schema 中另存一份，展示时通过患者服务获取；归档版本需要保留的临床显示数据按最小必要原则保存。 |
+
+1 设计目标与原则
+数据库要解决的问题不是把界面字段一股脑存下来，而是让住院业务的四个关键事实有唯一来源：谁收治了谁、谁占用哪张床、医生最终签了什么、费用有没有重复。住院周期长、角色多、AI 生成内容多，如果主记录直接覆盖更新，签名和审计就无从谈起；因此本设计把住院记录、床位分配、医嘱执行和病历版本分开建模。
+数据库层面采用统一基线 MySQL 8 + MyBatis-Plus + Flyway，本模块独立使用 inpatient_emr schema；Java 21、Spring Boot 3.3.6、Nacos、OpenFeign、Redis 7、AI 平台与 MinIO 等技术栈确认项见《技术栈确认与选型说明书》和《公共与独有边界清单》2.3。
+单一事实来源：一次住院一条 inpatient_encounter；占床以 bed_assignment 的 ACTIVE 记录为准；病历内容以 emr_record_version 的某版本为准。
+历史可追溯：转床、转医生、医嘱停止、病历修订都新增历史记录或版本，不覆盖旧值；签名/归档绑定版本与哈希。
+写操作可幂等：住院号、费用项、病区任务、AI 生成与归档均设计幂等键或唯一约束，重复请求不产生重复数据。
+跨域不直连：公共域对象只保存 ID；不做跨 schema 外键、跨库 JOIN、跨库事务。公共域数据缺失时，宁可显示缺口，不补造。
+AI 只写草稿：AI 生成结果只能落到 DRAFT/版本；状态迁移到 SIGNED/ARCHIVED 必须由医生的显式接口触发并通过校验。
+数据最小化：本模块不保存与住院无关的身份信息；AI 上下文快照保存来源清单与哈希，原始上下文仅在需要时加密短期保存。
+1.1 技术约定
+表 1-1 数据库技术约定
+| 项目 | 约定 |
+| 数据库 / 引擎 / 字符集 | MySQL 8.0+，InnoDB，utf8mb4，utf8mb4_0900_ai_ci |
+| 主键 | BIGINT；由服务生成（MyBatis-Plus ASSIGN_ID/雪花 ID）；不使用 AUTO_INCREMENT；JSON 中为字符串 |
+| 业务编号 | 申请号 ZYSQ…、住院号 IP…（v1.1 统一）、医嘱号 YZ…、病历号 EMR…、出院号 CY…；唯一键约束，重试不重复 |
+| 时间 | DATETIME(3)，应用、数据库连接与存储统一 UTC；接口使用 ISO 8601 带时区 |
+| 金额 | DECIMAL(12,2) / 数量 DECIMAL(12,3)；禁止用浮点数 |
+| 状态/枚举 | VARCHAR(16/32) 保存大写代码；值由应用校验，不使用 MySQL ENUM；v1.1 枚举见《前后端契约与业务规则定稿》 |
+| 审计字段 | 可变表：created_by、created_at、updated_by、updated_at、version；不可变表：created_by、created_at |
+| 逻辑删除 | 核心临床数据不做物理删除或软删除；作废使用 VOID/CANCELLED 并记原因；配置表用 INACTIVE |
+| 并发 | 版本号、唯一键、必要事务锁；床位/签名/归档/费用项都有冲突保护 |
+| 跨域键 | 逻辑外键；字段名以 _id 结尾；不建物理外键，保证后续分库或合库时不被约束绑死 |
+| 索引 | 按查询模式建立组合索引；写多读少的状态表优先保证唯一约束与关键外键列 |
+| JSON | 模板 Schema、字段证据、路径条件、推荐候选等演化频繁的结构使用 JSON；核心查询字段仍拆为列 |
+
+2 领域数据关系
+下面三张 ER 图分别覆盖入院/床位、医嘱/护理/费用、EMR/AI 生成。图中只列主键、关键外键和状态字段；完整字段见第 5 节。关系线上的 1/N 表示数量级，0..1/0..N 表示可选；没有物理外键，因此这些关系由领域服务在事务内保证。
+
+
+图 1  入院与床位数据关系（ER）
+
+
+图 2  医嘱、护理与费用数据关系（ER）
+
+
+图 3  EMR 文书与 AI 生成数据关系（ER）
+
+| v1.1/v1.2 ER 说明  v1.1 新增的 7 张表（危急值、病区 CAD 布局、责任分区/分区病房、病历冲突、RAG 文档/RAG 技能）以第 5.10–5.12 节的字段表为准；v1.0 的三张 ER 图只用于核心平台关系，未包含这些增量表。v1.2 不改表结构，只把主键的 AUTO_INCREMENT 改为服务生成；主键迁移脚本单独提供。 |
+
+| 跨域说明  本模块与公共域的关系是“引用 ID + 接口取数”。例如 inpatient_encounter.patient_id 指向患者服务，绝不指向一个本 schema 内的 patient 表；如果未来成立独立患者服务，只需要改适配器，不需要改库结构。 |
+
+3 公共字段与命名规则
+3.1 字段命名
+表名使用单数 snake_case；业务表加模块前缀（inpatient_、emr_、ai_）避免与公共域冲突。
+主键 id；唯一业务号 *_no；状态 status；类型 *_type；来源 source_*；时间 *_at；日期 *_date；布尔 is_*。
+本模块不建名为 patient、doctor、department、drug、billing 的表；公共对象只存 *_id。
+业务编号格式在应用层生成，数据库只校验唯一性；编号生成失败时可重试，不能产生重复。
+字段注释中说明枚举取值；状态字段必须列出完整取值，避免只有代码没有文档。
+3.2 通用字段
+表 3-1 通用字段
+| 字段 | 类型 | 必填 | 说明 |
+| id | BIGINT | 是 | 主键，由服务生成 |
+| created_by | BIGINT | 否 | 创建人ID；系统任务可为空 |
+| created_at | DATETIME(3) | 是 | 创建时间 |
+| updated_by | BIGINT | 否 | 更新人ID |
+| updated_at | DATETIME(3) | 是 | 更新时间，自动更新 |
+| version | INT | 是 | 乐观锁版本，默认0 |
+
+临床路径和病历模板的业务版本字段分别为 `pathway_version`、`template_version`，与通用审计中的乐观锁 `version` 区分，避免同表列名冲突。不可变表（emr_record_version、emr_evidence、ai_context_snapshot、emr_signature）不包含更新字段和 version；其内容一旦写入不再修改，需要变化时新增记录。签名状态、归档状态等元数据确有变化时，由独立字段/表记录，不覆盖内容。
+3.3 索引策略
+表 3-2 索引策略
+| 场景 | 关键索引 | 理由 |
+| 住院队列/病区 | inpatient_encounter(ward_id,status)、inpatient_encounter(patient_id,status) | 按病区查在院/待出院；按患者查历史 |
+| 床位推荐 | bed(ward_id,status)、bed(room_id,bed_no) 唯一 | 过滤空床；防止同一病房重复床号 |
+| 床位分配历史 | bed_assignment(encounter_id,status)、bed_assignment(bed_id,status) | 查当前/历史分配；并发占床校验 |
+| 病历列表 | emr_record(encounter_id,status)、emr_record(patient_id) | 按患者/状态查询；病历唯一性由业务键保证 |
+| 版本与签名 | emr_record_version(record_id,version_no) 唯一、emr_signature(version_id,signer_id,signer_role) 唯一 | 版本递增；同一医生同一版本不重复签名 |
+| AI 任务 | emr_ai_generation(encounter_id,status)、emr_ai_generation(record_id,created_at) | 任务列表与历史回溯；幂等键唯一 |
+| 护理任务 | execution_task(ward_id,shift_code,status,planned_at)、execution_task(assigned_nurse_id,status,planned_at) | 护士站按病区/班次/执行人拉队列 |
+| 费用 | inpatient_charge_item(encounter_id,status)、charge_key 唯一 | 费用汇总；防重复计费 |
+
+4 表清单
+本模块共 38 张表（v1.0 的 31 张 + v1.1 的 7 张），按数据域分为病区资源、入院、医嘱护理、费用、路径、EMR、AI、出院，以及 v1.1 新增的危急值、病区布局/责任分区、病历冲突与 RAG 知识库。每张表的所属模块均为本模块；外部关联只存逻辑 ID。
+表 4-1 数据表总览
+| 序号 | 表名 | 中文名 | 作用 |
+| 1 | ward | 病区 | 病区基础资源，按科室归属；一个病区包含若干病房。 |
+| 2 | room_type | 病房类型 | 病房类型字典，记录床位数和标准床位日费用，用于床位推荐和费用展示。 |
+| 3 | room | 病房 | 病区内的病房，记录房型、性别限制和隔离等级。 |
+| 4 | bed | 床位 | 病区内的最小分配单元；支持正式床与临时加床。状态以乐观锁更新。 |
+| 5 | care_level | 护理级别 | 护理级别字典，记录级别、护理服务与日费用。 |
+| 6 | inpatient_application | 住院申请单 | 门诊/急诊/院内转入医生开立的住院申请；护士站接收后生成住院号。 |
+| 7 | inpatient_encounter | 住院记录 | 一次住院的主记录；住院号全局唯一，关联申请单、床位、责任医生、护理级别与住院状态。 |
+| 8 | bed_assignment | 床位分配 | 记录预留、正式占用、转床和释放；保留历史，不在原记录上覆盖。 |
+| 9 | doctor_assignment | 责任医生分配 | 记录住院医生的责任关系和历史；当前医生同时冗余在住院记录中。 |
+| 10 | ai_recommendation | AI/规则推荐记录 | 保存床位、医生、加床等候选及理由；仅作建议，必须人工确认后才产生业务记录。 |
+| 11 | inpatient_order | 住院医嘱 | 长期/临时医嘱主记录；医嘱提交后拆分成执行计划。AI/路径只生成建议，经医生确认后写入。 |
+| 12 | order_item | 医嘱明细 | 药品、检验、检查、治疗、护理、床位、会诊等项目明细；类型特有字段放入detail_json。 |
+| 13 | order_execution_plan | 医嘱执行计划 | 长期医嘱按频次和疗程拆分为计划；例如5天输液拆成5条日计划，供护士站分派。 |
+| 14 | execution_task | 护理执行任务 | 护士站工作队列的最小任务；由执行计划生成，可分派、执行、跳过并留痕。 |
+| 15 | nurse_workload_daily | 护士工作量日统计 | 按病区、护士、日期、班次预聚合任务数量与工作量点数，供护士站统筹。 |
+| 16 | inpatient_charge_item | 住院费用项 | 本模块根据床位、护理级别、医嘱执行等生成费用项；结算、发票与支付由财务域负责。 |
+| 17 | clinical_pathway | 临床路径 | 按诊断/科室配置的预设诊疗路径，定义标准检查、检验、治疗、护理与出院条件；带版本。 |
+| 18 | pathway_item | 路径项目 | 路径中的标准动作；条件、时限、动作内容以JSON保存，避免为每条规则改表。 |
+| 19 | patient_pathway | 患者路径实例 | 患者实际执行的个性化路径；来源于医生确认或AI建议，可按患者情况调整。 |
+| 20 | patient_pathway_item | 患者路径项目 | 患者级待办/已完成路径项；与路径项目模板分离，允许个体化调整。 |
+| 21 | doctor_intent | 医生意图 | 保存医生自然语言意图的解析结果、确认与执行状态；写入前必须经医生确认。 |
+| 22 | emr_template | 病历模板 | 住院病历模板定义；section_schema_json保存章节、字段、必填项与JSON Schema；带版本。 |
+| 23 | emr_record | 电子病历主记录 | 一次住院中某类文书的元数据；实际内容在版本表，主记录只指向当前版本与签名/归档状态。 |
+| 24 | emr_record_version | 病历版本 | 每次保存生成新版本；内容不可变；AI生成、医生编辑、修订均留版本与变更原因。 |
+| 25 | emr_evidence | 病历证据 | 字段/章节级来源与证据，支撑医生查看、审计和 AI 生成追溯。 |
+| 26 | emr_ai_generation | AI生成任务 | 异步病历生成任务；记录状态、模型、Token、耗时、失败原因与产物版本。 |
+| 27 | ai_context_snapshot | AI上下文快照 | 记录一次生成使用的来源清单、哈希与可选的加密上下文；用于审计，非业务主数据。 |
+| 28 | ai_tool_call | AI工具调用 | 记录Tool Calling的读/写工具调用、参数摘要、结果、确认人与耗时；写工具必须带确认。 |
+| 29 | emr_signature | 病历签名 | 记录医生对某个病历版本的审核签名、内容哈希与签名信息；不宣称具备真实CA法律效力。 |
+| 30 | emr_archive | 病历归档 | 签名版本的归档快照；保存哈希、存储位置与状态；归档内容不可原地改写。 |
+| 31 | inpatient_discharge | 出院流程 | 医生发起出院、出院小结签名、财务结算完成与床位释放的状态载体。 |
+| 32 | critical_value_alert | 危急值报告 | 危急值报告与限时处置闭环 |
+| 33 | ward_floor_layout | 病区楼层布局 | 病区 CAD 平面图与房间编制配置持久化 |
+| 34 | nurse_zone | 责任护士分区 | 责任护士分区配置 |
+| 35 | nurse_zone_room | 分区病房 | 责任分区所辖病房关联 |
+| 36 | emr_conflict | 病历冲突 | 病历跨源事实冲突拦截记录 |
+| 37 | rag_knowledge_doc | RAG 知识文档 | RAG 知识库文档与 Abstract 索引 |
+| 38 | rag_skill | RAG 技能 | 临床 RAG Skill 路由策略 |
+
+5 表结构详细设计
+下面按表名给出业务字段、唯一键和索引。基础表另含第 3.2 节的通用字段，这里不重复列出；v1.1 新增的 7 张表按迁移脚本显式列出其时间/版本字段。DDL 脚本包含完整列定义、注释和索引，并以 CREATE TABLE IF NOT EXISTS 方式交付。
+5.1 病区、病房与床位
+ward · 病区
+病区基础资源，按科室归属；一个病区包含若干病房。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| ward_code | VARCHAR(32) | 是 | — | 病区编码 |
+| ward_name | VARCHAR(64) | 是 | — | 病区名称 |
+| department_id | BIGINT | 是 | — | 所属科室ID（公共员工/科室域） |
+| location | VARCHAR(128) | 否 | — | 位置说明 |
+| gender_policy | VARCHAR(16) | 是 | 'MIXED' | 收治性别策略：MIXED/MALE/FEMALE |
+| isolation_supported | TINYINT(1) | 是 | 0 | 是否支持隔离 |
+| status | VARCHAR(16) | 是 | 'ACTIVE' | 状态：ACTIVE/INACTIVE |
+| sort_no | INT | 是 | 0 | 排序号 |
+
+唯一键：uk_ward_code(ward_code)；普通索引：idx_ward_dept_status(department_id, status)
+room_type · 病房类型
+病房类型字典，记录床位数和标准床位日费用，用于床位推荐和费用展示。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| type_code | VARCHAR(32) | 是 | — | 类型编码，如 THREE_BED |
+| type_name | VARCHAR(32) | 是 | — | 类型名称，如三人间 |
+| bed_count | TINYINT | 是 | — | 床位数 |
+| daily_fee | DECIMAL(10,2) | 是 | 0.00 | 床位日费用（展示/计费基准） |
+| description | VARCHAR(255) | 否 | — | 说明 |
+| status | VARCHAR(16) | 是 | 'ACTIVE' | 状态：ACTIVE/INACTIVE |
+| sort_no | INT | 是 | 0 | 排序号 |
+
+唯一键：uk_room_type_code(type_code)
+room · 病房
+病区内的病房，记录房型、性别限制和隔离等级。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| ward_id | BIGINT | 是 | — | 病区ID |
+| room_no | VARCHAR(16) | 是 | — | 病房号 |
+| room_type_id | BIGINT | 是 | — | 病房类型ID |
+| floor_no | VARCHAR(8) | 否 | — | 楼层 |
+| gender_restriction | VARCHAR(16) | 是 | 'MIXED' | 性别限制：MIXED/MALE/FEMALE |
+| isolation_level | VARCHAR(16) | 是 | 'NONE' | 隔离等级：NONE/CONTACT/DROPLET/AIRBORNE |
+| status | VARCHAR(16) | 是 | 'ACTIVE' | 状态：ACTIVE/INACTIVE |
+
+唯一键：uk_room_ward_no(ward_id, room_no)；普通索引：idx_room_ward_status(ward_id, status)
+bed · 床位
+病区内的最小分配单元；支持正式床与临时加床。状态以乐观锁更新。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| ward_id | BIGINT | 是 | — | 病区ID |
+| room_id | BIGINT | 是 | — | 病房ID |
+| bed_no | VARCHAR(16) | 是 | — | 床位号 |
+| bed_type | VARCHAR(16) | 是 | 'STANDARD' | 类型：STANDARD/TEMPORARY/ICU |
+| status | VARCHAR(16) | 是 | 'AVAILABLE' | 状态：AVAILABLE/RESERVED/OCCUPIED/CLEANING/MAINTENANCE/DISABLED |
+| is_added_bed | TINYINT(1) | 是 | 0 | 是否加床 |
+| current_encounter_id | BIGINT | 否 | — | 当前占用/预留的住院记录ID（用于快速查询） |
+| cleaning_until | DATETIME(3) | 否 | — | 清洁完成时间 |
+| remark | VARCHAR(255) | 否 | — | 备注 |
+| is_locked | TINYINT(1) | 是 | 0 | 是否手动/隔离锁定 |
+| lock_reason | VARCHAR(255) | 否 | — | 锁定原因 |
+| archived_at | DATETIME(3) | 否 | — | 临时加床归档时间 |
+
+唯一键：uk_bed_room_no(room_id, bed_no)；普通索引：idx_bed_ward_status(ward_id, status)；idx_bed_encounter(current_encounter_id)
+care_level · 护理级别
+护理级别字典，记录级别、护理服务与日费用。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| level_code | VARCHAR(32) | 是 | — | 级别编码：SPECIAL/LEVEL_1/LEVEL_2/LEVEL_3 |
+| level_name | VARCHAR(32) | 是 | — | 级别名称 |
+| level_order | TINYINT | 是 | — | 级别排序，1为最高 |
+| daily_fee | DECIMAL(10,2) | 是 | 0.00 | 护理日费用 |
+| description | VARCHAR(255) | 否 | — | 护理要求 |
+| status | VARCHAR(16) | 是 | 'ACTIVE' | 状态：ACTIVE/INACTIVE |
+| sort_no | INT | 是 | 0 | 排序号 |
+
+唯一键：uk_care_level_code(level_code)
+5.2 住院申请与住院记录
+inpatient_application · 住院申请单
+门诊/急诊/院内转入医生开立的住院申请；护士站接收后生成住院号。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| apply_no | VARCHAR(32) | 是 | — | 申请单号，如 ZYSQ202612180001 |
+| patient_id | BIGINT | 是 | — | 患者ID（公共患者域） |
+| source_visit_id | BIGINT | 否 | — | 来源门诊/急诊就诊ID |
+| source_type | VARCHAR(16) | 是 | 'OUTPATIENT' | 来源：OUTPATIENT/EMERGENCY/INTERNAL |
+| applicant_doctor_id | BIGINT | 是 | — | 申请医生ID |
+| applicant_department_id | BIGINT | 是 | — | 申请科室ID |
+| target_department_id | BIGINT | 是 | — | 拟收治科室ID |
+| preliminary_diagnosis_code | VARCHAR(32) | 否 | — | 初步诊断编码 |
+| preliminary_diagnosis_name | VARCHAR(255) | 否 | — | 初步诊断名称 |
+| admission_reason | VARCHAR(1000) | 是 | — | 入院理由/病情摘要 |
+| priority | VARCHAR(16) | 是 | 'NORMAL' | 优先级：NORMAL/URGENT/EMERGENCY |
+| expected_care_level_id | BIGINT | 否 | — | 预计护理级别ID |
+| preferred_room_type_id | BIGINT | 否 | — | 房型偏好ID |
+| isolation_required | TINYINT(1) | 是 | 0 | 是否需要隔离 |
+| isolation_type | VARCHAR(16) | 否 | — | 隔离类型 |
+| status | VARCHAR(32) | 是 | 'DRAFT' | 状态：DRAFT/SUBMITTED/ACCEPTED/WAIT_BED/ADMITTED/DISCHARGED/REJECTED/CANCELLED |
+| submitted_at | DATETIME(3) | 否 | — | 提交时间 |
+| accepted_at | DATETIME(3) | 否 | — | 护士站接收时间 |
+| accepted_by | BIGINT | 否 | — | 接收人ID |
+| rejected_at | DATETIME(3) | 否 | — | 拒收时间 |
+| reject_reason | VARCHAR(500) | 否 | — | 拒收原因 |
+| cancelled_at | DATETIME(3) | 否 | — | 取消时间 |
+| cancel_reason | VARCHAR(500) | 否 | — | 取消原因 |
+| current_encounter_id | BIGINT | 否 | — | 接收后生成的住院记录ID |
+| green_channel | TINYINT(1) | 是 | 0 | 急诊绿色通道（先抢救后补资料） |
+| missing_info_flag | TINYINT(1) | 是 | 0 | 关键资料待补标识 |
+| severity | VARCHAR(16) | 是 | 'STABLE' | 病情等级：STABLE/SERIOUS/CRITICAL |
+| insurance_type | VARCHAR(24) | 否 | NULL | COM-02 医保类型快照（EMPLOYEE_MI/RESIDENT_MI/SELF_PAY/COMMERCIAL/CROSS_PROVINCE）；未知留空，禁止自动填自费 |
+| insurance_overridden | TINYINT(1) | 是 | 0 | 是否人工修改过公共域读取的医保类型 |
+| source_registration_id | BIGINT | 否 | — | 新增。门诊转入时关联余组挂号单 ID，独立急诊或院内申请可空 |
+
+唯一键：uk_application_no(apply_no)；普通索引：idx_app_patient_status(patient_id, status)；idx_app_dept_status(target_department_id, status)；idx_app_created(created_at)
+inpatient_encounter · 住院记录
+一次住院的主记录；住院号全局唯一，关联申请单、床位、责任医生、护理级别与住院状态。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| inpatient_no | VARCHAR(32) | 是 | — | 住院号，以 IP 开头，如 IP20261219001 |
+| application_id | BIGINT | 是 | — | 来源住院申请ID |
+| patient_id | BIGINT | 是 | — | 患者ID（公共患者域） |
+| source_visit_id | BIGINT | 否 | — | 来源门诊/急诊就诊ID |
+| admitting_department_id | BIGINT | 是 | — | 收治科室ID |
+| ward_id | BIGINT | 否 | — | 当前病区ID |
+| room_id | BIGINT | 否 | — | 当前病房ID |
+| bed_id | BIGINT | 否 | — | 当前床位ID |
+| attending_doctor_id | BIGINT | 否 | — | 主治/责任医生ID |
+| resident_doctor_id | BIGINT | 否 | — | 住院医生ID |
+| primary_nurse_id | BIGINT | 否 | — | 责任护士ID |
+| care_level_id | BIGINT | 否 | — | 当前护理级别ID |
+| admission_type | VARCHAR(16) | 是 | 'ELECTIVE' | 入院途径：ELECTIVE/EMERGENCY/TRANSFER |
+| admission_diagnosis_code | VARCHAR(32) | 否 | — | 入院诊断编码 |
+| admission_diagnosis_name | VARCHAR(255) | 否 | — | 入院诊断名称 |
+| status | VARCHAR(32) | 是 | 'PRE_ADMISSION' | 状态：PRE_ADMISSION/IN_HOSPITAL/PENDING_DISCHARGE/DISCHARGED/CANCELLED |
+| admission_time | DATETIME(3) | 否 | — | 实际入院时间 |
+| expected_discharge_date | DATE | 否 | — | 预计出院日期 |
+| discharge_time | DATETIME(3) | 否 | — | 实际出院时间 |
+| close_reason | VARCHAR(255) | 否 | — | 关闭/取消原因 |
+| replaced_by_encounter_id | BIGINT | 否 | — | 作废重发住院号后的新住院记录ID（仅无医嘱/费用前允许） |
+| reissue_reason | VARCHAR(500) | 否 | — | 住院号重新生成原因 |
+| insurance_type | VARCHAR(24) | 否 | NULL | COM-02 医保类型快照；未知留空，禁止自动填自费 |
+| severity | VARCHAR(16) | 是 | 'STABLE' | 病情等级：STABLE/SERIOUS/CRITICAL |
+| source_registration_id | BIGINT | 否 | — | 新增。门诊转入时关联余组挂号单 ID，独立急诊或院内申请可空 |
+
+唯一键：uk_encounter_inpatient_no(inpatient_no)；uk_encounter_application(application_id)；普通索引：idx_enc_patient_status(patient_id, status)；idx_enc_ward_status(ward_id, status)；idx_enc_attending(attending_doctor_id, status)
+bed_assignment · 床位分配
+记录预留、正式占用、转床和释放；保留历史，不在原记录上覆盖。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| bed_id | BIGINT | 是 | — | 床位ID |
+| ward_id | BIGINT | 是 | — | 病区ID快照 |
+| room_id | BIGINT | 是 | — | 病房ID快照 |
+| assignment_type | VARCHAR(16) | 是 | 'ADMISSION' | 类型：ADMISSION/TRANSFER/ADD_BED |
+| status | VARCHAR(16) | 是 | 'RESERVED' | 状态：RESERVED/ACTIVE/RELEASED/CANCELLED |
+| reason | VARCHAR(500) | 否 | — | 加床/转床原因 |
+| recommendation_id | BIGINT | 否 | — | 采纳的AI推荐ID |
+| assigned_by | BIGINT | 是 | — | 分配人ID |
+| reserved_at | DATETIME(3) | 否 | — | 预留时间 |
+| started_at | DATETIME(3) | 否 | — | 开始占用时间 |
+| ended_at | DATETIME(3) | 否 | — | 释放时间 |
+| ended_by | BIGINT | 否 | — | 释放操作人ID |
+| approval_level | VARCHAR(24) | 是 | 'HEAD_NURSE' | 审批层级：HEAD_NURSE/SECONDARY_REVIEW（超上限二次审批） |
+| secondary_approved_by | BIGINT | 否 | — | 超上限二次审批人ID（科主任/医务处） |
+| secondary_approved_at | DATETIME(3) | 否 | — | 二次审批时间 |
+
+普通索引：idx_bedassign_enc_status(encounter_id, status)；idx_bedassign_bed_status(bed_id, status)；idx_bedassign_reserved(status, reserved_at)
+doctor_assignment · 责任医生分配
+记录住院医生的责任关系和历史；当前医生同时冗余在住院记录中。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| doctor_id | BIGINT | 是 | — | 医生ID |
+| role | VARCHAR(16) | 是 | 'ATTENDING' | 角色：ATTENDING/RESIDENT/CONSULTANT |
+| status | VARCHAR(16) | 是 | 'ACTIVE' | 状态：ACTIVE/ENDED |
+| source | VARCHAR(16) | 是 | 'MANUAL' | 来源：MANUAL/AI_SUGGESTED |
+| recommendation_id | BIGINT | 否 | — | 采纳的AI推荐ID |
+| workload_snapshot | INT | 否 | — | 分配时医生在管患者数 |
+| reason | VARCHAR(500) | 否 | — | 分配/调整原因 |
+| assigned_by | BIGINT | 是 | — | 分配人ID |
+| assigned_at | DATETIME(3) | 否 | — | 分配时间 |
+| ended_at | DATETIME(3) | 否 | — | 结束时间 |
+
+普通索引：idx_docassign_enc_status(encounter_id, status)；idx_docassign_doctor_status(doctor_id, status)
+ai_recommendation · AI/规则推荐记录
+保存床位、医生、加床等候选及理由；仅作建议，必须人工确认后才产生业务记录。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| encounter_id | BIGINT | 否 | — | 住院记录ID |
+| application_id | BIGINT | 否 | — | 申请单ID |
+| recommendation_type | VARCHAR(32) | 是 | — | 类型：BED_ASSIGNMENT/DOCTOR_ASSIGNMENT/ADD_BED/CARE_LEVEL/PATHWAY |
+| status | VARCHAR(16) | 是 | 'GENERATED' | 状态：GENERATED/ACCEPTED/REJECTED/EXPIRED |
+| engine | VARCHAR(16) | 是 | 'RULE' | 引擎：RULE/LLM/HYBRID |
+| model_name | VARCHAR(64) | 否 | — | 模型名称 |
+| prompt_version | VARCHAR(32) | 否 | — | 提示词版本 |
+| input_summary_json | JSON | 是 | — | 输入摘要（脱敏，保存硬约束与偏好） |
+| candidates_json | JSON | 是 | — | 候选列表及评分理由 |
+| recommended_json | JSON | 是 | — | 推荐结果 |
+| explanation | TEXT | 否 | — | 面向用户的解释 |
+| expires_at | DATETIME(3) | 否 | — | 过期时间 |
+| accepted_by | BIGINT | 否 | — | 确认人 |
+| accepted_at | DATETIME(3) | 否 | — | 确认时间 |
+| accepted_result_id | BIGINT | 否 | — | 确认后业务记录ID |
+| order_id | BIGINT | 否 | — | 关联医嘱ID（recommendation_type=ORDER_PRE_REVIEW） |
+| confidence | DECIMAL(4,3) | 否 | — | 综合置信度 0-1 |
+
+普通索引：idx_airec_enc_type(encounter_id, recommendation_type, status)；idx_airec_app(application_id)
+5.3 医嘱、执行计划与护理任务
+inpatient_order · 住院医嘱
+长期/临时医嘱主记录；医嘱提交后拆分成执行计划。AI/路径只生成建议，经医生确认后写入。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| order_no | VARCHAR(32) | 是 | — | 医嘱号 |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| doctor_id | BIGINT | 是 | — | 开立医生ID |
+| order_type | VARCHAR(16) | 是 | — | 对齐：LONG/STAT/PRN |
+| status | VARCHAR(16) | 是 | 'DRAFT' | 对齐：DRAFT/PENDING_VERIFY/ACTIVE/RETURNED/STOPPED/COMPLETED/CANCELLED |
+| source | VARCHAR(16) | 是 | 'MANUAL' | 来源：MANUAL/AI_SUGGESTED/PATHWAY |
+| related_intent_id | BIGINT | 否 | — | 关联医生意图ID |
+| start_time | DATETIME(3) | 否 | — | 开始时间 |
+| stop_time | DATETIME(3) | 否 | — | 停止时间 |
+| stopped_by | BIGINT | 否 | — | 停止人ID |
+| stop_reason | VARCHAR(500) | 否 | — | 停止原因 |
+| submitted_at | DATETIME(3) | 否 | — | 提交时间 |
+| cancelled_at | DATETIME(3) | 否 | — | 取消时间 |
+| cancel_reason | VARCHAR(500) | 否 | — | 取消原因 |
+| verified_by | BIGINT | 否 | — | 校对护士ID |
+| verified_at | DATETIME(3) | 否 | — | 校对通过时间 |
+| rejected_by | BIGINT | 否 | — | 驳回护士ID |
+| rejected_at | DATETIME(3) | 否 | — | 驳回时间 |
+| reject_reason | VARCHAR(500) | 否 | — | 护士驳回原因 |
+| debt_bypass_flag | TINYINT(1) | 是 | 0 | 急抢救医嘱不受欠费阻断直接放行标识（仍正常记账） |
+| is_verbal | TINYINT(1) | 是 | 0 | 是否口头抢救医嘱（须6h内补录） |
+
+唯一键：uk_order_no(order_no)；普通索引：idx_order_enc_status(encounter_id, status)；idx_order_doctor(doctor_id, status)
+order_item · 医嘱明细
+药品、检验、检查、治疗、护理、床位、会诊等项目明细；类型特有字段放入detail_json。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| order_id | BIGINT | 是 | — | 医嘱ID |
+| item_type | VARCHAR(16) | 是 | — | 类型：DRUG/LAB/EXAM/TREATMENT/NURSING/BED/CONSULT |
+| item_code | VARCHAR(64) | 是 | — | 项目编码 |
+| item_name | VARCHAR(255) | 是 | — | 项目名称 |
+| external_item_id | BIGINT | 否 | — | 共享域项目ID（药品/检验/检查等） |
+| specification | VARCHAR(255) | 否 | — | 规格 |
+| quantity | DECIMAL(12,3) | 是 | 1.000 | 数量 |
+| unit | VARCHAR(16) | 否 | — | 单位 |
+| unit_price | DECIMAL(12,2) | 否 | — | 单价 |
+| amount | DECIMAL(12,2) | 否 | — | 金额 |
+| dosage | VARCHAR(64) | 否 | — | 单次剂量 |
+| dosage_unit | VARCHAR(16) | 否 | — | 剂量单位 |
+| frequency_code | VARCHAR(32) | 否 | — | 频次编码，如QD/BID/TID |
+| route_code | VARCHAR(32) | 否 | — | 给药途径 |
+| duration_days | INT | 否 | — | 疗程天数 |
+| detail_json | JSON | 否 | — | 类型特有字段，如部位、目的、溶媒、嘱托 |
+| status | VARCHAR(16) | 是 | 'ACTIVE' | 状态：ACTIVE/CANCELLED/COMPLETED |
+| cancel_reason | VARCHAR(500) | 否 | — | 取消原因 |
+| high_risk | TINYINT(1) | 是 | 0 | 是否高警示药品（需双人核对） |
+| skin_test_required | TINYINT(1) | 是 | 0 | 是否需皮试 |
+| skin_test_result | VARCHAR(16) | 否 | — | 皮试结果：NEGATIVE/POSITIVE/PENDING |
+
+普通索引：idx_orderitem_order(order_id)；idx_orderitem_code(item_type, item_code)
+order_execution_plan · 医嘱执行计划
+长期医嘱按频次和疗程拆分为计划；例如5天输液拆成5条日计划，供护士站分派。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| order_id | BIGINT | 是 | — | 医嘱ID |
+| order_item_id | BIGINT | 是 | — | 医嘱明细ID |
+| plan_date | DATE | 是 | — | 计划日期 |
+| planned_time | DATETIME(3) | 是 | — | 计划执行时间 |
+| sequence_no | INT | 是 | — | 当日序号 |
+| cycle_code | VARCHAR(16) | 是 | 'ONCE' | 周期：ONCE/DAILY/BID/TID/QOD |
+| planned_quantity | DECIMAL(12,3) | 是 | 1.000 | 计划数量 |
+| status | VARCHAR(16) | 是 | 'PENDING' | 状态：PENDING/TASK_CREATED/EXECUTED/SKIPPED/CANCELLED |
+
+唯一键：uk_plan_item_date_seq(order_item_id, plan_date, sequence_no)；普通索引：idx_plan_order_date(order_id, plan_date)
+execution_task · 护理执行任务
+护士站工作队列的最小任务；由执行计划生成，可分派、执行、跳过并留痕。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| plan_id | BIGINT | 是 | — | 执行计划ID |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| ward_id | BIGINT | 是 | — | 病区ID快照 |
+| task_type | VARCHAR(32) | 是 | — | 任务类型：MEDICATION/INJECTION/LAB_COLLECT/EXAM_TRANSPORT/NURSING_CARE/MONITORING/EDUCATION |
+| title | VARCHAR(255) | 是 | — | 任务标题 |
+| description | VARCHAR(1000) | 否 | — | 任务说明 |
+| assigned_nurse_id | BIGINT | 否 | — | 执行护士ID |
+| shift_code | VARCHAR(16) | 否 | — | 班次：DAY/EVENING/NIGHT |
+| planned_at | DATETIME(3) | 是 | — | 计划执行时间 |
+| status | VARCHAR(16) | 是 | 'PENDING' | 对齐：PENDING/ASSIGNED/IN_PROGRESS/COMPLETED/PARTIAL/PATIENT_REFUSED/DELAYED/SKIPPED/CANCELLED |
+| started_at | DATETIME(3) | 否 | — | 开始时间 |
+| executed_at | DATETIME(3) | 否 | — | 执行时间 |
+| execution_note | VARCHAR(1000) | 否 | — | 执行备注 |
+| result_json | JSON | 否 | — | 执行结果/观察值 |
+| skip_reason | VARCHAR(500) | 否 | — | 跳过原因 |
+| high_risk | TINYINT(1) | 是 | 0 | 高危药品/操作需双核 |
+| double_check_by | BIGINT | 否 | — | 双人核对护士ID |
+| double_check_at | DATETIME(3) | 否 | — | 双核确认时间 |
+| points | DECIMAL(6,2) | 是 | 1.00 | 单任务工作量点数快照 |
+
+唯一键：uk_task_plan(plan_id)；普通索引：idx_task_ward_shift(ward_id, shift_code, status, planned_at)；idx_task_nurse(assigned_nurse_id, status, planned_at)
+nurse_workload_daily · 护士工作量日统计
+按病区、护士、日期、班次预聚合任务数量与工作量点数，供护士站统筹。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| ward_id | BIGINT | 是 | — | 病区ID |
+| nurse_id | BIGINT | 是 | — | 护士ID |
+| stat_date | DATE | 是 | — | 统计日期 |
+| shift_code | VARCHAR(16) | 是 | — | 班次 |
+| task_total | INT | 是 | 0 | 任务总数 |
+| task_completed | INT | 是 | 0 | 完成数 |
+| task_skipped | INT | 是 | 0 | 跳过数 |
+| task_pending | INT | 是 | 0 | 待执行数 |
+| workload_points | DECIMAL(10,2) | 是 | 0.00 | 工作量点数（按任务类型权重） |
+| generated_at | DATETIME(3) | 是 | — | 统计生成时间 |
+
+唯一键：uk_workload_key(ward_id, nurse_id, stat_date, shift_code)；普通索引：idx_workload_date(ward_id, stat_date)
+5.4 住院费用
+inpatient_charge_item · 住院费用项
+本模块根据床位、护理级别、医嘱执行等生成费用项；结算、发票与支付由财务域负责。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| charge_key | VARCHAR(128) | 是 | — | 幂等键，唯一，防重复计费 |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| source_type | VARCHAR(32) | 是 | — | 来源：BED_DAILY/CARE_DAILY/ORDER_ITEM/EXECUTION/PROCEDURE/OTHER |
+| source_id | BIGINT | 否 | — | 来源记录ID |
+| item_code | VARCHAR(64) | 是 | — | 费用项目编码 |
+| item_name | VARCHAR(255) | 是 | — | 项目名称 |
+| quantity | DECIMAL(12,3) | 是 | — | 数量 |
+| unit | VARCHAR(16) | 否 | — | 单位 |
+| unit_price | DECIMAL(12,2) | 是 | — | 单价 |
+| amount | DECIMAL(12,2) | 是 | — | 金额 |
+| charge_date | DATE | 是 | — | 费用发生日期 |
+| status | VARCHAR(16) | 是 | 'UNBILLED' | 对齐：UNBILLED/SUBMITTED/REFUND_PENDING/SETTLED/VOID |
+| external_batch_no | VARCHAR(64) | 否 | — | 原外部财务批次号（保留兼容；当前用 settlement_no 关联余组公共缴费） |
+| settlement_no | VARCHAR(64) | 否 | — | 住院结算批次号 batchNo（与余组 PAY-C01 的 bizOrderNo 一致） |
+| submitted_at | DATETIME(3) | 否 | — | 提交时间 |
+| settled_at | DATETIME(3) | 否 | — | 结算时间 |
+| void_reason | VARCHAR(500) | 否 | — | 作废原因 |
+| self_pay_flag | TINYINT(1) | 是 | 0 | 是否全自费/需自费告知项目 |
+| reimbursable_flag | TINYINT(1) | 是 | 1 | 是否纳入医保报销范围 |
+| pay_order_no | VARCHAR(32) | 否 | — | 新增。该费用批次对应的公共缴费单号（PAY-C01 返回） |
+
+唯一键：uk_charge_key(charge_key)；普通索引：idx_charge_enc_status(encounter_id, status)；idx_charge_date(charge_date)
+5.5 临床路径与医生意图
+clinical_pathway · 临床路径
+按诊断/科室配置的预设诊疗路径，定义标准检查、检验、治疗、护理与出院条件；带版本。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| code | VARCHAR(32) | 是 | — | 路径编码 |
+| name | VARCHAR(128) | 是 | — | 路径名称 |
+| department_id | BIGINT | 否 | — | 适用科室ID |
+| diagnosis_code | VARCHAR(32) | 是 | — | 适用诊断编码 |
+| diagnosis_name | VARCHAR(255) | 否 | — | 适用诊断名称 |
+| pathway_version | VARCHAR(16) | 是 | — | 路径版本 |
+| status | VARCHAR(16) | 是 | 'DRAFT' | 状态：DRAFT/ACTIVE/INACTIVE |
+| description | TEXT | 否 | — | 路径说明 |
+| effective_from | DATE | 否 | — | 生效日期 |
+| effective_to | DATE | 否 | — | 失效日期 |
+
+唯一键：uk_pathway_code_version(code, pathway_version)；普通索引：idx_pathway_diag(diagnosis_code, status)
+pathway_item · 路径项目
+路径中的标准动作；条件、时限、动作内容以JSON保存，避免为每条规则改表。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| pathway_id | BIGINT | 是 | — | 路径ID |
+| category | VARCHAR(32) | 是 | — | 分类：ORDER/LAB/EXAM/NURSING/MONITORING/EDUCATION/DISCHARGE_CRITERIA |
+| title | VARCHAR(255) | 是 | — | 项目标题 |
+| description | VARCHAR(1000) | 否 | — | 说明 |
+| offset_hours | INT | 是 | 0 | 相对入院时间的小时偏移 |
+| due_offset_hours | INT | 否 | — | 完成时限（小时） |
+| is_required | TINYINT(1) | 是 | 1 | 是否必须 |
+| condition_json | JSON | 否 | — | 触发条件（诊断、检验值等） |
+| action_json | JSON | 否 | — | 标准动作/医嘱模板 |
+| sort_no | INT | 是 | 0 | 排序号 |
+
+普通索引：idx_pathwayitem_pathway(pathway_id, sort_no)
+patient_pathway · 患者路径实例
+患者实际执行的个性化路径；来源于医生确认或AI建议，可按患者情况调整。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| pathway_id | BIGINT | 是 | — | 路径ID |
+| pathway_version | VARCHAR(16) | 是 | — | 路径版本 |
+| diagnosis_code | VARCHAR(32) | 否 | — | 本次适用诊断编码 |
+| status | VARCHAR(16) | 是 | 'ACTIVE' | 状态：ACTIVE/COMPLETED/STOPPED |
+| source | VARCHAR(16) | 是 | 'MANUAL' | 来源：MANUAL/AI_INTENT |
+| started_by | BIGINT | 是 | — | 启动医生ID |
+| started_at | DATETIME(3) | 否 | — | 启动时间 |
+| stopped_at | DATETIME(3) | 否 | — | 停止时间 |
+| doctor_intent_id | BIGINT | 否 | — | 来源意图ID |
+| note | VARCHAR(500) | 否 | — | 调整说明 |
+
+普通索引：idx_patientpathway_enc_status(encounter_id, status)
+patient_pathway_item · 患者路径项目
+患者级待办/已完成路径项；与路径项目模板分离，允许个体化调整。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| patient_pathway_id | BIGINT | 是 | — | 患者路径实例ID |
+| pathway_item_id | BIGINT | 否 | — | 来源路径项目ID |
+| title | VARCHAR(255) | 是 | — | 项目标题 |
+| category | VARCHAR(32) | 是 | — | 分类 |
+| due_at | DATETIME(3) | 否 | — | 应完成时间 |
+| status | VARCHAR(16) | 是 | 'PENDING' | 状态：PENDING/ORDER_CREATED/COMPLETED/SKIPPED/CANCELLED |
+| related_order_id | BIGINT | 否 | — | 已生成的医嘱ID |
+| completed_at | DATETIME(3) | 否 | — | 完成时间 |
+| note | VARCHAR(500) | 否 | — | 说明 |
+
+普通索引：idx_ppitem_pathway_status(patient_pathway_id, status)；idx_ppitem_due(due_at)
+doctor_intent · 医生意图
+保存医生自然语言意图的解析结果、确认与执行状态；写入前必须经医生确认。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| doctor_id | BIGINT | 是 | — | 医生ID |
+| utterance | TEXT | 是 | — | 医生输入原话（临床文本，按敏感数据保护） |
+| intent_type | VARCHAR(32) | 是 | — | 类型：ORDER/PATHWAY/EMR/DISCHARGE/QUERY/OTHER |
+| status | VARCHAR(16) | 是 | 'PARSED' | 状态：PARSED/CONFIRMED/REJECTED/EXECUTED/FAILED/EXPIRED |
+| parsed_json | JSON | 是 | — | 解析出的候选动作、置信度、需确认项 |
+| result_json | JSON | 否 | — | 确认后执行结果 |
+| model_name | VARCHAR(64) | 否 | — | 模型名称 |
+| prompt_version | VARCHAR(32) | 否 | — | 提示词版本 |
+| expires_at | DATETIME(3) | 否 | — | 确认有效期 |
+| confirmed_at | DATETIME(3) | 否 | — | 确认时间 |
+| executed_at | DATETIME(3) | 否 | — | 执行时间 |
+| failure_reason | VARCHAR(500) | 否 | — | 失败/拒绝原因 |
+| related_patient_pathway_id | BIGINT | 否 | — | 生成的路径实例ID |
+
+普通索引：idx_intent_enc_status(encounter_id, status)
+5.6 病历模板、版本与证据
+emr_template · 病历模板
+住院病历模板定义；section_schema_json保存章节、字段、必填项与JSON Schema；带版本。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| code | VARCHAR(32) | 是 | — | 模板编码，如 ADMISSION_RECORD |
+| record_type | VARCHAR(40) | 是 | — | 文书类型 |
+| name | VARCHAR(128) | 是 | — | 模板名称 |
+| template_version | VARCHAR(16) | 是 | — | 模板版本 |
+| section_schema_json | JSON | 是 | — | 章节与字段结构、必填项、输出Schema |
+| prompt_code | VARCHAR(64) | 否 | — | AI提示词模板编码 |
+| default_content_json | JSON | 否 | — | 默认内容/示例 |
+| status | VARCHAR(16) | 是 | 'DRAFT' | 状态：DRAFT/ACTIVE/DISABLED |
+| effective_from | DATE | 否 | — | 生效日期 |
+| description | VARCHAR(500) | 否 | — | 说明 |
+
+唯一键：uk_template_code_version(code, template_version)
+emr_record · 电子病历主记录
+一次住院中某类文书的元数据；实际内容在版本表，主记录只指向当前版本与签名/归档状态。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| record_no | VARCHAR(32) | 是 | — | 病历编号 |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| patient_id | BIGINT | 是 | — | 患者ID |
+| record_type | VARCHAR(40) | 是 | — | 对齐：ADMISSION/FIRST_COURSE/WARD_ROUND/DAILY_COURSE/RESCUE/DISCHARGE/SUMMARY |
+| title | VARCHAR(255) | 是 | — | 病历标题 |
+| record_date | DATE | 是 | — | 病历日期 |
+| record_seq | INT | 是 | 1 | 同一住院、类型、日期的序号 |
+| template_id | BIGINT | 是 | — | 模板ID |
+| template_version | VARCHAR(16) | 是 | — | 模板版本 |
+| author_doctor_id | BIGINT | 是 | — | 病历作者/责任医生ID |
+| department_id | BIGINT | 是 | — | 科室ID |
+| status | VARCHAR(32) | 是 | 'DRAFT' | 状态：DRAFT/PENDING_SIGN/SIGNED/ARCHIVED/VOID |
+| current_version_id | BIGINT | 否 | — | 当前版本ID |
+| creation_source | VARCHAR(16) | 是 | 'MANUAL' | 创建来源：AI_ASSISTED/MANUAL/COPIED |
+| signed_at | DATETIME(3) | 否 | — | 最近签名时间 |
+| signed_by | BIGINT | 否 | — | 最近签名医生ID |
+| archived_at | DATETIME(3) | 否 | — | 最近归档时间 |
+| void_reason | VARCHAR(500) | 否 | — | 作废原因 |
+| review_stage | VARCHAR(24) | 是 | 'RESIDENT_DRAFT' | 审签阶段：RESIDENT_DRAFT/ATTENDING_REVIEW/SIGNED/ARCHIVED/RETURNED_QC |
+| due_rule | VARCHAR(64) | 否 | — | 书写时效规则说明 |
+| due_at | DATETIME(3) | 否 | — | 法定/内控截止时间 |
+| qc_status | VARCHAR(16) | 是 | 'ON_TIME' | 时效质控状态：ON_TIME/WARNING/OVERDUE |
+| qc_return_reason | VARCHAR(500) | 否 | — | 质控退回整改原因 |
+
+唯一键：uk_record_no(record_no)；uk_record_enc_type_date_seq(encounter_id, record_type, record_date, record_seq)；普通索引：idx_record_enc_status(encounter_id, status)；idx_record_patient(patient_id)
+emr_record_version · 病历版本
+每次保存生成新版本；内容不可变；AI生成、医生编辑、修订均留版本与变更原因。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| record_id | BIGINT | 是 | — | 病历主记录ID |
+| version_no | INT | 是 | — | 版本号，从1递增 |
+| content_json | JSON | 是 | — | 章节/字段/证据ID等结构化内容 |
+| plain_text | MEDIUMTEXT | 否 | — | 渲染后的纯文本，供检索/对比 |
+| content_hash | CHAR(64) | 是 | — | 规范化JSON的SHA-256，用于签名与归档校验 |
+| source | VARCHAR(16) | 是 | — | 来源：AI_GENERATED/MANUAL_EDIT/AI_ACCEPTED/AMENDMENT/IMPORT |
+| change_reason | VARCHAR(500) | 否 | — | 变更原因 |
+| ai_generation_id | BIGINT | 否 | — | 来源AI生成任务ID |
+| based_on_version_id | BIGINT | 否 | — | 基于的上一版本ID |
+| version_status | VARCHAR(16) | 是 | 'DRAFT' | 版本状态：DRAFT/SIGNED/ARCHIVED/SUPERSEDED |
+| diff_segments_json | JSON | 否 | — | 红删蓝插 Track Changes 差异快照 |
+
+唯一键：uk_record_version(record_id, version_no)；普通索引：idx_version_hash(content_hash)；idx_version_record_created(record_id, created_at)
+审计模型：不可变（内容写入后不更新）；通用字段只含 created_by、created_at。
+emr_evidence · 病历证据
+字段/章节级来源与证据，支撑医生查看、审计和 AI 生成追溯。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| version_id | BIGINT | 是 | — | 病历版本ID |
+| section_code | VARCHAR(64) | 是 | — | 章节编码 |
+| field_code | VARCHAR(64) | 否 | — | 字段编码 |
+| source_type | VARCHAR(32) | 是 | — | 来源：PATIENT_PROFILE/OUTPATIENT_RECORD/ORDER/LAB_RESULT/EXAM_REPORT/NURSING_NOTE/DOCTOR_INPUT/PATHWAY_RULE/AI_INFERENCE |
+| source_id | BIGINT | 否 | — | 来源记录ID |
+| source_version | VARCHAR(64) | 否 | — | 来源版本 |
+| excerpt | VARCHAR(1000) | 否 | — | 来源摘录（可脱敏） |
+| confidence | DECIMAL(4,3) | 否 | — | AI置信度 0-1 |
+| locator | VARCHAR(255) | 否 | — | 定位信息 |
+| rag_doc_version | VARCHAR(32) | 否 | — | 引用的知识库文档版本号（历史病历锁定当时版本，不随知识库更新漂移） |
+| support_status | VARCHAR(24) | 是 | 'DIRECTLY_SUPPORTED' | DIRECTLY_SUPPORTED/RULE_SUPPORTED/MISSING/CONFLICTED |
+| review_status | VARCHAR(16) | 是 | 'PENDING' | REVIEWED/PENDING/REVOKED |
+
+普通索引：idx_evidence_version_section(version_id, section_code)
+审计模型：不可变（内容写入后不更新）；通用字段只含 created_by、created_at。
+5.7 AI 生成任务与工具调用
+emr_ai_generation · AI生成任务
+异步病历生成任务；记录状态、模型、Token、耗时、失败原因与产物版本。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| generation_no | VARCHAR(40) | 是 | — | 任务编号 |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| record_id | BIGINT | 否 | — | 目标病历ID |
+| result_version_id | BIGINT | 否 | — | 生成草稿版本ID |
+| template_id | BIGINT | 是 | — | 模板ID |
+| record_type | VARCHAR(40) | 是 | — | 文书类型 |
+| instruction | TEXT | 否 | — | 医生附加意图（按临床文本保护） |
+| requested_by | BIGINT | 是 | — | 发起医生ID |
+| context_snapshot_id | BIGINT | 否 | — | 上下文快照ID |
+| prompt_code | VARCHAR(64) | 否 | — | 提示词编码 |
+| prompt_version | VARCHAR(32) | 否 | — | 提示词版本 |
+| model_name | VARCHAR(64) | 否 | — | 模型名称 |
+| status | VARCHAR(16) | 是 | 'QUEUED' | 状态：QUEUED/RUNNING/SUCCEEDED/FAILED/CANCELLED/SUPERSEDED |
+| progress_stage | VARCHAR(32) | 否 | — | 阶段：CONTEXT/MODEL/TOOLS/VALIDATING/SAVING |
+| progress_percent | TINYINT | 否 | — | 进度百分比 |
+| error_code | VARCHAR(64) | 否 | — | 错误码 |
+| error_message | VARCHAR(500) | 否 | — | 错误信息 |
+| token_in | INT | 否 | — | 输入Token |
+| token_out | INT | 否 | — | 输出Token |
+| duration_ms | INT | 否 | — | 总耗时ms |
+| started_at | DATETIME(3) | 否 | — | 开始时间 |
+| finished_at | DATETIME(3) | 否 | — | 完成时间 |
+| idempotency_key | VARCHAR(128) | 否 | — | 幂等键，唯一 |
+
+唯一键：uk_generation_no(generation_no)；uk_generation_idem(idempotency_key)；普通索引：idx_generation_enc_status(encounter_id, status)；idx_generation_record(record_id, created_at)
+ai_context_snapshot · AI上下文快照
+记录一次生成使用的来源清单、哈希与可选的加密上下文；用于审计，非业务主数据。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| generation_id | BIGINT | 是 | — | 生成任务ID |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| snapshot_hash | CHAR(64) | 是 | — | 上下文哈希 |
+| source_manifest_json | JSON | 是 | — | 来源清单（类型、ID、版本、时间） |
+| token_count | INT | 否 | — | Token数量 |
+| redaction_policy | VARCHAR(64) | 是 | — | 脱敏策略版本 |
+| payload_cipher | MEDIUMTEXT | 否 | — | 可选：加密后的上下文（短保留期） |
+| expires_at | DATETIME(3) | 否 | — | 清理时间 |
+
+唯一键：uk_snapshot_generation(generation_id)；普通索引：idx_snapshot_enc(encounter_id)
+审计模型：不可变（内容写入后不更新）；通用字段只含 created_by、created_at。
+ai_tool_call · AI工具调用
+记录Tool Calling的读/写工具调用、参数摘要、结果、确认人与耗时；写工具必须带确认。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| trace_id | VARCHAR(64) | 是 | — | 链路ID |
+| generation_id | BIGINT | 否 | — | 生成任务ID |
+| doctor_intent_id | BIGINT | 否 | — | 意图ID |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| tool_name | VARCHAR(64) | 是 | — | 工具名称 |
+| tool_version | VARCHAR(16) | 否 | — | 工具版本 |
+| call_mode | VARCHAR(16) | 是 | — | 模式：READ/WRITE_SUGGEST/WRITE_COMMIT |
+| request_args_json | JSON | 否 | — | 参数摘要（脱敏） |
+| response_summary_json | JSON | 否 | — | 结果摘要 |
+| status | VARCHAR(16) | 是 | 'PENDING_CONFIRM' | 对齐：PENDING_CONFIRM/SUCCEEDED/FAILED/BLOCKED/SUPERSEDED |
+| confirmation_id | VARCHAR(64) | 否 | — | 确认令牌ID |
+| confirmed_by | BIGINT | 否 | — | 确认人ID |
+| started_at | DATETIME(3) | 否 | — | 开始时间 |
+| finished_at | DATETIME(3) | 否 | — | 结束时间 |
+| duration_ms | INT | 否 | — | 耗时ms |
+| error_code | VARCHAR(64) | 否 | — | 错误码 |
+
+普通索引：idx_tool_trace(trace_id)；idx_tool_generation(generation_id)；idx_tool_enc_tool(encounter_id, tool_name)
+5.8 病历签名与归档
+emr_signature · 病历签名
+记录医生对某个病历版本的审核签名、内容哈希与签名信息；不宣称具备真实CA法律效力。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| record_id | BIGINT | 是 | — | 病历ID |
+| version_id | BIGINT | 是 | — | 版本ID |
+| signer_id | BIGINT | 是 | — | 签名医生ID |
+| signer_role | VARCHAR(16) | 是 | — | 签名角色：ATTENDING/RESIDENT/CONSULTANT |
+| signer_name | VARCHAR(64) | 是 | — | 签名人姓名快照 |
+| signed_at | DATETIME(3) | 是 | — | 签名时间 |
+| content_hash | CHAR(64) | 是 | — | 签名时内容哈希 |
+| signature_value | VARCHAR(128) | 是 | — | 签名值（内部哈希/签名串） |
+| algorithm | VARCHAR(32) | 否 | — | 算法，如 SHA-256-HMAC |
+| certificate_ref | VARCHAR(255) | 否 | — | 证书引用 |
+| ip | VARCHAR(64) | 否 | — | 客户端IP |
+| user_agent | VARCHAR(255) | 否 | — | 客户端标识 |
+| attestation | VARCHAR(500) | 否 | — | 医生确认声明 |
+| status | VARCHAR(16) | 是 | 'VALID' | 状态：VALID/REVOKED |
+
+唯一键：uk_signature_version_signer(version_id, signer_id, signer_role)；普通索引：idx_signature_record(record_id)
+审计模型：不可变（内容写入后不更新）；通用字段只含 created_by、created_at。
+emr_archive · 病历归档
+签名版本的归档快照；保存哈希、存储位置与状态；归档内容不可原地改写。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| archive_no | VARCHAR(40) | 是 | — | 归档号 |
+| record_id | BIGINT | 是 | — | 病历ID |
+| version_id | BIGINT | 是 | — | 版本ID |
+| archive_type | VARCHAR(16) | 是 | — | 方式：JSON/PDF |
+| content_hash | CHAR(64) | 是 | — | 归档内容哈希 |
+| storage_uri | VARCHAR(500) | 否 | — | 原存储 URI（仅兼容历史记录，新文件使用 file_id，禁止对外暴露） |
+| archive_scope | VARCHAR(16) | 是 | 'SINGLE' | 范围：SINGLE/PACKAGE |
+| status | VARCHAR(16) | 是 | 'PENDING_UPLOAD' | 调整：PENDING_UPLOAD/ACTIVE/SUPERSEDED/VOID；新建 PENDING_UPLOAD，COM-12 成功并校验版本后置 ACTIVE |
+| archived_by | BIGINT | 是 | — | 归档触发人ID |
+| archived_at | DATETIME(3) | 是 | — | 归档时间 |
+| tool_call_id | BIGINT | 否 | — | 归档工具调用ID |
+| superseded_by_archive_id | BIGINT | 否 | — | 新有效归档ID |
+| qc_revision_notice | TINYINT(1) | 是 | 0 | 存在修订中版本提醒（供 /open/inpatient/v1 透出） |
+| file_id | BIGINT | 否 | — | 新增。COM-12 返回的受控文件 ID，未上传时可空 |
+
+普通索引：idx_archive_record(record_id, status)；idx_archive_version(version_id)
+5.9 出院流程
+inpatient_discharge · 出院流程
+医生发起出院、出院小结签名、财务结算完成与床位释放的状态载体。
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| discharge_no | VARCHAR(32) | 是 | — | 出院流程号 |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| status | VARCHAR(32) | 是 | 'PLANNED' | 状态：PLANNED/SUMMARY_PENDING/SETTLEMENT_PENDING/COMPLETED/CANCELLED |
+| planned_discharge_date | DATE | 否 | — | 计划出院日期 |
+| initiated_by | BIGINT | 是 | — | 发起医生ID |
+| initiated_at | DATETIME(3) | 否 | — | 发起时间 |
+| completed_by | BIGINT | 否 | — | 完成操作人ID |
+| completed_at | DATETIME(3) | 否 | — | 完成时间 |
+| discharge_summary_record_id | BIGINT | 否 | — | 出院小结病历ID |
+| journey_summary_record_id | BIGINT | 否 | — | 全病程摘要病历ID |
+| settlement_no | VARCHAR(64) | 否 | — | 住院结算批次号 batchNo（单次出院唯一，与 PAY-C01 的 bizOrderNo 一致） |
+| settlement_amount | DECIMAL(12,2) | 否 | — | 结算金额快照 |
+| settlement_status | VARCHAR(16) | 是 | 'UNSETTLED' | 结算状态：UNSETTLED/SETTLING/SETTLED |
+| settled_at | DATETIME(3) | 否 | — | 结算完成时间 |
+| cancel_reason | VARCHAR(500) | 否 | — | 取消原因 |
+| discharge_type | VARCHAR(24) | 是 | 'IMPROVED' | IMPROVED/WITH_MEDS/PENDING_LAB/AGAINST_ADVICE/TRANSFER/DEATH |
+| debt_warning | TINYINT(1) | 是 | 0 | 欠费预警标识 |
+| drg_hint | VARCHAR(500) | 否 | — | DRG/DIP 辅助提示（不替代编码员终审） |
+| follow_up_owner | VARCHAR(64) | 否 | — | 未回结果出院随访责任人 |
+| follow_up_phone | VARCHAR(32) | 否 | — | 随访联系电话 |
+| consent_doc_ref | VARCHAR(128) | 否 | — | 自动出院/自费告知书签字引用 |
+| pay_order_no | VARCHAR(32) | 否 | — | 新增。PAY-C01 返回的公共缴费单号 |
+| payer_user_id | BIGINT | 否 | — | 新增。已校验授权的付款账号 ID（非患者主键） |
+
+唯一键：uk_discharge_no(discharge_no)；uk_discharge_encounter(encounter_id)；普通索引：idx_discharge_status(status, settlement_status)
+5.10 危急值闭环（v1.1）
+critical_value_alert · 危急值报告
+危急值报告与限时处置闭环
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| alert_no | VARCHAR(40) | 是 | — | 危急值报告号 |
+| encounter_id | BIGINT | 是 | — | 住院记录ID |
+| inpatient_no | VARCHAR(32) | 是 | — | 住院号快照 |
+| bed_no | VARCHAR(16) | 否 | — | 床位号快照 |
+| source_type | VARCHAR(16) | 是 | 'LIS' | 来源：LIS/PACS |
+| item_name | VARCHAR(128) | 是 | — | 危急项名称 |
+| value_text | VARCHAR(64) | 是 | — | 危急值结果文本 |
+| ref_range | VARCHAR(64) | 否 | — | 参考范围 |
+| reported_at | DATETIME(3) | 是 | — | 报告发出时间 |
+| deadline_at | DATETIME(3) | 是 | — | 限时签收截止时间 |
+| status | VARCHAR(16) | 是 | 'UNACKED' | 状态：UNACKED/ACKED/CLOSED |
+| escalated | TINYINT(1) | 是 | 0 | 是否已升级通知上级 |
+| action_note | VARCHAR(1000) | 否 | — | 处置措施 |
+| handled_by | BIGINT | 否 | — | 处置医生ID |
+| handled_at | DATETIME(3) | 否 | — | 处置时间 |
+| linked_emr_record_id | BIGINT | 否 | — | 自动回写的病程记录ID |
+| created_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) |  |
+| updated_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) |  |
+| version | INT | 是 | 0 |  |
+
+唯一键：uk_cv_alert_no(alert_no)；普通索引：idx_cv_encounter_status(encounter_id, status)；idx_cv_reported_at(reported_at)
+审计模型：v1.1 新增表，按迁移脚本显式列出 created_at/updated_at/version 等字段。
+5.11 病区布局与责任分区（v1.1）
+ward_floor_layout · 病区楼层布局
+病区 CAD 平面图与房间编制配置持久化
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| ward_id | BIGINT | 是 | — | 病区ID |
+| floor_code | VARCHAR(16) | 是 | — | 楼层编码，如 3F/4F |
+| layout_version | INT | 是 | 1 | 布局版本号 |
+| layout_json | JSON | 是 | — | 房间坐标、编制人数(1-4)、床位坐标与固定比例配置 |
+| is_active | TINYINT(1) | 是 | 1 | 是否当前生效布局 |
+| updated_by | BIGINT | 否 | — | 配置操作人ID |
+| created_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) |  |
+| updated_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) |  |
+
+唯一键：uk_ward_floor_ver(ward_id, floor_code, layout_version)；普通索引：idx_ward_floor_active(ward_id, floor_code, is_active)
+审计模型：v1.1 新增表，按迁移脚本显式列出 created_at/updated_at/version 等字段。
+nurse_zone · 责任护士分区
+责任护士分区配置
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| ward_id | BIGINT | 是 | — | 病区ID |
+| zone_code | VARCHAR(16) | 是 | — | 分区编码：A/B/C |
+| zone_name | VARCHAR(32) | 是 | — | 分区名称：A区/B区/C区 |
+| primary_nurse_id | BIGINT | 否 | — | 责任护士ID |
+| primary_nurse_name | VARCHAR(64) | 否 | — | 责任护士姓名快照 |
+| allow_solo_high_risk | TINYINT(1) | 是 | 0 | 是否具备高危药独立主核资质 |
+| status | VARCHAR(16) | 是 | 'ACTIVE' | 状态：ACTIVE/INACTIVE |
+| created_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) |  |
+| updated_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) |  |
+
+唯一键：uk_ward_zone(ward_id, zone_code)
+审计模型：v1.1 新增表，按迁移脚本显式列出 created_at/updated_at/version 等字段。
+nurse_zone_room · 分区病房
+责任分区所辖病房关联
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| zone_id | BIGINT | 是 | — | 分区ID |
+| room_id | BIGINT | 是 | — | 病房ID |
+| room_no | VARCHAR(16) | 是 | — | 病房号快照 |
+
+唯一键：uk_zone_room(zone_id, room_id)；普通索引：idx_nzr_room(room_id)
+审计模型：v1.1 新增表，按迁移脚本显式列出 created_at/updated_at/version 等字段。
+5.12 病历冲突与 RAG 知识库（v1.1）
+emr_conflict · 病历冲突
+病历跨源事实冲突拦截记录
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| record_id | BIGINT | 是 | — | 病历主记录ID |
+| version_id | BIGINT | 是 | — | 病历版本ID |
+| section_code | VARCHAR(64) | 是 | — | 冲突所在章节编码 |
+| wrong_text | VARCHAR(500) | 是 | — | 正文冲突表述 |
+| source_label | VARCHAR(128) | 是 | — | 冲突源标签（如护理生命体征单/LIS） |
+| actual_fact | VARCHAR(500) | 是 | — | 结构化实测事实 |
+| suggested_fix | VARCHAR(500) | 是 | — | 建议替换文本 |
+| resolved | TINYINT(1) | 是 | 0 | 是否已解决 |
+| resolved_by | BIGINT | 否 | — | 解决人ID |
+| resolved_at | DATETIME(3) | 否 | — | 解决时间 |
+| created_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) |  |
+
+普通索引：idx_conflict_version(version_id, resolved)
+审计模型：v1.1 新增表，按迁移脚本显式列出 created_at/updated_at/version 等字段。
+rag_knowledge_doc · RAG 知识文档
+RAG 知识库文档与 Abstract 索引
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| doc_code | VARCHAR(64) | 是 | — | 知识文档编码 |
+| doc_title | VARCHAR(255) | 是 | — | 文档标题 |
+| source_type | VARCHAR(24) | 是 | — | 类型：GUIDELINE/DRUG_KB/EMR_HISTORY/QC_RULE |
+| version | VARCHAR(32) | 是 | — | 版本号 |
+| abstract_text | VARCHAR(1000) | 是 | — | 轻量摘要（Stage 1 粗筛用） |
+| department_scope | VARCHAR(128) | 否 | — | 适用科室 |
+| icd_codes_json | JSON | 否 | — | 关联 ICD-10 编码列表 |
+| risk_tags_json | JSON | 否 | — | 风险标签列表 |
+| authority_score | DECIMAL(4,3) | 是 | 0.900 | 权威度权重 0-1 |
+| owner_dept | VARCHAR(64) | 是 | — | 上传维护归属：药学部/质控科 |
+| storage_uri | VARCHAR(500) | 否 | — | 原存储 URI（仅兼容历史记录，新文件使用 file_id，禁止对外暴露） |
+| chroma_collection | VARCHAR(64) | 否 | — | Chroma 集合名 |
+| chunk_count | INT | 是 | 0 | 切片数量 |
+| status | VARCHAR(16) | 是 | 'ACTIVE' | 状态：DRAFT/ACTIVE/DEPRECATED |
+| uploaded_by | BIGINT | 否 | — | 上传人ID |
+| maintained_by | BIGINT | 否 | — | 管理员ID |
+| created_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) |  |
+| updated_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) |  |
+| file_id | BIGINT | 否 | — | 新增。COM-12 返回的受控文件 ID，未上传时可空 |
+
+唯一键：uk_rag_doc_ver(doc_code, version)；普通索引：idx_rag_doc_type_status(source_type, status)
+审计模型：v1.1 新增表，按迁移脚本显式列出 created_at/updated_at/version 等字段。
+rag_skill · RAG 技能
+临床 RAG Skill 路由策略
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+| skill_code | VARCHAR(64) | 是 | — | Skill 编码 |
+| skill_name | VARCHAR(128) | 是 | — | Skill 名称 |
+| abstract_text | VARCHAR(1000) | 是 | — | 轻量触发描述（先读判断是否相关） |
+| trigger_keywords_json | JSON | 是 | — | 精确触发关键词 |
+| rag_scope_json | JSON | 是 | — | 检索知识范围数组 |
+| top_k | TINYINT | 是 | 5 | 默认召回条数 |
+| min_score | DECIMAL(4,3) | 否 | — | 可选阈值（知识规范建议设阈值；病历/病史Top-K召回可为空） |
+| status | VARCHAR(16) | 是 | 'ACTIVE' | 状态：ACTIVE/DISABLED |
+| maintained_by | BIGINT | 否 | — | 维护管理员ID |
+| created_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) |  |
+| updated_at | DATETIME(3) | 是 | CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) |  |
+
+唯一键：uk_rag_skill_code(skill_code)
+审计模型：v1.1 新增表，按迁移脚本显式列出 created_at/updated_at/version 等字段。
+6 状态机与枚举
+表 6-1 关键状态机
+| 对象 | 状态流转 | 约束 |
+| 住院申请 | DRAFT → SUBMITTED → ACCEPTED → WAIT_BED → ADMITTED；任意前态可 REJECTED/CANCELLED | ACCEPTED 后生成住院号；重复接收幂等 |
+| 住院记录 | PRE_ADMISSION → IN_HOSPITAL → PENDING_DISCHARGE → DISCHARGED；PRE_ADMISSION 可 CANCELLED | 不允许从 IN_HOSPITAL 直接 DISCHARGED |
+| 床位 | AVAILABLE → RESERVED → OCCUPIED → CLEANING → AVAILABLE；MAINTENANCE/DISABLED 为旁路 | 占用/释放与 bed_assignment 同时事务更新；乐观锁 |
+| 床位分配 | RESERVED → ACTIVE → RELEASED；预留可 CANCELLED | ACTIVE 记录数量与 bed 当前状态一致 |
+| 医嘱 | DRAFT → PENDING_VERIFY → ACTIVE / RETURNED → STOPPED/COMPLETED；DRAFT/PENDING_VERIFY 可 CANCELLED | 护士校对通过才生成执行计划；驳回退回医生；ACTIVE 后才生成任务 |
+| 护理任务 | PENDING → ASSIGNED → IN_PROGRESS → COMPLETED/PARTIAL/PATIENT_REFUSED/DELAYED/SKIPPED；CANCELLED 为异常终止 | 完成任务才能生成执行费用；跳/拒执/暂缓必须写原因与时间 |
+| 病历 | DRAFT → PENDING_SIGN → SIGNED → ARCHIVED；review_stage 另含 ATTENDING_REVIEW、RETURNED_QC；VOID 为异常终止 | AI 生成只能落在 DRAFT；签名需医生；归档需签名；质控退回联动旧归档 SUPERSEDED |
+| 危急值 | UNACKED → ACKED → CLOSED；超时未签收可 escalated=1 | 签收/处置留痕，可自动回写病程记录；超时升级 |
+| AI 生成任务 | QUEUED → RUNNING → SUCCEEDED/FAILED/CANCELLED；新任务可 SUPERSEDED | 失败不产生正式病历；写工具需确认 |
+| 出院流程 | PLANNED → SUMMARY_PENDING → SETTLEMENT_PENDING → COMPLETED；CANCELLED 为异常终止；discharge_type 区分转院/死亡/自动离院等 | 完成需签名 + 结算通过；欠费预警不等于阻断急抢救 |
+
+7 一致性、事务与并发
+床位占用、病历签名/归档和费用提交是本模块最容易出现不一致的三个点，数据库设计上分别有事务边界和约束。
+床位：在单个事务内锁定 bed 行，校验状态为 AVAILABLE，写 bed_assignment(RESERVED) 并把 bed.status 改为 RESERVED；确认入院时更新为 OCCUPIED。同一床位的重复请求以唯一/乐观锁冲突返回，不产生两条 ACTIVE 记录。
+医嘱拆分：医嘱提交后在事务内生成计划与任务；拆分算法必须可重入，唯一键 (order_item_id, plan_date, sequence_no) 防止重复。
+病历保存：每个版本不可变，主记录 current_version_id 更新在事务内完成；同一版本不能重复签名（唯一键）；归档先校验签名与内容哈希。
+费用项：charge_key 唯一；同一执行事件/床位天数/护理级别天数生成相同键时，第二次插入失败并返回已存在的费用项。
+跨域一致性：提交费用项、调用 AI、发通知、写文件采用“本地事务 + 可重试任务/幂等键”；外部失败不回滚本地临床确认，但必须有失败记录和补偿。
+审计：临床写操作记录在共享审计或本模块事件表；审计记录不参与主流程可修改状态，防止通过业务更新覆盖证据。
+7.1 关键唯一约束
+表 7-1 关键唯一约束
+| 表 | 唯一键 | 含义 |
+| inpatient_application | apply_no | 申请单号唯一 |
+| inpatient_encounter | inpatient_no；application_id | 住院号唯一；一条申请对应一条住院记录 |
+| bed | room_id + bed_no | 同一病房床号唯一 |
+| bed_assignment | 无全表唯一；服务内保证同一床位/住院的 ACTIVE 唯一 | 通过事务锁与状态校验；历史可多行 |
+| inpatient_order | order_no | 医嘱号唯一 |
+| order_execution_plan | order_item_id + plan_date + sequence_no | 同一项目同一天的计划序号唯一 |
+| execution_task | plan_id | 一个计划只生成一个执行任务 |
+| emr_record | record_no；encounter_id + record_type + record_date + record_seq | 病历号唯一；同一住院/类型/日期序号唯一 |
+| emr_record_version | record_id + version_no | 版本号递增 |
+| emr_signature | version_id + signer_id + signer_role | 同一医生对同一版本不重复签名 |
+| inpatient_charge_item | charge_key | 防重复计费 |
+| emr_ai_generation | generation_no；idempotency_key | 任务号唯一；幂等键唯一 |
+| critical_value_alert | alert_no | 危急值报告号唯一 |
+| ward_floor_layout | ward_id + floor_code + layout_version | 同一病区楼层布局版本唯一 |
+| nurse_zone | ward_id + zone_code | 同一病区责任分区编码唯一 |
+| nurse_zone_room | zone_id + room_id | 同一分区同一病房不重复 |
+| rag_knowledge_doc | doc_code + version | 知识文档版本唯一，支持历史引用锁定 |
+| rag_skill | skill_code | RAG 技能编码唯一 |
+| inpatient_discharge | settlement_no / pay_order_no（各自唯一，空值允许重复） | 联合设计新增：单次出院流程对应唯一结算批次号与缴费单号 |
+
+8 数据安全与生命周期
+8.1 敏感数据
+表 8-1 敏感数据保护
+| 数据 | 位置 | 保护要求 |
+| 患者身份（姓名/证件号/手机号/住址） | 患者服务；本模块只存 patient_id | 不复制到本模块；必要显示通过患者服务；日志/提示词脱敏 |
+| 病历正文、主诉、病史、诊断 | emr_record_version.content_json/plain_text | 按临床敏感数据保护；访问需医生责任关系；导出留痕 |
+| 医生原话意图 | doctor_intent.utterance | 仅本人/授权审计可见；不写普通日志；AI上下文快照按最小必要保存 |
+| AI 上下文 | ai_context_snapshot.payload_cipher | 默认不存或加密短期保留；到期清理；只存来源清单与哈希 |
+| 签名与哈希 | emr_signature、emr_archive | 防篡改；审计可查；不宣称真实 CA 法律效力 |
+| 费用/支付 | inpatient_charge_item、inpatient_discharge；支付单/退款单在财务支付域 | 财务角色可读；本模块不存支付商户私钥、不保存银行卡/渠道敏感凭据；金额由财务最终确认 |
+| 危急值 | critical_value_alert | 按病区/责任医生范围可见；签收、处置、升级全量留痕；日志脱敏 |
+| RAG 知识库 | rag_knowledge_doc、rag_skill | 仅管理员和授权临床用户可维护/检索；文档版本必须锁定，历史证据不随库更新漂移 |
+| 密钥/Token | 环境变量/配置中心 | 不进数据库、不进仓库、不进日志；按环境隔离 |
+
+8.2 保留与清理
+住院病历、版本、签名和归档按医院/项目需要长期保留；教学环境至少保留到项目验收结束，并随源码/数据库脚本一起备份。
+AI 上下文快照默认 30 天过期；如配置了加密原始上下文，按 expires_at 清理；清理任务记录审计。
+AI 生成任务日志、工具调用日志保留 180 天以上；超过保留期归档到只读存储。
+业务表不做物理删除；需要作废时使用状态与原因字段。配置数据采用停用，不删除已有历史引用。
+生产化前必须补充：字段加密、密钥轮换、备份恢复演练、访问审计、数据分级和脱敏规范；本文只给出教学原型的边界。
+9 初始化、迁移与备份
+初始化：执行 database/inpatient_emr_schema.sql（v1.3 全量，38 张表）建库建表；种子数据（病区/病房/房型/护理级别/病历模板/系统账号）应由幂等的 seed 脚本导入。
+v1.0→v1.1 升级：在备份后执行 database/inpatient_emr_v1_1_migration.sql；该脚本新增 7 张表和现有表增量字段，重复执行应保持幂等参考。
+v1.1→v1.2→v1.3 升级：先执行 database/inpatient_emr_v1_2_id_convention.sql 移除 AUTO_INCREMENT 并切换服务生成 ID（UTC 时间）；再执行 database/inpatient_emr_v1_3_joint_migration.sql 增量补齐 source_registration_id、insurance_type 可空、pay_order_no、payer_user_id、file_id、PENDING_UPLOAD 及出院批次唯一索引。
+迁移：使用 Flyway 或等价迁移工具，脚本按 V1__init.sql、V2__… 递增；禁止手工改生产库结构后补脚本。
+兼容：给字段加列优先可空或给默认值；不要直接改字段类型/重命名；跨团队合库先做字段映射评审。
+备份：MySQL 逻辑备份 + 定期全量/增量；恢复时验证住院号、床位、费用唯一约束与版本哈希。
+权限：应用账号只授予 inpatient_emr 的 DML/DDL（迁移账号分离）；只读报表账号只能读经审批的视图/接口，不给跨 schema 权限。
+监控：慢查询、连接数、锁等待、归档文件存储、AI 任务失败率；对住院号/费用唯一键冲突建立告警。
+10 与公共数据域的边界
+表 10-1 公共数据引用边界
+| 公共域 | 本模块存什么 | 不存什么 | 获取方式 |
+| 患者 | patient_id（病历版本内可保留临床显示快照） | 完整身份、证件号、手机号、家属信息 | 患者服务接口 |
+| 员工/科室 | doctor_id、department_id、ward.department_id | 医生人事、排班明细，除非缓存快照 | 员工/科室接口 |
+| 门诊 | source_visit_id | 门诊病历正文、挂号单 | 门诊接口 |
+| 药房 | order_item.external_item_id / 药品名称快照 | 库存、发药记录、药品知识库正文 | 药房接口 |
+| LIS/PACS | evidence.source_id 与检查/检验摘要引用 | 原始报告正文/影像文件 | LIS/PACS 接口 |
+| 财务/支付 | 费用项、结算批次号（settlement_no）、公共缴费单号（pay_order_no）、付款账号（payer_user_id）与金额快照 | 支付流水、退款明细（由余组 payment_order/refund_record 维护）；预交金/真实医保/商户密钥不在本期契约内 | 余组公共模拟缴费接口（PAY-C01～03）；BillingPaymentPort 保留作后续真实支付演进 |
+| AI | 生成任务、快照、工具调用；模型名称 | 模型权重、API Key、原始提示词中的敏感内容 | AI 服务接口 |
+| 文件/通知/审计 | 归档元数据、引用 ID | 对象存储文件本体、通知内容正文、审计原始库 | 公共文件/通知/审计接口 |
+
+| 交付说明  完整建表脚本见 database/inpatient_emr_schema.sql（v1.4 全量 39 表）；增量迁移见 database/inpatient_emr_v1_1_migration.sql、database/inpatient_emr_v1_2_id_convention.sql、database/inpatient_emr_v1_3_joint_migration.sql 和 database/inpatient_emr_v1_4_migration.sql。脚本已按本文字段、可空规则与联合设计索引同步。 |
+
+11 v1.4 数据库增量（38 → 39 张表，对应 Flyway V2～V4）
+- inpatient_encounter（V2）：移除 uk_encounter_application，改建普通索引 idx_encounter_application，支持 B-08 作废旧记录并重发住院号。
+- emr_record（V3）：encounter_id 改可空，新增 emr_category（默认 INPATIENT）、registration_id，以及唯一索引 uk_emr_outpatient_reg_type(registration_id, record_type) 与查询索引 idx_emr_outpatient_reg、idx_emr_category_patient。
+- consultation_record（V4，第 39 张表）：医生问病记录表，主键服务生成、时间 UTC、乐观锁 version；含 consultation_no（uk_consultation_no）、emr_category、encounter_id（uk_consultation_encounter）、registration_id（uk_consultation_registration）、patient_id、doctor_id、department_id、六项问诊文本（chief_complaint/present_illness/past_history/physical_exam/initial_diagnosis/note）、status（SAVED/RECORD_GENERATED/RECORD_SIGNED）、emr_record_id、ai_generation_id；不存患者姓名与证件号快照。
+- emr_ai_generation 与 ai_context_snapshot（V4）：encounter_id 改可空，补齐 emr_category、registration_id、consultation_id 及对应索引；ai_tool_call 保持 encounter_id NOT NULL，门诊/无住院上下文调用时记哨兵 0L。
+

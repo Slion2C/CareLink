@@ -1,0 +1,250 @@
+| T4-3  云脑诊疗（病历助手） 住院病历助手 AI EMR Assistant · Inpatient Care |
+公共与独有边界清单
+AI 智慧云脑诊疗平台 · 住院域
+面向团队分工和后续合并，逐项说明住院病历助手自己拥有什么、依赖哪些公共能力、可能被谁调用，以及合并时需要统一什么。
+| 文档编号 | T4-3 / IP-EMR / BND |
+| 版本 / 日期 | v1.4  /  2026-12-21 |
+| 编制 | T4-3 病历助手（住院）小组 |
+| 适用范围 | 病历助手（住院域）的需求、设计、开发与团队联调 |
+| 文档状态 | 评审稿 |
+内部资料  ·  团队协作文档  ·  仅用于教学实训项目
+
+目  录
+文档控制	3
+1 结论	3
+1.1 标记	4
+2 总体架构与调用关系	4
+2.1 分层职责	6
+2.2 调用规则	6
+2.3 技术栈确认	6
+3 归属矩阵	8
+4 本模块独有清单	9
+4.1 数据	9
+4.2 接口与页面	9
+4.3 独有领域类	10
+5 公共依赖（本模块调用）	10
+6 对外共享（其他团队可能调用）	11
+7 数据共享与合并原则	11
+7.1 团队合并步骤	12
+8 联调前必须确认的清单	12
+9 v1.1 角色、支付与知识库边界	13
+9.1 角色拆分	13
+9.2 支付域边界	13
+9.3 RAG 知识库与证据边界	14
+
+
+文档控制
+本文件是住院病历助手设计包的一部分。文档中的“本模块”指住院病历助手（住院域）服务；与其他团队共享的患者、员工、药房、医技、财务和 AI 平台能力，均以公共依赖或对外共享能力标注。接口名称、领域边界和表结构在团队联调会上确认后，再进入编码与迁移。
+表 0-1 文档控制信息
+| 项目 | 内容 |
+| 用途 | 团队分工、接口对齐、合库/合并、答辩时解释数据链路 |
+| 架构 | 传统分层：前端 → 共享 API 网关 → 住院病历助手服务 → inpatient_emr；公共域通过接口参与 |
+| 本模块 | 医生问病（模块 M）、住院申请与入院、病区床位、责任医生、住院医嘱、护理任务、门诊/住院双轨 EMR、AI 助手、危急值、重点交接、出院与费用项 |
+| 范围标记 | 【独有】本模块拥有；【公共】平台公共能力，本模块调用；【对外】本模块提供给其他团队 |
+| 版本状态 | v1.4 定稿（对齐代码基线 shen@67fc798）：39 张表、120 端点、103 Schema、12 受控 AI 工具；Word/PDF 留待 Wave 5/6 统一重生成 |
+
+表 0-2 修订记录
+| 版本 | 日期 | 变更说明 | 编制/确认 |
+| 1.0 | 2026-12-18 | 初稿：归属矩阵、独有清单、公共依赖、对外接口与合并步骤。 | 病历助手（住院）小组 |
+| 1.1 | 2026-12-19 | 对齐 v1.1：新增危急值/布局分区/冲突/RAG 资产边界，补充角色与支付域边界。 | 病历助手（住院）小组 |
+| 1.2 | 2026-12-20 | 统一技术栈：Java 21、Nacos、OpenFeign、MyBatis-Plus、UTC、服务生成 ID、SSE、OpenPDF、支付 outbox、Whisper P1。 | 病历助手（住院）小组 |
+| 1.3 | 2026-12-20 | 对齐余沈联合设计跨组接口（COM-01～17、R026/R035、PAY-C01～03、AI-001/002）。 | 病历助手（住院）小组 |
+| 1.4 | 2026-12-21 | 纳入医生问病（模块 M）与门诊/住院双轨 EMR 边界：39 表、120 端点、12 工具；明确不改余组挂号状态，R035 问病场景 patientId 可选待联调确认。 | 病历助手（住院）小组 |
+
+| 阅读提示  阅读顺序建议：需求规格说明书 → 技术栈确认与选型说明书 → 公共与独有边界清单 → 接口设计说明书 → 数据库设计说明书 → 类定义说明书。如需直接开发，请以接口与数据库文档为契约，先冻结字段和错误码，再拆任务。 |
+
+| 阅读提示  这份清单的读者是团队里负责“拼系统”的人：它不重复业务需求，而是回答某个对象、某张表、某个接口到底归谁维护，以及合并时先改哪一层。 |
+
+1 结论
+住院病历助手应当被做成一个边界完整、通过接口与外界协作的住院域服务。它拥有住院申请、住院记录、病区床位、责任医生、住院医嘱、护理任务、EMR 文书、AI 生成任务、出院流程和住院费用项；患者身份、员工科室、门诊、药房、LIS/PACS、财务结算、AI 模型、文件、通知和审计属于公共能力。前端仍采用医生工作站/护士工作站的应用壳，后端合并为一个住院服务，数据库使用独立 schema inpatient_emr；后续如果团队统一网关/响应体/错误码，只需要把接入层和适配器对齐，不需要重做领域模型。
+这意味着三件事。病区床位的唯一事实来源在本模块，其他团队查空床要调用本模块接口，而不是自己建一张床位表。患者姓名/身份证号等身份信息的唯一事实来源在患者域，本模块不复制一套。AI 平台可以提供模型和 RAG，但不能直接写正式病历，也不能绕过本模块的工具执行器访问业务表。
+技术栈采用 2026-12-20 已确认的统一基线：前端 Vue 3 + TypeScript + Element Plus，网关 Spring Cloud Gateway，后端 Java 21 + Spring Boot 3，注册配置 Nacos，服务调用 OpenFeign，数据层 MySQL 8 + MyBatis-Plus + Flyway（UTC、服务生成 ID），AI 使用公共 AI 平台/Spring AI + Qwen + Chroma，文件使用 MinIO + OpenPDF，实时流用 SSE，支付事件用 outbox；完整清单位于《T4-3_统一技术栈》和 2.3 节技术栈确认表。
+1.1 标记
+表 1-1 范围标记
+| 标记 | 含义 | 判断标准 |
+| 【独有】 | 本模块负责实现、拥有数据、提供接口 | 数据表、核心接口、页面、领域类在本模块；其他团队通过接口访问 |
+| 【公共】 | 其他模块/团队提供，本模块调用 | 本模块只存 ID 或必要快照，不拥有主数据；失败需降级 |
+| 【对外】 | 本模块提供、其他团队可能调用 | 以 /open/inpatient/v1 或明确的内部接口暴露，有 scope/版本 |
+
+2 总体架构与调用关系
+架构沿用餐前端的传统分层：浏览器 → API 网关 → 住院病历助手服务 → inpatient_emr；Redis 做幂等和短期缓存，归档大文件放公共文件/对象存储。AI 平台、患者、员工、门诊、药房、医技、财务等公共域通过服务端适配器调用，公共域不能直接读本模块数据库。
+
+
+图 1  住院病历助手系统架构（前端 → 网关 → 后端 → 数据库；公共域经接口参与）
+
+2.1 分层职责
+表 2-1 分层职责
+| 层 | 本模块的内容 | 公共/统一部分 | 边界约束 |
+| 前端 | 住院患者列表、入院申请、床位/医生推荐确认、医嘱、护理任务、病历编辑器、AI 助手、出院/费用 | 应用壳、登录态、菜单、Element Plus 样式、公共上传/通知组件 | 前端只访问 /api/inpatient/v1；不在浏览器拼患者/药房数据 |
+| API 网关 | 住院相关路由与路径规则 | JWT 校验、限流、CORS、请求追踪、统一响应包装（若由网关统一） | 网关不做业务状态判断；服务端二次鉴权 |
+| 后端 | consultation/admission/bed/order/nursing/emr/ai/discharge 子域与 12 个受控工具执行器 | 统一异常/响应、日志、审计、配置中心 | 只读写自己的 schema；公共域调用走适配器 |
+| 数据 | inpatient_emr 39 张表（v1.4）、自己的迁移脚本（Flyway V1～V4） | MySQL、Redis、MinIO/文件服务、备份 | 公共域数据只存 ID；不做跨库 JOIN |
+
+2.2 调用规则
+浏览器只调用 /api/inpatient/v1；JWT 只由网关校验，网关向服务传递签名后的用户上下文。
+本模块访问公共域只调用接口，不直连任何公共域的数据库或表；患者、医生、药品、财务、检验检查数据不复制一份。
+公共域调用本模块只通过 /open/inpatient/v1（业务）或 /internal/inpatient/v1（工具）；两者都需要服务级鉴权与 scope。
+AI 平台不直接访问业务表；如果 AI 平台需要执行工具，只能回调本模块工具入口，并带上本模块校验的确认令牌。
+所有跨域请求都有超时、重试和降级；涉及临床结论的缺失数据必须显示“未获取/未校验”，不得用默认值补齐。
+2.3 技术栈确认
+下表把“现有平台基线、本模块建议、需要联调会拍板”的点放在一起。建议基线不是另起一套技术栈，而是沿用现有平台；Vue Router 4、Pinia 2、Axios、Vite、Element Plus 等前端基础组件列入 P0，不把 Pinia 当作可选项。完整的 87 项 P0/P1/P2 清单、实验要求对照和技术栈全景见《技术栈确认与选型说明书》。逐项确认后请在“确认结果”列签认；未确认项按建议基线开发，但不得写死公共域服务名、模型供应商或密钥。
+表 2-2 技术栈确认
+| 编号 | 层次 | 建议基线（本模块默认） | 现状与需确认点 | 确认结果 |
+| TS-01 | 前端框架 | Vue 3.5 + TypeScript 5.7（严格模式）+ Vite 5.4 + Vue Router 4 + Pinia 2 + Element Plus 2.14 + Axios；npm workspaces 共享包 | 现有平台已使用；前端版本、lint 规范、共享包版本由团队锁定 | 沿用 |
+| TS-02 | 前端应用形态 | 医生工作站新增住院域页面；管理端增加模板/路径/病区配置页；护士站使用单独应用或复用医生工作站 | 现有护士站形态、菜单、路由与构建方式需确认；本模块不另起应用壳 | 待确认 |
+| TS-03 | API 网关 | Spring Cloud Gateway；路由 /api/inpatient/**、/open/inpatient/**、/internal/inpatient/**；JWT 校验、限流、请求追踪 | 现有平台使用 Gateway；是否并入统一网关/统一路由前缀需确认 | 沿用 |
+| TS-04 | 注册与配置 | Nacos Discovery + Nacos Config（Spring Cloud Alibaba BOM） | 2026-12-20 已确认；Eureka + Config 仅历史说明，不双注册 | 已确认：Nacos |
+| TS-05 | 后端框架 | Java 21 + Spring Boot 3.3.6 + Spring Cloud 2023.0.4 + Maven 多模块；inpatient-emr-service 作为一个模块/服务 | 2026-12-20 已确认；服务名、groupId/包名、模块归属待统一 | 已确认：Java 21 |
+| TS-06 | 认证授权 | Spring Security + JJWT 0.12.6 + RBAC；网关校验 JWT，服务端二次校验角色、责任关系与数据范围 | 现有平台已有；角色/权限点命名与统一 RBAC 对齐 | 沿用 |
+| TS-07 | 持久层 | MySQL 8 + MyBatis-Plus + Flyway + HikariCP；独立 schema inpatient_emr；UTC；主键服务生成；逻辑外键 | 2026-12-20 已确认；迁移由哪个服务执行、是否合并到统一迁移链需确认 | 已确认：MyBatis-Plus/UTC/服务 ID |
+| TS-08 | 缓存与并发 | Redis 7：幂等键、业务编号序列、短期缓存、床位并发保护；统一 key 前缀 ip: | 与公共 Redis 的库/前缀、过期策略、是否允许本模块写入需确认 | 沿用；资源待确认 |
+| TS-09 | 服务间调用 | Spring Cloud LoadBalancer + OpenFeign；SSE 使用流式传输机制，不把普通 RPC 当流 | 2026-12-20 已确认；RestClient 不再作为默认客户端 | 已确认：OpenFeign |
+| TS-10 | AI 平台与模型 | Spring AI 1.0.0-M6 经公共 AI 服务；Qwen2.5-72B-Instruct 文本、Qwen3-Embedding-8B 向量、Chroma 0.5.23；Function Calling、SSE | 技术与模型栈已确认；供应商、限流、超时、数据合规和可用模型仍需平台确认；本模块不持有模型 Key | 已确认：AI 栈 |
+| TS-11 | AI 工具协议 | Function Calling + JSON Schema 为主；工具白名单、确认令牌、工具日志在本模块；如团队统一 MCP，则以适配器包装 | 任务要求 Tool Calling；PPT 提到 MCP；是否需要 MCP 协议、由谁提供工具运行时需确认 | 待确认 |
+| TS-12 | API 文档 | OpenAPI 3 + Springdoc / Swagger UI（沿用平台现有方案） | 现有文档框架、示例生成和导出方式需确认 | 待确认 |
+| TS-13 | 文件与对象存储 | MinIO 经余组公共文件服务（COM-11/12/17）；OpenPDF 生成归档 JSON/PDF；按受控 fileId 授权下载（不暴露路径/预签名） | 已对齐余沈联合设计：归档先写 PENDING_UPLOAD，按 archiveId 调 COM-12 上传并校验版本后置 ACTIVE | 已确认：MinIO + OpenPDF P0 |
+| TS-14 | 测试与质量 | JUnit 5 + Spring Boot Test + MockMvc + H2 + JaCoCo 0.8.12；前端 Vitest + Vue Test Utils；契约测试用 MockWebServer/WireMock | 现有测试栈；是否用 Testcontainers、覆盖率门槛由团队定 | 沿用 |
+| TS-15 | 部署与流水线 | Docker Compose + Nginx + 环境变量；Gitee Go / GitHub Actions；健康检查 | 现有 16 容器编排；本模块容器、端口、网络、数据卷需统一 | 沿用 |
+| TS-16 | 异步与可观测 | SSE 作为 AI/问病流式输出（P0）；支付事件使用 outbox；通知用 WebSocket/站内信；结构化日志 + traceId；ELK/SkyWalking/Prometheus 可选 | 2026-12-20 已确认 SSE/outbox；消息队列是否引入由平台决定 | 已确认：SSE、outbox |
+| TS-17 | 增强组件（P1） | Sentinel、Seata、Redisson、Caffeine、RocketMQ（可选）、SkyWalking、ELK/EFK、Prometheus/Grafana、Testcontainers、Playwright、Whisper | 按实验/答辩目标分批接入；主流程可关闭/降级，不作为 P0 硬依赖 | P1 增强 |
+| TS-18 | 远期/选做（P2） | Kubernetes/Helm/Argo CD、Flowable/Camunda、Drools、LangChain4j、PaddleOCR、Milvus/Qdrant、Kafka/RabbitMQ 备选、Three.js/Tiptap/Storybook | 仅文档/原型验证，不进入本学期主流程验收 | P2 选做 |
+
+| 确认记录  统一基线（2026-12-20 确认）：Java 21 + Spring Boot 3.3.6 + Spring Cloud 2023.0.4 + Nacos + OpenFeign + MyBatis-Plus + Vue 3.5 + TypeScript 5.7 + Element Plus 2.14 + MySQL 8 + Redis 7 + Chroma 0.5.23 + MinIO + OpenPDF + SSE + Docker Compose；Whisper 为 P1。本表由各团队在联调会上逐项签认；与会人/日期：________________。若选型变化，同步更新接口、数据库、类定义和部署文档。 |
+
+需要特别区分“技术栈已有”与“本轮必须新增”：Spring Security/JWT、RAG、Function Calling、MinIO、Flyway 已存在，继续沿用；Sentinel、Seata、RocketMQ、ELK、SkyWalking、Whisper 按 P1 分批评估；Kubernetes、Flowable、Drools 等按 P2 选做。完整清单见 06 技术栈确认与选型说明书及《T4-3_统一技术栈.md》。
+3 归属矩阵
+表 3-1 归属矩阵
+| 能力/对象 | 角色 | 数据归属 | 对外方式/备注 |
+| 住院申请与状态 | 【独有】 | inpatient_application | 门诊/医生工作站经统一 API；状态查询可开放 |
+| 住院号/住院记录 | 【独有】 | inpatient_encounter | 住院摘要接口；患者端只读 |
+| 病区/病房/床位 | 【独有】 | ward、room、bed、room_type | 空床查询 /open；管理端可嵌入 |
+| 床位分配/转床/加床 | 【独有】 | bed_assignment、ai_recommendation | 不开放写接口给其他团队；管理员页面可申请 |
+| 责任医生分配 | 【独有】 | doctor_assignment | 读接口可开放；写接口只由本模块页面/服务 |
+| 住院医嘱/执行计划 | 【独有】 | inpatient_order、order_item、order_execution_plan | 有效医嘱/执行进度开放 |
+| 护理任务/工作量 | 【独有】 | execution_task、nurse_workload_daily | 任务/工作量供护士站和管理端读取 |
+| 住院 EMR/版本/签名/归档 | 【独有】 | emr_template、emr_record、emr_record_version、emr_signature、emr_archive | 只读开放；签名/归档写只在本模块 |
+| AI 生成/意图/路径/工具日志 | 【独有】 | emr_ai_generation、ai_context_snapshot、ai_tool_call、doctor_intent、clinical_pathway 等 | 不向患者端开放；工具入口为内部接口 |
+| 住院费用项 | 【独有】 | inpatient_charge_item | 提交财务；财务是结算/支付唯一来源 |
+| 出院流程 | 【独有】 | inpatient_discharge | 出院状态可开放；完成出院需本模块校验 |
+| 用户、角色、JWT | 【公共】 | 公共认证库 | 本模块只使用权限点和用户上下文 |
+| 患者身份/过敏/隐私同意 | 【公共】 | 患者域 | 经患者服务；本模块只存 patient_id |
+| 员工、科室、排班 | 【公共】 | 员工/科室域 | 经接口；本模块缓存少量必要快照 |
+| 门诊挂号、门诊病历、处方 | 【公共】 | 门诊域 | 只读查询；住院申请可引用来源 visitId |
+| 药品目录、相互作用、发药 | 【公共】 | 药房域 | 只读/校验；库存与发药不在本模块 |
+| 检验、检查、影像 | 【公共】 | LIS/PACS | 只读结果；本模块不做采集/仪器接入 |
+| 预交金、结算、发票、支付 | 【公共】 | 财务域 | 本模块只生成费用项并同步状态 |
+| 模型、RAG、提示词日志 | 【公共】 | AI 平台 | 本模块存模板/路径规则和生成任务；模型不直接写业务 |
+| 文件、通知、审计 | 【公共】 | 公共文件/通知/审计 | 本模块存归档元数据/本地工具日志 |
+| 教学实训（题库/挑战榜） | 【公共】 | 教学模块 | 不是住院病历助手必需依赖，按需接入 |
+
+4 本模块独有清单
+4.1 数据
+表 4-1 本模块独有数据组
+| 数据域 | 表 | 为什么必须独有 |
+| 住院申请与入院 | inpatient_application、inpatient_encounter、bed_assignment、doctor_assignment、inpatient_discharge | 住院状态与责任关系是住院域的状态机 |
+| 病区资源 | ward、room_type、room、bed、care_level | 床位可用性与并发占用必须由单一服务拥有 |
+| 医嘱/护理/费用项 | inpatient_order、order_item、order_execution_plan、execution_task、nurse_workload_daily、inpatient_charge_item | 拆分、执行、费用项的幂等键属于住院域 |
+| 病历与归档 | emr_template、emr_record、emr_record_version、emr_evidence、emr_signature、emr_archive | 版本、签名、归档不可变性与 AI 草稿隔离 |
+| AI 与路径 | doctor_intent、clinical_pathway、pathway_item、patient_pathway、patient_pathway_item、emr_ai_generation、ai_context_snapshot、ai_tool_call、ai_recommendation | AI 任务与工具确认属于住院病历助手的安全边界 |
+| 临床安全与协同（v1.1） | critical_value_alert、emr_conflict、rag_knowledge_doc、rag_skill | 危急值闭环、跨源冲突与 RAG 证据锁定属于住院域 |
+| 布局与责任分区（v1.1） | ward_floor_layout、nurse_zone、nurse_zone_room | 病区 CAD 布局与责任护士分区是床位/护理协同的一部分 |
+
+4.2 接口与页面
+表 4-2 本模块独有接口/页面
+| 资产 | 说明 | 谁调用 |
+| /api/inpatient/v1/** | 医生/护士工作站前端接口；覆盖入院、床位、医嘱、护理、病历、AI、出院、费用等主流程（见接口文档） | 本模块前端/统一应用壳 |
+| /internal/inpatient/v1/** | AI 工具执行入口（可选）、服务间内部查询；默认关闭外部访问 | AI 平台（若采用外部 Agent） |
+| /open/inpatient/v1/** | 住院摘要、空床、医嘱、病历只读、工作量 | 患者端、门诊、财务、药房、医技、管理端 |
+| 前端页面/路由 | 住院患者、入院申请、床位/医生、医嘱与任务、病历编辑器、AI 助手、出院与费用 | 医生工作站、护士工作站、管理端配置 |
+| AI 工具 | get_patient_context、get_active_orders、get_diagnostic_results、validate_emr_draft、archive_emr_record 等 | 本模块工具执行器；可选暴露给 AI 平台 |
+| 模板/路径配置 | EMR 模板、临床路径、病区/房型/护理级别字典 | 本模块管理端页面；其他团队只读引用 |
+| v1.1 新增接口组 | L 危急值与交接班、D 医嘱校对、F 审签/质控/冲突、G 医嘱预审、I 布局/分区/RAG 配置、4.2 支付防腐层 | 本模块前端/管理端；支付域为外部依赖 |
+
+4.3 独有领域类
+核心类：AdmissionApplication、InpatientEncounter、Bed/BedAssignment、InpatientOrder/OrderItem/ExecutionTask、EmrRecord/EmrRecordVersion/EmrSignature/EmrArchive、DoctorIntent/ClinicalPathway/PatientPathway、AiGenerationJob/AiToolCall、DischargeProcess；v1.1 新增 CriticalValueAlert、EmrConflict、WardFloorLayout、NurseZone/NurseZoneRoom、RagKnowledgeDoc/RagSkill，以及订单校对、审签质控、支付适配等服务。这些类的状态机与不可变约束就是本模块的领域边界，不建议拆给公共域。
+5 公共依赖（本模块调用）
+表 5-1 公共依赖
+| 公共域 | 接口/能力 | 本模块用途 | 失败策略 |
+| 认证 | JWT 校验、角色、权限点 | 登录态与接口权限 | 由网关返回 401/403，本模块不绕过 |
+| 患者 | COM-02～04（患者基础/验权/批量）、COM-13（过敏史） | 住院/病历头部、过敏校验、患者端摘要 | 阻塞依赖；医保未知留空禁止默认自费；过敏 UNKNOWN 禁止显示无过敏，失败不返空数组 |
+| 员工/科室 | COM-01（用户）、COM-05/06（科室）、COM-07～09（医生）、COM-14～16（护士） | 责任医生推荐、住院归档、病区归属 | 阻塞分配；缓存短期 |
+| 门诊 | R026（挂号有效性）、R035（挂号摘要，写入 sourceRegistrationId） | 住院申请来源与全病程摘要 | 仅覆盖挂号事实；急诊/院内不调 R026；门诊病历/处方留空标明缺失 |
+| 药房 | 药品、相互作用/剂量校验、发药状态 | 医嘱校验、住院用药 | 标记未校验；医生/药师人工核对 |
+| LIS/PACS | 检验结果、检查报告/影像 | 病历上下文、病程记录 | 待回报；带缺口 |
+| 财务/支付 | 余组公共模拟缴费 PAY-C01（建单）/ PAY-C02（查单）/ PAY-C03（已付未出院整单全额退）；预交金/医保试算/Webhook 保留作后续演进 | 住院费用项、出院结算 | 按单次出院唯一 batchNo 先持久化再调 PAY-C01；未知结果沿用原键核对；不伪造金额，不保存支付商户私钥 |
+| AI 平台 | AI-001（SSE 对话）、AI-002（结构化输出，7 个住院 sceneCode）；跨组 RAG 协议待定 | 生成 EMR、意图解析、路径建议 | 重试/手工；不让 AI 直接写正式数据 |
+| 文件服务 | COM-11（元数据）、COM-12（上传，必传 bizType+bizId）、COM-17（授权下载）；取消对外预签名/storageUri | 归档 JSON/PDF | 归档先写 PENDING_UPLOAD，失败复用原 archiveId 异步重试 |
+| 通知 | COM-10（批量站内通知，userIds[] + templateCode）；审计归沈组本地留存 | 床位、任务、签名/结算提醒 | 异步重试；不阻塞主流程 |
+| 审计 | 操作/AI 调用审计 | 合规留痕 | 本地日志先保留，异步汇聚 |
+
+依赖的接口清单见《接口设计说明书》第 4 节。所有公共域调用由基础设施适配器封装，不把 HTTP 细节泄露到领域层；适配器返回的 DTO 转换为领域所需的最小数据，缺失字段显式标记而不是默认为空值。
+6 对外共享（其他团队可能调用）
+表 6-1 对外共享接口
+| 接口/能力 | 典型调用方 | 返回/限制 |
+| /open/inpatient/v1/inpatients/{inpatientNo}/summary | 患者端、门诊、财务 | 住院摘要/全病程摘要；按 scope 和患者归属裁剪 |
+| /open/inpatient/v1/wards/{wardId}/bed-availability | 门诊、管理端、其他病区 | 空床列表、床型/护理级别/隔离；不返回患者姓名 |
+| /open/inpatient/v1/encounters/{encounterId}/active-orders | 药房、LIS/PACS、护士站 | 有效医嘱与执行进度；不返回内部 AI 字段 |
+| /open/inpatient/v1/encounters/{encounterId}/emr-records | 患者端、审计 | 病历元数据/只读内容；签名/归档状态；不给原始提示词 |
+| /open/inpatient/v1/wards/{wardId}/workload | 护理管理 | 工作量聚合；按日期/班次过滤 |
+
+对外接口默认只读。需要写入本模块数据的团队，通过本模块的 Web 页面或 /api/inpatient/v1 由本模块用户发起，不直接开放写表权限。
+开放接口使用服务账号 + scope，并做患者/病区范围校验；不得凭 inpatientNo 单独返回完整患者身份信息。
+调用方需要先确认自己的用途（展示、对账、发药、检查执行），并在联调单中登记；接口升版本时提前通知。
+如门诊团队需要直接发起住院申请，可复用 /api/inpatient/v1/admission-applications（以医生 JWT 调用）；是否需要 /open 写接口另行确认。
+7 数据共享与合并原则
+唯一事实来源：患者身份在患者域、床位/住院在住院域、财务结算在财务域、模型与知识库在 AI 平台；不在两个地方同时维护同一个主数据。
+只存 ID：住院表存 patient_id、doctor_id、department_id、drug_id、visit_id、settlement_no 等；必要显示快照只用于历史/审计，不反向修改主数据。
+禁止跨库写：一个团队不能通过数据库账号写另一个团队的 schema；需要数据时调用接口，需要写入时由拥有者暴露受控命令接口。
+API 边界：公共域变化通过适配器隔离；本模块变化尽量不要求调用方改接口。跨模块字段/枚举变更必须先更新契约文档并做兼容。
+幂等与事务：跨域流程用本地事务 + 幂等键 + 可重试任务；不依赖分布式事务处理临床确认。
+审计与隐私：跨域数据传递遵循最小必要；日志/提示词/快照脱敏；开放接口有 scope/速率限制，审计可追踪到调用方。
+7.1 团队合并步骤
+表 7-1 合并步骤
+| 步骤 | 动作 | 验收 |
+| 1 统一接入 | 网关添加 /api/inpatient、/open/inpatient、/internal/inpatient 路由；统一 JWT/用户头；确认异常处理。 | 用统一账号登录，医生/护士访问本模块页面；越权拦截生效。 |
+| 2 对齐响应与错误 | 统一 Result、错误码、分页、时间/金额格式、traceId。 | 接口文档/OpenAPI 与前端一致；错误用例通过。 |
+| 3 替换公共适配器 | 按余沈联合设计（COM-01～17、R026/R035、PAY-C01～03、AI-001/002）实现 PatientPort/StaffPort/OutpatientPort/BillingPort/AiPort/FilePort/NotificationPort；药房与 LIS/PACS 暂标明原型来源。 | 每个端口至少 1 个读接口联调；失败处理一致。 |
+| 4 合并数据库 | inpatient_emr 作为独立 schema；若平台要求同库，使用独立表前缀/schema 权限，不合入公共表。 | 迁移脚本可重复执行；无跨域外键；唯一约束验证。 |
+| 5 合并非功能 | 统一日志/Trace、Redis、文件、通知、审计；配置密钥迁移到环境变量。 | 健康检查/审计/告警/备份通过；日志脱敏。 |
+| 6 统一页面与角色 | 菜单挂到医生工作站/护士工作站/管理端；角色/权限点映射；与平台 UI tokens 对齐。 | 演示账号可以走通主流程；无重复菜单。 |
+| 7 契约与回归 | 契约测试、7 个验收场景、演示录屏；冻结 v1.1 文档与支付/RAG 边界。 | 跨团队联调通过；演示.mp4 可复现。 |
+
+8 联调前必须确认的清单
+表 8-1 联调确认清单
+| 问题 | 本模块建议 | 需要谁确认 |
+| 技术栈确认表（2.3） | 逐行签认；Nacos/OpenFeign/MyBatis-Plus/UTC/服务生成 ID 已确认；仅前端应用形态、AI 协议细节和可选组件待确认 | 平台架构/各域负责人 |
+| 公共域实际服务名/基础路径 | 已按 main 分支联合设计冻结为 /internal/v1/*（COM/R0/PAY-C/AI），适配器内直接映射 | 已对齐（待网关签发短期服务上下文配置） |
+| 网关/服务鉴权方式 | JWT + 服务端二次鉴权；写工具确认令牌 | 平台安全/网关负责人 |
+| 统一响应体/错误码 | 使用本文 IP-xxxx 或映射到平台错误码 | 平台后端负责人 |
+| 床位/病区资源归属 | 本模块拥有；如已有统一资源表，以公共表为准并改适配器 | 管理端/住院负责人 |
+| 财务结算边界 | 本模块生成费用项；结算/支付/发票由财务域负责 | 财务域负责人 |
+| AI 平台接口能力 | 模型、RAG、function calling / JSON Schema、日志；不直写业务 | AI 平台负责人 |
+| 排班/医生推荐数据 | 只读医生、专科、在岗/工作量；是否提供实时可用性 | 员工/排班负责人 |
+| 患者端是否展示住院摘要 | 提供只读 /open 接口；归属由患者服务校验 | 患者端负责人 |
+| 住院申请是否向门诊开放直接创建 | 当前复用 /api；是否再开 /open 写接口后确认 | 门诊/网关负责人 |
+| AI 降级与人工接管 | 超时/失败可手工编辑；不自动签名/归档 | 医疗/产品负责人 |
+
+| 会议建议  联调会产出四项冻结：技术栈确认表、公共域服务清单与 scope、网关路由和错误码、公共域数据字段的最小映射。冻结后更新本清单和接口文档，再开始集成测试；不要在联调中反复改领域模型，否则会拖垮演示。 |
+
+9 v1.1 角色、支付与知识库边界
+9.1 角色拆分
+v1.1 把原先粗粒度的医生/护士/管理员拆成 7 个独立角色。角色改变的是权限点和页面入口，不改变患者数据归属和数据范围校验；同一账号可被授予多个角色，但每个写操作仍按当前业务上下文重新校验。
+表 9-1 v1.1 角色边界
+| 角色 | 本模块边界 |
+| RESIDENT | 起草病历、提交审核、开立医嘱、发起出院准备 |
+| ATTENDING | 审签锁定病历、高危/替代医嘱复核、归档确认 |
+| CHIEF | 三级查房终审、超上限加床二次审批 |
+| NURSE | 医嘱校对/驳回、护理任务执行与双人核对 |
+| HEAD_NURSE | 接收申请、床位分配、常规临时加床审批、护理派工、SBAR 统筹 |
+| QC_OFFICER | 全病区抽检、退回缺陷病历、隔离监测 |
+| ADMIN | 模板/路径/字典/RAG 知识库运维、RBAC 管理；不书写临床记录 |
+
+9.2 支付域边界
+预交金、医保试算、聚合支付、退费、对账归属 billing-payment-service；本模块只维护 inpatient_charge_item（费用明细/自费告知/急抢救欠费放行/REFUND_PENDING）和 inpatient_discharge（出院类型、门禁与财务状态快照）。本模块不直连微信/支付宝/银联，不保存支付商户私钥，不落支付流水；支付回调必须由支付域验签、核对金额后驱动结算状态，前端不得以 paid=true 作为成功依据。
+9.3 RAG 知识库与证据边界
+临床指南、药品知识库、质控规范由药学部/质控科上传，系统管理员维护索引与版本；住院病历助手只保存文档索引、Abstract、版本和引用关系。已签名/归档病历的 emr_evidence 锁定 rag_doc_version；知识库更新不得改变历史证据。检索规范无可靠阈值时必须降级为人工核对，不得编造依据。
+
+10 v1.4 医生问病（模块 M）与双轨电子病历边界
+- 独有资产：consultation_record（第 39 张表）、M-01～M-04、G-09、F-18～F-19、F-13b、B-08，以及 K-01/K-02 共 12 个受控工具与 EMR_GENERATION 9 READ 白名单。
+- 与余组挂号域边界：M 模块仅通过 R026/R035 读取挂号事实校验接诊医生与状态，严禁直接修改余组挂号状态；R035（GET /internal/v1/registration/orders/{registrationId}/summary）在问病与门诊病历场景支持 patientId 可选（非空时仍严格匹配归属），需与余组联调确认。
+- 与公共 AI / P1 边界：患者端 AI 分诊/问诊聚合、问病中实时语音转写 Copilot 与 MCP Server 适配器归 P1，当前均不构成首版硬依赖。
