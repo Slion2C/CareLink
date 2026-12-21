@@ -17,6 +17,7 @@ import NursingWorkbenchView from '@/views/NursingWorkbenchView.vue'
 import ConsultationView from '@/views/ConsultationView.vue'
 import EmrWorkbenchView from '@/views/EmrWorkbenchView.vue'
 import QualityControlView from '@/views/QualityControlView.vue'
+import DischargeSettlementView from '@/views/DischargeSettlementView.vue'
 import { rolePermissions } from '@/composables/useRolePermissions'
 
 declare module 'vue-router' {
@@ -90,7 +91,38 @@ export const routes: RouteRecordRaw[] = [
     component: QualityControlView,
     meta: { requiresClinical: true, title: '质控看板' },
   },
+  {
+    path: '/discharge',
+    name: 'discharge',
+    component: DischargeSettlementView,
+    meta: { requiresClinical: true, title: '出院准备与结算' },
+  },
 ]
+
+function deniedTargetFor(meta: {
+  public?: boolean
+  requiresAdmin?: boolean
+  requiresDoctor?: boolean
+  requiresClinical?: boolean
+}, auth: ReturnType<typeof useAuthStore>): string | null {
+  if (meta.public) {
+    return null
+  }
+  if (!auth.isAuthenticated) {
+    return '/login'
+  }
+  if (meta.requiresAdmin && !auth.canManageConfig) {
+    return '/'
+  }
+  const flags = rolePermissions(auth.roles)
+  if ((meta.requiresDoctor || meta.requiresClinical) && !flags.showClinicalNav) {
+    return auth.roles.includes('ADMIN') ? '/config' : '/'
+  }
+  if (meta.requiresDoctor && !flags.canManageConsultations) {
+    return '/'
+  }
+  return null
+}
 
 export function applyAuthGuards(router: Router): void {
   router.beforeEach((to) => {
@@ -121,6 +153,29 @@ export function applyAuthGuards(router: Router): void {
     }
     return true
   })
+
+  // Vue Router 对“目标地址与当前地址完全相同”的重复导航不会执行 beforeEach。
+  // 会话角色在页面内切换后再次导航到当前地址时，这里先按最新角色判定并回落到可达页面。
+  const rawPush = router.push.bind(router) as unknown as (...args: unknown[]) => Promise<unknown>
+  const rawReplace = router.replace.bind(router) as unknown as (...args: unknown[]) => Promise<unknown>
+  const guardedNavigate = (
+    navigate: (...args: unknown[]) => Promise<unknown>,
+    to: unknown,
+    rest: unknown[],
+  ): Promise<unknown> => {
+    const auth = useAuthStore()
+    const resolved = router.resolve(to as Parameters<Router['resolve']>[0])
+    const current = router.currentRoute.value
+    if (current.matched.length > 0 && resolved.fullPath === current.fullPath) {
+      const denied = deniedTargetFor(resolved.meta, auth)
+      if (denied) {
+        return navigate(denied, ...rest)
+      }
+    }
+    return navigate(to, ...rest)
+  }
+  router.push = ((to: unknown, ...rest: unknown[]) => guardedNavigate(rawPush, to, rest)) as Router['push']
+  router.replace = ((to: unknown, ...rest: unknown[]) => guardedNavigate(rawReplace, to, rest)) as Router['replace']
 }
 
 const router = createRouter({

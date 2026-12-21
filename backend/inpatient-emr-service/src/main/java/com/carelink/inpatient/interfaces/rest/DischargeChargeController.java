@@ -53,6 +53,11 @@ public class DischargeChargeController {
         return ApiResponse.ok(discharges.get(dischargeId), TraceContext.currentTraceId());
     }
 
+    @GetMapping("/encounters/{encounterId}/discharge")
+    public ApiResponse<DischargeProcess> getByEncounter(@PathVariable String encounterId) {
+        return ApiResponse.ok(discharges.getByEncounter(encounterId), TraceContext.currentTraceId());
+    }
+
     @PostMapping("/discharges/{dischargeId}/complete")
     public ApiResponse<DischargeProcess> complete(
             @PathVariable String dischargeId,

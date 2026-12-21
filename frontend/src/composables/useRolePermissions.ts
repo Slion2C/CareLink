@@ -30,6 +30,10 @@ export interface RolePermissionFlags {
   canArchiveOutpatientEmr: boolean
   canUseAiAssistant: boolean
   canQcReturnEmr: boolean
+  canInitiateDischarge: boolean
+  canManageCharges: boolean
+  canCompleteDischarge: boolean
+  canCancelDischarge: boolean
 }
 
 export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags {
@@ -61,6 +65,10 @@ export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags
     canArchiveOutpatientEmr: has('RESIDENT', 'ATTENDING', 'CHIEF'),
     canUseAiAssistant: has('RESIDENT', 'ATTENDING', 'CHIEF'),
     canQcReturnEmr: has('QC_OFFICER'),
+    canInitiateDischarge: has('RESIDENT', 'ATTENDING', 'CHIEF') && !has('ADMIN'),
+    canManageCharges: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
+    canCompleteDischarge: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
+    canCancelDischarge: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
   }
 }
 
@@ -97,5 +105,9 @@ export function useRolePermissions() {
     canArchiveOutpatientEmr: computed(() => flags.value.canArchiveOutpatientEmr),
     canUseAiAssistant: computed(() => flags.value.canUseAiAssistant),
     canQcReturnEmr: computed(() => flags.value.canQcReturnEmr),
+    canInitiateDischarge: computed(() => flags.value.canInitiateDischarge),
+    canManageCharges: computed(() => flags.value.canManageCharges),
+    canCompleteDischarge: computed(() => flags.value.canCompleteDischarge),
+    canCancelDischarge: computed(() => flags.value.canCancelDischarge),
   }
 }

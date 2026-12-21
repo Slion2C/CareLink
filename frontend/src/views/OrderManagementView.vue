@@ -77,6 +77,10 @@ function actions(order: Order) {
       canArchiveOutpatientEmr: false,
       canUseAiAssistant: false,
       canQcReturnEmr: false,
+      canInitiateDischarge: false,
+      canManageCharges: false,
+      canCompleteDischarge: false,
+      canCancelDischarge: false,
     },
     order.status,
   )

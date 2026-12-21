@@ -124,6 +124,17 @@ public class DischargeService {
         return toView(discharge);
     }
 
+    public DischargeProcess getByEncounter(String encounterId) {
+        AuthenticatedActor actor = ActorContext.requireRole(
+                RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
+                RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER);
+        InpatientEncounterEntity encounter = requireEncounter(encounterId);
+        assertWard(actor, encounter);
+        InpatientDischargeEntity discharge = dischargeMapper.selectOne(new LambdaQueryWrapper<InpatientDischargeEntity>()
+                .eq(InpatientDischargeEntity::getEncounterId, encounter.getId()));
+        return discharge == null ? null : toView(discharge);
+    }
+
     public DischargeProcess complete(String dischargeId, String idempotencyKey, CompleteDischargeRequest request) {
         AuthenticatedActor actor = ActorContext.requireRole(
                 RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.HEAD_NURSE);

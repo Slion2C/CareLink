@@ -43,6 +43,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -685,6 +686,55 @@ class DischargeReviewFixesTest {
                         .content("{\"payerUserId\":\"88001\"}"))
                 .andExpect(status().isFailedDependency())
                 .andExpect(jsonPath("$.code", is(ErrorCode.EXTERNAL_DEPENDENCY_UNAVAILABLE.getCode())));
+    }
+
+    @Test
+    @DisplayName("H-02b：按住院记录只读反查出院流程，未发起返回 null，跨病区与管理员拒绝")
+    void getDischargeByEncounterIsReadOnlyAndScoped() throws Exception {
+        String tag = tag();
+        Admitted ctx = admit(tag);
+        String resident = token("2001", RoleCode.RESIDENT, ctx.wardCode());
+        mockMvc.perform(get("/api/inpatient/v1/encounters/" + ctx.encounterId() + "/discharge")
+                        .header("Authorization", resident))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code", is(200)))
+                .andExpect(jsonPath("$.data").value(nullValue()));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM inpatient_discharge WHERE encounter_id = ?",
+                Long.class, Long.parseLong(ctx.encounterId()))).isZero();
+
+        String dischargeId = initiate(ctx, resident, tag);
+        for (String token : List.of(
+                resident,
+                token("2002", RoleCode.ATTENDING, ctx.wardCode()),
+                token("2003", RoleCode.CHIEF, ctx.wardCode()),
+                token("2011", RoleCode.NURSE, ctx.wardCode()),
+                token("2010", RoleCode.HEAD_NURSE, ctx.wardCode()),
+                token("9100", RoleCode.QC_OFFICER, ctx.wardCode()))) {
+            mockMvc.perform(get("/api/inpatient/v1/encounters/" + ctx.encounterId() + "/discharge")
+                            .header("Authorization", token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.dischargeId", is(dischargeId)))
+                    .andExpect(jsonPath("$.data.status", is("PLANNED")));
+        }
+
+        String admin = token("9001", RoleCode.ADMIN, ctx.wardCode());
+        mockMvc.perform(get("/api/inpatient/v1/encounters/" + ctx.encounterId() + "/discharge")
+                        .header("Authorization", admin))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code", is(ErrorCode.FORBIDDEN.getCode())));
+
+        String outsider = token("2001", RoleCode.RESIDENT, "W_OTHER");
+        mockMvc.perform(get("/api/inpatient/v1/encounters/" + ctx.encounterId() + "/discharge")
+                        .header("Authorization", outsider))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code", is(ErrorCode.FORBIDDEN.getCode())));
+
+        mockMvc.perform(get("/api/inpatient/v1/encounters/999999999/discharge")
+                        .header("Authorization", resident))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code", is(ErrorCode.NOT_FOUND.getCode())));
+        assertThat(dischargeColumn(dischargeId, "status")).isEqualTo("PLANNED");
     }
 
     @Test
