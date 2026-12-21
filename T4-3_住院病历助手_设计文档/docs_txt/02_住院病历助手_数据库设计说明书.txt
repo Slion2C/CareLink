@@ -1,9 +1,9 @@
 | T4-3  云脑诊疗（病历助手） 住院病历助手 AI EMR Assistant · Inpatient Care |
 数据库设计说明书
 AI 智慧云脑诊疗平台 · 住院域
-描述 inpatient_emr schema v1.3（余沈联合设计对齐）的 38 张表、状态机、索引、数据归属和安全边界；配套可执行 DDL 位于 database/inpatient_emr_schema.sql，增量迁移位于 database/inpatient_emr_v1_1_migration.sql、database/inpatient_emr_v1_2_id_convention.sql 和 database/inpatient_emr_v1_3_joint_migration.sql。
+描述 inpatient_emr schema v1.4（余沈联合设计 + 医生问病模块 M + 双轨 EMR）的 39 张表、状态机、索引、数据归属和安全边界；配套可执行 DDL 位于 database/inpatient_emr_schema.sql，增量迁移位于 database/inpatient_emr_v1_1_migration.sql、database/inpatient_emr_v1_2_id_convention.sql、database/inpatient_emr_v1_3_joint_migration.sql 和 database/inpatient_emr_v1_4_migration.sql。
 | 文档编号 | T4-3 / IP-EMR / DBD |
-| 版本 / 日期 | v1.3  /  2026-12-20 |
+| 版本 / 日期 | v1.4  /  2026-12-21 |
 | 编制 | T4-3 病历助手（住院）小组 |
 | 适用范围 | 病历助手（住院域）的需求、设计、开发与团队联调 |
 | 文档状态 | 评审稿 |
@@ -85,8 +85,8 @@ rag_skill · RAG 技能	36
 表 0-1 文档控制信息
 | 项目 | 内容 |
 | 数据库 | inpatient_emr（MySQL 8.0+ / InnoDB / utf8mb4） |
-| 表数量 | 38 张业务表（v1.0 31 张 + v1.1 新增 7 张）；本模块独占；无跨域物理外键 |
-| 配套脚本 | database/inpatient_emr_schema.sql（v1.3 全量）；database/inpatient_emr_v1_1_migration.sql（v1.0→v1.1）；database/inpatient_emr_v1_2_id_convention.sql（v1.1→v1.2）；database/inpatient_emr_v1_3_joint_migration.sql（v1.2→v1.3 联合设计对齐） |
+| 表数量 | 39 张业务表（v1.0 31 张 + v1.1 新增 7 张 + v1.4 新增 consultation_record 1 张）；本模块独占；无跨域物理外键 |
+| 配套脚本 | database/inpatient_emr_schema.sql（v1.4 全量 39 表）；database/inpatient_emr_v1_1_migration.sql（v1.0→v1.1）；database/inpatient_emr_v1_2_id_convention.sql（v1.1→v1.2）；database/inpatient_emr_v1_3_joint_migration.sql（v1.2→v1.3 联合设计对齐）；database/inpatient_emr_v1_4_migration.sql（v1.3→v1.4，汇总 Flyway V2～V4） |
 | 数据归属 | 住院申请、住院记录、病区床位、医嘱护理、病历版本、AI任务、出院流程 |
 | 公共引用 | 患者、员工/科室、门诊、药房、LIS/PACS、财务、AI、文件、通知、审计 |
 | 适用范围 | 开发建表、接口字段确认、代码生成、性能优化与答辩说明 |
@@ -1044,5 +1044,11 @@ v1.1→v1.2→v1.3 升级：先执行 database/inpatient_emr_v1_2_id_convention.
 | AI | 生成任务、快照、工具调用；模型名称 | 模型权重、API Key、原始提示词中的敏感内容 | AI 服务接口 |
 | 文件/通知/审计 | 归档元数据、引用 ID | 对象存储文件本体、通知内容正文、审计原始库 | 公共文件/通知/审计接口 |
 
-| 交付说明  完整建表脚本见 database/inpatient_emr_schema.sql（v1.3 全量）；增量迁移见 database/inpatient_emr_v1_1_migration.sql、database/inpatient_emr_v1_2_id_convention.sql 和 database/inpatient_emr_v1_3_joint_migration.sql。脚本已按本文字段、可空规则与联合设计索引同步。 |
+| 交付说明  完整建表脚本见 database/inpatient_emr_schema.sql（v1.4 全量 39 表）；增量迁移见 database/inpatient_emr_v1_1_migration.sql、database/inpatient_emr_v1_2_id_convention.sql、database/inpatient_emr_v1_3_joint_migration.sql 和 database/inpatient_emr_v1_4_migration.sql。脚本已按本文字段、可空规则与联合设计索引同步。 |
+
+11 v1.4 数据库增量（38 → 39 张表，对应 Flyway V2～V4）
+- inpatient_encounter（V2）：移除 uk_encounter_application，改建普通索引 idx_encounter_application，支持 B-08 作废旧记录并重发住院号。
+- emr_record（V3）：encounter_id 改可空，新增 emr_category（默认 INPATIENT）、registration_id，以及唯一索引 uk_emr_outpatient_reg_type(registration_id, record_type) 与查询索引 idx_emr_outpatient_reg、idx_emr_category_patient。
+- consultation_record（V4，第 39 张表）：医生问病记录表，主键服务生成、时间 UTC、乐观锁 version；含 consultation_no（uk_consultation_no）、emr_category、encounter_id（uk_consultation_encounter）、registration_id（uk_consultation_registration）、patient_id、doctor_id、department_id、六项问诊文本（chief_complaint/present_illness/past_history/physical_exam/initial_diagnosis/note）、status（SAVED/RECORD_GENERATED/RECORD_SIGNED）、emr_record_id、ai_generation_id；不存患者姓名与证件号快照。
+- emr_ai_generation 与 ai_context_snapshot（V4）：encounter_id 改可空，补齐 emr_category、registration_id、consultation_id 及对应索引；ai_tool_call 保持 encounter_id NOT NULL，门诊/无住院上下文调用时记哨兵 0L。
 

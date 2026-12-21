@@ -1,9 +1,9 @@
 | T4-3  云脑诊疗（病历助手） 住院病历助手 AI EMR Assistant · Inpatient Care |
 类定义说明书
 AI 智慧云脑诊疗平台 · 住院域
-定义住院病历助手 v1.3（余沈联合设计对齐）的包结构、聚合、领域服务、应用服务、端口/适配器、AI 工具与 DTO，说明状态不变量和事务边界。
+定义住院病历助手 v1.4（余沈联合设计 + 医生问病模块 M + 双轨 EMR）的包结构、聚合、领域服务、应用服务、端口/适配器、12 个受控 AI 工具与 DTO，说明状态不变量和事务边界。
 | 文档编号 | T4-3 / IP-EMR / CLS |
-| 版本 / 日期 | v1.3  /  2026-12-20 |
+| 版本 / 日期 | v1.4  /  2026-12-21 |
 | 编制 | T4-3 病历助手（住院）小组 |
 | 适用范围 | 病历助手（住院域）的需求、设计、开发与团队联调 |
 | 文档状态 | 评审稿 |
@@ -46,13 +46,15 @@ AI 智慧云脑诊疗平台 · 住院域
 | 设计方法 | 轻量 DDD + 分层架构；聚合根保护状态，应用服务编排事务，端口隔离外部依赖 |
 | 图表 | 领域类图、AI 工具执行接口、核心服务方法表 |
 | 配套 | 接口设计说明书、数据库设计说明书、需求规格说明书 |
-| 版本状态 | v1.3 联合设计对齐稿；端口与异常映射已对齐 main 分支《余组与沈组联合设计》 |
+| 版本状态 | v1.4 定稿（对齐代码基线 shen@67fc798）：39 实体、11 应用服务、12 受控 AI 工具；Word/PDF 留待 Wave 5/6 统一重生成 |
 
 表 0-2 修订记录
 | 版本 | 日期 | 变更说明 | 编制/确认 |
 | 1.0 | 2026-12-18 | 初稿：类图、包结构、核心类、AI 工具与 DTO。 | 病历助手（住院）小组 |
 | 1.1 | 2026-12-19 | 对齐 v1.1：危急值、病区布局/责任分区、冲突、RAG 知识库、审签/质控、支付端口。 | 病历助手（住院）小组 |
 | 1.2 | 2026-12-20 | 同步统一技术栈：Java 21、OpenFeign、MyBatis-Plus、UTC、服务生成 ID、SSE、OpenPDF。 | 病历助手（住院）小组 |
+| 1.3 | 2026-12-20 | 对齐余沈联合设计外部端口（COM/R0/PAY-C/AI）与整数错误码映射。 | 病历助手（住院）小组 |
+| 1.4 | 2026-12-21 | 新增医生问病聚合/服务（ConsultationRecord、ConsultationAppService）、扩展双轨 EMR/AI 任务、AI 工具扩充至 12 个并落地场景白名单。 | 病历助手（住院）小组 |
 
 | 阅读提示  阅读顺序建议：需求规格说明书 → 技术栈确认与选型说明书 → 公共与独有边界清单 → 接口设计说明书 → 数据库设计说明书 → 类定义说明书。如需直接开发，请以接口与数据库文档为契约，先冻结字段和错误码，再拆任务。 |
 
@@ -289,5 +291,11 @@ v1.1 回归：危急值签收/超时升级、医嘱校对/驳回、高危双核�
 | ADMIN | 系统管理员：模板/路径/字典/RAG 知识库与 RBAC 维护 |
 
 模块边界：`inpatient-emr-service` 只维护住院业务事实、批次号（batchNo）和状态快照；首期模拟收款与整单全额退费由余组公共模拟缴费模块（PAY-C01～03）负责，住院域通过 BillingPort 调用，不持有支付商户私钥，也不直接落支付流水（预交金/真实医保/Webhook 保留在 BillingPaymentPort 作后续演进）。RAG 文档与 Skill 由药学部/质控科上传、ADMIN 维护索引，历史病历证据锁定 rag_doc_version。
-| 版本说明  本文件中 v1.1 新增的类、字段和方法与交接文档第 3 章保持一致；旧 v1.0 章节作为基线保留，涉及字段/枚举冲突时以 v1.1 契约与数据库文档为准。 |
+| 版本说明  本文件中 v1.1/v1.4 新增的类、字段和方法与交接文档第 3 章保持一致；旧 v1.0 章节作为基线保留，涉及字段/枚举冲突时以 v1.4 交接文档、契约定稿与数据库文档为准。 |
+
+11 v1.4 医生问病类定义与 12 个受控 AI 工具
+- 新增聚合与仓储：ConsultationRecord（第 39 个领域实体，含 markEmrGenerated/markEmrSigned/assertEditable）、ConsultationStatus（SAVED/RECORD_GENERATED/RECORD_SIGNED）、ConsultationRepository 与 ConsultationRecordMapper。
+- 新增应用服务与控制器：ConsultationAppService（第 11 个应用服务，由 ConsultationCommandService/ConsultationQueryService/ConsultationRules 组成）与 ConsultationController（M-01～M-04）。
+- 扩展既有聚合与服务：EmrRecord 支持 emrCategory/registrationId 及门诊直签；AiGenerationJob 与 AiContextSnapshot 扩展 emrCategory/registrationId/consultationId 且 encounterId 可空；EmrCommandService.sign 原子锁定关联问诊为 RECORD_SIGNED；AiAssistantAppService/EmrGenerationService 新增 startFromConsultation（G-09）。
+- 12 个受控 AI 工具与守卫：在原 9 个工具基础上新增 get_emr_history、get_emr_template、search_rag_knowledge；AiToolGuard 落地 EMR_GENERATION 9 READ 工具白名单、patientId-only 路径 PatientPort.verifyAccess + 本地归属校验，以及查档脱敏 fail-closed（424/50010，审计仅写 {"redacted":true}）。
 

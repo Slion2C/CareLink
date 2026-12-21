@@ -1,14 +1,13 @@
 -- ============================================================
--- 住院病历助手（Inpatient EMR Assistant）数据库脚本 v1.3（余沈联合设计对齐）
+-- 住院病历助手（Inpatient EMR Assistant）数据库脚本 v1.4（含重发住院号、门诊双轨病历与医生问病）
 -- Schema: inpatient_emr   MySQL 8.0+ / InnoDB / utf8mb4
--- 生成日期: 2026-12-20  |  Version: 1.3
--- 表数量: 38 张（v1.0 的 31 张 + v1.1 新增 7 张；v1.2 统一技术栈；v1.3 对齐余沈联合设计）
--- v1.3 联合设计增量内容:
---   1. inpatient_application / inpatient_encounter 新增 source_registration_id，insurance_type 改为可空（未知留空，禁止默认 SELF_PAY）；
---   2. inpatient_charge_item 新增 pay_order_no，settlement_no 对齐为住院结算批次号 batchNo；
---   3. inpatient_discharge 新增 pay_order_no、payer_user_id 及唯一索引 uk_discharge_settlement_no / uk_discharge_pay_order_no；
---   4. emr_archive / rag_knowledge_doc 新增受控文件 file_id（COM-12），emr_archive.status 默认值改为 PENDING_UPLOAD，storage_uri 仅历史兼容；
---   5. 全量对齐 v1.1/联合稿枚举注释（inpatient_no IP 前缀、order_type、status、record_type、ai_tool_call.status 等）。
+-- 生成日期: 2026-12-21  |  Version: 1.4
+-- 表数量: 39 张（v1.0 的 31 张 + v1.1 新增 7 张 + v1.4 新增 consultation_record 1 张；已对齐 Flyway V1~V4）
+-- v1.4 增量内容（累计 v1.3 -> v1.4）:
+--   1. inpatient_encounter（V2）：移除 uk_encounter_application，改普通索引 idx_encounter_application（支持作废重发住院号）；
+--   2. emr_record（V3）：encounter_id 改为可空，新增 emr_category / registration_id 及门诊唯一与查询索引，支持住院/门诊双轨电子病历；
+--   3. consultation_record（V4）：新增第 39 张表医生问病记录，门诊 registration_id / 住院 encounter_id 各自唯一，不存患者姓名与证件号；
+--   4. emr_ai_generation / ai_context_snapshot（V4）：encounter_id 改为可空，新增 emr_category / registration_id / consultation_id 及索引。
 -- 注意:
 --   - 本 schema 由住院病历助手模块独占；患者、员工、药房、LIS/PACS、
 --     财务等共享域只保存逻辑 ID，不建立跨域外键，不允许跨库 JOIN。
@@ -201,7 +200,7 @@ CREATE TABLE IF NOT EXISTS `inpatient_encounter` (
   `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_encounter_inpatient_no` (`inpatient_no`),
-  UNIQUE KEY `uk_encounter_application` (`application_id`),
+  KEY `idx_encounter_application` (`application_id`),
   KEY `idx_enc_patient_status` (`patient_id`, `status`),
   KEY `idx_enc_ward_status` (`ward_id`, `status`),
   KEY `idx_enc_attending` (`attending_doctor_id`, `status`)
@@ -597,9 +596,11 @@ CREATE TABLE IF NOT EXISTS `emr_template` (
 CREATE TABLE IF NOT EXISTS `emr_record` (
   `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `record_no` VARCHAR(32) NOT NULL COMMENT '病历编号',
-  `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
+  `emr_category` VARCHAR(16) NOT NULL DEFAULT 'INPATIENT' COMMENT '病历类别：INPATIENT/OUTPATIENT',
+  `encounter_id` BIGINT NULL COMMENT '住院记录ID（住院病历必填，门诊病历可空）',
+  `registration_id` BIGINT NULL COMMENT '门诊挂号单ID（门诊病历必填，校验 R035）',
   `patient_id` BIGINT NOT NULL COMMENT '患者ID',
-  `record_type` VARCHAR(40) NOT NULL COMMENT '类型：ADMISSION/FIRST_COURSE/WARD_ROUND/DAILY_COURSE/RESCUE/DISCHARGE/SUMMARY',
+  `record_type` VARCHAR(40) NOT NULL COMMENT '类型：住院 ADMISSION/FIRST_COURSE/WARD_ROUND/DAILY_COURSE/RESCUE/DISCHARGE/SUMMARY；门诊 OUTPATIENT_INITIAL/OUTPATIENT_FOLLOWUP/EMERGENCY_NOTE',
   `title` VARCHAR(255) NOT NULL COMMENT '病历标题',
   `record_date` DATE NOT NULL COMMENT '病历日期',
   `record_seq` INT NOT NULL DEFAULT 1 COMMENT '同一住院、类型、日期的序号',
@@ -627,9 +628,11 @@ CREATE TABLE IF NOT EXISTS `emr_record` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_record_no` (`record_no`),
   UNIQUE KEY `uk_record_enc_type_date_seq` (`encounter_id`, `record_type`, `record_date`, `record_seq`),
+  UNIQUE KEY `uk_record_reg_type_date_seq` (`registration_id`, `record_type`, `record_date`, `record_seq`),
   KEY `idx_record_enc_status` (`encounter_id`, `status`),
+  KEY `idx_record_reg_status` (`registration_id`, `status`),
   KEY `idx_record_patient` (`patient_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='电子病历主记录：一次住院中某类文书的元数据；实际内容在版本表，主记录只指向当前版本与签名/归档状态。';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='电子病历主记录：住院或门诊某类文书的元数据；实际内容在版本表，主记录只指向当前版本与签名/归档状态。';
 
 CREATE TABLE IF NOT EXISTS `emr_record_version` (
   `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
@@ -675,7 +678,10 @@ CREATE TABLE IF NOT EXISTS `emr_evidence` (
 CREATE TABLE IF NOT EXISTS `emr_ai_generation` (
   `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `generation_no` VARCHAR(40) NOT NULL COMMENT '任务编号',
-  `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
+  `emr_category` VARCHAR(16) NOT NULL DEFAULT 'INPATIENT' COMMENT '病历类别：INPATIENT/OUTPATIENT',
+  `encounter_id` BIGINT NULL COMMENT '住院记录ID（住院生成必填，门诊问诊可空）',
+  `registration_id` BIGINT NULL COMMENT '门诊挂号单ID',
+  `consultation_id` BIGINT NULL COMMENT '来源问诊记录ID（G-09 关联）',
   `record_id` BIGINT COMMENT '目标病历ID',
   `result_version_id` BIGINT COMMENT '生成草稿版本ID',
   `template_id` BIGINT NOT NULL COMMENT '模板ID',
@@ -706,13 +712,17 @@ CREATE TABLE IF NOT EXISTS `emr_ai_generation` (
   UNIQUE KEY `uk_generation_no` (`generation_no`),
   UNIQUE KEY `uk_generation_idem` (`idempotency_key`),
   KEY `idx_generation_enc_status` (`encounter_id`, `status`),
+  KEY `idx_generation_reg_status` (`registration_id`, `status`),
+  KEY `idx_generation_consultation` (`consultation_id`, `created_at`),
   KEY `idx_generation_record` (`record_id`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI生成任务：异步病历生成任务；记录状态、模型、Token、耗时、失败原因与产物版本。';
 
 CREATE TABLE IF NOT EXISTS `ai_context_snapshot` (
   `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
   `generation_id` BIGINT NOT NULL COMMENT '生成任务ID',
-  `encounter_id` BIGINT NOT NULL COMMENT '住院记录ID',
+  `encounter_id` BIGINT NULL COMMENT '住院记录ID（住院生成必填，门诊问诊可空）',
+  `registration_id` BIGINT NULL COMMENT '门诊挂号单ID',
+  `consultation_id` BIGINT NULL COMMENT '来源问诊记录ID',
   `snapshot_hash` CHAR(64) NOT NULL COMMENT '上下文哈希',
   `source_manifest_json` JSON NOT NULL COMMENT '来源清单（类型、ID、版本、时间）',
   `token_count` INT COMMENT 'Token数量',
@@ -968,5 +978,38 @@ CREATE TABLE IF NOT EXISTS `rag_skill` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_rag_skill_code` (`skill_code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='RAG 技能：临床 RAG Skill 路由策略';
+
+CREATE TABLE IF NOT EXISTS `consultation_record` (
+  `id` BIGINT NOT NULL COMMENT '主键ID（服务生成）',
+  `consultation_no` VARCHAR(32) NOT NULL COMMENT '问诊号（服务生成，WZ 前缀）',
+  `emr_category` VARCHAR(16) NOT NULL COMMENT '病历类别：INPATIENT/OUTPATIENT',
+  `encounter_id` BIGINT NULL COMMENT '住院记录ID（住院必填）',
+  `registration_id` BIGINT NULL COMMENT '挂号单ID（门诊必填）',
+  `patient_id` BIGINT NOT NULL COMMENT '患者ID',
+  `doctor_id` BIGINT NOT NULL COMMENT '问诊医生ID',
+  `department_id` BIGINT NOT NULL COMMENT '问诊科室ID',
+  `chief_complaint` VARCHAR(1000) NOT NULL COMMENT '主诉',
+  `present_illness` VARCHAR(2000) NULL COMMENT '现病史',
+  `past_history` VARCHAR(2000) NULL COMMENT '既往史',
+  `physical_exam` VARCHAR(2000) NULL COMMENT '体格检查',
+  `initial_diagnosis` VARCHAR(1000) NULL COMMENT '初步诊断',
+  `note` VARCHAR(2000) NULL COMMENT '问诊备注',
+  `status` VARCHAR(24) NOT NULL DEFAULT 'SAVED' COMMENT '状态：SAVED/RECORD_GENERATED/RECORD_SIGNED',
+  `emr_record_id` BIGINT NULL COMMENT '关联电子病历ID',
+  `ai_generation_id` BIGINT NULL COMMENT '最近一次AI生成任务ID',
+  `created_by` BIGINT NULL COMMENT '创建人ID',
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间（UTC）',
+  `updated_by` BIGINT NULL COMMENT '更新人ID',
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '更新时间（UTC）',
+  `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_consultation_no` (`consultation_no`),
+  UNIQUE KEY `uk_consultation_registration` (`registration_id`),
+  UNIQUE KEY `uk_consultation_encounter` (`encounter_id`),
+  KEY `idx_consultation_patient_created` (`patient_id`, `created_at`),
+  KEY `idx_consultation_doctor_status` (`doctor_id`, `status`),
+  KEY `idx_consultation_emr_record` (`emr_record_id`),
+  KEY `idx_consultation_ai_generation` (`ai_generation_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='医生问病记录：门诊/住院医生问诊录入，作为 G-09 AI 病历草稿生成的前置来源。';
 
 SET FOREIGN_KEY_CHECKS = 1;

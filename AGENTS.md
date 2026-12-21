@@ -4,14 +4,14 @@
 
 ## 1. 项目定位与事实源索引（Source of Truth）
 
-- **项目与分工**：CareLink 大三实训项目 · **沈组（`shen` 分支）负责住院病历助手（住院域）**，对应模块化单体应用 `inpatient-emr-service` 与独立 MySQL schema `inpatient_emr`（38 张表）。余组负责挂号系统与公共基础能力；李组负责处方（暂未并入首期联合契约）。
+- **项目与分工**：CareLink 大三实训项目 · **沈组（`shen` 分支）负责住院病历助手（住院域 + 门诊/住院双轨电子病历与医生问病模块 M）**，对应模块化单体应用 `inpatient-emr-service` 与独立 MySQL schema `inpatient_emr`（**39 张表**）。余组负责挂号系统与公共基础能力；李组负责处方（暂未并入首期联合契约）。
 - **契约优先级（高 → 低，严禁拍脑袋发明字段、状态码或跨组路径）**：
   1. `main` 分支 `docs/余沈两组联合设计/`（跨组路径 `COM/R0/PAY-C/AI`、整数错误码与总表字典的最高准绳；可用 `git show main:docs/余沈两组联合设计/<文件>` 查阅）。
-  2. `T4-3_住院病历助手_设计文档/T4-3_住院病历助手_交接文档.md`（v1.3 单文件主入口：38 张表、类定义、111 端点、100 个 DTO）。
-  3. `T4-3_住院病历助手_设计文档/database/inpatient_emr_schema.sql` 与 `inpatient_emr_v1_3_joint_migration.sql`（DDL 事实源）。
-  4. `T4-3_住院病历助手_设计文档/docs/T4-3_v1_1_前后端契约与业务规则定稿.md` 与 `docs/T4-3_统一技术栈.md`（枚举、7 角色 RBAC、6 项业务规则与技术栈基线）。
+  2. `T4-3_住院病历助手_设计文档/T4-3_住院病历助手_交接文档.md`（**v1.4 单文件主入口**：39 张表、类定义、120 端点、103 个 DTO、12 个受控 AI 工具）。
+  3. `T4-3_住院病历助手_设计文档/database/inpatient_emr_schema.sql`、`inpatient_emr_v1_3_joint_migration.sql` 与 `inpatient_emr_v1_4_migration.sql`（DDL 事实源，对应 Flyway `V1`～`V4`）。
+  4. `T4-3_住院病历助手_设计文档/docs/T4-3_v1_1_前后端契约与业务规则定稿.md`、`docs/T4-3_v1_4_医生问病流程设计草案.md` 与 `docs/T4-3_统一技术栈.md`（枚举、7 角色 RBAC、7 项业务规则、医生问病模块 M 定稿与技术栈基线）。
 - **现有目录边界**：
-  - `T4-3_住院病历助手_设计文档/`：已对齐 v1.3 的设计文档包；除非契约变更，开发代码时不顺手改动 Word/PDF。
+  - `T4-3_住院病历助手_设计文档/`：已对齐 v1.4 的设计文档包（Markdown/SQL/HTML/`docs_txt/` 已同步至 v1.4；Word/PDF 与 12 张图表保持 v1.3，留待 Wave 5/6 收口后统一重生成，开发代码时不顺手改动 Word/PDF）。
   - `inpatient-emr-prototype/`：Vue 3.5 前端交互参考原型（仅作 UI/Mock 参考，正式工程代码独立建目录）。
   - 正式工程脚手架建立后（如 `backend/`、`frontend/`），可在对应子目录补充局部 `AGENTS.md` 覆盖细粒度规则（遵循最近优先原则）。
 
@@ -26,7 +26,7 @@
 | 角色 | 核心职责 | 独占权（其他角色不得越权） | 明确禁止 |
 | --- | --- | --- | --- |
 | **AGY（Antigravity）**<br/>计划、测试与总控 | 需求拆解、契约核对、制定小步计划、编写验收/契约/核心状态机/回归测试、最终全量验收、仲裁分歧 | **唯一 Git `commit`/`push`/PR 权**、**唯一契约/文档/依赖变更审批权**、**最终放行权** | 不得跳过 OpenCode 审查直接合入大范围业务改动 |
-| **Grok**<br/>编码实现与修复 | 严格按 AGY 计划与 v1.3 契约编写业务代码、把红灯测试跑绿、补充局部辅助单测、按 OpenCode 审查意见修复缺陷、定位 Bug 根因 | **业务代码主力编写权** | **严禁删改 AGY 的验收/契约测试断言来凑通过**；禁止私自发明字段/状态码、私自新增依赖、私自 `commit`/`push` |
+| **Grok**<br/>编码实现与修复 | 严格按 AGY 计划与 v1.4 契约编写业务代码、把红灯测试跑绿、补充局部辅助单测、按 OpenCode 审查意见修复缺陷、定位 Bug 根因 | **业务代码主力编写权** | **严禁删改 AGY 的验收/契约测试断言来凑通过**；禁止私自发明字段/状态码、私自新增依赖、私自 `commit`/`push` |
 | **OpenCode**<br/>独立 Code Review | 只读审查 Grok 的改动 diff：核查契约一致性、7 角色/病区越权、并发乐观锁与幂等、医疗/财务安全红线、测试覆盖与坏味道 | **审查结论权**（`APPROVE` / `REQUEST_CHANGES`） | **只审不直接改业务代码**（保持审查独立性；最多提供局部 patch 建议） |
 
 ### 2.2 标准闭环、测试分层与 Bug 分工
@@ -106,14 +106,14 @@
 - **前端**：`View/Page` → `composables/use*.ts` → `api/client.ts`；状态管理统一用 Pinia 2，禁止页面直调底层 HTTP 客户端或硬编码接口响应结构。
 - **命名与格式**：Java 4 空格，Vue/TS 2 空格优先 `<script setup lang="ts">`；库表 `snake_case`，JSON `camelCase`；测试命名 Java `*Test.java`、前端 `*.test.ts`。
 
-### 5.2 联合设计硬契约（v1.3）
+### 5.2 联合设计硬契约（v1.3 / v1.4）
 - **统一响应**：`ApiResponse<T>` 含 `code`（**整数**，成功 `200`，沈组失败 `50001`～`50012`，日志可附原 `IP-*` 码）、`message`、`data`、`traceId`（透传 `X-Request-Id`）、`timestamp`（带偏移 ISO 8601）。
 - **ID 与时间**：数据库主键 `BIGINT` 服务生成（MyBatis-Plus `ASSIGN_ID`，禁用 `AUTO_INCREMENT`），HTTP 统一按 **字符串** 传输；库内时间 **UTC**，院内业务日期按 `Asia/Shanghai`；金额单位元、`BigDecimal` 保留两位，数量最多三位小数。
 - **幂等**：写操作携带 `Idempotency-Key`（1～64 字符），24 小时内同请求重放原结果，同键异体返回 HTTP `409` / 业务码 `50008`。
 - **跨组只走 Port 适配器，严禁跨库 JOIN 或直连他域数据库**：
   - 患者/过敏：`COM-02`～`04`、`COM-13`（必传 `purpose` 与业务依据）
   - 账号/科室/医护：`COM-01`、`COM-05`～`09`、`COM-14`～`16`（`userId` / `doctorId` / `nurseId` 严禁混用；住院仅选 `INPATIENT`/`BOTH` 护士）
-  - 挂号来源：`R026`、`R035`（写入 `sourceRegistrationId`，不代替 `sourceVisitId`；急诊/院内无挂号单不调 `R026`）
+  - 挂号来源：`R026`、`R035`（写入 `sourceRegistrationId`，不代替 `sourceVisitId`；急诊/院内无挂号单不调 `R026`；医生问病与门诊病历场景 `R035` 支持 `patientId` 可选，非空时仍严格匹配归属）
   - 公共模拟缴费：`PAY-C01`～`03`（`batchNo = bizOrderNo`，`payerUserId` 必须为患者或授权代办账号；预交金/真实医保试算/Webhook 不在首期契约内）
   - 公共 AI：`AI-001`（SSE）、`AI-002`（结构化，`sceneCode`）；受控文件：`COM-11`/`12`/`17`（用 `fileId`，禁暴露 `storageUri` 或预签名路径）；站内通知：`COM-10`（`userIds[]`，禁传病历原文）。
 
