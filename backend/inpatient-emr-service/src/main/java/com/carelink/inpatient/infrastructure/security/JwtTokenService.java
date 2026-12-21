@@ -49,12 +49,16 @@ public class JwtTokenService {
             throw new DomainExceptions.ValidationException("签发令牌缺少有效期");
         }
         Instant now = clock.instant();
-        return Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(actor.userId())
                 .claim("username", actor.username())
                 .claim("roles", actor.roles().stream().map(Enum::name).toList())
                 .claim("wards", List.copyOf(actor.wardIds()))
-                .claim("departmentId", actor.departmentId())
+                .claim("departmentId", actor.departmentId());
+        if (!actor.scopes().isEmpty()) {
+            builder.claim("scopes", List.copyOf(actor.scopes()));
+        }
+        return builder
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(ttl)))
                 .signWith(key, Jwts.SIG.HS256)
@@ -84,7 +88,8 @@ public class JwtTokenService {
                     parseRoles(claims.get("roles")),
                     parseWards(claims.get("wards")),
                     claims.get("departmentId", String.class),
-                    AUTH_SOURCE_JWT
+                    AUTH_SOURCE_JWT,
+                    parseScopes(claims.get("scopes"), claims.get("scope"))
             );
         } catch (InpatientException ex) {
             throw ex;
@@ -129,5 +134,41 @@ public class JwtTokenService {
             }
         }
         return Set.copyOf(wards);
+    }
+
+    private static Set<String> parseScopes(Object scopesClaim, Object scopeClaim) {
+        Set<String> scopes = new LinkedHashSet<>();
+        collectScopes(scopes, scopesClaim);
+        collectScopes(scopes, scopeClaim);
+        return scopes.isEmpty() ? Set.of() : Set.copyOf(scopes);
+    }
+
+    private static void collectScopes(Set<String> target, Object raw) {
+        if (raw == null) {
+            return;
+        }
+        if (raw instanceof Collection<?> values) {
+            for (Object value : values) {
+                addScope(target, value == null ? null : value.toString());
+            }
+            return;
+        }
+        if (raw instanceof String text) {
+            for (String part : text.trim().split("[\\s,]+")) {
+                addScope(target, part);
+            }
+            return;
+        }
+        throw new InpatientException(ErrorCode.UNAUTHORIZED, "令牌 scope 无效");
+    }
+
+    private static void addScope(Set<String> target, String raw) {
+        if (raw == null) {
+            return;
+        }
+        String value = raw.trim();
+        if (!value.isEmpty()) {
+            target.add(value);
+        }
     }
 }

@@ -1,9 +1,11 @@
 package com.carelink.inpatient.infrastructure.security;
 
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
  * 当前请求的住院域身份。wardIds 限制临床角色的数据范围；ADMIN 与 QC_OFFICER 可读全部病区。
+ * scopes 用于 /open/inpatient/v1 对外共享接口的精确服务授权，与角色正交。
  */
 public record AuthenticatedActor(
         String userId,
@@ -11,15 +13,38 @@ public record AuthenticatedActor(
         Set<RoleCode> roles,
         Set<String> wardIds,
         String departmentId,
-        String authSource
+        String authSource,
+        Set<String> scopes
 ) {
     public AuthenticatedActor {
         roles = roles == null ? Set.of() : Set.copyOf(roles);
         wardIds = wardIds == null ? Set.of() : Set.copyOf(wardIds);
+        scopes = normalizeScopes(scopes);
+    }
+
+    /**
+     * 兼容旧调用方与既有测试的 6 参构造，未携带服务 scope。
+     */
+    public AuthenticatedActor(
+            String userId,
+            String username,
+            Set<RoleCode> roles,
+            Set<String> wardIds,
+            String departmentId,
+            String authSource
+    ) {
+        this(userId, username, roles, wardIds, departmentId, authSource, Set.of());
     }
 
     public boolean hasRole(RoleCode role) {
         return role != null && roles.contains(role);
+    }
+
+    public boolean hasScope(String scope) {
+        if (scope == null || scope.isBlank()) {
+            return false;
+        }
+        return scopes.contains(scope.trim());
     }
 
     public boolean canAccessWard(String wardId) {
@@ -42,5 +67,22 @@ public record AuthenticatedActor(
 
     public boolean canVerifyOrder() {
         return roles.stream().anyMatch(RoleCode::canVerifyOrder);
+    }
+
+    private static Set<String> normalizeScopes(Set<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String scope : raw) {
+            if (scope == null) {
+                continue;
+            }
+            String trimmed = scope.trim();
+            if (!trimmed.isEmpty()) {
+                normalized.add(trimmed);
+            }
+        }
+        return Set.copyOf(normalized);
     }
 }

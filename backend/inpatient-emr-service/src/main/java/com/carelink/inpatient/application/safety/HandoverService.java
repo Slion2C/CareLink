@@ -1,0 +1,577 @@
+package com.carelink.inpatient.application.safety;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.carelink.inpatient.application.safety.ClinicalSafetyModels.HandoverItem;
+import com.carelink.inpatient.application.safety.ClinicalSafetyModels.HandoverReport;
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredRequest;
+import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredResponse;
+import com.carelink.inpatient.infrastructure.integration.port.AiPort.InpatientAiScene;
+import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.CriticalValueAlertEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.CriticalValueAlertMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.infrastructure.security.ActorContext;
+import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
+import com.carelink.inpatient.infrastructure.security.TraceContext;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.ibatis.session.SqlSession;
+import org.springframework.stereotype.Service;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * 模块 L SBAR 交接班汇总（L-03）：只读汇总病区在院患者，AI 润色失败或空输出时平滑降级。
+ */
+@Service
+public class HandoverService {
+
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+    private static final Set<String> SHIFTS = Set.of("DAY", "EVENING", "NIGHT");
+    private static final Set<String> PENDING_TASK_STATUSES = Set.of("PENDING", "ASSIGNED", "IN_PROGRESS", "DELAYED");
+
+    private final WardMapper wardMapper;
+    private final InpatientEncounterMapper encounterMapper;
+    private final BedMapper bedMapper;
+    private final RoomMapper roomMapper;
+    private final ExecutionTaskMapper taskMapper;
+    private final CriticalValueAlertMapper alertMapper;
+    private final EmrRecordMapper recordMapper;
+    private final PatientPort patientPort;
+    private final AiPort aiPort;
+    private final ObjectMapper objectMapper;
+    private final SqlSession sqlSession;
+    private final Clock clock;
+
+    public HandoverService(
+            WardMapper wardMapper,
+            InpatientEncounterMapper encounterMapper,
+            BedMapper bedMapper,
+            RoomMapper roomMapper,
+            ExecutionTaskMapper taskMapper,
+            CriticalValueAlertMapper alertMapper,
+            EmrRecordMapper recordMapper,
+            PatientPort patientPort,
+            AiPort aiPort,
+            ObjectMapper objectMapper,
+            SqlSession sqlSession,
+            Clock clock
+    ) {
+        this.wardMapper = wardMapper;
+        this.encounterMapper = encounterMapper;
+        this.bedMapper = bedMapper;
+        this.roomMapper = roomMapper;
+        this.taskMapper = taskMapper;
+        this.alertMapper = alertMapper;
+        this.recordMapper = recordMapper;
+        this.patientPort = patientPort;
+        this.aiPort = aiPort;
+        this.objectMapper = objectMapper;
+        this.sqlSession = sqlSession;
+        this.clock = clock;
+    }
+
+    public HandoverReport report(String wardId, String shiftCode, String date) {
+        AuthenticatedActor actor = ActorContext.requireRole(
+                RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
+                RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER);
+        long wardKey = parseId(wardId, "病区编号");
+        String shift = shiftOrCurrent(shiftCode);
+        LocalDate day = dateOrToday(date);
+        flush();
+        WardEntity ward = wardMapper.selectById(wardKey);
+        if (ward == null) {
+            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
+        }
+        assertWard(actor, ward);
+        List<InpatientEncounterEntity> encounters = encounterMapper.selectList(
+                new LambdaQueryWrapper<InpatientEncounterEntity>()
+                        .eq(InpatientEncounterEntity::getWardId, wardKey)
+                        .eq(InpatientEncounterEntity::getStatus, "IN_HOSPITAL")
+                        .orderByAsc(InpatientEncounterEntity::getId));
+        OffsetDateTime generatedAt = OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+        if (encounters.isEmpty()) {
+            return new HandoverReport(Long.toString(wardKey), shift, generatedAt, 0, 0, List.of());
+        }
+        List<Long> encounterIds = encounters.stream().map(InpatientEncounterEntity::getId).toList();
+        Map<Long, List<ExecutionTaskEntity>> tasksByEncounter = pendingTasks(wardKey, day, shift, encounterIds);
+        Map<Long, List<CriticalValueAlertEntity>> alertsByEncounter = openAlerts(encounterIds);
+        Map<Long, List<EmrRecordEntity>> returnedByEncounter = returnedRecords(encounterIds);
+        Map<Long, String> bedCodes = bedCodes(encounters);
+        Map<Long, String> isolationLevels = isolationLevels(encounters);
+        List<ItemDraft> drafts = new ArrayList<>();
+        for (InpatientEncounterEntity encounter : encounters) {
+            drafts.add(buildDraft(
+                    encounter,
+                    bedCodes.get(encounter.getId()),
+                    isolationLevels.get(encounter.getId()),
+                    tasksByEncounter.getOrDefault(encounter.getId(), List.of()),
+                    alertsByEncounter.getOrDefault(encounter.getId(), List.of()),
+                    returnedByEncounter.getOrDefault(encounter.getId(), List.of())
+            ));
+        }
+        List<HandoverItem> items = polishWithAi(shift, day, wardKey, drafts);
+        int criticalCount = 0;
+        for (HandoverItem item : items) {
+            if (!item.alerts().isEmpty() || !item.highRiskFlags().isEmpty()) {
+                criticalCount++;
+            }
+        }
+        return new HandoverReport(
+                Long.toString(wardKey),
+                shift,
+                generatedAt,
+                items.size(),
+                criticalCount,
+                items
+        );
+    }
+
+    private ItemDraft buildDraft(
+            InpatientEncounterEntity encounter,
+            String bedCode,
+            String isolationLevel,
+            List<ExecutionTaskEntity> tasks,
+            List<CriticalValueAlertEntity> alerts,
+            List<EmrRecordEntity> returned
+    ) {
+        String allergyStatus;
+        String allergyText;
+        try {
+            PatientPort.AllergyProfile profile = patientPort.getAllergies(
+                    Long.toString(encounter.getPatientId()),
+                    new PatientAccessContext(
+                            PatientAccessContext.PURPOSE_INPATIENT_RECORD,
+                            null,
+                            Long.toString(encounter.getId()),
+                            null
+                    )
+            );
+            if (profile == null || profile.allergyStatus() == null || profile.allergyStatus().isBlank()
+                    || "UNKNOWN".equals(profile.allergyStatus())) {
+                allergyStatus = "UNKNOWN";
+                allergyText = "过敏史未知";
+            } else if ("HAS_ALLERGY".equals(profile.allergyStatus())) {
+                allergyStatus = "HAS_ALLERGY";
+                String detail = allergyDetail(profile);
+                allergyText = detail.isEmpty() ? "有过敏史（明细未返回）" : "有过敏史：" + detail;
+            } else if ("NONE_KNOWN".equals(profile.allergyStatus())) {
+                allergyStatus = "NONE_KNOWN";
+                allergyText = "无已知过敏";
+            } else {
+                allergyStatus = profile.allergyStatus();
+                allergyText = "过敏史状态：" + profile.allergyStatus();
+            }
+        } catch (RuntimeException ex) {
+            allergyStatus = "FETCH_FAILED";
+            allergyText = "过敏史未获取";
+        }
+        String severity = encounter.getSeverity() == null || encounter.getSeverity().isBlank()
+                ? "STABLE"
+                : encounter.getSeverity();
+        List<String> pendingTasks = tasks.stream()
+                .map(task -> task.getTitle() == null || task.getTitle().isBlank()
+                        ? (task.getTaskType() == null ? "护理任务" : task.getTaskType())
+                        : task.getTitle())
+                .toList();
+        List<String> alertLines = new ArrayList<>();
+        for (CriticalValueAlertEntity alert : alerts) {
+            StringBuilder line = new StringBuilder()
+                    .append("危急值[").append(alert.getStatus()).append("] ")
+                    .append(nullToEmpty(alert.getItemName()))
+                    .append(' ').append(nullToEmpty(alert.getValueText()));
+            if (alert.getEscalated() != null && alert.getEscalated() != 0) {
+                line.append("（已超时升级）");
+            }
+            alertLines.add(line.toString());
+        }
+        for (EmrRecordEntity record : returned) {
+            alertLines.add("质控退回病历：" + (record.getTitle() == null
+                    ? (record.getRecordNo() == null ? "病历" : record.getRecordNo())
+                    : record.getTitle()));
+        }
+        List<String> flags = new ArrayList<>();
+        if ("CRITICAL".equals(severity) || "SERIOUS".equals(severity)) {
+            flags.add("病情等级:" + severity);
+        }
+        if ("UNKNOWN".equals(allergyStatus) || "FETCH_FAILED".equals(allergyStatus)) {
+            flags.add(allergyText);
+        } else if ("HAS_ALLERGY".equals(allergyStatus)) {
+            flags.add("过敏史阳性");
+        }
+        if (isolationLevel != null && !isolationLevel.isBlank() && !"NONE".equals(isolationLevel)) {
+            flags.add("隔离等级:" + isolationLevel);
+        }
+        String bedText = bedCode == null || bedCode.isBlank() ? "未分配床位" : bedCode + "床";
+        String inpatientNo = encounter.getInpatientNo() == null ? "" : encounter.getInpatientNo();
+        String situation = "患者 " + inpatientNo + "（" + bedText + "）当前在院，病情等级 " + severity + "，" + allergyText + "。";
+        String background = "待完成护理任务 " + pendingTasks.size() + " 项，未闭环危急值 "
+                + alerts.size() + " 条，质控退回病历 " + returned.size() + " 份。";
+        String assessment = ("CRITICAL".equals(severity) || "SERIOUS".equals(severity))
+                ? "病情较重或危重，需重点交接并密切观察。"
+                : "当前病情相对平稳，仍需按护理级别动态评估。";
+        StringBuilder recommendation = new StringBuilder();
+        if (!alerts.isEmpty()) {
+            recommendation.append("优先复核未闭环危急值并确认处置记录；");
+        }
+        if (!pendingTasks.isEmpty()) {
+            recommendation.append("按计划完成当日待执行护理任务；");
+        }
+        if (!returned.isEmpty()) {
+            recommendation.append("跟进质控退回病历的修订、补充与再提交；");
+        }
+        if ("UNKNOWN".equals(allergyStatus) || "FETCH_FAILED".equals(allergyStatus)) {
+            recommendation.append("给药或治疗前必须核实过敏史；");
+        } else if ("HAS_ALLERGY".equals(allergyStatus)) {
+            recommendation.append("执行给药类操作前核对已知过敏史；");
+        }
+        if ("CRITICAL".equals(severity) || "SERIOUS".equals(severity)) {
+            recommendation.append("加强病情观察与生命体征监测；");
+        }
+        if (recommendation.isEmpty()) {
+            recommendation.append("继续常规观察并按需复评。");
+        }
+        return new ItemDraft(
+                new HandoverItem(
+                        Long.toString(encounter.getId()),
+                        encounter.getInpatientNo(),
+                        bedCode,
+                        situation,
+                        background,
+                        assessment,
+                        recommendation.toString(),
+                        flags,
+                        pendingTasks,
+                        alertLines
+                ),
+                severity,
+                allergyStatus
+        );
+    }
+
+    private List<HandoverItem> polishWithAi(
+            String shift,
+            LocalDate day,
+            long wardId,
+            List<ItemDraft> drafts
+    ) {
+        List<HandoverItem> deterministic = drafts.stream().map(ItemDraft::item).toList();
+        try {
+            ObjectNode input = buildAiInput(shift, day, wardId, deterministic);
+            String traceId = TraceContext.currentTraceId();
+            String requestId = traceId == null || traceId.isBlank()
+                    ? "handover-" + UUID.randomUUID()
+                    : traceId + "-handover";
+            AiStructuredResponse response = aiPort.structured(new AiStructuredRequest(
+                    requestId,
+                    InpatientAiScene.HANDOVER_SUMMARY,
+                    "1",
+                    input
+            ));
+            if (response == null || response.output() == null || response.output().isNull()) {
+                return deterministic;
+            }
+            JsonNode output = response.output();
+            List<HandoverItem> polished = new ArrayList<>(deterministic);
+            JsonNode aiItems = output.get("items");
+            if (aiItems == null || !aiItems.isArray()) {
+                // 顶层 summary/recommendation/draftText 是全局摘要，绝不覆写每位患者各自的确定性建议。
+                return List.copyOf(polished);
+            }
+            for (JsonNode node : aiItems) {
+                if (node == null || !node.isObject()) {
+                    continue;
+                }
+                JsonNode encounterNode = node.get("encounterId");
+                if (encounterNode == null || !encounterNode.isTextual()) {
+                    continue;
+                }
+                String encounterId = encounterNode.asText().trim();
+                if (encounterId.isEmpty()) {
+                    continue;
+                }
+                int targetIndex = -1;
+                for (int i = 0; i < polished.size(); i++) {
+                    if (encounterId.equals(polished.get(i).encounterId())) {
+                        targetIndex = i;
+                        break;
+                    }
+                }
+                if (targetIndex < 0) {
+                    continue;
+                }
+                JsonNode recommendationNode = node.get("recommendation");
+                if (recommendationNode == null || !recommendationNode.isTextual()) {
+                    continue;
+                }
+                String recommendation = nonBlank(recommendationNode.asText());
+                if (recommendation == null) {
+                    continue;
+                }
+                polished.set(targetIndex, withRecommendation(polished.get(targetIndex), recommendation));
+            }
+            return List.copyOf(polished);
+        } catch (RuntimeException ex) {
+            return deterministic;
+        }
+    }
+
+    private ObjectNode buildAiInput(String shift, LocalDate day, long wardId, List<HandoverItem> items) {
+        ObjectNode root = objectMapper.createObjectNode();
+        root.put("wardId", Long.toString(wardId));
+        root.put("shiftCode", shift);
+        root.put("date", day.toString());
+        ArrayNode array = root.putArray("handoverItems");
+        for (HandoverItem item : items) {
+            ObjectNode node = array.addObject();
+            node.put("encounterId", item.encounterId());
+            node.put("bedCode", item.bedCode() == null ? "" : item.bedCode());
+            node.put("situation", redactIdentifier(item.situation(), item.inpatientNo()));
+            node.put("background", redactIdentifier(item.background(), item.inpatientNo()));
+            node.put("assessment", redactIdentifier(item.assessment(), item.inpatientNo()));
+            node.put("recommendation", redactIdentifier(item.recommendation(), item.inpatientNo()));
+            ArrayNode flags = node.putArray("highRiskFlags");
+            item.highRiskFlags().forEach(flag -> flags.add(redactIdentifier(flag, item.inpatientNo())));
+            ArrayNode tasks = node.putArray("pendingTasks");
+            item.pendingTasks().forEach(task -> tasks.add(redactIdentifier(task, item.inpatientNo())));
+            ArrayNode alerts = node.putArray("alerts");
+            item.alerts().forEach(alert -> alerts.add(redactIdentifier(alert, item.inpatientNo())));
+        }
+        return root;
+    }
+
+    /** 送给公共 AI 的脱敏 JSON 不携带患者姓名、证件号或住院号等可定位标识。 */
+    private static String redactIdentifier(String text, String identifier) {
+        if (text == null) {
+            return "";
+        }
+        if (identifier == null || identifier.isBlank()) {
+            return text;
+        }
+        return text.replace(identifier, "***");
+    }
+
+    private static HandoverItem withRecommendation(HandoverItem item, String recommendation) {
+        String value = recommendation.length() > 1000 ? recommendation.substring(0, 1000) : recommendation;
+        return new HandoverItem(
+                item.encounterId(),
+                item.inpatientNo(),
+                item.bedCode(),
+                item.situation(),
+                item.background(),
+                item.assessment(),
+                value,
+                item.highRiskFlags(),
+                item.pendingTasks(),
+                item.alerts()
+        );
+    }
+
+    private Map<Long, List<ExecutionTaskEntity>> pendingTasks(
+            long wardId,
+            LocalDate day,
+            String shift,
+            List<Long> encounterIds
+    ) {
+        LocalDateTime start = LocalDateTime.ofInstant(day.atStartOfDay(SHANGHAI).toInstant(), ZoneOffset.UTC);
+        LocalDateTime end = LocalDateTime.ofInstant(day.plusDays(1).atStartOfDay(SHANGHAI).toInstant(), ZoneOffset.UTC);
+        Set<Long> encounterSet = new HashSet<>(encounterIds);
+        List<ExecutionTaskEntity> rows = taskMapper.selectList(new LambdaQueryWrapper<ExecutionTaskEntity>()
+                .eq(ExecutionTaskEntity::getWardId, wardId)
+                .ge(ExecutionTaskEntity::getPlannedAt, start)
+                .lt(ExecutionTaskEntity::getPlannedAt, end)
+                .eq(ExecutionTaskEntity::getShiftCode, shift)
+                .in(ExecutionTaskEntity::getStatus, PENDING_TASK_STATUSES)
+                .orderByAsc(ExecutionTaskEntity::getPlannedAt)
+                .orderByAsc(ExecutionTaskEntity::getId));
+        Map<Long, List<ExecutionTaskEntity>> grouped = new LinkedHashMap<>();
+        for (ExecutionTaskEntity row : rows) {
+            if (row.getEncounterId() != null && encounterSet.contains(row.getEncounterId())) {
+                grouped.computeIfAbsent(row.getEncounterId(), ignored -> new ArrayList<>()).add(row);
+            }
+        }
+        return grouped;
+    }
+
+    private Map<Long, List<CriticalValueAlertEntity>> openAlerts(List<Long> encounterIds) {
+        List<CriticalValueAlertEntity> rows = alertMapper.selectList(new LambdaQueryWrapper<CriticalValueAlertEntity>()
+                .in(CriticalValueAlertEntity::getEncounterId, encounterIds)
+                .in(CriticalValueAlertEntity::getStatus, "UNACKED", "ACKED")
+                .orderByDesc(CriticalValueAlertEntity::getReportedAt)
+                .orderByDesc(CriticalValueAlertEntity::getId));
+        Map<Long, List<CriticalValueAlertEntity>> grouped = new LinkedHashMap<>();
+        for (CriticalValueAlertEntity row : rows) {
+            if (row.getEncounterId() != null) {
+                grouped.computeIfAbsent(row.getEncounterId(), ignored -> new ArrayList<>()).add(row);
+            }
+        }
+        return grouped;
+    }
+
+    private Map<Long, List<EmrRecordEntity>> returnedRecords(List<Long> encounterIds) {
+        List<EmrRecordEntity> rows = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+                .in(EmrRecordEntity::getEncounterId, encounterIds)
+                .eq(EmrRecordEntity::getReviewStage, "RETURNED_QC")
+                .orderByDesc(EmrRecordEntity::getCreatedAt)
+                .orderByDesc(EmrRecordEntity::getId));
+        Map<Long, List<EmrRecordEntity>> grouped = new LinkedHashMap<>();
+        for (EmrRecordEntity row : rows) {
+            if (row.getEncounterId() != null) {
+                grouped.computeIfAbsent(row.getEncounterId(), ignored -> new ArrayList<>()).add(row);
+            }
+        }
+        return grouped;
+    }
+
+    private Map<Long, String> bedCodes(List<InpatientEncounterEntity> encounters) {
+        Set<Long> bedIds = new HashSet<>();
+        for (InpatientEncounterEntity encounter : encounters) {
+            if (encounter.getBedId() != null) {
+                bedIds.add(encounter.getBedId());
+            }
+        }
+        if (bedIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> result = new HashMap<>();
+        for (BedEntity bed : bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
+                .in(BedEntity::getId, bedIds))) {
+            result.put(bed.getId(), bed.getBedNo());
+        }
+        return result;
+    }
+
+    private Map<Long, String> isolationLevels(List<InpatientEncounterEntity> encounters) {
+        Set<Long> roomIds = new HashSet<>();
+        for (InpatientEncounterEntity encounter : encounters) {
+            if (encounter.getRoomId() != null) {
+                roomIds.add(encounter.getRoomId());
+            }
+        }
+        if (roomIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> result = new HashMap<>();
+        for (RoomEntity room : roomMapper.selectList(new LambdaQueryWrapper<RoomEntity>()
+                .in(RoomEntity::getId, roomIds))) {
+            result.put(room.getId(), room.getIsolationLevel());
+        }
+        return result;
+    }
+
+    private static String allergyDetail(PatientPort.AllergyProfile profile) {
+        if (profile.items() == null || profile.items().isEmpty()) {
+            return "";
+        }
+        List<String> parts = new ArrayList<>();
+        for (PatientPort.AllergyItem item : profile.items()) {
+            if (item == null || item.allergenName() == null || item.allergenName().isBlank()) {
+                continue;
+            }
+            String part = item.allergenName();
+            if (item.reaction() != null && !item.reaction().isBlank()) {
+                part += "(" + item.reaction() + ")";
+            }
+            parts.add(part);
+        }
+        return String.join("；", parts);
+    }
+
+    private String shiftOrCurrent(String raw) {
+        if (raw != null && !raw.isBlank()) {
+            String value = raw.trim();
+            if (!SHIFTS.contains(value)) {
+                throw new DomainExceptions.ValidationException("班次不在允许范围内");
+            }
+            return value;
+        }
+        int hour = clock.instant().atZone(SHANGHAI).getHour();
+        if (hour >= 8 && hour <= 15) {
+            return "DAY";
+        }
+        if (hour >= 16) {
+            return "EVENING";
+        }
+        return "NIGHT";
+    }
+
+    private LocalDate dateOrToday(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return LocalDate.ofInstant(clock.instant(), SHANGHAI);
+        }
+        try {
+            return LocalDate.parse(raw.trim());
+        } catch (DateTimeParseException ex) {
+            throw new DomainExceptions.ValidationException("日期格式必须为 YYYY-MM-DD");
+        }
+    }
+
+    private static long parseId(String raw, String label) {
+        if (raw == null || raw.isBlank()) {
+            throw new DomainExceptions.ValidationException(label + "不能为空");
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ex) {
+            throw new DomainExceptions.ValidationException(label + "格式错误");
+        }
+    }
+
+    private static void assertWard(AuthenticatedActor actor, WardEntity ward) {
+        String id = Long.toString(ward.getId());
+        if (!actor.canAccessWard(id) && !actor.canAccessWard(ward.getWardCode())) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+        }
+    }
+
+    private static String nonBlank(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private void flush() {
+        sqlSession.flushStatements();
+        sqlSession.clearCache();
+    }
+
+    private record ItemDraft(HandoverItem item, String severity, String allergyStatus) {
+    }
+}

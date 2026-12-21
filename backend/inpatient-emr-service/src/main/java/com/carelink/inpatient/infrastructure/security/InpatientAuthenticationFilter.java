@@ -32,6 +32,7 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
     public static final String HEADER_USER_ROLES = "X-User-Roles";
     public static final String HEADER_USER_WARDS = "X-User-Wards";
     public static final String HEADER_USER_DEPARTMENT = "X-User-Department";
+    public static final String HEADER_SERVICE_SCOPES = "X-Service-Scopes";
     public static final String AUTH_SOURCE_GATEWAY = "GATEWAY";
 
     private final JwtTokenService jwtTokenService;
@@ -94,7 +95,8 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
                 parseRoles(rolesHeader),
                 parseWards(request.getHeader(HEADER_USER_WARDS)),
                 trimToNull(request.getHeader(HEADER_USER_DEPARTMENT)),
-                AUTH_SOURCE_GATEWAY
+                AUTH_SOURCE_GATEWAY,
+                parseScopes(request.getHeader(HEADER_SERVICE_SCOPES))
         );
     }
 
@@ -121,7 +123,8 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
                 || request.getHeader(HEADER_USER_NAME) != null
                 || request.getHeader(HEADER_USER_ROLES) != null
                 || request.getHeader(HEADER_USER_WARDS) != null
-                || request.getHeader(HEADER_USER_DEPARTMENT) != null;
+                || request.getHeader(HEADER_USER_DEPARTMENT) != null
+                || request.getHeader(HEADER_SERVICE_SCOPES) != null;
     }
 
     private static Set<RoleCode> parseRoles(String raw) {
@@ -155,6 +158,20 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
             }
         }
         return Set.copyOf(wards);
+    }
+
+    private static Set<String> parseScopes(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Set.of();
+        }
+        Set<String> scopes = new LinkedHashSet<>();
+        for (String part : raw.split("[,\\s]+")) {
+            String scope = part.trim();
+            if (!scope.isEmpty()) {
+                scopes.add(scope);
+            }
+        }
+        return scopes.isEmpty() ? Set.of() : Set.copyOf(scopes);
     }
 
     private static String trimToNull(String value) {
