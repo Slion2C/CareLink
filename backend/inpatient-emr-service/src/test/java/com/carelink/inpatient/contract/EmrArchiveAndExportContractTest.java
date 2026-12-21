@@ -194,12 +194,12 @@ class EmrArchiveAndExportContractTest {
         SignedEmrContext ctx = createSignedInpatientEmr("TOOLS");
         String attending = tokenFor("2003", RoleCode.ATTENDING);
 
-        // 1. K-01 返回 9 个受控工具清单
+        // 1. K-01 返回 v1.4 冻结 12 个受控工具清单（原 9 个 + v1.4 新增 3 个 READ 工具）
         MvcResult toolsRes = mockMvc.perform(get("/internal/inpatient/v1/ai/tools")
                         .header("Authorization", attending))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code", is(200)))
-                .andExpect(jsonPath("$.data", hasSize(9)))
+                .andExpect(jsonPath("$.data", hasSize(12)))
                 .andReturn();
         JsonNode tools = objectMapper.readTree(toolsRes.getResponse().getContentAsString()).path("data");
         Set<String> names = new HashSet<>();
@@ -210,9 +210,12 @@ class EmrArchiveAndExportContractTest {
         assertThat(names).containsExactlyInAnyOrder(
                 "get_patient_context",
                 "get_outpatient_history",
+                "get_emr_history",
                 "get_active_orders",
                 "get_diagnostic_results",
                 "get_drug_info",
+                "get_emr_template",
+                "search_rag_knowledge",
                 "validate_emr_draft",
                 "propose_emr_archive",
                 "archive_emr_record",

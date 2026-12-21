@@ -47,6 +47,18 @@ public class AiController {
                 .body(ApiResponse.ok(generations.start(encounterId, idempotencyKey, command), TraceContext.currentTraceId()));
     }
 
+    @PostMapping("/consultations/{consultationId}/ai/emr-generations")
+    public ResponseEntity<ApiResponse<GenerationTask>> generateFromConsultation(
+            @PathVariable String consultationId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) GenerateEmrRequest command
+    ) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .body(ApiResponse.ok(
+                        generations.startFromConsultation(consultationId, idempotencyKey, command),
+                        TraceContext.currentTraceId()));
+    }
+
     @GetMapping("/ai/emr-generations/{generationId}")
     public ApiResponse<GenerationTask> generation(@PathVariable String generationId) {
         return ok(generations.get(generationId));

@@ -22,6 +22,8 @@ public class AiContextSnapshotEntity {
 
     private Long generationId;
     private Long encounterId;
+    private Long registrationId;
+    private Long consultationId;
     private String snapshotHash;
 
     @TableField(value = "source_manifest_json", typeHandler = JsonDocumentTypeHandler.class)

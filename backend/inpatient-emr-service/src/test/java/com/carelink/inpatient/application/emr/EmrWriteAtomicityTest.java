@@ -10,6 +10,7 @@ import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrConflictMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
@@ -76,6 +77,7 @@ class EmrWriteAtomicityTest {
     @Autowired private EmrArchiveMapper archiveMapper;
     @Autowired private EmrTemplateMapper templateMapper;
     @Autowired private InpatientEncounterMapper encounterMapper;
+    @Autowired private ConsultationRecordMapper consultationMapper;
     @Autowired private StaffPort staffPort;
     @Autowired private PatientPort patientPort;
     @Autowired private OutpatientPort outpatientPort;
@@ -397,7 +399,8 @@ class EmrWriteAtomicityTest {
                 clock,
                 transactionManager,
                 emrProperties,
-                securityProperties
+                securityProperties,
+                consultationMapper
         );
     }
 
@@ -419,7 +422,8 @@ class EmrWriteAtomicityTest {
                 clock,
                 transactionManager,
                 emrProperties,
-                securityProperties
+                securityProperties,
+                consultationMapper
         );
     }
 

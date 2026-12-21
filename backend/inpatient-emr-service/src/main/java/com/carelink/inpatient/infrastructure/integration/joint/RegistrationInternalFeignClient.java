@@ -30,6 +30,6 @@ public interface RegistrationInternalFeignClient {
     @GetMapping("/internal/v1/registration/orders/{registrationId}/summary")
     RemoteEnvelope<OutpatientPort.RegistrationSummary> summary(
             @PathVariable("registrationId") String registrationId,
-            @RequestParam("patientId") String patientId
+            @RequestParam(value = "patientId", required = false) String patientId
     );
 }

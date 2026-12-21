@@ -13,6 +13,9 @@ public class EmrAiGenerationEntity extends AuditedEntity {
 
     private String generationNo;
     private Long encounterId;
+    private String emrCategory;
+    private Long registrationId;
+    private Long consultationId;
     private Long recordId;
     private Long resultVersionId;
     private Long templateId;

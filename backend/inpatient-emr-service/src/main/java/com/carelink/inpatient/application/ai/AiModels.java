@@ -41,7 +41,10 @@ public final class AiModels {
             String modelName,
             OffsetDateTime startedAt,
             OffsetDateTime finishedAt,
-            OffsetDateTime createdAt
+            OffsetDateTime createdAt,
+            String consultationId,
+            String emrCategory,
+            String registrationId
     ) {
     }
 

@@ -2,6 +2,9 @@ package com.carelink.inpatient.application.ai;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.ai.AiModels.ToolDescriptor;
+import com.carelink.inpatient.application.ai.RagRanking.GuidelineHit;
+import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
+import com.carelink.inpatient.application.ai.RagRanking.Retrieval;
 import com.carelink.inpatient.application.ai.AiModels.ToolExecuteRequest;
 import com.carelink.inpatient.application.ai.AiModels.ToolExecutionResult;
 import com.carelink.inpatient.application.config.ConfigJson;
@@ -24,6 +27,7 @@ import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.infrastructure.integration.port.PharmacyPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiToolCallEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
@@ -35,6 +39,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEn
 import com.carelink.inpatient.infrastructure.persistence.entity.OrderItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrConflictMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
@@ -62,6 +67,8 @@ import java.util.Objects;
 @Service
 public class AiToolService {
 
+    private static final String REDACTED_AUDIT = "{\"redacted\":true}";
+
     private final EmrArchiveService archiveService;
     private final InpatientEncounterMapper encounterMapper;
     private final WardMapper wardMapper;
@@ -69,6 +76,7 @@ public class AiToolService {
     private final InpatientOrderMapper orderMapper;
     private final OrderItemMapper orderItemMapper;
     private final EmrRecordMapper recordMapper;
+    private final ConsultationRecordMapper consultationMapper;
     private final EmrRecordVersionMapper versionMapper;
     private final EmrTemplateMapper templateMapper;
     private final AiToolCallMapper toolCallMapper;
@@ -77,6 +85,7 @@ public class AiToolService {
     private final StaffPort staffPort;
     private final DiagnosticPort diagnosticPort;
     private final PharmacyPort pharmacyPort;
+    private final RagKnowledgeService ragKnowledgeService;
     private final OrderExecutionPlanMapper planMapper;
     private final EmrConflictMapper conflictMapper;
     private final Clock clock;
@@ -91,6 +100,7 @@ public class AiToolService {
             InpatientOrderMapper orderMapper,
             OrderItemMapper orderItemMapper,
             EmrRecordMapper recordMapper,
+            ConsultationRecordMapper consultationMapper,
             EmrRecordVersionMapper versionMapper,
             EmrTemplateMapper templateMapper,
             AiToolCallMapper toolCallMapper,
@@ -99,6 +109,7 @@ public class AiToolService {
             StaffPort staffPort,
             DiagnosticPort diagnosticPort,
             PharmacyPort pharmacyPort,
+            RagKnowledgeService ragKnowledgeService,
             OrderExecutionPlanMapper planMapper,
             EmrConflictMapper conflictMapper,
             Clock clock,
@@ -112,6 +123,7 @@ public class AiToolService {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.recordMapper = recordMapper;
+        this.consultationMapper = consultationMapper;
         this.versionMapper = versionMapper;
         this.templateMapper = templateMapper;
         this.toolCallMapper = toolCallMapper;
@@ -120,11 +132,18 @@ public class AiToolService {
         this.staffPort = staffPort;
         this.diagnosticPort = diagnosticPort;
         this.pharmacyPort = pharmacyPort;
+        this.ragKnowledgeService = ragKnowledgeService;
         this.planMapper = planMapper;
         this.conflictMapper = conflictMapper;
         this.clock = clock;
         this.idempotencyGuard = idempotencyGuard;
         this.writes = writes;
+    }
+
+    public void assertEmrGenerationAllowed(String toolName) {
+        if (!AiToolCatalog.allowedForEmrGeneration(toolName)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("EMR_GENERATION 场景不允许调用该工具");
+        }
     }
 
     public List<ToolDescriptor> list() {
@@ -166,6 +185,15 @@ public class AiToolService {
                 case "get_active_orders" -> succeeded(tool, actor, command, activeOrders(actor, command), started);
                 case "get_diagnostic_results" -> succeeded(tool, actor, command, diagnostics(actor, command), started);
                 case "get_drug_info" -> succeeded(tool, actor, command, drugInfo(args), started);
+                case "get_emr_history" -> {
+                    RedactedBody history = emrHistory(actor, args);
+                    yield succeeded(tool, actor, command, history.body(), started, history.secrets());
+                }
+                case "get_emr_template" -> succeeded(tool, actor, command, emrTemplate(args), started);
+                case "search_rag_knowledge" -> {
+                    RedactedBody knowledge = searchKnowledge(actor, args);
+                    yield succeeded(tool, actor, command, knowledge.body(), started, knowledge.secrets());
+                }
                 case "validate_emr_draft" -> succeeded(tool, actor, command, validateDraft(actor, args), started);
                 case "get_bed_candidates" -> succeeded(tool, actor, command, beds(actor, command), started);
                 case "propose_emr_archive" -> propose(actor, command, args);
@@ -338,6 +366,272 @@ public class AiToolService {
         return Map.of("labs", labs, "exams", exams, "note", "结果未标注为已核实，不能写成检验通过");
     }
 
+    private RedactedBody emrHistory(AuthenticatedActor actor, Map<String, Object> args) {
+        String patientText = text(args.get("patientId"));
+        String encounterText = text(args.get("encounterId"));
+        boolean patientBlank = patientText == null || patientText.isBlank();
+        boolean encounterBlank = encounterText == null || encounterText.isBlank();
+        if (patientBlank && encounterBlank) {
+            throw new DomainExceptions.ValidationException("patientId 或 encounterId 至少提供一项");
+        }
+        long patientId;
+        List<String> secrets = new ArrayList<>();
+        if (!encounterBlank) {
+            InpatientEncounterEntity encounter = scoped(actor, EmrIds.parse(encounterText, "住院编号"));
+            if (encounter.getPatientId() == null) {
+                throw new DomainExceptions.StateConflictException("住院记录缺少患者");
+            }
+            if (!patientBlank && !patientText.equals(EmrIds.text(encounter.getPatientId()))) {
+                throw new DomainExceptions.AccessDeniedForResourceException("患者与住院记录不匹配");
+            }
+            patientId = encounter.getPatientId();
+            secrets.addAll(encounterSecrets(encounter.getId()));
+        } else {
+            patientId = EmrIds.parse(patientText, "患者编号");
+            secrets.addAll(assertPatientHistoryReadable(actor, patientId));
+        }
+        List<EmrRecordEntity> records = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getPatientId, patientId)
+                .ne(EmrRecordEntity::getStatus, "VOID")
+                .orderByDesc(EmrRecordEntity::getRecordDate)
+                .orderByDesc(EmrRecordEntity::getId)
+                .last("LIMIT 5"));
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (EmrRecordEntity record : records) {
+            String excerpt = record.getTitle() == null ? "" : record.getTitle();
+            if (record.getCurrentVersionId() != null) {
+                EmrRecordVersionEntity version = versionMapper.selectById(record.getCurrentVersionId());
+                if (version != null && version.getPlainText() != null && !version.getPlainText().isBlank()) {
+                    excerpt = version.getPlainText();
+                }
+            }
+            if (excerpt.length() > 180) {
+                excerpt = excerpt.substring(0, 180);
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("recordId", EmrIds.text(record.getId()));
+            item.put("recordType", record.getRecordType());
+            item.put("recordDate", record.getRecordDate() == null ? null : record.getRecordDate().toString());
+            item.put("status", record.getStatus());
+            item.put("summary", EmrRedactor.redact(excerpt, secrets));
+            items.add(item);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("patientId", Long.toString(patientId));
+        body.put("items", items);
+        return new RedactedBody(body, secrets);
+    }
+
+    private List<String> assertPatientHistoryReadable(AuthenticatedActor actor, long patientId) {
+        String patientText = Long.toString(patientId);
+        if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+            PatientAccessContext context = new PatientAccessContext(
+                    PatientAccessContext.PURPOSE_INPATIENT_APPLICATION, null, null, null);
+            requireVerified(patientText, context);
+            return patientSecrets(actor, patientText, context);
+        }
+        PatientAccessContext gate = new PatientAccessContext(
+                PatientAccessContext.PURPOSE_INPATIENT_APPLICATION, null, null, null);
+        requireVerified(patientText, gate);
+        PatientAccessContext linked = readableContext(actor, patientId);
+        if (linked == null) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权读取该患者的病历摘要");
+        }
+        requireVerified(patientText, linked);
+        return patientSecrets(actor, patientText, linked);
+    }
+
+    private void requireVerified(String patientId, PatientAccessContext context) {
+        PatientPort.AccessCheckResult result;
+        try {
+            result = patientPort.verifyAccess(patientId, context);
+        } catch (DomainExceptions.AccessDeniedForResourceException ex) {
+            throw ex;
+        } catch (DomainExceptions.ExternalServiceException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new DomainExceptions.AccessDeniedForResourceException("患者访问校验失败");
+        }
+        if (result == null || !result.allowed() || result.patientId() == null || !patientId.equals(result.patientId())) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权读取该患者的病历摘要");
+        }
+    }
+
+    private PatientAccessContext readableContext(AuthenticatedActor actor, long patientId) {
+        List<InpatientEncounterEntity> encounters = encounterMapper.selectList(new LambdaQueryWrapper<InpatientEncounterEntity>()
+                .eq(InpatientEncounterEntity::getPatientId, patientId)
+                .last("LIMIT 50"));
+        for (InpatientEncounterEntity encounter : encounters) {
+            try {
+                scoped(actor, encounter.getId());
+                return new PatientAccessContext(
+                        PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null);
+            } catch (DomainExceptions.AccessDeniedForResourceException ex) {
+                // 当前角色看不到这条住院记录。
+            }
+        }
+        StaffPort.DoctorBrief doctor = currentDoctor(actor);
+        if (doctor == null) {
+            return null;
+        }
+        long doctorId = EmrIds.parse(doctor.doctorId(), "医生编号");
+        List<ConsultationRecordEntity> consultations = consultationMapper.selectList(new LambdaQueryWrapper<ConsultationRecordEntity>()
+                .eq(ConsultationRecordEntity::getPatientId, patientId)
+                .eq(ConsultationRecordEntity::getEmrCategory, "OUTPATIENT")
+                .last("LIMIT 20"));
+        for (ConsultationRecordEntity consultation : consultations) {
+            if (consultation.getRegistrationId() == null || !Objects.equals(consultation.getDoctorId(), doctorId)) {
+                continue;
+            }
+            if (!serves(doctor, consultation.getDepartmentId())) {
+                continue;
+            }
+            return new PatientAccessContext(
+                    PatientAccessContext.PURPOSE_OUTPATIENT, null, null, EmrIds.text(consultation.getRegistrationId()));
+        }
+        List<EmrRecordEntity> records = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getPatientId, patientId)
+                .and(query -> query.eq(EmrRecordEntity::getEmrCategory, "OUTPATIENT")
+                        .or()
+                        .isNull(EmrRecordEntity::getEncounterId))
+                .last("LIMIT 20"));
+        for (EmrRecordEntity record : records) {
+            if (record.getRegistrationId() == null || !serves(doctor, record.getDepartmentId())) {
+                continue;
+            }
+            if (!Objects.equals(record.getAuthorDoctorId(), doctorId) && !Objects.equals(record.getSignedBy(), doctorId)) {
+                continue;
+            }
+            return new PatientAccessContext(
+                    PatientAccessContext.PURPOSE_OUTPATIENT, null, null, EmrIds.text(record.getRegistrationId()));
+        }
+        return null;
+    }
+
+    private List<String> patientSecrets(AuthenticatedActor actor, String patientId, PatientAccessContext context) {
+        PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, context);
+        List<String> secrets = new ArrayList<>();
+        if (patient != null && patient.patientName() != null && !patient.patientName().isBlank()) {
+            secrets.add(patient.patientName());
+        }
+        StaffPort.DoctorBrief doctor = currentDoctor(actor);
+        if (doctor != null && doctor.doctorName() != null && !doctor.doctorName().isBlank()) {
+            secrets.add(doctor.doctorName());
+        }
+        if (doctor != null && doctor.employeeNo() != null && !doctor.employeeNo().isBlank()) {
+            secrets.add(doctor.employeeNo());
+        }
+        return secrets;
+    }
+
+    private StaffPort.DoctorBrief currentDoctor(AuthenticatedActor actor) {
+        if (!actor.hasRole(RoleCode.RESIDENT) && !actor.hasRole(RoleCode.ATTENDING) && !actor.hasRole(RoleCode.CHIEF)) {
+            return null;
+        }
+        try {
+            StaffPort.DoctorIdentity identity = staffPort.getDoctorByUser(actor.userId());
+            if (identity == null || identity.doctorId() == null || !"ACTIVE".equals(identity.status())) {
+                return null;
+            }
+            return staffPort.getDoctor(identity.doctorId(), null);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static boolean serves(StaffPort.DoctorBrief doctor, Long departmentId) {
+        if (doctor == null || departmentId == null || doctor.departments() == null) {
+            return false;
+        }
+        String expected = Long.toString(departmentId);
+        for (StaffPort.DoctorDepartment department : doctor.departments()) {
+            if (department != null && expected.equals(department.departmentId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Map<String, Object> emrTemplate(Map<String, Object> args) {
+        String recordType = text(args.get("recordType"));
+        if (recordType == null || recordType.isBlank()) {
+            throw new DomainExceptions.ValidationException("recordType 不能为空");
+        }
+        String templateCode = text(args.get("templateCode"));
+        LambdaQueryWrapper<EmrTemplateEntity> query = new LambdaQueryWrapper<EmrTemplateEntity>()
+                .eq(EmrTemplateEntity::getStatus, "ACTIVE")
+                .eq(EmrTemplateEntity::getRecordType, recordType);
+        if (templateCode != null && !templateCode.isBlank()) {
+            query.eq(EmrTemplateEntity::getCode, templateCode);
+        }
+        List<EmrTemplateEntity> rows = templateMapper.selectList(query);
+        if (rows.isEmpty()) {
+            throw new DomainExceptions.ResourceNotFoundException("病历模板不存在或未启用");
+        }
+        EmrTemplateEntity template = rows.get(0);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("templateId", EmrIds.text(template.getId()));
+        body.put("code", template.getCode());
+        body.put("recordType", template.getRecordType());
+        body.put("name", template.getName());
+        body.put("templateVersion", template.getTemplateVersion());
+        body.put("sectionSchema", ConfigJson.read(writes.objectMapper, template.getSectionSchemaJson()));
+        return body;
+    }
+
+    private RedactedBody searchKnowledge(AuthenticatedActor actor, Map<String, Object> args) {
+        String query = text(args.get("query"));
+        if (query == null || query.isBlank()) {
+            throw new DomainExceptions.ValidationException("query 不能为空");
+        }
+        String patientText = text(args.get("patientId"));
+        String encounterText = text(args.get("encounterId"));
+        Long patientId = patientText == null || patientText.isBlank() ? null : EmrIds.parse(patientText, "患者编号");
+        Long encounterId = null;
+        List<String> secrets = new ArrayList<>();
+        if (encounterText != null && !encounterText.isBlank()) {
+            InpatientEncounterEntity encounter = scoped(actor, EmrIds.parse(encounterText, "住院编号"));
+            encounterId = encounter.getId();
+            if (patientId != null && encounter.getPatientId() != null && !patientId.equals(encounter.getPatientId())) {
+                throw new DomainExceptions.AccessDeniedForResourceException("患者与住院记录不匹配");
+            }
+            if (patientId == null) {
+                patientId = encounter.getPatientId();
+            }
+            secrets.addAll(encounterSecrets(encounter.getId()));
+        } else if (patientId != null) {
+            secrets.addAll(assertPatientHistoryReadable(actor, patientId));
+        }
+        Retrieval retrieval = ragKnowledgeService.retrieve(query, patientId, encounterId);
+        List<Map<String, Object>> guidelines = new ArrayList<>();
+        for (GuidelineHit hit : retrieval.guidelines()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("docCode", hit.docCode());
+            item.put("version", hit.version());
+            item.put("title", EmrRedactor.redact(hit.title(), secrets));
+            item.put("score", hit.score());
+            guidelines.add(item);
+        }
+        List<Map<String, Object>> history = new ArrayList<>();
+        List<HistoryHit> hits = retrieval.history() == null ? List.of() : retrieval.history();
+        int limit = Math.min(5, hits.size());
+        for (int i = 0; i < limit; i++) {
+            HistoryHit hit = hits.get(i);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("kind", hit.kind());
+            item.put("ref", hit.ref());
+            item.put("excerpt", EmrRedactor.redact(hit.excerpt(), secrets));
+            item.put("score", hit.score());
+            history.add(item);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("degraded", retrieval.degraded());
+        body.put("degradeReason", retrieval.degradeReason());
+        body.put("guidelines", guidelines);
+        body.put("history", history);
+        return new RedactedBody(body, secrets);
+    }
+
     private Map<String, Object> drugInfo(Map<String, Object> args) {
         PharmacyPort.DrugInfo drug = pharmacyPort.getDrug(text(args.get("drugId")));
         return Map.of(
@@ -432,12 +726,21 @@ public class AiToolService {
             Object result,
             long started
     ) {
-        long encounterId = auditEncounter(command);
-        List<String> secrets = secretNames(encounterId);
-        String summary = EmrRedactor.redact(writes.json(result), secrets);
-        AiToolCallEntity call = baseCall(actor, encounterId, tool, "SUCCEEDED");
-        call.setRequestArgsJson(EmrRedactor.redact(writes.json(command.args()), secrets));
-        call.setResponseSummaryJson(clip(summary, 4000));
+        return succeeded(tool, actor, command, result, started, List.of());
+    }
+
+    private ToolExecutionResult succeeded(
+            ToolDescriptor tool,
+            AuthenticatedActor actor,
+            ToolExecuteRequest command,
+            Object result,
+            long started,
+            List<String> knownSecrets
+    ) {
+        AuditText audited = auditText(command, knownSecrets, writes.json(result));
+        AiToolCallEntity call = baseCall(actor, audited.encounterId(), tool, "SUCCEEDED");
+        call.setRequestArgsJson(audited.argsJson());
+        call.setResponseSummaryJson(clip(audited.summaryJson(), 4000));
         call.setFinishedAt(writes.now());
         call.setDurationMs(duration(started));
         writes.write(() -> {
@@ -454,14 +757,13 @@ public class AiToolService {
             RuntimeException ex,
             long started
     ) {
-        long encounterId = auditEncounter(command);
-        List<String> secrets = secretNames(encounterId);
-        AiToolCallEntity call = baseCall(actor, encounterId, tool, "FAILED");
-        call.setRequestArgsJson(EmrRedactor.redact(clip(writes.json(command.args()), 4000), secrets));
+        AuditText audited = auditText(command, List.of(), "{\"status\":\"FAILED\"}");
+        AiToolCallEntity call = baseCall(actor, audited.encounterId(), tool, "FAILED");
+        call.setRequestArgsJson(audited.argsJson());
         call.setErrorCode(ex instanceof com.carelink.inpatient.domain.exception.InpatientException inpatient
                 ? Integer.toString(inpatient.getErrorCode().getCode())
                 : "TOOL_FAILED");
-        call.setResponseSummaryJson("{\"status\":\"FAILED\"}");
+        call.setResponseSummaryJson(audited.summaryJson());
         call.setFinishedAt(writes.now());
         call.setDurationMs(duration(started));
         try {
@@ -477,11 +779,11 @@ public class AiToolService {
     private void auditUnknown(AuthenticatedActor actor, String toolName, ToolExecuteRequest command) {
         try {
             ToolDescriptor tool = new ToolDescriptor(toolName, "未知工具", "READ", false, Map.of());
-            long encounterId = auditEncounter(command);
-            AiToolCallEntity call = baseCall(actor, encounterId, tool, "FAILED");
-            call.setRequestArgsJson(EmrRedactor.redact(clip(writes.json(command.args()), 4000), secretNames(encounterId)));
+            AuditText audited = auditText(command, List.of(), "{\"status\":\"FAILED\"}");
+            AiToolCallEntity call = baseCall(actor, audited.encounterId(), tool, "FAILED");
+            call.setRequestArgsJson(audited.argsJson());
             call.setErrorCode(Integer.toString(ErrorCode.NOT_FOUND.getCode()));
-            call.setResponseSummaryJson("{\"status\":\"FAILED\"}");
+            call.setResponseSummaryJson(audited.summaryJson());
             call.setFinishedAt(writes.now());
             call.setDurationMs(0);
             writes.write(() -> {
@@ -573,25 +875,67 @@ public class AiToolService {
         }
     }
 
+    private AuditText auditText(ToolExecuteRequest command, List<String> knownSecrets, String summary) {
+        long encounterId = auditEncounter(command);
+        List<String> secrets = new ArrayList<>();
+        if (knownSecrets != null) {
+            for (String secret : knownSecrets) {
+                if (secret != null && !secret.isBlank()) {
+                    secrets.add(secret);
+                }
+            }
+        }
+        boolean unsafe = false;
+        try {
+            secrets.addAll(secretNames(encounterId));
+        } catch (RuntimeException ex) {
+            unsafe = true;
+        }
+        String patientText = command == null || command.args() == null ? null : text(command.args().get("patientId"));
+        if (patientText != null && !patientText.isBlank()) {
+            try {
+                PatientPort.PatientBasic patient = patientPort.getPatientBasic(
+                        patientText,
+                        new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_APPLICATION, null, null, null));
+                if (patient != null && patient.patientName() != null && !patient.patientName().isBlank()) {
+                    secrets.add(patient.patientName());
+                }
+            } catch (RuntimeException ex) {
+                unsafe = true;
+            }
+        }
+        if (unsafe) {
+            return new AuditText(encounterId, REDACTED_AUDIT, REDACTED_AUDIT);
+        }
+        String argsJson = EmrRedactor.redact(clip(writes.json(command == null ? null : command.args()), 4000), secrets);
+        return new AuditText(encounterId, argsJson, EmrRedactor.redact(summary == null ? "" : summary, secrets));
+    }
+
+    private List<String> encounterSecrets(long encounterId) {
+        try {
+            return secretNames(encounterId);
+        } catch (DomainExceptions.ExternalServiceException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new DomainExceptions.ExternalServiceException("患者档案不可用，不能输出未脱敏内容");
+        }
+    }
+
     private List<String> secretNames(long encounterId) {
         if (encounterId <= 0L) {
             return List.of();
         }
-        try {
-            InpatientEncounterEntity encounter = encounterMapper.selectById(encounterId);
-            if (encounter == null || encounter.getPatientId() == null) {
-                return List.of();
-            }
-            PatientPort.PatientBasic patient = patientPort.getPatientBasic(
-                    EmrIds.text(encounter.getPatientId()),
-                    new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null));
-            if (patient == null || patient.patientName() == null || patient.patientName().isBlank()) {
-                return List.of();
-            }
-            return List.of(patient.patientName());
-        } catch (RuntimeException ex) {
+        InpatientEncounterEntity encounter = encounterMapper.selectById(encounterId);
+        if (encounter == null || encounter.getPatientId() == null) {
             return List.of();
         }
+        PatientPort.PatientBasic patient = patientPort.getPatientBasic(
+                EmrIds.text(encounter.getPatientId()),
+                new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null));
+        if (patient == null || patient.patientName() == null || patient.patientName().isBlank()) {
+            return List.of();
+        }
+        return List.of(patient.patientName());
     }
 
     private static String confirmationOf(ToolExecuteRequest command, Map<String, Object> args) {
@@ -641,5 +985,11 @@ public class AiToolService {
             return null;
         }
         return value.length() <= max ? value : value.substring(0, max);
+    }
+
+    private record RedactedBody(Map<String, Object> body, List<String> secrets) {
+    }
+
+    private record AuditText(long encounterId, String argsJson, String summaryJson) {
     }
 }

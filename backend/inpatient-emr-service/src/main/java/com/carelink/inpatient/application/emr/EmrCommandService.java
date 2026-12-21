@@ -27,6 +27,7 @@ import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
 import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.RegistrationSummary;
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
@@ -34,6 +35,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersion
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrSignatureEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrTemplateEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrConflictMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
@@ -83,6 +85,7 @@ public class EmrCommandService {
     private final EmrArchiveMapper archiveMapper;
     private final EmrTemplateMapper templateMapper;
     private final InpatientEncounterMapper encounterMapper;
+    private final ConsultationRecordMapper consultationMapper;
     private final StaffPort staffPort;
     private final OutpatientPort outpatientPort;
     private final IdempotencyGuard idempotencyGuard;
@@ -110,7 +113,8 @@ public class EmrCommandService {
             Clock clock,
             PlatformTransactionManager transactionManager,
             EmrProperties emrProperties,
-            SecurityProperties securityProperties
+            SecurityProperties securityProperties,
+            ConsultationRecordMapper consultationMapper
     ) {
         this.recordMapper = recordMapper;
         this.versionMapper = versionMapper;
@@ -119,6 +123,7 @@ public class EmrCommandService {
         this.archiveMapper = archiveMapper;
         this.templateMapper = templateMapper;
         this.encounterMapper = encounterMapper;
+        this.consultationMapper = consultationMapper;
         this.staffPort = staffPort;
         this.outpatientPort = outpatientPort;
         this.idempotencyGuard = idempotencyGuard;
@@ -395,6 +400,7 @@ public class EmrCommandService {
                 fresh.setSignedBy(doctorId);
                 fresh.setUpdatedBy(EmrRules.actorId(actor));
                 touch(fresh);
+                lockConsultationSigned(fresh.getId(), EmrRules.actorId(actor));
                 return new SignResult(
                         EmrRules.text(fresh.getId()),
                         EmrRules.text(freshVersion.getId()),
@@ -826,6 +832,20 @@ public class EmrCommandService {
                 .eq(EmrArchiveEntity::getRecordId, recordId)
                 .eq(EmrArchiveEntity::getQcRevisionNotice, 1));
         return count != null && count > 0;
+    }
+
+    private void lockConsultationSigned(long recordId, long userId) {
+        List<ConsultationRecordEntity> rows = consultationMapper.selectList(new LambdaQueryWrapper<ConsultationRecordEntity>()
+                .eq(ConsultationRecordEntity::getEmrRecordId, recordId)
+                .last("FOR UPDATE"));
+        for (ConsultationRecordEntity row : rows) {
+            if ("RECORD_SIGNED".equals(row.getStatus())) {
+                continue;
+            }
+            row.setStatus("RECORD_SIGNED");
+            row.setUpdatedBy(userId);
+            PersistenceFailures.update(() -> consultationMapper.updateById(row), "问诊记录状态冲突");
+        }
     }
 
     private void touch(EmrRecordEntity record) {

@@ -9,6 +9,8 @@ import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
 import com.carelink.inpatient.application.ai.RagRanking.Retrieval;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.consultation.ConsultationAccess;
+import com.carelink.inpatient.application.consultation.ConsultationRules;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.emr.EmrIds;
 import com.carelink.inpatient.application.emr.EmrRedactor;
@@ -23,6 +25,8 @@ import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructure
 import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredResponse;
 import com.carelink.inpatient.infrastructure.integration.port.AiPort.InpatientAiScene;
 import com.carelink.inpatient.infrastructure.integration.port.DiagnosticPort;
+import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
@@ -69,6 +73,8 @@ public class AiGenerationService {
 
     private static final Set<String> TYPES = Set.of(
             "ADMISSION", "FIRST_COURSE", "WARD_ROUND", "DAILY_COURSE", "RESCUE", "DISCHARGE", "SUMMARY");
+    private static final Set<String> OUTPATIENT_TYPES = Set.of(
+            "OUTPATIENT_INITIAL", "OUTPATIENT_FOLLOWUP", "EMERGENCY_NOTE");
     private static final Set<String> OPEN = Set.of("PRE_ADMISSION", "IN_HOSPITAL", "PENDING_DISCHARGE");
     private static final Set<String> CANCELABLE = Set.of("QUEUED", "RUNNING");
 
@@ -88,6 +94,8 @@ public class AiGenerationService {
     private final IdempotencyGuard idempotencyGuard;
     private final AiWrites writes;
     private final Executor executor;
+    private final ConsultationRecordMapper consultationMapper;
+    private final ConsultationAccess consultationAccess;
 
     public AiGenerationService(
             EmrAiGenerationMapper generationMapper,
@@ -105,7 +113,9 @@ public class AiGenerationService {
             RagKnowledgeService ragKnowledgeService,
             IdempotencyGuard idempotencyGuard,
             AiWrites writes,
-            @Qualifier("aiGenerationExecutor") Executor executor
+            @Qualifier("aiGenerationExecutor") Executor executor,
+            ConsultationRecordMapper consultationMapper,
+            ConsultationAccess consultationAccess
     ) {
         this.generationMapper = generationMapper;
         this.snapshotMapper = snapshotMapper;
@@ -123,6 +133,8 @@ public class AiGenerationService {
         this.idempotencyGuard = idempotencyGuard;
         this.writes = writes;
         this.executor = executor;
+        this.consultationMapper = consultationMapper;
+        this.consultationAccess = consultationAccess;
     }
 
     public GenerationTask start(String encounterId, String idempotencyKey, GenerateEmrRequest command) {
@@ -174,7 +186,89 @@ public class AiGenerationService {
             long generationId = EmrIds.parse(queued.generationId(), "生成任务编号");
             executor.execute(() -> run(new Job(
                     generationId, encounterIdValue, template.getId(), recordType, command.recordDate(),
-                    instruction, existing, List.copyOf(additionalSourceIds), snapshot)));
+                    instruction, existing, List.copyOf(additionalSourceIds), snapshot,
+                    null, null, ConsultationRules.INPATIENT, encounter.getPatientId(), encounter.getAdmittingDepartmentId())));
+        }
+        return queued;
+    }
+
+    public GenerationTask startFromConsultation(String consultationId, String idempotencyKey, GenerateEmrRequest command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("请求体不能为空");
+        }
+        long consultationKey = EmrIds.parse(consultationId, "问诊编号");
+        ConsultationRecordEntity located = requireConsultation(consultationKey);
+        if (command.templateCode() == null || command.templateCode().isBlank()) {
+            throw new DomainExceptions.ValidationException("模板编码不能为空");
+        }
+        if (command.recordDate() == null) {
+            throw new DomainExceptions.ValidationException("病历日期不能为空");
+        }
+        Long existing = command.existingRecordId() == null || command.existingRecordId().isBlank()
+                ? null
+                : EmrIds.parse(command.existingRecordId(), "病历编号");
+        AtomicBoolean created = new AtomicBoolean(false);
+        long[] doctorIdHolder = new long[1];
+        String[] instructionHolder = new String[1];
+        String[] recordTypeHolder = new String[1];
+        EmrTemplateEntity[] templateHolder = new EmrTemplateEntity[1];
+        List<String>[] sourcesHolder = new List[]{List.of()};
+        GenerationTask queued = idempotencyGuard.execute(
+                actor.userId(),
+                "G-09:" + consultationKey,
+                idempotencyKey,
+                writes.json(command),
+                () -> {
+                    writes.refresh();
+                    ConsultationRecordEntity fresh = requireConsultation(consultationKey);
+                    StaffPort.DoctorBrief doctor = consultationAccess.assertCanWrite(actor, fresh);
+                    if (ConsultationRules.RECORD_SIGNED.equals(fresh.getStatus())) {
+                        throw new DomainExceptions.StateConflictException("问诊已签名，不能再次生成病历");
+                    }
+                    requireComplete(fresh);
+                    String recordType = recordTypeFor(fresh.getEmrCategory(), command.recordType());
+                    EmrTemplateEntity template = requireTemplate(command.templateCode().trim(), recordType);
+                    long doctorId = EmrIds.parse(doctor.doctorId(), "医生编号");
+                    List<String> secrets = consultationSecrets(fresh, doctor);
+                    recordTypeHolder[0] = recordType;
+                    templateHolder[0] = template;
+                    String instruction = EmrRedactor.redact(command.instruction(), secrets);
+                    List<String> additionalSourceIds = new ArrayList<>();
+                    if (command.additionalSourceIds() != null) {
+                        for (String sourceId : command.additionalSourceIds()) {
+                            if (sourceId != null && !sourceId.isBlank()) {
+                                additionalSourceIds.add(EmrRedactor.redact(sourceId, secrets));
+                            }
+                        }
+                    }
+                    ActorSnapshot snapshot = ActorSnapshot.from(actor, doctorId, TraceContext.currentTraceId());
+                    doctorIdHolder[0] = doctorId;
+                    instructionHolder[0] = instruction;
+                    sourcesHolder[0] = List.copyOf(additionalSourceIds);
+                    GenerationTask task = writes.write(() -> insertQueuedConsultation(
+                            snapshot, fresh, template, recordType, instruction, idempotencyKey));
+                    created.set(true);
+                    return task;
+                });
+        if (created.get()) {
+            long generationId = EmrIds.parse(queued.generationId(), "生成任务编号");
+            executor.execute(() -> run(new Job(
+                    generationId,
+                    located.getEncounterId(),
+                    templateHolder[0].getId(),
+                    recordTypeHolder[0],
+                    command.recordDate(),
+                    instructionHolder[0],
+                    existing,
+                    sourcesHolder[0],
+                    ActorSnapshot.from(actor, doctorIdHolder[0], TraceContext.currentTraceId()),
+                    located.getId(),
+                    located.getRegistrationId(),
+                    located.getEmrCategory(),
+                    located.getPatientId(),
+                    located.getDepartmentId()
+            )));
         }
         return queued;
     }
@@ -184,7 +278,7 @@ public class AiGenerationService {
                 RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
                 RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER, RoleCode.ADMIN);
         EmrAiGenerationEntity row = requireGeneration(EmrIds.parse(generationId, "生成任务编号"));
-        assertScope(actor, requireEncounter(row.getEncounterId()));
+        authorize(actor, row);
         return toTask(row);
     }
 
@@ -198,7 +292,7 @@ public class AiGenerationService {
                 writes.write(() -> {
                     writes.refresh();
                     EmrAiGenerationEntity row = lockGeneration(id);
-                    assertScope(actor, requireEncounter(row.getEncounterId()));
+                    authorize(actor, row);
                     if (!Objects.equals(row.getVersion(), command.version().intValue())) {
                         throw DomainExceptions.ConcurrencyConflictException.versionConflict(PersistenceFailures.VERSION_CONFLICT_MESSAGE);
                     }
@@ -220,8 +314,8 @@ public class AiGenerationService {
             if (!markRunning(job.generationId())) {
                 return;
             }
-            DraftContext context = collect(job);
-            writes.write(() -> save(job, context, started));
+            DraftContext context = job.consultationId() == null ? collect(job) : collectConsultation(job);
+            writes.write(() -> job.consultationId() == null ? save(job, context, started) : saveConsultation(job, context, started));
         } catch (RuntimeException ex) {
             markFailed(job.generationId(), ex);
         }
@@ -311,6 +405,7 @@ public class AiGenerationService {
         for (String sourceId : job.additionalSourceIds()) {
             sourceNode.add(sourceId);
         }
+        addGenerationTools(input);
         AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest(
                 job.actor().traceId() + "-" + job.generationId(),
                 InpatientAiScene.EMR_GENERATION,
@@ -567,6 +662,455 @@ public class AiGenerationService {
         return "参考诊断：" + safeDiagnosis + "。正文待医生确认，模型未返回可引用事实。";
     }
 
+    private DraftContext collectConsultation(Job job) {
+        ConsultationRecordEntity consultation = requireConsultation(job.consultationId());
+        boolean outpatient = ConsultationRules.OUTPATIENT.equals(consultation.getEmrCategory());
+        PatientAccessContext access = outpatient
+                ? new PatientAccessContext(
+                PatientAccessContext.PURPOSE_OUTPATIENT, null, null, EmrIds.text(consultation.getRegistrationId()))
+                : new PatientAccessContext(
+                PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(consultation.getEncounterId()), null);
+        String patientId = EmrIds.text(consultation.getPatientId());
+        PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
+        PatientPort.AllergyProfile allergies = patientPort.getAllergies(patientId, access);
+        List<String> secrets = new ArrayList<>();
+        if (patient.patientName() != null) {
+            secrets.add(patient.patientName());
+        }
+        String departmentId = consultation.getDepartmentId() == null ? null : Long.toString(consultation.getDepartmentId());
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), departmentId);
+        if (doctor.doctorName() != null) {
+            secrets.add(doctor.doctorName());
+        }
+        if (doctor.employeeNo() != null) {
+            secrets.add(doctor.employeeNo());
+        }
+        String chief = redactField(consultation.getChiefComplaint(), secrets);
+        String present = redactField(consultation.getPresentIllness(), secrets);
+        String past = redactField(consultation.getPastHistory(), secrets);
+        String exam = redactField(consultation.getPhysicalExam(), secrets);
+        String diagnosis = redactField(consultation.getInitialDiagnosis(), secrets);
+        String note = redactField(consultation.getNote(), secrets);
+        String instruction = EmrRedactor.redact(job.instruction(), secrets);
+        String retrievalQuery = chief + " " + present + " " + diagnosis + " " + instruction;
+        Retrieval retrieval = ragKnowledgeService.retrieve(retrievalQuery, consultation.getPatientId(), consultation.getEncounterId());
+        List<HistoryHit> history = redactHistory(retrieval.history(), secrets);
+        ObjectNode input = writes.objectMapper.createObjectNode();
+        input.put("consultationId", EmrIds.text(consultation.getId()));
+        input.put("emrCategory", consultation.getEmrCategory());
+        input.put("recordType", job.recordType());
+        input.put("chiefComplaint", chief);
+        input.put("presentIllness", present);
+        input.put("pastHistory", past);
+        input.put("physicalExam", exam);
+        input.put("initialDiagnosis", diagnosis);
+        input.put("note", note);
+        input.put("instruction", instruction);
+        input.put("allergyStatus", allergies.allergyStatus());
+        input.put("ragDegraded", retrieval.degraded());
+        if (retrieval.degradeReason() != null) {
+            input.put("degradeReason", retrieval.degradeReason());
+        }
+        var allergyItems = input.putArray("allergies");
+        for (PatientPort.AllergyItem item : allergies.items()) {
+            ObjectNode row = allergyItems.addObject();
+            row.put("allergen", EmrRedactor.redact(item.allergenName(), secrets));
+            row.put("severity", item.severity());
+            row.put("status", item.status());
+        }
+        var guidelineNode = input.putArray("guidelineHits");
+        for (GuidelineHit hit : retrieval.guidelines()) {
+            ObjectNode item = guidelineNode.addObject();
+            item.put("docCode", hit.docCode());
+            item.put("version", hit.version());
+            item.put("title", EmrRedactor.redact(hit.title(), secrets));
+            item.put("score", hit.score());
+        }
+        var historyInput = input.putArray("history");
+        for (HistoryHit hit : history) {
+            ObjectNode item = historyInput.addObject();
+            item.put("kind", hit.kind());
+            item.put("ref", hit.ref());
+            item.put("excerpt", hit.excerpt());
+        }
+        boolean diagnosticMissing = consultation.getEncounterId() == null;
+        input.put("diagnosticMissing", diagnosticMissing);
+        var labNode = input.putArray("labs");
+        var examNode = input.putArray("exams");
+        if (!diagnosticMissing) {
+            String encounterText = EmrIds.text(consultation.getEncounterId());
+            for (DiagnosticPort.LabResult lab : diagnosticPort.getLabResults(encounterText)) {
+                ObjectNode item = labNode.addObject();
+                item.put("itemName", EmrRedactor.redact(lab.itemName(), secrets));
+                item.put("sourceLabel", lab.sourceLabel());
+                item.put("verified", lab.verified());
+            }
+            for (DiagnosticPort.ExamReport report : diagnosticPort.getExamReports(encounterText)) {
+                ObjectNode item = examNode.addObject();
+                item.put("itemName", EmrRedactor.redact(report.itemName(), secrets));
+                item.put("sourceLabel", report.sourceLabel());
+                item.put("verified", report.verified());
+            }
+        }
+        addGenerationTools(input);
+        AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest(
+                job.actor().traceId() + "-" + job.generationId(),
+                InpatientAiScene.EMR_GENERATION,
+                "1",
+                input
+        ));
+        String warning = ai.output() == null ? "" : ai.output().path("warnings").toString();
+        String draftText = ai.output() == null ? "" : ai.output().path("draftText").asText("");
+        EmrTemplateEntity template = templateMapper.selectById(job.templateId());
+        List<SectionView> sections = consultationSections(template, consultation, secrets, EmrRedactor.redact(draftText, secrets));
+        ObjectNode manifest = writes.objectMapper.createObjectNode();
+        manifest.put("ragDegraded", retrieval.degraded());
+        manifest.put("degraded", retrieval.degraded());
+        if (retrieval.degradeReason() != null) {
+            manifest.put("degradeReason", retrieval.degradeReason());
+        }
+        manifest.put("allergyStatus", allergies.allergyStatus() == null ? "" : allergies.allergyStatus());
+        manifest.put("chiefComplaint", chief);
+        manifest.put("presentIllness", present);
+        manifest.put("pastHistory", past);
+        manifest.put("physicalExam", exam);
+        manifest.put("initialDiagnosis", diagnosis);
+        manifest.put("note", note);
+        var guidelines = manifest.putArray("guidelineHits");
+        for (GuidelineHit hit : retrieval.guidelines()) {
+            ObjectNode item = guidelines.addObject();
+            item.put("docCode", hit.docCode());
+            item.put("version", hit.version());
+            item.put("title", EmrRedactor.redact(hit.title(), secrets));
+            item.put("score", hit.score());
+        }
+        var historyNode = manifest.putArray("historyHits");
+        for (HistoryHit hit : history) {
+            ObjectNode item = historyNode.addObject();
+            item.put("kind", hit.kind());
+            item.put("ref", hit.ref());
+            item.put("excerpt", hit.excerpt());
+        }
+        if (warning != null && !warning.isBlank()) {
+            manifest.put("warning", EmrRedactor.redact(warning, secrets));
+        }
+        String manifestJson = EmrRedactor.redact(writes.json(manifest), secrets);
+        return new DraftContext(sections, manifestJson, retrieval, warning, secrets, instruction);
+    }
+
+    private Boolean saveConsultation(Job job, DraftContext context, long startedNanos) {
+        writes.refresh();
+        EmrAiGenerationEntity generation = lockGeneration(job.generationId());
+        if ("CANCELLED".equals(generation.getStatus())) {
+            return Boolean.TRUE;
+        }
+        ConsultationRecordEntity consultation = lockConsultation(job.consultationId());
+        if (ConsultationRules.RECORD_SIGNED.equals(consultation.getStatus())) {
+            throw new DomainExceptions.StateConflictException("问诊已签名，不能回写生成结果");
+        }
+        EmrTemplateEntity template = templateMapper.selectById(job.templateId());
+        if (template == null) {
+            throw new DomainExceptions.ResourceNotFoundException("病历模板不存在");
+        }
+        StoredView stored = EmrTexts.store(writes.objectMapper, context.sections());
+        long userId = userId(generation);
+        EmrRecordEntity existingDraft = resolveConsultationDraft(job, consultation);
+        final EmrRecordEntity record;
+        int versionNo;
+        if (existingDraft == null) {
+            record = newConsultationRecord(job, consultation, template, userId);
+            versionNo = 1;
+        } else {
+            record = existingDraft;
+            Integer max = versionMapper.selectList(new LambdaQueryWrapper<EmrRecordVersionEntity>()
+                            .eq(EmrRecordVersionEntity::getRecordId, record.getId())).stream()
+                    .map(EmrRecordVersionEntity::getVersionNo)
+                    .max(Integer::compareTo)
+                    .orElse(0);
+            versionNo = max + 1;
+        }
+        EmrRecordVersionEntity version = new EmrRecordVersionEntity();
+        version.setRecordId(record.getId());
+        version.setVersionNo(versionNo);
+        version.setContentJson(stored.json());
+        version.setPlainText(EmrRedactor.redact(stored.plain(), context.secrets()));
+        version.setContentHash(stored.hash());
+        version.setSource("AI_GENERATED");
+        version.setChangeReason("AI 起草初稿，需医生审阅");
+        version.setAiGenerationId(generation.getId());
+        version.setVersionStatus("DRAFT");
+        version.setCreatedBy(userId);
+        AiWrites.insert(() -> versionMapper.insert(version), "病历版本已存在");
+        record.setCurrentVersionId(version.getId());
+        record.setUpdatedBy(userId);
+        PersistenceFailures.update(() -> recordMapper.updateById(record), "病历状态冲突");
+        insertEvidence(version.getId(), context, userId);
+        AiContextSnapshotEntity snapshot = new AiContextSnapshotEntity();
+        snapshot.setGenerationId(generation.getId());
+        snapshot.setEncounterId(consultation.getEncounterId());
+        snapshot.setRegistrationId(consultation.getRegistrationId());
+        snapshot.setConsultationId(consultation.getId());
+        snapshot.setSnapshotHash(EmrTexts.sha256(context.manifestJson()));
+        snapshot.setSourceManifestJson(context.manifestJson());
+        snapshot.setTokenCount(context.manifestJson().length());
+        snapshot.setRedactionPolicy("CLINICAL_REDACTION_V1");
+        snapshot.setExpiresAt(writes.now().plusHours(24));
+        snapshot.setCreatedBy(userId);
+        AiWrites.insert(() -> snapshotMapper.insert(snapshot), "上下文快照已存在");
+        int duration = (int) Math.min(Integer.MAX_VALUE, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos));
+        generation.setStatus("SUCCEEDED");
+        generation.setProgressStage("SAVING");
+        generation.setProgressPercent(100);
+        generation.setRecordId(record.getId());
+        generation.setResultVersionId(version.getId());
+        generation.setContextSnapshotId(snapshot.getId());
+        generation.setModelName("stub");
+        generation.setPromptVersion("1");
+        generation.setTokenIn(Math.max(1, context.instruction().length()));
+        generation.setTokenOut(Math.max(1, stored.plain().length()));
+        generation.setDurationMs(duration);
+        generation.setFinishedAt(writes.now());
+        generation.setUpdatedBy(userId);
+        PersistenceFailures.update(() -> generationMapper.updateById(generation), "生成任务冲突");
+        writes.refresh();
+        ConsultationRecordEntity current = lockConsultation(consultation.getId());
+        if (!ConsultationRules.RECORD_SIGNED.equals(current.getStatus())) {
+            current.setStatus(ConsultationRules.RECORD_GENERATED);
+            current.setEmrRecordId(record.getId());
+            current.setAiGenerationId(generation.getId());
+            current.setUpdatedBy(userId);
+            PersistenceFailures.update(() -> consultationMapper.updateById(current), "问诊记录状态冲突");
+        }
+        return Boolean.TRUE;
+    }
+
+    private EmrRecordEntity resolveConsultationDraft(Job job, ConsultationRecordEntity consultation) {
+        if (job.existingRecordId() != null) {
+            EmrRecordEntity record = lockRecord(job.existingRecordId());
+            assertDraftOwned(record, consultation);
+            return record;
+        }
+        if (consultation.getEmrRecordId() == null) {
+            return null;
+        }
+        EmrRecordEntity linked = recordMapper.selectById(consultation.getEmrRecordId());
+        if (linked == null || !"DRAFT".equals(linked.getStatus()) || linked.getArchivedAt() != null) {
+            return null;
+        }
+        EmrRecordEntity locked = lockRecord(linked.getId());
+        assertDraftOwned(locked, consultation);
+        return locked;
+    }
+
+    private static void assertDraftOwned(EmrRecordEntity record, ConsultationRecordEntity consultation) {
+        if (!"DRAFT".equals(record.getStatus()) || record.getArchivedAt() != null) {
+            throw new DomainExceptions.StateConflictException("只能向未签名草稿追加 AI 版本");
+        }
+        if (ConsultationRules.OUTPATIENT.equals(consultation.getEmrCategory())) {
+            if (!Objects.equals(record.getRegistrationId(), consultation.getRegistrationId())) {
+                throw new DomainExceptions.ValidationException("病历不属于当前门诊问诊");
+            }
+            return;
+        }
+        if (!Objects.equals(record.getEncounterId(), consultation.getEncounterId())) {
+            throw new DomainExceptions.ValidationException("病历不属于当前住院记录");
+        }
+    }
+
+    private EmrRecordEntity newConsultationRecord(
+            Job job,
+            ConsultationRecordEntity consultation,
+            EmrTemplateEntity template,
+            long userId
+    ) {
+        LambdaQueryWrapper<EmrRecordEntity> countQuery = new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getRecordType, job.recordType())
+                .eq(EmrRecordEntity::getRecordDate, job.recordDate());
+        if (ConsultationRules.OUTPATIENT.equals(consultation.getEmrCategory())) {
+            countQuery.eq(EmrRecordEntity::getRegistrationId, consultation.getRegistrationId());
+        } else {
+            countQuery.eq(EmrRecordEntity::getEncounterId, consultation.getEncounterId());
+        }
+        Long existing = recordMapper.selectCount(countQuery);
+        int seq = existing == null ? 1 : existing.intValue() + 1;
+        EmrRecordEntity record = new EmrRecordEntity();
+        record.setVersion(0);
+        record.setRecordNo("EMR" + IdWorker.getIdStr());
+        record.setEncounterId(consultation.getEncounterId());
+        record.setPatientId(consultation.getPatientId());
+        record.setEmrCategory(consultation.getEmrCategory());
+        record.setRegistrationId(consultation.getRegistrationId());
+        record.setRecordType(job.recordType());
+        record.setTitle(template.getName());
+        record.setRecordDate(job.recordDate());
+        record.setRecordSeq(seq);
+        record.setTemplateId(template.getId());
+        record.setTemplateVersion(template.getTemplateVersion());
+        record.setAuthorDoctorId(job.actor().doctorId());
+        record.setDepartmentId(consultation.getDepartmentId());
+        record.setStatus("DRAFT");
+        record.setCreationSource("AI_ASSISTED");
+        record.setReviewStage("RESIDENT_DRAFT");
+        record.setQcStatus("ON_TIME");
+        record.setCreatedBy(userId);
+        record.setUpdatedBy(userId);
+        AiWrites.insert(() -> recordMapper.insert(record), "病历已存在");
+        return record;
+    }
+
+    private GenerationTask insertQueuedConsultation(
+            ActorSnapshot actor,
+            ConsultationRecordEntity consultation,
+            EmrTemplateEntity template,
+            String recordType,
+            String instruction,
+            String idempotencyKey
+    ) {
+        EmrAiGenerationEntity row = new EmrAiGenerationEntity();
+        row.setVersion(0);
+        row.setGenerationNo("G" + IdWorker.getIdStr());
+        row.setEncounterId(consultation.getEncounterId());
+        row.setEmrCategory(consultation.getEmrCategory());
+        row.setRegistrationId(consultation.getRegistrationId());
+        row.setConsultationId(consultation.getId());
+        row.setTemplateId(template.getId());
+        row.setRecordType(recordType);
+        row.setInstruction(clip(instruction, 4000));
+        row.setRequestedBy(actor.doctorId());
+        row.setPromptVersion("1");
+        row.setModelName("stub");
+        row.setStatus("QUEUED");
+        row.setProgressStage("CONTEXT");
+        row.setProgressPercent(10);
+        row.setIdempotencyKey(idempotencyKey);
+        row.setCreatedBy(EmrIds.parse(actor.userId(), "操作者编号"));
+        row.setUpdatedBy(row.getCreatedBy());
+        AiWrites.insert(() -> generationMapper.insert(row), "生成任务已存在");
+        return toTask(row);
+    }
+
+    private List<SectionView> consultationSections(
+            EmrTemplateEntity template,
+            ConsultationRecordEntity consultation,
+            List<String> secrets,
+            String draftText
+    ) {
+        List<SectionView> sections = new ArrayList<>();
+        JsonNode schema = template == null ? null : ConfigJson.read(writes.objectMapper, template.getSectionSchemaJson());
+        JsonNode nodes = schema == null ? null : schema.get("sections");
+        if (nodes != null && nodes.isArray() && !nodes.isEmpty()) {
+            for (JsonNode node : nodes) {
+                String code = node.path("code").asText("section");
+                String title = node.path("title").asText(code);
+                sections.add(new SectionView(code, title, redactField(sectionText(code, consultation, draftText), secrets)));
+            }
+        }
+        if (sections.isEmpty()) {
+            sections.add(new SectionView("chiefComplaint", "主诉", redactField(consultation.getChiefComplaint(), secrets)));
+            sections.add(new SectionView("presentIllness", "现病史", redactField(firstText(draftText, consultation.getPresentIllness()), secrets)));
+            sections.add(new SectionView("pastHistory", "既往史", redactField(consultation.getPastHistory(), secrets)));
+            sections.add(new SectionView("initialDiagnosis", "初步诊断", redactField(consultation.getInitialDiagnosis(), secrets)));
+        }
+        return sections;
+    }
+
+    private static String sectionText(String code, ConsultationRecordEntity row, String draftText) {
+        String value = switch (code) {
+            case "chiefComplaint" -> row.getChiefComplaint();
+            case "presentIllness" -> firstText(draftText, row.getPresentIllness());
+            case "pastHistory" -> row.getPastHistory();
+            case "physicalExam" -> row.getPhysicalExam();
+            case "initialDiagnosis", "diagnosis" -> row.getInitialDiagnosis();
+            case "note" -> row.getNote();
+            default -> row.getChiefComplaint();
+        };
+        if (value == null || value.isBlank()) {
+            return row.getChiefComplaint();
+        }
+        return value;
+    }
+
+    private void authorize(AuthenticatedActor actor, EmrAiGenerationEntity row) {
+        if (row.getEncounterId() != null) {
+            assertScope(actor, requireEncounter(row.getEncounterId()));
+            return;
+        }
+        consultationAccess.assertGenerationVisible(actor, row.getRegistrationId(), row.getRequestedBy());
+    }
+
+    private void addGenerationTools(ObjectNode input) {
+        var allowed = input.putArray("allowedTools");
+        for (String name : AiToolCatalog.emrGenerationTools()) {
+            if (AiToolCatalog.allowedForEmrGeneration(name)) {
+                allowed.add(name);
+            }
+        }
+    }
+
+    private ConsultationRecordEntity requireConsultation(long id) {
+        ConsultationRecordEntity row = consultationMapper.selectById(id);
+        if (row == null) {
+            throw new DomainExceptions.ResourceNotFoundException("问诊记录不存在");
+        }
+        return row;
+    }
+
+    private ConsultationRecordEntity lockConsultation(long id) {
+        List<ConsultationRecordEntity> rows = consultationMapper.selectList(new LambdaQueryWrapper<ConsultationRecordEntity>()
+                .eq(ConsultationRecordEntity::getId, id)
+                .last("FOR UPDATE"));
+        if (rows.isEmpty()) {
+            throw new DomainExceptions.ResourceNotFoundException("问诊记录不存在");
+        }
+        return rows.get(0);
+    }
+
+    private List<String> consultationSecrets(ConsultationRecordEntity consultation, StaffPort.DoctorBrief doctor) {
+        List<String> secrets = new ArrayList<>();
+        boolean outpatient = ConsultationRules.OUTPATIENT.equals(consultation.getEmrCategory());
+        PatientAccessContext access = outpatient
+                ? new PatientAccessContext(
+                PatientAccessContext.PURPOSE_OUTPATIENT, null, null, EmrIds.text(consultation.getRegistrationId()))
+                : new PatientAccessContext(
+                PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(consultation.getEncounterId()), null);
+        PatientPort.PatientBasic patient = patientPort.getPatientBasic(EmrIds.text(consultation.getPatientId()), access);
+        if (patient != null && patient.patientName() != null && !patient.patientName().isBlank()) {
+            secrets.add(patient.patientName());
+        }
+        if (doctor != null && doctor.doctorName() != null && !doctor.doctorName().isBlank()) {
+            secrets.add(doctor.doctorName());
+        }
+        if (doctor != null && doctor.employeeNo() != null && !doctor.employeeNo().isBlank()) {
+            secrets.add(doctor.employeeNo());
+        }
+        return secrets;
+    }
+
+    private static void requireComplete(ConsultationRecordEntity row) {
+        if (ConsultationRules.blank(row.getChiefComplaint())
+                || ConsultationRules.blank(row.getPresentIllness())
+                || ConsultationRules.blank(row.getPastHistory())
+                || ConsultationRules.blank(row.getInitialDiagnosis())) {
+            throw new DomainExceptions.AiOutputValidationException("问诊主诉、现病史、既往史和初步诊断不完整，不能生成病历");
+        }
+    }
+
+    private static String recordTypeFor(String category, String raw) {
+        Set<String> allowed = ConsultationRules.OUTPATIENT.equals(category) ? OUTPATIENT_TYPES : TYPES;
+        return oneOf(raw, allowed, "文书类型");
+    }
+
+    private static String redactField(String value, List<String> secrets) {
+        return EmrRedactor.redact(value == null ? "" : value, secrets);
+    }
+
+    private static String firstText(String preferred, String fallback) {
+        if (preferred != null && !preferred.isBlank() && !"null".equals(preferred)) {
+            return preferred;
+        }
+        return fallback;
+    }
+
     private GenerationTask insertQueued(
             ActorSnapshot actor,
             InpatientEncounterEntity encounter,
@@ -580,6 +1124,7 @@ public class AiGenerationService {
         row.setVersion(0);
         row.setGenerationNo("G" + IdWorker.getIdStr());
         row.setEncounterId(encounter.getId());
+        row.setEmrCategory(ConsultationRules.INPATIENT);
         row.setTemplateId(template.getId());
         row.setRecordType(recordType);
         row.setInstruction(clip(instruction, 4000));
@@ -730,7 +1275,12 @@ public class AiGenerationService {
                 row.getModelName(),
                 offset(row.getStartedAt()),
                 offset(row.getFinishedAt()),
-                offset(row.getCreatedAt())
+                offset(row.getCreatedAt()),
+                EmrIds.text(row.getConsultationId()),
+                row.getEmrCategory() == null || row.getEmrCategory().isBlank()
+                        ? ConsultationRules.INPATIENT
+                        : row.getEmrCategory(),
+                EmrIds.text(row.getRegistrationId())
         );
     }
 
@@ -755,14 +1305,19 @@ public class AiGenerationService {
 
     private record Job(
             long generationId,
-            long encounterId,
+            Long encounterId,
             long templateId,
             String recordType,
             LocalDate recordDate,
             String instruction,
             Long existingRecordId,
             List<String> additionalSourceIds,
-            ActorSnapshot actor
+            ActorSnapshot actor,
+            Long consultationId,
+            Long registrationId,
+            String emrCategory,
+            Long patientId,
+            Long departmentId
     ) {
     }
 

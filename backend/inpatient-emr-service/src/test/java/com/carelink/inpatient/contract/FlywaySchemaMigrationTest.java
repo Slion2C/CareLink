@@ -25,14 +25,14 @@ class FlywaySchemaMigrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("Flyway 迁移后应存在全部 38 张住院业务表（不含 flyway_schema_history）")
-    void shouldCreateAll38InpatientTables() {
+    @DisplayName("Flyway 迁移后应存在全部 39 张住院与医生问病业务表（不含 flyway_schema_history）")
+    void shouldCreateAll39InpatientTables() {
         List<String> tables = jdbcTemplate.queryForList(
                 "SELECT LOWER(TABLE_NAME) FROM INFORMATION_SCHEMA.TABLES " +
                         "WHERE TABLE_SCHEMA = SCHEMA() AND LOWER(TABLE_NAME) <> 'flyway_schema_history'",
                 String.class
         );
-        assertThat(tables).hasSize(38);
+        assertThat(tables).hasSize(39);
         assertThat(tables).contains(
                 "ward", "room_type", "room", "bed", "care_level",
                 "inpatient_application", "inpatient_encounter", "bed_assignment", "doctor_assignment", "ai_recommendation",
@@ -41,7 +41,7 @@ class FlywaySchemaMigrationTest {
                 "doctor_intent", "emr_template", "emr_record", "emr_record_version", "emr_evidence",
                 "emr_ai_generation", "ai_context_snapshot", "ai_tool_call", "emr_signature", "emr_archive",
                 "inpatient_discharge", "critical_value_alert", "ward_floor_layout", "nurse_zone", "nurse_zone_room",
-                "emr_conflict", "rag_knowledge_doc", "rag_skill"
+                "emr_conflict", "rag_knowledge_doc", "rag_skill", "consultation_record"
         );
     }
 
