@@ -23,7 +23,7 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-final class EmrValidation {
+public final class EmrValidation {
 
     private static final List<Pattern> DENIAL_PATTERNS = List.of(
             Pattern.compile("未发现明确(?:药物[/、]食物|食物[/、]药物|药物|食物)?过敏史"),
@@ -39,16 +39,16 @@ final class EmrValidation {
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
-    EmrValidation(PatientPort patientPort, ObjectMapper objectMapper, Clock clock) {
+    public EmrValidation(PatientPort patientPort, ObjectMapper objectMapper, Clock clock) {
         this.patientPort = patientPort;
         this.objectMapper = objectMapper;
         this.clock = clock;
     }
 
-    record Draft(String sectionCode, String wrongText, String actualFact, String suggestedFix) {
+    public record Draft(String sectionCode, String wrongText, String actualFact, String suggestedFix) {
     }
 
-    record Outcome(List<ValidationIssue> issues, List<Draft> drafts) {
+    public record Outcome(List<ValidationIssue> issues, List<Draft> drafts) {
         int blockingCount() {
             return (int) issues.stream().filter(issue -> EmrRules.BLOCKING.equals(issue.severity())).count();
         }
@@ -62,7 +62,7 @@ final class EmrValidation {
         }
     }
 
-    Outcome evaluate(
+    public Outcome evaluate(
             EmrRecordEntity record,
             EmrRecordVersionEntity version,
             EmrTemplateEntity template,

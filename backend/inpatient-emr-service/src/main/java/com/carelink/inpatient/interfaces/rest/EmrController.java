@@ -1,6 +1,12 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveEmrRequest;
+import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveResult;
+import com.carelink.inpatient.application.emr.EmrArchiveModels.ExportEmrRequest;
+import com.carelink.inpatient.application.emr.EmrArchiveModels.ExportResult;
+import com.carelink.inpatient.application.emr.EmrArchiveService;
 import com.carelink.inpatient.application.emr.EmrCommandService;
+import com.carelink.inpatient.application.emr.EmrExportStore.ExportFile;
 import com.carelink.inpatient.application.emr.EmrModels.AmendEmrRequest;
 import com.carelink.inpatient.application.emr.EmrModels.ConflictResolveRequest;
 import com.carelink.inpatient.application.emr.EmrModels.DraftSaveRequest;
@@ -19,7 +25,9 @@ import com.carelink.inpatient.application.emr.EmrModels.ValidationResult;
 import com.carelink.inpatient.application.emr.EmrModels.VersionedActionRequest;
 import com.carelink.inpatient.application.emr.EmrQueryService;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -40,10 +48,12 @@ public class EmrController {
 
     private final EmrQueryService queries;
     private final EmrCommandService commands;
+    private final EmrArchiveService archives;
 
-    public EmrController(EmrQueryService queries, EmrCommandService commands) {
+    public EmrController(EmrQueryService queries, EmrCommandService commands, EmrArchiveService archives) {
         this.queries = queries;
         this.commands = commands;
+        this.archives = archives;
     }
 
     @GetMapping("/encounters/{encounterId}/emr-records")
@@ -176,6 +186,36 @@ public class EmrController {
     @GetMapping("/emr-records/{recordId}/conflicts")
     public ApiResponse<List<EmrConflict>> conflicts(@PathVariable String recordId) {
         return ok(queries.conflicts(recordId));
+    }
+
+    @PostMapping("/emr-records/{recordId}/archive")
+    public ApiResponse<ArchiveResult> archive(
+            @PathVariable String recordId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) ArchiveEmrRequest command
+    ) {
+        return ok(archives.archive(recordId, idempotencyKey, command));
+    }
+
+    @PostMapping("/emr-records/{recordId}/export")
+    public ApiResponse<ExportResult> export(
+            @PathVariable String recordId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) ExportEmrRequest command
+    ) {
+        return ok(archives.export(recordId, idempotencyKey, command));
+    }
+
+    @GetMapping("/emr-exports/{exportId}/download")
+    public ResponseEntity<byte[]> download(@PathVariable String exportId) {
+        ExportFile file = archives.download(exportId);
+        MediaType mediaType = "application/json".equals(file.contentType())
+                ? MediaType.APPLICATION_JSON
+                : MediaType.APPLICATION_PDF;
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + file.fileName() + "\"")
+                .body(file.content());
     }
 
     @PostMapping("/emr-conflicts/{conflictId}/resolve")

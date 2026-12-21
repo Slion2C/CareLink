@@ -9,14 +9,15 @@ import org.springframework.stereotype.Component;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Component
 @ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "local-stub", matchIfMissing = true)
 public class StubFilePort implements FilePort {
 
     private final ConcurrentHashMap<String, StoredFile> files = new ConcurrentHashMap<>();
+    private final AtomicLong fileIds = new AtomicLong(700_001L);
 
     @Override
     public FileMeta getFileMeta(String fileId, String bizType, String bizId) {
@@ -31,7 +32,7 @@ public class StubFilePort implements FilePort {
                 || isBlank(upload.bizType()) || isBlank(upload.bizId())) {
             throw new DomainExceptions.ValidationException("上传文件缺少文件名、类型、内容或业务绑定");
         }
-        String fileId = "F" + UUID.randomUUID().toString().replace("-", "");
+        String fileId = Long.toString(fileIds.getAndIncrement());
         StoredFile stored = new StoredFile(
                 fileId,
                 upload.fileName(),

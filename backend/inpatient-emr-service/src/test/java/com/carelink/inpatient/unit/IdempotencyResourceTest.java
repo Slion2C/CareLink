@@ -91,8 +91,8 @@ class IdempotencyResourceTest {
 
     @Test
     void saveSweepsExpiredAndDropsOldestWhenCapacityIsFull() {
-        InMemoryIdempotencyStore store = new InMemoryIdempotencyStore(2);
         Instant t0 = Instant.parse("2026-12-20T00:00:00Z");
+        InMemoryIdempotencyStore store = new InMemoryIdempotencyStore(2, new MutableClock(t0));
         store.save(record("expired", t0.minus(Duration.ofHours(25))));
         store.save(record("keep", t0));
         store.save(record("next", t0.plusSeconds(1)));

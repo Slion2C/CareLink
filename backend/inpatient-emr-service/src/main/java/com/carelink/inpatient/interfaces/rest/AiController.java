@@ -1,0 +1,108 @@
+package com.carelink.inpatient.interfaces.rest;
+
+import com.carelink.inpatient.application.ai.AiGenerationService;
+import com.carelink.inpatient.application.ai.AiModels.ConfirmIntentRequest;
+import com.carelink.inpatient.application.ai.AiModels.GenerateEmrRequest;
+import com.carelink.inpatient.application.ai.AiModels.GenerationTask;
+import com.carelink.inpatient.application.ai.AiModels.IntentResult;
+import com.carelink.inpatient.application.ai.AiModels.AiRecommendation;
+import com.carelink.inpatient.application.ai.AiModels.OrderPreReviewRequest;
+import com.carelink.inpatient.application.ai.AiModels.ParseIntentRequest;
+import com.carelink.inpatient.application.ai.AiModels.ReasonRequest;
+import com.carelink.inpatient.application.ai.AiModels.VersionedActionRequest;
+import com.carelink.inpatient.application.ai.DoctorIntentService;
+import com.carelink.inpatient.application.ai.OrderPreReviewService;
+import com.carelink.inpatient.infrastructure.security.TraceContext;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/inpatient/v1")
+public class AiController {
+
+    private final AiGenerationService generations;
+    private final DoctorIntentService intents;
+    private final OrderPreReviewService preReviews;
+
+    public AiController(AiGenerationService generations, DoctorIntentService intents, OrderPreReviewService preReviews) {
+        this.generations = generations;
+        this.intents = intents;
+        this.preReviews = preReviews;
+    }
+
+    @PostMapping("/encounters/{encounterId}/ai/emr-generations")
+    public ResponseEntity<ApiResponse<GenerationTask>> generate(
+            @PathVariable String encounterId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) GenerateEmrRequest command
+    ) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .body(ApiResponse.ok(generations.start(encounterId, idempotencyKey, command), TraceContext.currentTraceId()));
+    }
+
+    @GetMapping("/ai/emr-generations/{generationId}")
+    public ApiResponse<GenerationTask> generation(@PathVariable String generationId) {
+        return ok(generations.get(generationId));
+    }
+
+    @PostMapping("/ai/emr-generations/{generationId}/cancel")
+    public ApiResponse<GenerationTask> cancel(
+            @PathVariable String generationId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) VersionedActionRequest command
+    ) {
+        return ok(generations.cancel(generationId, idempotencyKey, command));
+    }
+
+    @PostMapping("/encounters/{encounterId}/ai/intents")
+    public ApiResponse<IntentResult> parseIntent(
+            @PathVariable String encounterId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) ParseIntentRequest command
+    ) {
+        return ok(intents.parse(encounterId, idempotencyKey, command));
+    }
+
+    @GetMapping("/ai/intents/{intentId}")
+    public ApiResponse<IntentResult> intent(@PathVariable String intentId) {
+        return ok(intents.get(intentId));
+    }
+
+    @PostMapping("/ai/intents/{intentId}/confirm")
+    public ApiResponse<IntentResult> confirm(
+            @PathVariable String intentId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) ConfirmIntentRequest command
+    ) {
+        return ok(intents.confirm(intentId, idempotencyKey, command));
+    }
+
+    @PostMapping("/ai/intents/{intentId}/reject")
+    public ApiResponse<IntentResult> reject(
+            @PathVariable String intentId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) ReasonRequest command
+    ) {
+        return ok(intents.reject(intentId, idempotencyKey, command));
+    }
+
+    @PostMapping("/encounters/{encounterId}/ai/order-pre-reviews")
+    public ApiResponse<AiRecommendation> preReview(
+            @PathVariable String encounterId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) OrderPreReviewRequest command
+    ) {
+        return ok(preReviews.review(encounterId, idempotencyKey, command));
+    }
+
+    private <T> ApiResponse<T> ok(T data) {
+        return ApiResponse.ok(data, TraceContext.currentTraceId());
+    }
+}
