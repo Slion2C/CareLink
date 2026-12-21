@@ -56,12 +56,14 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Supplier;
 
 @Service
@@ -445,6 +447,16 @@ public class BedAllocationService {
 
     private BedAssignment assignInTransaction(AssignPlan plan) {
         sqlSession.clearCache();
+        InpatientEncounterEntity preview = encounterMapper.selectById(plan.encounterId);
+        if (preview == null) {
+            throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
+        }
+        BedEntity previewBed = bedMapper.selectById(plan.bedId);
+        if (previewBed == null) {
+            throw new DomainExceptions.ResourceNotFoundException("床位不存在");
+        }
+        lockWardThenEncounter(wardIds(preview, previewBed, heldAssignments(plan.encounterId)), plan.encounterId);
+        sqlSession.clearCache();
         InpatientEncounterEntity encounter = requireOpenEncounter(plan.encounterId);
         requireOptionalVersion(encounter.getVersion(), plan.version);
         BedEntity bed = requireBed(plan.bedId);
@@ -517,6 +529,16 @@ public class BedAllocationService {
     }
 
     private BedAssignment releaseInTransaction(long assignmentId, String reason, Long actorId, Long version) {
+        sqlSession.clearCache();
+        BedAssignmentEntity preview = requireAssignment(assignmentId);
+        InpatientEncounterEntity previewEncounter = preview.getEncounterId() == null
+                ? null : encounterMapper.selectById(preview.getEncounterId());
+        BedEntity previewBed = preview.getBedId() == null ? null : bedMapper.selectById(preview.getBedId());
+        if (previewEncounter != null) {
+            lockWardThenEncounter(wardIds(previewEncounter, previewBed, List.of(preview)), previewEncounter.getId());
+        } else {
+            lockWards(wardIds(null, previewBed, List.of(preview)));
+        }
         sqlSession.clearCache();
         BedAssignmentEntity assignment = requireAssignment(assignmentId);
         requireOptionalVersion(assignment.getVersion(), version);
@@ -861,6 +883,54 @@ public class BedAllocationService {
             throw new DomainExceptions.StateConflictException("推荐已过期");
         }
         return entity;
+    }
+
+    private void lockWardThenEncounter(Collection<Long> wardIds, long encounterId) {
+        // 并发转床由随后的 encounter 行锁串行化兜底，持有该锁后不再补锁 ward。
+        lockWards(wardIds);
+        InpatientEncounterEntity encounter = encounterMapper.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
+                .eq(InpatientEncounterEntity::getId, encounterId)
+                .last("FOR UPDATE"));
+        if (encounter == null) {
+            throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
+        }
+    }
+
+    private void lockWards(Collection<Long> wardIds) {
+        for (Long wardId : new TreeSet<>(wardIds)) {
+            WardEntity ward = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
+                    .eq(WardEntity::getId, wardId)
+                    .last("FOR UPDATE"));
+            if (ward == null) {
+                throw new DomainExceptions.ResourceNotFoundException("病区不存在");
+            }
+        }
+    }
+
+    private Set<Long> wardIds(InpatientEncounterEntity encounter, BedEntity bed, List<BedAssignmentEntity> assignments) {
+        Set<Long> ids = new TreeSet<>();
+        if (encounter != null && encounter.getWardId() != null) {
+            ids.add(encounter.getWardId());
+        }
+        if (bed != null && bed.getWardId() != null) {
+            ids.add(bed.getWardId());
+        }
+        if (assignments == null) {
+            return ids;
+        }
+        for (BedAssignmentEntity assignment : assignments) {
+            if (assignment.getWardId() != null) {
+                ids.add(assignment.getWardId());
+            }
+            if (assignment.getBedId() == null) {
+                continue;
+            }
+            BedEntity assignedBed = bedMapper.selectById(assignment.getBedId());
+            if (assignedBed != null && assignedBed.getWardId() != null) {
+                ids.add(assignedBed.getWardId());
+            }
+        }
+        return ids;
     }
 
     private InpatientEncounterEntity requireOpenEncounter(long id) {
