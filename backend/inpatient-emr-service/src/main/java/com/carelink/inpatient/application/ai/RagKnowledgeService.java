@@ -134,18 +134,38 @@ public class RagKnowledgeService {
 
     private List<String> texts(String raw) {
         JsonNode node = ConfigJson.read(objectMapper, raw);
-        if (node == null || !node.isArray()) {
+        if (node == null) {
             return List.of();
         }
         List<String> values = new ArrayList<>();
-        for (JsonNode item : node) {
+        if (node.isArray()) {
+            collectTexts(node, values);
+            return List.copyOf(values);
+        }
+        if (node.isObject()) {
+            // 06 规范对象形态 ragScope：{"sourceTypes":["GUIDELINE"], ...}，兼容 scopes / types 别名。
+            for (String field : List.of("sourceTypes", "scopes", "types")) {
+                JsonNode array = node.get(field);
+                if (array != null && array.isArray()) {
+                    collectTexts(array, values);
+                }
+            }
+            return List.copyOf(values);
+        }
+        return List.of();
+    }
+
+    private static void collectTexts(JsonNode array, List<String> values) {
+        for (JsonNode item : array) {
             if (item != null && item.isValueNode()) {
                 String text = item.asText();
                 if (!text.isBlank()) {
-                    values.add(text.trim());
+                    String trimmed = text.trim();
+                    if (!values.contains(trimmed)) {
+                        values.add(trimmed);
+                    }
                 }
             }
         }
-        return values;
     }
 }

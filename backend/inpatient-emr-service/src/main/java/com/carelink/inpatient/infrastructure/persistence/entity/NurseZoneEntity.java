@@ -14,7 +14,7 @@ import java.time.LocalDateTime;
 @TableName("nurse_zone")
 public class NurseZoneEntity {
 
-    @TableId(type = IdType.INPUT)
+    @TableId(type = IdType.ASSIGN_ID)
     private Long id;
 
     private Long wardId;
