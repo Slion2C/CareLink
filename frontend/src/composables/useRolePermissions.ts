@@ -22,6 +22,14 @@ export interface RolePermissionFlags {
   canVerifyOrders: boolean
   canAssignNursingTasks: boolean
   canExecuteNursingTasks: boolean
+  canManageConsultations: boolean
+  canEditEmr: boolean
+  canSignInpatientEmr: boolean
+  canSignOutpatientEmr: boolean
+  canArchiveInpatientEmr: boolean
+  canArchiveOutpatientEmr: boolean
+  canUseAiAssistant: boolean
+  canQcReturnEmr: boolean
 }
 
 export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags {
@@ -45,6 +53,14 @@ export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags
     canVerifyOrders: has('NURSE', 'HEAD_NURSE'),
     canAssignNursingTasks: has('HEAD_NURSE'),
     canExecuteNursingTasks: has('NURSE', 'HEAD_NURSE'),
+    canManageConsultations: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canEditEmr: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canSignInpatientEmr: has('ATTENDING', 'CHIEF'),
+    canSignOutpatientEmr: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canArchiveInpatientEmr: has('ATTENDING', 'CHIEF'),
+    canArchiveOutpatientEmr: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canUseAiAssistant: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canQcReturnEmr: has('QC_OFFICER'),
   }
 }
 
@@ -73,5 +89,13 @@ export function useRolePermissions() {
     canVerifyOrders: computed(() => flags.value.canVerifyOrders),
     canAssignNursingTasks: computed(() => flags.value.canAssignNursingTasks),
     canExecuteNursingTasks: computed(() => flags.value.canExecuteNursingTasks),
+    canManageConsultations: computed(() => flags.value.canManageConsultations),
+    canEditEmr: computed(() => flags.value.canEditEmr),
+    canSignInpatientEmr: computed(() => flags.value.canSignInpatientEmr),
+    canSignOutpatientEmr: computed(() => flags.value.canSignOutpatientEmr),
+    canArchiveInpatientEmr: computed(() => flags.value.canArchiveInpatientEmr),
+    canArchiveOutpatientEmr: computed(() => flags.value.canArchiveOutpatientEmr),
+    canUseAiAssistant: computed(() => flags.value.canUseAiAssistant),
+    canQcReturnEmr: computed(() => flags.value.canQcReturnEmr),
   }
 }

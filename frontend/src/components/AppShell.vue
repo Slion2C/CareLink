@@ -19,7 +19,7 @@ const ROLE_LABEL: Record<RoleCode, string> = {
 }
 
 const auth = useAuthStore()
-const { showClinicalNav } = useRolePermissions()
+const { showClinicalNav, canManageConsultations } = useRolePermissions()
 const route = useRoute()
 const router = useRouter()
 const demo = useDemoAuth()
@@ -60,6 +60,9 @@ function logout() {
         <el-menu-item v-if="showClinicalNav" index="/beds">病区床位看板</el-menu-item>
         <el-menu-item v-if="showClinicalNav" index="/orders">住院医嘱</el-menu-item>
         <el-menu-item v-if="showClinicalNav" index="/nursing">护理任务与工作量</el-menu-item>
+        <el-menu-item v-if="canManageConsultations" index="/consultations">医生问病</el-menu-item>
+        <el-menu-item v-if="showClinicalNav" index="/emr">电子病历</el-menu-item>
+        <el-menu-item v-if="showClinicalNav" index="/qc">质控看板</el-menu-item>
         <el-menu-item v-if="auth.canManageConfig" index="/config">基础配置管理</el-menu-item>
       </el-menu>
       <div v-if="showDemoSwitch" class="shell__demo">

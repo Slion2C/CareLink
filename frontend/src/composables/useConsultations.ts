@@ -1,0 +1,351 @@
+import { onUnmounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import * as consultationApi from '../api/consultations'
+import type { ConsultationForm, ConsultationView } from '../api/consultations'
+import * as aiApi from '../api/ai'
+import type { GenerationTask } from '../api/ai'
+import { fetchEncounters } from '../api/encounters'
+import { fetchEmrTemplates, type EmrTemplate } from '../api/emr'
+import {
+  asyncScopeAllows,
+  createAsyncScope,
+  disposeAsyncScope,
+  nextAsyncToken,
+  polledEmrLocation,
+  runCancelGeneration,
+  safeMessage,
+  templatesForConsultationTrack,
+  toErrorMessage,
+} from './clinicalAsync'
+import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
+
+const AI_FIELDS: Array<[keyof ConsultationForm, string]> = [
+  ['chiefComplaint', '主诉'],
+  ['presentIllness', '现病史'],
+  ['pastHistory', '既往史'],
+  ['initialDiagnosis', '初步诊断'],
+]
+
+export function validateConsultationForAi(form: ConsultationForm): string[] {
+  return AI_FIELDS.filter(([key]) => form[key].trim().length === 0).map(([, label]) => label)
+}
+
+export function isConsultationReadonly(status: string | null | undefined): boolean {
+  return status === 'RECORD_SIGNED'
+}
+
+export { templatesForConsultationTrack }
+
+export interface ConsultationEncounterOption {
+  encounterId: string
+  inpatientNo: string
+}
+
+const POLL_LIMIT = 30
+const POLL_MS = 1000
+
+export function useConsultations() {
+  const router = useRouter()
+  const category = ref<'INPATIENT' | 'OUTPATIENT'>('INPATIENT')
+  const encounterId = ref('')
+  const registrationId = ref('')
+  const current = ref<ConsultationView | null>(null)
+  const generation = ref<GenerationTask | null>(null)
+  const encounters = ref<ConsultationEncounterOption[]>([])
+  const templates = ref<EmrTemplate[]>([])
+  const loading = ref(false)
+  const saving = ref(false)
+  const errorMessage = ref('')
+  const form = reactive<ConsultationForm>({
+    chiefComplaint: '',
+    presentIllness: '',
+    pastHistory: '',
+    physicalExam: '',
+    initialDiagnosis: '',
+    note: '',
+  })
+  const saveBag: WriteKeyBag = emptyWriteKey()
+  const generateBag: WriteKeyBag = emptyWriteKey()
+  const cancelBag: WriteKeyBag = emptyWriteKey()
+  const requests = createAsyncScope()
+  const polls = createAsyncScope()
+  let pollTimer: ReturnType<typeof setTimeout> | null = null
+
+  function scopeId(): string {
+    return category.value === 'INPATIENT' ? encounterId.value.trim() : registrationId.value.trim()
+  }
+
+  function clearTimer() {
+    if (pollTimer != null) {
+      clearTimeout(pollTimer)
+      pollTimer = null
+    }
+  }
+
+  function fail(message: string) {
+    errorMessage.value = message
+    safeMessage('error', message)
+  }
+
+  // flush sync：模型先变、@change 再 load。同步失效旧轮询，避免预刷新把刚发出的 load 作废。
+  watch([category, encounterId, registrationId], () => {
+    nextAsyncToken(requests)
+    nextAsyncToken(polls)
+    clearTimer()
+  }, { flush: 'sync' })
+
+  onUnmounted(() => {
+    disposeAsyncScope(requests)
+    disposeAsyncScope(polls)
+    clearTimer()
+  })
+
+  function applyView(view: ConsultationView | null) {
+    current.value = view
+    form.chiefComplaint = view?.chiefComplaint ?? ''
+    form.presentIllness = view?.presentIllness ?? ''
+    form.pastHistory = view?.pastHistory ?? ''
+    form.physicalExam = view?.physicalExam ?? ''
+    form.initialDiagnosis = view?.initialDiagnosis ?? ''
+    form.note = view?.note ?? ''
+  }
+
+  async function loadLookups() {
+    const token = nextAsyncToken(requests)
+    try {
+      const pageResult = await fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 50 })
+      const templateRows = await fetchEmrTemplates()
+      if (!asyncScopeAllows(requests, token, true)) {
+        return
+      }
+      encounters.value = pageResult.items.map((item) => ({
+        encounterId: item.encounterId,
+        inpatientNo: item.inpatientNo,
+      }))
+      templates.value = templateRows
+    } catch (error) {
+      if (!asyncScopeAllows(requests, token, true)) {
+        return
+      }
+      fail(toErrorMessage(error, '问诊选项加载失败'))
+    }
+  }
+
+  async function load() {
+    const token = nextAsyncToken(requests)
+    nextAsyncToken(polls)
+    clearTimer()
+    generation.value = null
+    errorMessage.value = ''
+    const track = category.value
+    const id = scopeId()
+    const alive = () => asyncScopeAllows(requests, token, category.value === track && scopeId() === id)
+    if (!id) {
+      if (alive()) {
+        applyView(null)
+      }
+      return
+    }
+    loading.value = true
+    try {
+      const view = track === 'INPATIENT'
+        ? await consultationApi.fetchInpatientConsultation(id)
+        : await consultationApi.fetchOutpatientConsultation(id)
+      if (!alive()) {
+        return
+      }
+      applyView(view)
+    } catch (error) {
+      if (!alive()) {
+        return
+      }
+      fail(toErrorMessage(error, '问诊加载失败'))
+      applyView(null)
+    } finally {
+      if (asyncScopeAllows(requests, token, true)) {
+        loading.value = false
+      }
+    }
+  }
+
+  function payload() {
+    return {
+      chiefComplaint: form.chiefComplaint.trim(),
+      presentIllness: form.presentIllness.trim(),
+      pastHistory: form.pastHistory.trim(),
+      physicalExam: form.physicalExam.trim(),
+      initialDiagnosis: form.initialDiagnosis.trim(),
+      note: form.note.trim(),
+      version: current.value?.version ?? 0,
+    }
+  }
+
+  async function saveDraft(): Promise<ConsultationView | null> {
+    if (!form.chiefComplaint.trim()) {
+      safeMessage('warning', '主诉不能为空')
+      return null
+    }
+    const id = scopeId()
+    if (!id) {
+      safeMessage('warning', category.value === 'INPATIENT' ? '请选择住院记录' : '请填写挂号单号')
+      return null
+    }
+    const track = category.value
+    const token = nextAsyncToken(requests)
+    const body = payload()
+    const key = stableWriteKey(saveBag, { category: track, id, ...body })
+    saving.value = true
+    errorMessage.value = ''
+    try {
+      const saved = track === 'INPATIENT'
+        ? await consultationApi.saveInpatientConsultation(id, body, key)
+        : await consultationApi.saveOutpatientConsultation(id, body, key)
+      if (!asyncScopeAllows(requests, token, category.value === track && scopeId() === id)) {
+        return null
+      }
+      resetWriteKey(saveBag)
+      applyView(saved)
+      safeMessage('success', '问诊草稿已保存')
+      return saved
+    } catch (error) {
+      if (asyncScopeAllows(requests, token, category.value === track && scopeId() === id)) {
+        fail(toErrorMessage(error, '保存失败'))
+      }
+      return null
+    } finally {
+      saving.value = false
+    }
+  }
+
+  async function saveAndGenerate(templateCode: string, recordType: string, recordDate: string) {
+    const missing = validateConsultationForAi(form)
+    if (missing.length > 0) {
+      safeMessage('warning', `生成前请补全：${missing.join('、')}`)
+      return
+    }
+    const track = category.value
+    const id = scopeId()
+    const saved = await saveDraft()
+    const token = requests.seq
+    const alive = () => asyncScopeAllows(requests, token, category.value === track && scopeId() === id)
+    if (!saved || !alive()) {
+      return
+    }
+    const body = {
+      recordType,
+      templateCode,
+      recordDate,
+      instruction: form.chiefComplaint.trim(),
+      existingRecordId: saved.emrRecordId ?? undefined,
+    }
+    const key = stableWriteKey(generateBag, { consultationId: saved.consultationId, ...body })
+    try {
+      const task = await aiApi.startConsultationGeneration(saved.consultationId, body, key)
+      if (!alive()) {
+        return
+      }
+      resetWriteKey(generateBag)
+      generation.value = task
+      poll(task.generationId, saved, track, id)
+    } catch (error) {
+      if (!alive()) {
+        return
+      }
+      fail(toErrorMessage(error, '生成任务创建失败'))
+    }
+  }
+
+  function poll(generationId: string, saved: ConsultationView, track: 'INPATIENT' | 'OUTPATIENT', id: string, attempt = 0) {
+    clearTimer()
+    const token = nextAsyncToken(polls)
+    const alive = () => asyncScopeAllows(polls, token, category.value === track && scopeId() === id)
+    pollTimer = setTimeout(async () => {
+      if (!alive()) {
+        return
+      }
+      try {
+        const task = await aiApi.fetchGeneration(generationId)
+        if (!alive()) {
+          return
+        }
+        generation.value = task
+        if (task.status === 'SUCCEEDED') {
+          safeMessage('success', 'AI 病历草稿已生成')
+          const location = polledEmrLocation(polls, token, category.value === track && scopeId() === id, saved, task)
+          if (!location) {
+            return
+          }
+          try {
+            await router.push(location)
+          } catch (error) {
+            if (alive()) {
+              fail(toErrorMessage(error, '打开病历失败'))
+            }
+          }
+          return
+        }
+        if (task.status === 'FAILED' || task.status === 'CANCELLED' || attempt + 1 >= POLL_LIMIT) {
+          if (task.status === 'FAILED') {
+            fail(task.errorMessage || 'AI 生成失败')
+          }
+          return
+        }
+        if (!alive()) {
+          return
+        }
+        poll(generationId, saved, track, id, attempt + 1)
+      } catch (error) {
+        if (!alive()) {
+          return
+        }
+        fail(toErrorMessage(error, '生成进度查询失败'))
+      }
+    }, POLL_MS)
+  }
+
+  async function cancelGeneration() {
+    const task = generation.value
+    if (!task) {
+      return
+    }
+    const token = nextAsyncToken(requests)
+    nextAsyncToken(polls)
+    clearTimer()
+    const track = category.value
+    const id = scopeId()
+    const generationId = task.generationId
+    await runCancelGeneration(generationId, {
+      fetchTask: (currentId) => aiApi.fetchEmrGeneration(currentId),
+      cancelTask: (currentId, version, key) => aiApi.cancelGeneration(currentId, version, key),
+      nextKey: () => stableWriteKey(cancelBag, { action: 'cancel', generationId }),
+      resetKey: () => resetWriteKey(cancelBag),
+      stillCurrent: () => asyncScopeAllows(requests, token, category.value === track && scopeId() === id),
+      applyTask: (next) => {
+        generation.value = next
+      },
+      fail,
+      stopPoll: clearTimer,
+    })
+  }
+
+  return {
+    category,
+    encounterId,
+    registrationId,
+    current,
+    generation,
+    encounters,
+    templates,
+    loading,
+    saving,
+    errorMessage,
+    form,
+    loadLookups,
+    load,
+    saveDraft,
+    saveAndGenerate,
+    cancelGeneration,
+    clearPoll: clearTimer,
+    readonly: () => isConsultationReadonly(current.value?.status),
+  }
+}

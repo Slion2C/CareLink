@@ -45,6 +45,8 @@ export interface EmrTemplate {
   status: string
   effectiveFrom?: string | null
   description?: string | null
+  createdAt?: string | null
+  updatedAt?: string | null
 }
 
 export interface PathwayItem {

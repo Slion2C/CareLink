@@ -14,6 +14,20 @@ import AdmissionListView from '@/views/AdmissionListView.vue'
 import BedBoardView from '@/views/BedBoardView.vue'
 import OrderManagementView from '@/views/OrderManagementView.vue'
 import NursingWorkbenchView from '@/views/NursingWorkbenchView.vue'
+import ConsultationView from '@/views/ConsultationView.vue'
+import EmrWorkbenchView from '@/views/EmrWorkbenchView.vue'
+import QualityControlView from '@/views/QualityControlView.vue'
+import { rolePermissions } from '@/composables/useRolePermissions'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    public?: boolean
+    requiresAdmin?: boolean
+    requiresDoctor?: boolean
+    requiresClinical?: boolean
+    title?: string
+  }
+}
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -58,6 +72,24 @@ export const routes: RouteRecordRaw[] = [
     component: ConfigManagementView,
     meta: { requiresAdmin: true, title: '基础配置' },
   },
+  {
+    path: '/consultations',
+    name: 'consultations',
+    component: ConsultationView,
+    meta: { requiresDoctor: true, title: '医生问病' },
+  },
+  {
+    path: '/emr',
+    name: 'emr',
+    component: EmrWorkbenchView,
+    meta: { requiresClinical: true, title: '电子病历' },
+  },
+  {
+    path: '/qc',
+    name: 'qc',
+    component: QualityControlView,
+    meta: { requiresClinical: true, title: '质控看板' },
+  },
 ]
 
 export function applyAuthGuards(router: Router): void {
@@ -78,6 +110,13 @@ export function applyAuthGuards(router: Router): void {
       } catch {
         // 没有消息容器时仍然拦截路由。
       }
+      return '/'
+    }
+    const flags = rolePermissions(auth.roles)
+    if ((to.meta.requiresDoctor || to.meta.requiresClinical) && !flags.showClinicalNav) {
+      return auth.roles.includes('ADMIN') ? '/config' : '/'
+    }
+    if (to.meta.requiresDoctor && !flags.canManageConsultations) {
       return '/'
     }
     return true

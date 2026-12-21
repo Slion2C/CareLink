@@ -80,7 +80,7 @@ http.interceptors.request.use((config) => {
 
 http.interceptors.response.use(
   (response) => response,
-  (error: unknown) => {
+  async (error: unknown) => {
     if (!axios.isAxiosError(error)) {
       return Promise.reject(error)
     }
@@ -93,7 +93,7 @@ http.interceptors.response.use(
         timestamp: new Date().toISOString(),
       }))
     }
-    const body = parseBody(error.response.data)
+    const body = await readErrorBody(error.response.data)
     if (isApiEnvelope(body)) {
       if (error.response.status === 401 || body.code === InpatientErrorCode.UNAUTHORIZED) {
         notifyUnauthorized()
@@ -137,6 +137,31 @@ export async function apiPost<T>(url: string, body: unknown, idempotencyKey?: st
 
 export async function apiPut<T>(url: string, body: unknown, idempotencyKey?: string | null): Promise<T> {
   const response = await http.put<ApiResponse<T>>(url, body, {
+    headers: buildWriteHeaders(idempotencyKey),
+  })
+  return unwrapApiResponse(response.data)
+}
+
+export interface BlobDownload {
+  blob: Blob
+  fileName: string
+  contentType: string
+}
+
+export async function apiGetBlob(url: string, config?: AxiosRequestConfig): Promise<BlobDownload> {
+  const response = await http.get<Blob>(url, { ...config, responseType: 'blob' })
+  const contentType = headerValue(response.headers, 'content-type') || response.data.type || ''
+  return {
+    blob: response.data,
+    fileName: fileNameFromDisposition(headerValue(response.headers, 'content-disposition')),
+    contentType,
+  }
+}
+
+/** 内部工具走站点根路径，避免拼到 /api/inpatient/v1。 */
+export async function apiInternalPost<T>(url: string, body: unknown, idempotencyKey?: string | null): Promise<T> {
+  const response = await http.post<ApiResponse<T>>(url, body, {
+    baseURL: '',
     headers: buildWriteHeaders(idempotencyKey),
   })
   return unwrapApiResponse(response.data)
@@ -190,6 +215,44 @@ function invalidEnvelope(payload: unknown): ApiError {
     traceId: typeof record.traceId === 'string' ? record.traceId : '',
     timestamp: typeof record.timestamp === 'string' ? record.timestamp : '',
   })
+}
+
+async function readErrorBody(data: unknown): Promise<unknown> {
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    try {
+      return parseBody(await data.text())
+    } catch {
+      return data
+    }
+  }
+  return parseBody(data)
+}
+
+function headerValue(headers: unknown, name: string): string {
+  if (!headers || typeof headers !== 'object') {
+    return ''
+  }
+  const reader = headers as { get?: (key: string) => unknown }
+  if (typeof reader.get === 'function') {
+    const value = reader.get(name) ?? reader.get(name.toLowerCase())
+    return value == null ? '' : String(value)
+  }
+  const record = headers as Record<string, unknown>
+  const value = record[name] ?? record[name.toLowerCase()]
+  return value == null ? '' : String(value)
+}
+
+function fileNameFromDisposition(value: string): string {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(value)
+  if (encoded?.[1]) {
+    try {
+      return decodeURIComponent(encoded[1])
+    } catch {
+      return encoded[1]
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(value)
+  return plain?.[1]?.trim() || 'download'
 }
 
 function parseBody(data: unknown): unknown {
