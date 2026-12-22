@@ -1,0 +1,333 @@
+package com.carelink.inpatient.infrastructure.config;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
+import com.carelink.inpatient.infrastructure.persistence.entity.AllergyEventEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.AllergyProfileEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.PatientAllergyEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.AllergyEventMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.AllergyProfileMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.PatientAllergyMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+
+/**
+ * 仅本地演示（seed.enabled + demo-auth-enabled + local-stub）装配的场景数据初始化器。
+ */
+@Component
+@Order(Ordered.LOWEST_PRECEDENCE)
+@ConditionalOnProperty(name = "carelink.security.demo-auth-enabled", havingValue = "true")
+@ConditionalOnExpression("'${carelink.seed.enabled:false}' == 'true' and '${carelink.integration.mode:local-stub}' == 'local-stub'")
+public class DemoMockScenarioRunner implements ApplicationRunner {
+
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+    private static final long DEMO_ACTOR_ID = 3001L;
+    private static final long DEMO_NURSE_ID = 4010L;
+
+    private final ObjectProvider<DemoMockScenarioRunner> self;
+    private final DemoSeedRunner demoSeedRunner;
+    private final StubOutpatientPort stubOutpatientPort;
+    private final AllergyProfileMapper allergyProfileMapper;
+    private final PatientAllergyMapper patientAllergyMapper;
+    private final AllergyEventMapper allergyEventMapper;
+    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientApplicationMapper applicationMapper;
+    private final BedMapper bedMapper;
+    private final WardMapper wardMapper;
+    private final RoomMapper roomMapper;
+    private final CareLevelMapper careLevelMapper;
+    private final BedAssignmentMapper bedAssignmentMapper;
+    private final ObjectMapper objectMapper;
+
+    public DemoMockScenarioRunner(
+            ObjectProvider<DemoMockScenarioRunner> self,
+            DemoSeedRunner demoSeedRunner,
+            StubOutpatientPort stubOutpatientPort,
+            AllergyProfileMapper allergyProfileMapper,
+            PatientAllergyMapper patientAllergyMapper,
+            AllergyEventMapper allergyEventMapper,
+            InpatientEncounterMapper encounterMapper,
+            InpatientApplicationMapper applicationMapper,
+            BedMapper bedMapper,
+            WardMapper wardMapper,
+            RoomMapper roomMapper,
+            CareLevelMapper careLevelMapper,
+            BedAssignmentMapper bedAssignmentMapper,
+            ObjectMapper objectMapper
+    ) {
+        this.self = self;
+        this.demoSeedRunner = demoSeedRunner;
+        this.stubOutpatientPort = stubOutpatientPort;
+        this.allergyProfileMapper = allergyProfileMapper;
+        this.patientAllergyMapper = patientAllergyMapper;
+        this.allergyEventMapper = allergyEventMapper;
+        this.encounterMapper = encounterMapper;
+        this.applicationMapper = applicationMapper;
+        this.bedMapper = bedMapper;
+        this.wardMapper = wardMapper;
+        this.roomMapper = roomMapper;
+        this.careLevelMapper = careLevelMapper;
+        this.bedAssignmentMapper = bedAssignmentMapper;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public void run(ApplicationArguments args) {
+        self.getObject().seedDemoScenarios();
+    }
+
+    public LocalDate today() {
+        return LocalDate.now(SHANGHAI);
+    }
+
+    @Transactional
+    public void seedDemoScenarios() {
+        demoSeedRunner.seed();
+        stubOutpatientPort.seedLocalDemoQueue(today());
+        seedAllergyProfiles();
+        seedDemoInpatient();
+    }
+
+    public void resetDemoQueue() {
+        stubOutpatientPort.seedLocalDemoQueue(today());
+    }
+
+    @Transactional
+    public void resetDemoScenarios() {
+        stubOutpatientPort.seedLocalDemoQueue(today());
+        seedAllergyProfiles();
+        seedDemoInpatient();
+    }
+
+    private void seedAllergyProfiles() {
+        seedAllergyProfile(10001L, "NONE_KNOWN", List.of());
+        seedAllergyProfile(10002L, "UNKNOWN", List.of());
+        seedAllergyProfile(10005L, "HAS_ALLERGY", List.of(
+                new DemoAllergy("DRUG", "青霉素", "重度皮疹", "SEVERE", "CONFIRMED"),
+                new DemoAllergy("DRUG", "头孢克洛", "待核实药物过敏史", "MODERATE", "PENDING")
+        ));
+    }
+
+    private void seedAllergyProfile(long patientId, String status, List<DemoAllergy> items) {
+        if (allergyProfileMapper.selectById(patientId) != null) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        AllergyProfileEntity profile = new AllergyProfileEntity();
+        profile.setPatientId(patientId);
+        profile.setAllergyStatus(status);
+        profile.setVersion(1);
+        if (!"UNKNOWN".equals(status)) {
+            profile.setReviewedBy(DEMO_ACTOR_ID);
+            profile.setReviewedAt(now);
+        }
+        profile.setUpdatedAt(now);
+        allergyProfileMapper.insert(profile);
+
+        ObjectNode snapshot = objectMapper.createObjectNode();
+        snapshot.put("patientId", Long.toString(patientId));
+        snapshot.put("allergyStatus", status);
+        snapshot.put("version", 1);
+        ArrayNode itemNodes = snapshot.putArray("items");
+        for (DemoAllergy item : items) {
+            PatientAllergyEntity row = new PatientAllergyEntity();
+            row.setPatientId(patientId);
+            row.setAllergyType(item.allergyType());
+            row.setAllergenName(item.allergenName());
+            row.setReaction(item.reaction());
+            row.setSeverity(item.severity());
+            row.setSourceType("STAFF_RECORDED");
+            row.setStatus(item.status());
+            row.setRecordedBy(DEMO_ACTOR_ID);
+            if (!"PENDING".equals(item.status())) {
+                row.setReviewedBy(DEMO_ACTOR_ID);
+                row.setReviewedAt(now);
+            }
+            row.setCreatedAt(now);
+            row.setUpdatedAt(now);
+            patientAllergyMapper.insert(row);
+            ObjectNode node = itemNodes.addObject();
+            node.put("allergyId", Long.toString(row.getId()));
+            node.put("allergyType", item.allergyType());
+            node.put("allergenName", item.allergenName());
+            node.put("reaction", item.reaction());
+            node.put("severity", item.severity());
+            node.put("sourceType", "STAFF_RECORDED");
+            node.put("status", item.status());
+        }
+
+        AllergyEventEntity event = new AllergyEventEntity();
+        event.setPatientId(patientId);
+        event.setAllergyId(null);
+        event.setProfileVersion(1);
+        event.setAction("DEMO_SEED");
+        event.setActorUserId(DEMO_ACTOR_ID);
+        event.setReason("本地演示初始化过敏档案");
+        event.setSnapshot(snapshot.toString());
+        event.setCreatedAt(now);
+        allergyEventMapper.insert(event);
+    }
+
+    private void seedDemoInpatient() {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        InpatientApplicationEntity application = applicationMapper.selectOne(
+                new LambdaQueryWrapper<InpatientApplicationEntity>()
+                        .eq(InpatientApplicationEntity::getApplyNo, "ZYSQ-DEMO-001")
+                        .last("LIMIT 1"));
+        if (application == null) {
+            application = new InpatientApplicationEntity();
+            application.setVersion(0);
+            application.setApplyNo("ZYSQ-DEMO-001");
+            application.setPatientId(10001L);
+            application.setSourceType("INTERNAL");
+            application.setApplicantDoctorId(DEMO_ACTOR_ID);
+            application.setApplicantDepartmentId(1001L);
+            application.setTargetDepartmentId(1001L);
+            application.setPreliminaryDiagnosisCode("J18.9");
+            application.setPreliminaryDiagnosisName("社区获得性肺炎");
+            application.setAdmissionReason("本地演示预置在院患者");
+            application.setPriority("NORMAL");
+            application.setIsolationRequired(0);
+            application.setStatus("ADMITTED");
+            application.setAcceptedAt(now);
+            application.setAcceptedBy(DEMO_NURSE_ID);
+            application.setGreenChannel(0);
+            application.setMissingInfoFlag(0);
+            application.setSeverity("STABLE");
+            application.setInsuranceType("EMPLOYEE_MI");
+            application.setInsuranceOverridden(0);
+            application.setCreatedBy(DEMO_ACTOR_ID);
+            application.setUpdatedBy(DEMO_ACTOR_ID);
+            applicationMapper.insert(application);
+        }
+
+        InpatientEncounterEntity encounter = encounterMapper.selectOne(
+                new LambdaQueryWrapper<InpatientEncounterEntity>()
+                        .eq(InpatientEncounterEntity::getInpatientNo, "IP-DEMO-001")
+                        .last("LIMIT 1"));
+        WardEntity ward = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
+                .eq(WardEntity::getWardCode, "W01")
+                .last("LIMIT 1"));
+        if (ward == null) {
+            return;
+        }
+        RoomEntity room = roomMapper.selectOne(new LambdaQueryWrapper<RoomEntity>()
+                .eq(RoomEntity::getWardId, ward.getId())
+                .eq(RoomEntity::getRoomNo, "501")
+                .last("LIMIT 1"));
+        if (room == null) {
+            return;
+        }
+        BedEntity bed = bedMapper.selectOne(new LambdaQueryWrapper<BedEntity>()
+                .eq(BedEntity::getRoomId, room.getId())
+                .eq(BedEntity::getBedNo, "501-01")
+                .last("LIMIT 1"));
+        if (bed == null) {
+            return;
+        }
+        CareLevelEntity careLevel = careLevelMapper.selectOne(new LambdaQueryWrapper<CareLevelEntity>()
+                .eq(CareLevelEntity::getLevelCode, "LEVEL_1")
+                .last("LIMIT 1"));
+
+        if (encounter == null) {
+            encounter = new InpatientEncounterEntity();
+            encounter.setVersion(0);
+            encounter.setInpatientNo("IP-DEMO-001");
+            encounter.setApplicationId(application.getId());
+            encounter.setPatientId(10001L);
+            encounter.setAdmittingDepartmentId(1001L);
+            encounter.setWardId(ward.getId());
+            encounter.setRoomId(room.getId());
+            encounter.setBedId(bed.getId());
+            encounter.setAttendingDoctorId(DEMO_ACTOR_ID);
+            encounter.setPrimaryNurseId(DEMO_NURSE_ID);
+            encounter.setCareLevelId(careLevel == null ? null : careLevel.getId());
+            encounter.setAdmissionType("ELECTIVE");
+            encounter.setAdmissionDiagnosisCode("J18.9");
+            encounter.setAdmissionDiagnosisName("社区获得性肺炎");
+            encounter.setStatus("IN_HOSPITAL");
+            encounter.setAdmissionTime(now);
+            encounter.setExpectedDischargeDate(today().plusDays(3));
+            encounter.setInsuranceType("EMPLOYEE_MI");
+            encounter.setSeverity("STABLE");
+            encounter.setCreatedBy(DEMO_ACTOR_ID);
+            encounter.setUpdatedBy(DEMO_ACTOR_ID);
+            encounterMapper.insert(encounter);
+        }
+
+        application.setCurrentEncounterId(encounter.getId());
+        application.setStatus("ADMITTED");
+        application.setUpdatedBy(DEMO_ACTOR_ID);
+        applicationMapper.updateById(application);
+
+        bedMapper.update(null, new LambdaUpdateWrapper<BedEntity>()
+                .eq(BedEntity::getId, bed.getId())
+                .set(BedEntity::getStatus, "OCCUPIED")
+                .set(BedEntity::getCurrentEncounterId, encounter.getId())
+                .set(BedEntity::getUpdatedBy, DEMO_ACTOR_ID)
+                .set(BedEntity::getUpdatedAt, now));
+
+        Long activeAssignments = bedAssignmentMapper.selectCount(
+                new LambdaQueryWrapper<BedAssignmentEntity>()
+                        .eq(BedAssignmentEntity::getEncounterId, encounter.getId())
+                        .eq(BedAssignmentEntity::getStatus, "ACTIVE"));
+        if (activeAssignments == null || activeAssignments == 0L) {
+            BedAssignmentEntity assignment = new BedAssignmentEntity();
+            assignment.setVersion(0);
+            assignment.setEncounterId(encounter.getId());
+            assignment.setBedId(bed.getId());
+            assignment.setWardId(ward.getId());
+            assignment.setRoomId(room.getId());
+            assignment.setAssignmentType("ADMISSION");
+            assignment.setStatus("ACTIVE");
+            assignment.setReason("本地演示预置在院患者");
+            assignment.setAssignedBy(DEMO_NURSE_ID);
+            assignment.setReservedAt(now);
+            assignment.setStartedAt(now);
+            assignment.setApprovalLevel("HEAD_NURSE");
+            assignment.setCreatedBy(DEMO_NURSE_ID);
+            assignment.setUpdatedBy(DEMO_NURSE_ID);
+            bedAssignmentMapper.insert(assignment);
+        }
+    }
+
+    private record DemoAllergy(
+            String allergyType,
+            String allergenName,
+            String reaction,
+            String severity,
+            String status
+    ) {
+    }
+}

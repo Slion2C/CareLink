@@ -105,6 +105,8 @@ public class DemoSeedRunner implements ApplicationRunner {
         template("TPL_ADMISSION", "ADMISSION", "标准入院记录");
         template("TPL_FIRST_COURSE", "FIRST_COURSE", "首次病程记录");
         template("TPL_DISCHARGE", "DISCHARGE", "出院小结");
+        outpatientTemplate("TPL_OUTPATIENT_INITIAL", "OUTPATIENT_INITIAL", "门诊初诊病历");
+        outpatientTemplate("TPL_OUTPATIENT_FOLLOWUP", "OUTPATIENT_FOLLOWUP", "门诊复诊病历");
 
         pathway("CP_CAP", "社区获得性肺炎路径", 1002L, "J18.9", "社区获得性肺炎", List.of(
                 item("LAB", "血常规与CRP", 0, 6, true, 1),
@@ -215,6 +217,34 @@ public class DemoSeedRunner implements ApplicationRunner {
         }
         ObjectNode schema = objectMapper.createObjectNode();
         schema.putArray("sections").addObject().put("code", "chiefComplaint").put("required", true);
+        EmrTemplateEntity entity = new EmrTemplateEntity();
+        entity.setVersion(0);
+        entity.setCode(code);
+        entity.setRecordType(recordType);
+        entity.setName(name);
+        entity.setTemplateVersion("1.0");
+        entity.setSectionSchemaJson(schema.toString());
+        entity.setDefaultContentJson("{}");
+        entity.setStatus("ACTIVE");
+        entity.setEffectiveFrom(LocalDate.of(2026, 12, 20));
+        emrTemplateMapper.insert(entity);
+    }
+
+    private void outpatientTemplate(String code, String recordType, String name) {
+        EmrTemplateEntity existing = emrTemplateMapper.selectOne(new LambdaQueryWrapper<EmrTemplateEntity>()
+                .eq(EmrTemplateEntity::getCode, code)
+                .eq(EmrTemplateEntity::getTemplateVersion, "1.0"));
+        if (existing != null) {
+            return;
+        }
+        ObjectNode schema = objectMapper.createObjectNode();
+        var sections = schema.putArray("sections");
+        sections.addObject().put("code", "chiefComplaint").put("title", "主诉").put("required", true);
+        sections.addObject().put("code", "presentIllness").put("title", "现病史").put("required", true);
+        sections.addObject().put("code", "pastHistory").put("title", "既往史").put("required", false);
+        sections.addObject().put("code", "physicalExam").put("title", "体格检查").put("required", false);
+        sections.addObject().put("code", "diagnosis").put("title", "初步诊断").put("required", true);
+        sections.addObject().put("code", "treatmentPlan").put("title", "处理计划").put("required", false);
         EmrTemplateEntity entity = new EmrTemplateEntity();
         entity.setVersion(0);
         entity.setCode(code);

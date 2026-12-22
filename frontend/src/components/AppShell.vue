@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { OUTPATIENT_DOCTOR_ROLES, ROLE_CODES, type RoleCode, type WorkstationMode } from '@/types/api'
 import { homePathFor, useAuthStore } from '@/stores/auth'
 import { useDemoAuth } from '@/composables/useDemoAuth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
+import DemoMockSandboxDrawer from '@/components/DemoMockSandboxDrawer.vue'
 
 defineProps<{ title: string }>()
 
@@ -24,6 +25,7 @@ const route = useRoute()
 const router = useRouter()
 const demo = useDemoAuth()
 const showDemoSwitch = import.meta.env.DEV
+const sandboxOpen = ref(false)
 
 const roleText = computed(() => auth.roles.map((role) => ROLE_LABEL[role]).join('、') || '未登录')
 const doctorAvatar = computed(() => (auth.username || '医').slice(0, 1))
@@ -141,6 +143,14 @@ function switchWorkstation(path: string) {
             </div>
           </div>
           <el-button
+            v-if="showDemoSwitch"
+            link
+            type="primary"
+            @click="sandboxOpen = true"
+          >
+            测试沙箱
+          </el-button>
+          <el-button
             v-if="auth.isOutpatientWorkspace"
             link
             type="primary"
@@ -163,6 +173,7 @@ function switchWorkstation(path: string) {
         <slot />
       </div>
     </section>
+    <DemoMockSandboxDrawer v-if="showDemoSwitch" v-model="sandboxOpen" />
   </div>
 </template>
 

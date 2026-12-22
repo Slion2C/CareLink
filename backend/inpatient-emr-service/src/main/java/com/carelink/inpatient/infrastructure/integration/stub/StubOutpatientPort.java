@@ -52,6 +52,102 @@ public class StubOutpatientPort implements OutpatientPort {
         }
     }
 
+    /**
+     * 本地演示/沙箱辅助：初始化当日测试候诊队列（含已签到与未签到样本，保留 60003）。
+     */
+    public void seedLocalDemoQueue(LocalDate visitDate) {
+        if (visitDate == null) {
+            throw new DomainExceptions.ValidationException("初始化演示队列日期不能为空");
+        }
+        OffsetDateTime checkedInAt = OffsetDateTime.now(ZoneOffset.UTC);
+        synchronized (lock) {
+            queue.entrySet().removeIf(entry -> visitDate.equals(entry.getValue().visitDate));
+            queue.put("60001", checkedInEntry("60001", "10001", "3001", "1001", visitDate, 1, checkedInAt));
+            queue.put("60002", checkedInEntry("60002", "10002", "3001", "1001", visitDate, 2, checkedInAt));
+            queue.put("60003", new QueueEntry("60003", "10005", "3002", "1002", visitDate, 1, "RESERVED"));
+            queue.put("60004", checkedInEntry("60004", "10005", "3001", "1001", visitDate, 3, checkedInAt));
+            queue.put("60005", new QueueEntry("60005", "10001", "3001", "1001", visitDate, 4, "RESERVED"));
+            queue.put("60011", checkedInEntry("60011", "10001", "3004", "1001", visitDate, 1, checkedInAt));
+            queue.put("60012", new QueueEntry("60012", "10002", "3004", "1001", visitDate, 2, "RESERVED"));
+        }
+    }
+
+    /**
+     * 本地测试辅助：模拟余组患者端新挂号并可选自动签到。
+     */
+    public OutpatientCheckInView simulatePatientArrival(
+            String doctorId,
+            String departmentId,
+            String patientId,
+            LocalDate visitDate,
+            boolean autoCheckIn
+    ) {
+        String docId = requireText(doctorId, "医生编号");
+        String deptId = requireText(departmentId, "科室编号");
+        String pid = requireText(patientId, "患者编号");
+        if (visitDate == null) {
+            throw new DomainExceptions.ValidationException("就诊日期不能为空");
+        }
+        synchronized (lock) {
+            long candidate = 61001L;
+            while (queue.containsKey(Long.toString(candidate))) {
+                candidate++;
+            }
+            String registrationId = Long.toString(candidate);
+            int maxQueueNo = entriesOf(docId, visitDate).stream()
+                    .map(entry -> entry.queueNo == null ? 0 : entry.queueNo)
+                    .max(Integer::compareTo)
+                    .orElse(0);
+            QueueEntry entry = new QueueEntry(
+                    registrationId,
+                    pid,
+                    docId,
+                    deptId,
+                    visitDate,
+                    maxQueueNo + 1,
+                    autoCheckIn ? "CHECKED_IN" : "RESERVED"
+            );
+            if (autoCheckIn) {
+                entry.checkedInAt = OffsetDateTime.now(ZoneOffset.UTC);
+            }
+            queue.put(registrationId, entry);
+            return checkInView(entry);
+        }
+    }
+
+    /**
+     * 本地测试辅助：返回指定日期全部队列项快照（含 RESERVED/CHECKED_IN/IN_PROGRESS/SKIPPED）。
+     */
+    public List<OutpatientCallView> listAllEntriesForDate(LocalDate visitDate) {
+        if (visitDate == null) {
+            return List.of();
+        }
+        synchronized (lock) {
+            return queue.values().stream()
+                    .filter(entry -> visitDate.equals(entry.visitDate))
+                    .sorted(Comparator.comparing((QueueEntry entry) -> entry.doctorId)
+                            .thenComparing(entry -> entry.queueNo == null ? Integer.MAX_VALUE : entry.queueNo)
+                            .thenComparing(entry -> entry.registrationId))
+                    .map(StubOutpatientPort::callView)
+                    .toList();
+        }
+    }
+
+    private static QueueEntry checkedInEntry(
+            String registrationId,
+            String patientId,
+            String doctorId,
+            String departmentId,
+            LocalDate visitDate,
+            int queueNo,
+            OffsetDateTime checkedInAt
+    ) {
+        QueueEntry entry = new QueueEntry(
+                registrationId, patientId, doctorId, departmentId, visitDate, queueNo, "CHECKED_IN");
+        entry.checkedInAt = checkedInAt;
+        return entry;
+    }
+
     @Override
     public VisitValidity isVisitValid(String registrationId, String patientId, LocalDate visitDate) {
         if (NUMERIC_REGISTRATION_ID.equals(registrationId)) {
