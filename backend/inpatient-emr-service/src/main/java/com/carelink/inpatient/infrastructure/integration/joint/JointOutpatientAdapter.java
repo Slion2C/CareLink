@@ -1,5 +1,6 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
+import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -26,5 +27,34 @@ public class JointOutpatientAdapter implements OutpatientPort {
     public RegistrationSummary getRegistrationSummary(String registrationId, String patientId) {
         RemoteEnvelope<RegistrationSummary> envelope = registration.summary(registrationId, patientId);
         return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+    }
+
+    @Override
+    public OutpatientCheckInView checkIn(String registrationId, String doctorId, String idempotencyKey) {
+        throw unsupportedCall();
+    }
+
+    @Override
+    public OutpatientCallQueueView getCallQueue(String doctorId, LocalDate visitDate) {
+        throw unsupportedCall();
+    }
+
+    @Override
+    public OutpatientCallView callNext(String doctorId, LocalDate visitDate, String idempotencyKey) {
+        throw unsupportedCall();
+    }
+
+    @Override
+    public OutpatientCallView callPatient(String registrationId, String doctorId, String idempotencyKey) {
+        throw unsupportedCall();
+    }
+
+    @Override
+    public OutpatientCallView skipPatient(String registrationId, String doctorId, String reason, String idempotencyKey) {
+        throw unsupportedCall();
+    }
+
+    private static DomainExceptions.ExternalServiceException unsupportedCall() {
+        return new DomainExceptions.ExternalServiceException("余组尚未开放门诊签到叫号内部接口");
     }
 }

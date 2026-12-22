@@ -2,8 +2,10 @@ package com.carelink.inpatient.unit;
 
 import com.carelink.inpatient.infrastructure.integration.joint.CommonInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.JointRequestInterceptor;
+import com.carelink.inpatient.infrastructure.integration.joint.LiInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.PayInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
+import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
 import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -60,6 +62,16 @@ class JointOutboundHeaderTest {
                     return json(request, commonBody(request.url()));
                 })
                 .target(CommonInternalFeignClient.class, "http://common.internal");
+        LiInternalFeignClient li = Feign.builder()
+                .contract(new SpringMvcContract())
+                .encoder(new SpringEncoder(converters))
+                .decoder(new SpringDecoder(converters))
+                .requestInterceptor(new JointRequestInterceptor("  ", ""))
+                .client((request, options) -> {
+                    captured.set(request);
+                    return json(request, liBody(request.url()));
+                })
+                .target(LiInternalFeignClient.class, "http://li.internal");
 
         MDC.put(TraceContext.MDC_TRACE_ID, "tr-feign-01");
         try {
@@ -98,6 +110,49 @@ class JointOutboundHeaderTest {
             assertThat(captured.get().url()).contains("/internal/v1/pay/orders/PAY-1/close");
             assertThat(header(captured.get(), "Idempotency-Key")).isEqualTo("close-key-01");
             assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
+
+            // 李组检查防腐层：GET 目录、POST 推送（Idempotency-Key）、POST 撤销（Idempotency-Key）、GET 结果/建议路径
+            var techPage = li.listMedicalTechnologies("CHECK", null, true, 1, 20);
+            assertThat(techPage.code()).isEqualTo(200);
+            assertThat(captured.get().url()).contains("/internal/li/v1/medical-technologies");
+            assertThat(captured.get().url()).contains("techType=CHECK");
+            assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
+
+            // LI-CAT-02：GET /internal/li/v1/medical-technologies/{medicalTechnologyId}
+            var techDetail = li.getMedicalTechnology("21");
+            assertThat(techDetail.code()).isEqualTo(200);
+            assertThat(techDetail.data().medicalTechnologyId()).isEqualTo("21");
+            assertThat(captured.get().url()).contains("/internal/li/v1/medical-technologies/21");
+            assertThat(captured.get().url()).doesNotContain("techType=");
+            assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
+
+            var push = li.pushExamExecution("li-key-01", new LiExamPort.ExamExecutionPushRequest(
+                    "7001", "EO-7001", "60001", "10001", "3001", "PAY-1", "PAID",
+                    List.of(new LiExamPort.ExamExecutionItem(
+                            "701", "21", "INSPECTION", "排查感染", "血常规",
+                            new BigDecimal("25.00"), BigDecimal.ONE))
+            ));
+            assertThat(push.code()).isEqualTo(200);
+            assertThat(captured.get().url()).contains("/internal/li/v1/exam-executions");
+            assertThat(header(captured.get(), "Idempotency-Key")).isEqualTo("li-key-01");
+            assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
+
+            var cancel = li.cancelExamExecution("7001", "li-cancel-key-01",
+                    new LiExamPort.ExamExecutionCancelRequest("患者取消"));
+            assertThat(cancel.code()).isEqualTo(200);
+            assertThat(captured.get().url()).contains("/internal/li/v1/exam-executions/7001/cancel");
+            assertThat(header(captured.get(), "Idempotency-Key")).isEqualTo("li-cancel-key-01");
+            assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
+
+            li.getExamRequestResult("701");
+            assertThat(captured.get().url()).contains("/internal/li/v1/exam-requests/701/result");
+            li.getDiagnosisAdvice("7001");
+            assertThat(captured.get().url()).contains("/internal/li/v1/exam-orders/7001/diagnosis-advice");
+            li.listExamReports("60001");
+            assertThat(captured.get().url()).contains("/internal/li/v1/exam-reports");
+            assertThat(captured.get().url()).contains("registrationId=60001");
+            li.listLisResults("60001");
+            assertThat(captured.get().url()).contains("/internal/li/v1/lis-results");
         } finally {
             MDC.remove(TraceContext.MDC_TRACE_ID);
         }
@@ -153,6 +208,28 @@ class JointOutboundHeaderTest {
             return "{\"code\":200,\"message\":\"ok\",\"data\":{\"isSelf\":true},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
         }
         return "{\"code\":200,\"message\":\"ok\",\"data\":{\"acceptedCount\":1,\"items\":[]},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+    }
+
+    private static String liBody(String url) {
+        if (url.contains("/cancel")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"examOrderId\":\"7001\",\"cancelled\":true,\"message\":\"已撤销\"},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
+        if (url.contains("/exam-executions")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"examOrderId\":\"7001\",\"acceptedRequestIds\":[\"701\"]},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
+        if (url.contains("/medical-technologies/21")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"medicalTechnologyId\":\"21\",\"techName\":\"血常规\",\"techType\":\"INSPECTION\",\"techPrice\":25.00,\"requiredEquipType\":\"LAB\",\"departmentId\":\"1001\",\"enabled\":true},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
+        if (url.contains("/medical-technologies")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"items\":[],\"page\":1,\"size\":20,\"total\":0},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
+        if (url.contains("/result")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"examRequestId\":\"701\",\"examOrderId\":\"7001\",\"examType\":\"INSPECTION\",\"examState\":\"PAID\",\"examResult\":null,\"resultFileId\":null,\"finishTime\":null,\"pending\":true},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
+        if (url.contains("/diagnosis-advice")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"adviceId\":\"ADV-7001\",\"examOrderId\":\"7001\",\"diagnosisAdvice\":\"建议\",\"evidence\":\"STUB\",\"allergyStatus\":\"UNKNOWN\",\"status\":\"READY\"},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
+        return "{\"code\":200,\"message\":\"ok\",\"data\":[],\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
     }
 
     private static String header(Request request, String name) {

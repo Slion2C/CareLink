@@ -1,11 +1,20 @@
 package com.carelink.inpatient.infrastructure.integration.stub;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
 import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 @Component
 @ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "local-stub", matchIfMissing = true)
@@ -16,6 +25,32 @@ public class StubOutpatientPort implements OutpatientPort {
     static final String NUMERIC_REGISTRATION_ID = "50001";
     static final String NUMERIC_PATIENT_ID = "10001";
     private static final LocalDate VISIT_DATE = LocalDate.of(2026, 12, 20);
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+
+    private final Object lock = new Object();
+    private final Map<String, QueueEntry> queue = new LinkedHashMap<>();
+
+    public StubOutpatientPort() {
+        resetQueueForDate(LocalDate.now(SHANGHAI));
+    }
+
+    /**
+     * 测试辅助：重置指定日期的候诊队列为默认三条 RESERVED 预约挂号。
+     */
+    public void resetQueueForDate(LocalDate visitDate) {
+        if (visitDate == null) {
+            throw new DomainExceptions.ValidationException("重置队列日期不能为空");
+        }
+        synchronized (lock) {
+            queue.entrySet().removeIf(entry -> visitDate.equals(entry.getValue().visitDate));
+            queue.put("60001", new QueueEntry(
+                    "60001", "10001", "3001", "1001", visitDate, 1, "RESERVED"));
+            queue.put("60002", new QueueEntry(
+                    "60002", "10002", "3001", "1001", visitDate, 2, "RESERVED"));
+            queue.put("60003", new QueueEntry(
+                    "60003", "10005", "3002", "1002", visitDate, 1, "RESERVED"));
+        }
+    }
 
     @Override
     public VisitValidity isVisitValid(String registrationId, String patientId, LocalDate visitDate) {
@@ -30,6 +65,17 @@ public class StubOutpatientPort implements OutpatientPort {
                 return new VisitValidity(true, "50005", "10005", "3001", "1001", VISIT_DATE, "SLOT-1", "VISITED");
             }
             return new VisitValidity(false, registrationId, patientId, null, null, visitDate, null, "MISMATCH");
+        }
+        synchronized (lock) {
+            QueueEntry entry = queue.get(registrationId);
+            if (entry != null) {
+                if (entry.patientId.equals(patientId)
+                        && (visitDate == null || entry.visitDate.equals(visitDate))) {
+                    return new VisitValidity(true, entry.registrationId, entry.patientId,
+                            entry.doctorId, entry.departmentId, entry.visitDate, "SLOT-1", entry.status);
+                }
+                return new VisitValidity(false, registrationId, patientId, null, null, visitDate, null, "MISMATCH");
+            }
         }
         if (!REGISTRATION_ID.equals(registrationId) || !PATIENT_ID.equals(patientId)) {
             return new VisitValidity(false, registrationId, patientId, null, null, visitDate, null, "MISMATCH");
@@ -52,7 +98,182 @@ public class StubOutpatientPort implements OutpatientPort {
         return summary;
     }
 
-    private static RegistrationSummary summaryOf(String registrationId) {
+    @Override
+    public OutpatientCheckInView checkIn(String registrationId, String doctorId, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        String regId = requireRegistrationId(registrationId);
+        String docId = requireText(doctorId, "医生编号");
+        synchronized (lock) {
+            QueueEntry entry = requireQueueEntry(regId);
+            if (!entry.doctorId.equals(docId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
+            }
+            if ("CHECKED_IN".equals(entry.status)) {
+                return checkInView(entry);
+            }
+            if (!"RESERVED".equals(entry.status)) {
+                throw new DomainExceptions.StateConflictException("当前挂号状态不可签到: " + entry.status);
+            }
+            entry.status = "CHECKED_IN";
+            entry.checkedInAt = OffsetDateTime.now(ZoneOffset.UTC);
+            return checkInView(entry);
+        }
+    }
+
+    @Override
+    public OutpatientCallQueueView getCallQueue(String doctorId, LocalDate visitDate) {
+        String docId = requireText(doctorId, "医生编号");
+        if (visitDate == null) {
+            throw new DomainExceptions.ValidationException("就诊日期不能为空");
+        }
+        synchronized (lock) {
+            OutpatientCallView current = null;
+            List<OutpatientCallView> waiting = new ArrayList<>();
+            for (QueueEntry entry : entriesOf(docId, visitDate)) {
+                if ("IN_PROGRESS".equals(entry.status)) {
+                    OutpatientCallView view = callView(entry);
+                    if (current == null) {
+                        current = view;
+                    }
+                } else if ("CHECKED_IN".equals(entry.status)) {
+                    waiting.add(callView(entry));
+                }
+            }
+            waiting.sort(Comparator.comparing((OutpatientCallView row) ->
+                            row.queueNo() == null ? Integer.MAX_VALUE : row.queueNo())
+                    .thenComparing(OutpatientCallView::registrationId));
+            return new OutpatientCallQueueView(docId, visitDate, current, waiting);
+        }
+    }
+
+    @Override
+    public OutpatientCallView callNext(String doctorId, LocalDate visitDate, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        String docId = requireText(doctorId, "医生编号");
+        if (visitDate == null) {
+            throw new DomainExceptions.ValidationException("就诊日期不能为空");
+        }
+        synchronized (lock) {
+            List<QueueEntry> entries = entriesOf(docId, visitDate);
+            for (QueueEntry entry : entries) {
+                if ("IN_PROGRESS".equals(entry.status)) {
+                    throw new DomainExceptions.StateConflictException("当前仍有候诊呼叫未结束");
+                }
+            }
+            QueueEntry next = entries.stream()
+                    .filter(entry -> "CHECKED_IN".equals(entry.status))
+                    .min(Comparator.comparingInt((QueueEntry row) -> row.queueNo == null ? Integer.MAX_VALUE : row.queueNo)
+                            .thenComparing(entry -> entry.registrationId))
+                    .orElse(null);
+            if (next == null) {
+                return null;
+            }
+            next.status = "IN_PROGRESS";
+            next.calledAt = OffsetDateTime.now(ZoneOffset.UTC);
+            next.calledBy = docId;
+            next.callCount = 1;
+            return callView(next);
+        }
+    }
+
+    @Override
+    public OutpatientCallView callPatient(String registrationId, String doctorId, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        String regId = requireRegistrationId(registrationId);
+        String docId = requireText(doctorId, "医生编号");
+        synchronized (lock) {
+            QueueEntry entry = requireQueueEntry(regId);
+            if (!entry.doctorId.equals(docId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
+            }
+            if ("CHECKED_IN".equals(entry.status)) {
+                boolean anotherInProgress = queue.values().stream()
+                        .anyMatch(other -> other != entry
+                                && other.doctorId.equals(docId)
+                                && other.visitDate.equals(entry.visitDate)
+                                && "IN_PROGRESS".equals(other.status));
+                if (anotherInProgress) {
+                    throw new DomainExceptions.StateConflictException("当前医生仍有未结束的候诊呼叫");
+                }
+                entry.status = "IN_PROGRESS";
+                entry.callCount = 1;
+            } else if ("IN_PROGRESS".equals(entry.status)) {
+                entry.callCount = entry.callCount + 1;
+            } else {
+                throw new DomainExceptions.StateConflictException("当前挂号状态不可叫号: " + entry.status);
+            }
+            entry.calledAt = OffsetDateTime.now(ZoneOffset.UTC);
+            entry.calledBy = docId;
+            return callView(entry);
+        }
+    }
+
+    @Override
+    public OutpatientCallView skipPatient(String registrationId, String doctorId, String reason, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        String regId = requireRegistrationId(registrationId);
+        String docId = requireText(doctorId, "医生编号");
+        synchronized (lock) {
+            QueueEntry entry = requireQueueEntry(regId);
+            if (!entry.doctorId.equals(docId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
+            }
+            if (!"CHECKED_IN".equals(entry.status) && !"IN_PROGRESS".equals(entry.status)) {
+                throw new DomainExceptions.StateConflictException("当前挂号状态不可跳过: " + entry.status);
+            }
+            entry.status = "SKIPPED";
+            entry.skipReason = reason == null || reason.isBlank() ? null : reason.trim();
+            return callView(entry);
+        }
+    }
+
+    private List<QueueEntry> entriesOf(String doctorId, LocalDate visitDate) {
+        return queue.values().stream()
+                .filter(entry -> entry.doctorId.equals(doctorId) && entry.visitDate.equals(visitDate))
+                .toList();
+    }
+
+    private QueueEntry requireQueueEntry(String registrationId) {
+        QueueEntry entry = queue.get(registrationId);
+        if (entry == null) {
+            throw new DomainExceptions.ResourceNotFoundException("挂号单不存在: " + registrationId);
+        }
+        return entry;
+    }
+
+    private static OutpatientCheckInView checkInView(QueueEntry entry) {
+        return new OutpatientCheckInView(
+                entry.registrationId,
+                entry.patientId,
+                entry.doctorId,
+                entry.departmentId,
+                entry.visitDate,
+                entry.queueNo,
+                entry.status,
+                entry.checkedInAt
+        );
+    }
+
+    private static OutpatientCallView callView(QueueEntry entry) {
+        return new OutpatientCallView(
+                entry.registrationId,
+                entry.patientId,
+                entry.doctorId,
+                entry.departmentId,
+                entry.visitDate,
+                entry.queueNo,
+                entry.status,
+                entry.calledAt,
+                entry.calledBy,
+                entry.callCount,
+                entry.skipReason
+        );
+    }
+
+    private RegistrationSummary summaryOf(String registrationId) {
+        if (registrationId == null) {
+            return null;
+        }
         if (NUMERIC_REGISTRATION_ID.equals(registrationId)) {
             return new RegistrationSummary(
                     NUMERIC_REGISTRATION_ID, NUMERIC_PATIENT_ID, "3001", "1001", VISIT_DATE, "09:00", "09:15", "VISITED"
@@ -73,6 +294,65 @@ public class StubOutpatientPort implements OutpatientPort {
                     REGISTRATION_ID, PATIENT_ID, "DOC-01", "D01", VISIT_DATE, "09:00", "09:15", "VISITED"
             );
         }
-        return null;
+        synchronized (lock) {
+            QueueEntry entry = queue.get(registrationId);
+            if (entry == null) {
+                return null;
+            }
+            return new RegistrationSummary(
+                    entry.registrationId,
+                    entry.patientId,
+                    entry.doctorId,
+                    entry.departmentId,
+                    entry.visitDate,
+                    "09:00",
+                    "09:15",
+                    entry.status
+            );
+        }
+    }
+
+    private static String requireRegistrationId(String raw) {
+        return requireText(raw, "挂号单编号");
+    }
+
+    private static String requireText(String raw, String label) {
+        if (raw == null || raw.isBlank()) {
+            throw new DomainExceptions.ValidationException(label + "不能为空");
+        }
+        return raw.trim();
+    }
+
+    private static final class QueueEntry {
+        private final String registrationId;
+        private final String patientId;
+        private final String doctorId;
+        private final String departmentId;
+        private final LocalDate visitDate;
+        private final Integer queueNo;
+        private String status;
+        private OffsetDateTime checkedInAt;
+        private OffsetDateTime calledAt;
+        private String calledBy;
+        private int callCount;
+        private String skipReason;
+
+        private QueueEntry(
+                String registrationId,
+                String patientId,
+                String doctorId,
+                String departmentId,
+                LocalDate visitDate,
+                Integer queueNo,
+                String status
+        ) {
+            this.registrationId = registrationId;
+            this.patientId = patientId;
+            this.doctorId = doctorId;
+            this.departmentId = departmentId;
+            this.visitDate = visitDate;
+            this.queueNo = queueNo;
+            this.status = status;
+        }
     }
 }

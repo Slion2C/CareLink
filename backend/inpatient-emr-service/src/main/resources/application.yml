@@ -86,3 +86,4 @@ carelink:
   registration-base-url: ${CARELINK_REGISTRATION_BASE_URL:http://localhost:8081}
   pay-base-url: ${CARELINK_PAY_BASE_URL:http://localhost:8081}
   ai-base-url: ${CARELINK_AI_BASE_URL:http://localhost:8081}
+  li-base-url: ${CARELINK_LI_BASE_URL:http://localhost:8083}
