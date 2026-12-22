@@ -5,6 +5,7 @@ import type { InternalAxiosRequestConfig } from 'axios'
 import { http, resetApiClientForTests } from '../api/client'
 import {
   completeMockExamRequest,
+  completeMockOutpatientVisit,
   fetchMockScenarios,
   markMockPayOrderPaid,
   resetMockDemoData,
@@ -56,6 +57,7 @@ describe('Testing Stage Mock Sandbox Frontend Contract', () => {
 
     await fetchMockScenarios()
     await simulateMockPatientArrival({ doctorId: '3001', patientId: '10001', autoCheckIn: true })
+    await completeMockOutpatientVisit('60001', { doctorId: '3001' })
     await markMockPayOrderPaid('PAY-1')
     await completeMockExamRequest('701', { examResult: '正常' })
     await triggerMockPharmacyEvent('CF202612220001', { pharmacyStatus: 'RETURNED', returnReason: '缺药' })
@@ -64,6 +66,7 @@ describe('Testing Stage Mock Sandbox Frontend Contract', () => {
     expect(requests).toEqual([
       { method: 'GET', url: 'https://custom.carelink.test/api/inpatient/v1/demo-auth/mock/scenarios' },
       { method: 'POST', url: 'https://custom.carelink.test/api/inpatient/v1/demo-auth/mock/outpatient-visits/simulate-arrival' },
+      { method: 'POST', url: 'https://custom.carelink.test/api/inpatient/v1/demo-auth/mock/outpatient-visits/60001/complete' },
       { method: 'POST', url: 'https://custom.carelink.test/api/inpatient/v1/demo-auth/mock/pay-orders/PAY-1/pay' },
       { method: 'POST', url: 'https://custom.carelink.test/api/inpatient/v1/demo-auth/mock/exam-requests/701/complete' },
       { method: 'POST', url: 'https://custom.carelink.test/api/inpatient/v1/demo-auth/mock/prescriptions/CF202612220001/pharmacy-event' },

@@ -323,6 +323,29 @@ public class StubOutpatientPort implements OutpatientPort {
         }
     }
 
+    /**
+     * 本地演示/沙箱辅助：完成门诊接诊并释放诊位（等价虚拟 R021）。
+     * 已完成时幂等返回；仅 IN_PROGRESS 可完成；指定医生时校验归属。
+     */
+    public OutpatientCallView completeVisit(String registrationId, String doctorId) {
+        String regId = requireRegistrationId(registrationId);
+        String docId = doctorId == null || doctorId.isBlank() ? null : doctorId.trim();
+        synchronized (lock) {
+            QueueEntry entry = requireQueueEntry(regId);
+            if (docId != null && !entry.doctorId.equals(docId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
+            }
+            if ("VISITED".equals(entry.status)) {
+                return callView(entry);
+            }
+            if (!"IN_PROGRESS".equals(entry.status)) {
+                throw new DomainExceptions.StateConflictException("当前挂号状态不可完成接诊: " + entry.status);
+            }
+            entry.status = "VISITED";
+            return callView(entry);
+        }
+    }
+
     private List<QueueEntry> entriesOf(String doctorId, LocalDate visitDate) {
         return queue.values().stream()
                 .filter(entry -> entry.doctorId.equals(doctorId) && entry.visitDate.equals(visitDate))

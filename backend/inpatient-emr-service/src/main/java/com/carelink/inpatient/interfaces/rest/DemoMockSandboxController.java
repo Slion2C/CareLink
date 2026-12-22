@@ -10,6 +10,7 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.config.DemoMockScenarioRunner;
 import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
 import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubBillingPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamRequestEntity;
@@ -64,6 +65,7 @@ public class DemoMockSandboxController {
 
     private final StubOutpatientPort stubOutpatientPort;
     private final StubBillingPort stubBillingPort;
+    private final StaffPort staffPort;
     private final ExamService examService;
     private final PrescriptionService prescriptionService;
     private final ExamRequestMapper examRequestMapper;
@@ -73,6 +75,7 @@ public class DemoMockSandboxController {
     public DemoMockSandboxController(
             StubOutpatientPort stubOutpatientPort,
             StubBillingPort stubBillingPort,
+            StaffPort staffPort,
             ExamService examService,
             PrescriptionService prescriptionService,
             ExamRequestMapper examRequestMapper,
@@ -81,6 +84,7 @@ public class DemoMockSandboxController {
     ) {
         this.stubOutpatientPort = stubOutpatientPort;
         this.stubBillingPort = stubBillingPort;
+        this.staffPort = staffPort;
         this.examService = examService;
         this.prescriptionService = prescriptionService;
         this.examRequestMapper = examRequestMapper;
@@ -105,6 +109,38 @@ public class DemoMockSandboxController {
         boolean autoCheckIn = command == null || command.autoCheckIn() == null || command.autoCheckIn();
         return ok(stubOutpatientPort.simulatePatientArrival(
                 doctorId, departmentId, patientId, visitDate, autoCheckIn));
+    }
+
+    @PostMapping("/outpatient-visits/{registrationId}/complete")
+    public ApiResponse<OutpatientPort.OutpatientCallView> completeOutpatientVisit(
+            @PathVariable String registrationId,
+            @RequestBody(required = false) CompleteVisitCommand command
+    ) {
+        String doctorId = resolveCompleteDoctorId(command);
+        return ok(stubOutpatientPort.completeVisit(registrationId, doctorId));
+    }
+
+    private String resolveCompleteDoctorId(CompleteVisitCommand command) {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof AuthenticatedActor actor
+                && actor.isStaff()) {
+            StaffPort.DoctorIdentity identity;
+            try {
+                identity = staffPort.getDoctorByUser(actor.userId());
+            } catch (DomainExceptions.ResourceNotFoundException
+                     | DomainExceptions.AccessDeniedForResourceException ex) {
+                throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
+            } catch (DomainExceptions.ExternalServiceException ex) {
+                throw ex;
+            } catch (RuntimeException ex) {
+                throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
+            }
+            if (identity == null || !notBlank(identity.doctorId())) {
+                throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
+            }
+            return identity.doctorId().trim();
+        }
+        return command == null ? null : trimToNull(command.doctorId());
     }
 
     @PostMapping("/pay-orders/{payOrderNo}/pay")
@@ -446,6 +482,9 @@ public class DemoMockSandboxController {
             LocalDate visitDate,
             Boolean autoCheckIn
     ) {
+    }
+
+    public record CompleteVisitCommand(String doctorId) {
     }
 
     public record ExamCompleteCommand(

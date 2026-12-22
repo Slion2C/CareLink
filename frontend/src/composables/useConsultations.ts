@@ -3,6 +3,8 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import * as consultationApi from '../api/consultations'
 import type { ConsultationForm, ConsultationView } from '../api/consultations'
+import { ApiError } from '../api/client'
+import { InpatientErrorCode } from '../types/api'
 import * as aiApi from '../api/ai'
 import type { GenerationTask } from '../api/ai'
 import { fetchEncounters } from '../api/encounters'
@@ -44,6 +46,16 @@ export interface ConsultationEncounterOption {
 
 const POLL_LIMIT = 30
 const POLL_MS = 1000
+
+function isNotFoundConsultationError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    if (error.code === InpatientErrorCode.NOT_FOUND || error.code === 404 || error.code === 50004) {
+      return true
+    }
+    return /(?:^|[^0-9])404(?:[^0-9]|$)|NOT_FOUND/i.test(error.message)
+  }
+  return error instanceof Error && /(?:^|[^0-9])404(?:[^0-9]|$)|NOT_FOUND/i.test(error.message)
+}
 
 export function useConsultations() {
   const router = useRouter()
@@ -170,7 +182,7 @@ export function useConsultations() {
     }
   }
 
-  async function load() {
+  async function load(options?: { silentNotFound?: boolean }) {
     const token = invalidateRequests()
     nextAsyncToken(polls)
     clearTimer()
@@ -196,6 +208,11 @@ export function useConsultations() {
       applyView(view)
     } catch (error) {
       if (!alive()) {
+        return
+      }
+      if (options?.silentNotFound && isNotFoundConsultationError(error)) {
+        errorMessage.value = ''
+        applyView(null)
         return
       }
       fail(toErrorMessage(error, '问诊加载失败'))

@@ -14,8 +14,14 @@ import { useOutpatientExam } from '@/composables/useOutpatientExam'
 import { useOutpatientPrescription } from '@/composables/useOutpatientPrescription'
 import { useConsultations } from '@/composables/useConsultations'
 import { useRolePermissions } from '@/composables/useRolePermissions'
-import { callResultMatchesVisitDate, visibleCurrentCall } from '@/components/outpatient/outpatientPanelHelpers'
+import {
+  callDisplayPhase,
+  callResultMatchesVisitDate,
+  formatArrivalClock,
+  visibleCurrentCall,
+} from '@/components/outpatient/outpatientPanelHelpers'
 import { safeMessage } from '@/composables/clinicalAsync'
+import type { OutpatientCallView } from '@/api/outpatientCall'
 
 type VisitStep = 'queue' | 'consultation' | 'exam' | 'prescription'
 
@@ -50,6 +56,43 @@ const selectedQueueRow = computed(() => {
     : null
 })
 
+const selectedCall = computed<OutpatientCallView | null>(() => {
+  const id = registrationId.value.trim()
+  if (!id) return null
+  if (currentCall.value?.registrationId === id) return currentCall.value
+  if (selectedQueueRow.value) return selectedQueueRow.value
+  const lastCall = callStation.lastCall.value
+  if (lastCall
+    && lastCall.registrationId === id
+    && callResultMatchesVisitDate(lastCall, callStation.activeVisitDate.value)) {
+    return lastCall
+  }
+  return null
+})
+
+const selectedCallPhase = computed(() => callDisplayPhase(
+  selectedCall.value,
+  callStation.isCallArrived(selectedCall.value),
+))
+
+const selectedHeaderStatusText = computed(() => {
+  const row = selectedQueueRow.value
+  if (!row) return ''
+  const phase = callDisplayPhase(row, callStation.isCallArrived(row))
+  const queueText = `排队号 #${row.queueNo ?? '—'}`
+  if (phase.phase === 'CALLING') {
+    return `${queueText} · 呼叫中（第 ${row.callCount || 1} 次，待患者进入诊室）`
+  }
+  if (phase.phase === 'ARRIVED') {
+    const time = formatArrivalClock(callStation.arrivalTimeOf(row))
+    return `${queueText} · 已到诊 · 接诊中${time ? `（${time}）` : ''}`
+  }
+  if (phase.phase === 'CHECKED_IN') return `${queueText} · 已签到`
+  if (phase.phase === 'SKIPPED') return `${queueText} · 已过号`
+  if (phase.phase === 'VISITED') return `${queueText} · 已完成`
+  return `${queueText} · 候诊中`
+})
+
 const allergyRisk = computed(() => {
   const status = allergyStation.profile.value?.allergyStatus
   if (!status) {
@@ -70,7 +113,11 @@ const allergyRisk = computed(() => {
 const step1Done = computed(() => {
   const id = registrationId.value.trim()
   if (!id) return false
-  return currentCall.value?.registrationId === id
+  const active = selectedCall.value
+  if (active && active.registrationId === id && active.status === 'IN_PROGRESS') {
+    return callStation.isCallArrived(active)
+  }
+  return Boolean(currentCall.value?.registrationId === id)
     || Boolean(selectedQueueRow.value)
     || (callResultMatchesVisitDate(callStation.lastCheckIn.value, callStation.activeVisitDate.value)
       && callStation.lastCheckIn.value?.registrationId === id)
@@ -158,6 +205,54 @@ async function skipSelected() {
   }
 }
 
+async function confirmSelectedArrival(callOverride?: OutpatientCallView | null) {
+  const call = callOverride ?? selectedCall.value
+  if (!canAccessOutpatientStation.value || !call) {
+    return
+  }
+  const arrivedAt = callStation.confirmArrival(call)
+  if (!arrivedAt) {
+    return
+  }
+  const cleanReg = call.registrationId.trim()
+  const cleanPid = call.patientId.trim()
+  if (registrationId.value.trim() !== cleanReg) {
+    registrationId.value = cleanReg
+  }
+  if (patientId.value.trim() !== cleanPid) {
+    patientId.value = cleanPid
+  }
+  activeStep.value = 'consultation'
+  await nextTick()
+  if (registrationId.value.trim() !== cleanReg || patientId.value.trim() !== cleanPid) {
+    return
+  }
+  if (consultationStation.registrationId.value !== cleanReg) {
+    consultationStation.registrationId.value = cleanReg
+  }
+  if (consultationStation.current.value) {
+    return
+  }
+  await consultationStation.load({ silentNotFound: true })
+}
+
+async function completeSelectedVisit(callOverride?: OutpatientCallView | null) {
+  const call = callOverride ?? selectedCall.value ?? currentCall.value
+  const regId = (call?.registrationId ?? registrationId.value).trim()
+  if (!canAccessOutpatientStation.value || !regId || callStation.submitting.value) {
+    return
+  }
+  try {
+    const view = await callStation.completeVisit(regId, call?.doctorId)
+    if (view) {
+      safeMessage('success', `已完成接诊（挂号 ${view.registrationId}），可呼叫下一位`)
+      await callStation.loadQueue(callStation.activeVisitDate.value)
+    }
+  } catch {
+    safeMessage('error', callStation.errorMessage.value || '完成接诊失败')
+  }
+}
+
 function openEmr() {
   void router.push({
     path: '/emr',
@@ -187,6 +282,8 @@ onUnmounted(() => {
         :patient-id="patientId"
         @update:registration-id="(value) => (registrationId = value)"
         @update:patient-id="(value) => (patientId = value)"
+        @confirm-arrival="confirmSelectedArrival"
+        @complete-visit="completeSelectedVisit"
       />
 
       <main class="encounter-panel">
@@ -198,36 +295,73 @@ onUnmounted(() => {
             <div class="patient-info">
               <div class="patient-title-line">
                 <h1>患者 {{ patientId || '未选择' }}</h1>
-                <span class="status-tag" :class="selectedQueueRow?.status === 'IN_PROGRESS' ? 'treating' : 'wait'">
+                <span class="status-tag" :class="selectedCallPhase.phase === 'CALLING' || selectedCallPhase.phase === 'ARRIVED' ? 'treating' : 'wait'">
                   挂号 {{ registrationId || '未设置' }}
                 </span>
                 <span class="allergy-pill" :class="allergyRisk.tone">{{ allergyRisk.label }}</span>
               </div>
-              <p v-if="selectedQueueRow">
-                排队号 {{ selectedQueueRow.queueNo ?? '—' }} · {{ selectedQueueRow.status }}
-              </p>
+              <p v-if="selectedHeaderStatusText">{{ selectedHeaderStatusText }}</p>
               <p v-else>从左侧候诊队列选择患者，或手动输入挂号单号与患者ID进行联调。</p>
             </div>
           </div>
 
           <div class="patient-actions">
-            <el-button
-              size="small"
-              type="primary"
-              :loading="callStation.submitting.value"
-              :disabled="!canAccessOutpatientStation || !registrationId || callStation.submitting.value"
-              @click="recallSelected"
-            >
-              重呼
-            </el-button>
-            <el-button
-              size="small"
-              type="warning"
-              :disabled="!canAccessOutpatientStation || !registrationId || callStation.submitting.value"
-              @click="skipSelected"
-            >
-              过号
-            </el-button>
+            <template v-if="selectedCallPhase.phase === 'CALLING'">
+              <el-button
+                size="small"
+                type="primary"
+                :disabled="!canAccessOutpatientStation || !selectedCall || callStation.submitting.value"
+                @click="confirmSelectedArrival(selectedCall)"
+              >
+                确认患者到达
+              </el-button>
+              <el-button
+                size="small"
+                :loading="callStation.submitting.value"
+                :disabled="!canAccessOutpatientStation || !registrationId || callStation.submitting.value"
+                @click="recallSelected"
+              >
+                重呼
+              </el-button>
+              <el-button
+                size="small"
+                type="warning"
+                :disabled="!canAccessOutpatientStation || !registrationId || callStation.submitting.value"
+                @click="skipSelected"
+              >
+                过号
+              </el-button>
+            </template>
+            <template v-else-if="selectedCallPhase.phase === 'ARRIVED'">
+              <el-button
+                size="small"
+                type="success"
+                :loading="callStation.submitting.value"
+                :disabled="!canAccessOutpatientStation || !registrationId || callStation.submitting.value"
+                @click="completeSelectedVisit(selectedCall)"
+              >
+                完成接诊
+              </el-button>
+            </template>
+            <template v-else>
+              <el-button
+                size="small"
+                type="primary"
+                :loading="callStation.submitting.value"
+                :disabled="!canAccessOutpatientStation || !registrationId || callStation.submitting.value"
+                @click="recallSelected"
+              >
+                重呼
+              </el-button>
+              <el-button
+                size="small"
+                type="warning"
+                :disabled="!canAccessOutpatientStation || !registrationId || callStation.submitting.value"
+                @click="skipSelected"
+              >
+                过号
+              </el-button>
+            </template>
             <el-button size="small" @click="openEmr">打开电子病历</el-button>
           </div>
 
@@ -263,6 +397,42 @@ onUnmounted(() => {
             <span v-if="index < steps.length - 1" class="step-connector" aria-hidden="true"></span>
           </template>
         </nav>
+
+        <div v-if="selectedCallPhase.phase === 'CALLING'" class="arrival-banner" role="status">
+          <div class="arrival-banner-text">
+            <strong>呼叫中 · 等待患者进入诊室</strong>
+            <span>
+              挂号 {{ selectedCall?.registrationId }} · 排队号 #{{ selectedCall?.queueNo ?? '—' }}，
+              请确认患者到达后开始接诊。
+            </span>
+          </div>
+          <div class="arrival-banner-actions">
+            <el-button
+              type="primary"
+              size="small"
+              :disabled="!canAccessOutpatientStation || !selectedCall"
+              @click="confirmSelectedArrival(selectedCall)"
+            >
+              确认患者到达
+            </el-button>
+            <el-button
+              size="small"
+              :loading="callStation.submitting.value"
+              :disabled="!canAccessOutpatientStation || !selectedCall || callStation.submitting.value"
+              @click="recallSelected"
+            >
+              重呼
+            </el-button>
+            <el-button
+              type="warning"
+              size="small"
+              :disabled="!canAccessOutpatientStation || !selectedCall || callStation.submitting.value"
+              @click="skipSelected"
+            >
+              过号
+            </el-button>
+          </div>
+        </div>
 
         <div class="stage-content">
           <template v-if="activeStep === 'queue'">
@@ -514,6 +684,42 @@ onUnmounted(() => {
   flex: 0 1 26px;
   height: 1px;
   background: var(--border);
+}
+
+.arrival-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 20px 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklch, var(--warning) 35%, var(--border));
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+}
+
+.arrival-banner-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.arrival-banner-text strong {
+  color: var(--warning);
+  font-size: 12px;
+}
+
+.arrival-banner-text span {
+  color: var(--fg);
+  font-size: 11px;
+  opacity: 0.86;
+}
+
+.arrival-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .stage-content {

@@ -5,6 +5,9 @@ import type {
   OutpatientCallView,
   OutpatientCheckInView,
 } from '../api/outpatientCall'
+import { completeMockOutpatientVisit } from '../api/demoMock'
+import { ApiError } from '../api/client'
+import { InpatientErrorCode } from '../types/api'
 import {
   asyncScopeAllows,
   createAsyncScope,
@@ -13,6 +16,100 @@ import {
   toErrorMessage,
 } from './clinicalAsync'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
+
+const ARRIVAL_STORAGE_KEY = 'carelink.outpatient.arrived.v1'
+let memoryArrivedRaw: string | null = null
+
+function readArrivalStorage(): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage.getItem(ARRIVAL_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage access failure
+  }
+  try {
+    const storage = (globalThis as { sessionStorage?: Storage }).sessionStorage
+    if (storage) {
+      return storage.getItem(ARRIVAL_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage access failure
+  }
+  return memoryArrivedRaw
+}
+
+function writeArrivalStorage(value: string): void {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(ARRIVAL_STORAGE_KEY, value)
+      return
+    }
+  } catch {
+    // ignore storage access failure, fall through
+  }
+  try {
+    const storage = (globalThis as { sessionStorage?: Storage }).sessionStorage
+    if (storage) {
+      storage.setItem(ARRIVAL_STORAGE_KEY, value)
+      return
+    }
+  } catch {
+    // ignore storage access failure, fall through
+  }
+  memoryArrivedRaw = value
+}
+
+function loadArrivedMap(): Record<string, string> {
+  try {
+    const raw = readArrivalStorage()
+    if (!raw) {
+      return {}
+    }
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {}
+    }
+    const result: Record<string, string> = {}
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (key && typeof value === 'string' && value) {
+        result[key] = value
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+function isMockCompleteAvailable(): boolean {
+  try {
+    return Boolean(import.meta.env.DEV || import.meta.env.MODE === 'test' || import.meta.env.VITEST)
+  } catch {
+    return false
+  }
+}
+
+function isNotFoundError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.code === InpatientErrorCode.NOT_FOUND
+      || error.code === 404
+      || /404/.test(error.message)
+  }
+  return error instanceof Error && /404/.test(error.message)
+}
+
+function arrivalKeyOf(
+  doctorId: string | null | undefined,
+  visitDate: string | null | undefined,
+  registrationId: string,
+): string {
+  return `${(doctorId ?? '').trim()}::${(visitDate ?? '').trim()}::${registrationId.trim()}`
+}
+
+function callArrivalKey(call: OutpatientCallView): string {
+  return arrivalKeyOf(call.doctorId, call.visitDate, call.registrationId)
+}
 
 function localDateString(): string {
   const now = new Date()
@@ -30,6 +127,7 @@ export function useOutpatientCall() {
   const submitting = ref(false)
   const errorMessage = ref('')
   const activeVisitDate = ref('')
+  const arrivedMap = ref<Record<string, string>>(loadArrivedMap())
 
   const scope = createAsyncScope()
   const writeScope = createAsyncScope()
@@ -38,6 +136,109 @@ export function useOutpatientCall() {
   const callPatientBag: WriteKeyBag = emptyWriteKey()
   const skipBag: WriteKeyBag = emptyWriteKey()
   let writeSeq = 0
+
+  function persistArrivedMap() {
+    try {
+      writeArrivalStorage(JSON.stringify(arrivedMap.value))
+    } catch {
+      // ignore storage access failure
+    }
+  }
+
+  function isCallArrived(call: OutpatientCallView | null | undefined): boolean {
+    if (!call || call.status !== 'IN_PROGRESS') {
+      return false
+    }
+    const key = callArrivalKey(call)
+    return Boolean(key && arrivedMap.value[key])
+  }
+
+  function arrivalTimeOf(call: OutpatientCallView | null | undefined): string | null {
+    if (!call) {
+      return null
+    }
+    return arrivedMap.value[callArrivalKey(call)] ?? null
+  }
+
+  function confirmArrival(call: OutpatientCallView | null | undefined): string | null {
+    if (!call || call.status !== 'IN_PROGRESS') {
+      return null
+    }
+    const activeDate = activeVisitDate.value.trim()
+    const callDate = (call.visitDate ?? '').trim()
+    if (activeDate && callDate !== activeDate) {
+      return null
+    }
+    const key = callArrivalKey(call)
+    const existing = arrivedMap.value[key]
+    if (existing) {
+      return existing
+    }
+    const arrivedAt = new Date().toISOString()
+    arrivedMap.value = { ...arrivedMap.value, [key]: arrivedAt }
+    persistArrivedMap()
+    return arrivedAt
+  }
+
+  function clearArrival(
+    callOrRegId: OutpatientCallView | string | null | undefined,
+    visitDate?: string | null,
+    doctorId?: string | null,
+  ): void {
+    if (!callOrRegId) {
+      return
+    }
+    const next = { ...arrivedMap.value }
+    let changed = false
+    if (typeof callOrRegId === 'string') {
+      const regId = callOrRegId.trim()
+      if (!regId) {
+        return
+      }
+      const date = (visitDate ?? '').trim()
+      const doctor = (doctorId ?? '').trim()
+      for (const key of Object.keys(next)) {
+        const [docPart, datePart, regPart] = key.split('::')
+        if (regPart !== regId) continue
+        if (date && datePart !== date) continue
+        if (doctor && docPart !== doctor) continue
+        delete next[key]
+        changed = true
+      }
+    } else {
+      const key = callArrivalKey(callOrRegId)
+      if (Object.prototype.hasOwnProperty.call(next, key)) {
+        delete next[key]
+        changed = true
+      }
+    }
+    if (changed) {
+      arrivedMap.value = next
+      persistArrivedMap()
+    }
+  }
+
+  function pruneArrivals(view: OutpatientCallQueueView) {
+    const doctor = (view.doctorId ?? '').trim()
+    const date = (view.visitDate ?? '').trim()
+    if (!doctor || !date) {
+      return
+    }
+    const keepReg = (view.currentCall?.registrationId ?? '').trim()
+    const next = { ...arrivedMap.value }
+    let changed = false
+    for (const key of Object.keys(next)) {
+      const [docPart, datePart, regPart] = key.split('::')
+      if (docPart === doctor && datePart === date && regPart !== keepReg) {
+        delete next[key]
+        changed = true
+      }
+    }
+    if (changed) {
+      arrivedMap.value = next
+      persistArrivedMap()
+    }
+  }
 
   if (getCurrentInstance()) {
     onUnmounted(() => dispose())
@@ -102,6 +303,13 @@ export function useOutpatientCall() {
         return null
       }
       queue.value = view
+      pruneArrivals(view)
+      if (lastCall.value && lastCall.value.visitDate === view.visitDate) {
+        const currentReg = view.currentCall?.registrationId
+        if (!currentReg || lastCall.value.registrationId !== currentReg) {
+          lastCall.value = null
+        }
+      }
       return view
     } catch (error) {
       if (asyncScopeAllows(scope, token, activeVisitDate.value === date)) {
@@ -188,6 +396,9 @@ export function useOutpatientCall() {
       resetWriteKey(callNextBag)
       if (stillCurrent(date, token) && view) {
         lastCall.value = view
+        if (view.callCount <= 1) {
+          clearArrival(view)
+        }
         applyCallToQueue(view, date)
       }
       return view
@@ -220,6 +431,9 @@ export function useOutpatientCall() {
       resetWriteKey(callPatientBag)
       if (stillCurrent(contextDate, token)) {
         lastCall.value = view
+        if (view.callCount <= 1) {
+          clearArrival(view)
+        }
         applyCallToQueue(view, view.visitDate || contextDate)
       }
       return view
@@ -254,12 +468,70 @@ export function useOutpatientCall() {
       resetWriteKey(skipBag)
       if (stillCurrent(contextDate, token)) {
         lastCall.value = view
+        clearArrival(view)
         applyCallToQueue(view, view.visitDate || contextDate)
       }
       return view
     } catch (error) {
       if (stillCurrent(contextDate, token)) {
         errorMessage.value = toErrorMessage(error, '过号跳过失败')
+      }
+      throw error
+    } finally {
+      if (writeId === writeSeq) {
+        submitting.value = false
+      }
+    }
+  }
+
+  async function completeVisit(
+    registrationId: string,
+    doctorId?: string,
+  ): Promise<OutpatientCallView | null> {
+    const regId = (registrationId ?? '').trim()
+    if (!regId) {
+      errorMessage.value = '挂号单编号不能为空'
+      return null
+    }
+    const cleanDoctor = (doctorId ?? '').trim()
+    const contextDate = activeVisitDate.value
+    const writeId = ++writeSeq
+    const token = nextAsyncToken(writeScope)
+    submitting.value = true
+    errorMessage.value = ''
+    try {
+      const view = await completeMockOutpatientVisit(
+        regId,
+        cleanDoctor ? { doctorId: cleanDoctor } : {},
+      )
+      clearArrival(view)
+      if (cleanDoctor) {
+        clearArrival(regId, contextDate, cleanDoctor)
+      }
+      if (stillCurrent(contextDate, token)) {
+        if (lastCall.value?.registrationId === regId) {
+          lastCall.value = null
+        }
+        if (queue.value && (queue.value.visitDate === contextDate || queue.value.visitDate === view.visitDate)) {
+          const currentCall = queue.value.currentCall?.registrationId === regId
+            ? null
+            : queue.value.currentCall
+          queue.value = {
+            ...queue.value,
+            currentCall,
+          }
+        }
+      }
+      return view
+    } catch (error) {
+      if (!isMockCompleteAvailable() && isNotFoundError(error)) {
+        if (stillCurrent(contextDate, token)) {
+          errorMessage.value = '当前环境未启用本地演示完成接诊接口，无法结束接诊'
+        }
+        return null
+      }
+      if (stillCurrent(contextDate, token)) {
+        errorMessage.value = toErrorMessage(error, '完成接诊失败')
       }
       throw error
     } finally {
@@ -277,11 +549,17 @@ export function useOutpatientCall() {
     submitting,
     errorMessage,
     activeVisitDate,
+    arrivedMap,
+    isCallArrived,
+    arrivalTimeOf,
+    confirmArrival,
+    clearArrival,
     loadQueue,
     checkIn,
     callNext,
     callPatient,
     skipPatient,
+    completeVisit,
     dispose,
   }
 }

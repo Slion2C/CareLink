@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from './client'
+import type { OutpatientCallView } from './outpatientCall'
 
 export interface MockQueueEntry {
   registrationId: string
@@ -53,6 +54,10 @@ export interface MockArrivalView {
   queueNo?: number | null
   status: string
   checkedInAt?: string | null
+}
+
+export interface MockCompleteVisitRequest {
+  doctorId?: string
 }
 
 export interface MockPayOrderStatus {
@@ -112,6 +117,16 @@ export function fetchMockScenarios(): Promise<MockScenarios> {
 
 export function simulateMockPatientArrival(body: MockArrivalRequest = {}): Promise<MockArrivalView> {
   return apiPost<MockArrivalView>('/demo-auth/mock/outpatient-visits/simulate-arrival', body)
+}
+
+export function completeMockOutpatientVisit(
+  registrationId: string,
+  body: MockCompleteVisitRequest = {},
+): Promise<OutpatientCallView> {
+  return apiPost<OutpatientCallView>(
+    `/demo-auth/mock/outpatient-visits/${encodeURIComponent(registrationId.trim())}/complete`,
+    body,
+  )
 }
 
 export function markMockPayOrderPaid(payOrderNo: string): Promise<MockPayOrderStatus> {

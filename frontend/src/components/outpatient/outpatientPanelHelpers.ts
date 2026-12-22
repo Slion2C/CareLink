@@ -1,5 +1,45 @@
 import type { OutpatientCallView } from '@/api/outpatientCall'
 
+export interface CallDisplayPhaseInfo {
+  phase: 'CALLING' | 'ARRIVED' | 'CHECKED_IN' | 'SKIPPED' | 'VISITED' | 'WAITING'
+  label: string
+  tone: 'calling' | 'arrived' | 'wait' | 'skipped' | 'done'
+}
+
+export function callDisplayPhase(
+  call: OutpatientCallView | null | undefined,
+  arrived: boolean,
+): CallDisplayPhaseInfo {
+  if (call?.status === 'IN_PROGRESS') {
+    return arrived
+      ? { phase: 'ARRIVED', label: '已到诊', tone: 'arrived' }
+      : { phase: 'CALLING', label: '呼叫中', tone: 'calling' }
+  }
+  if (call?.status === 'CHECKED_IN') {
+    return { phase: 'CHECKED_IN', label: '已签到', tone: 'wait' }
+  }
+  if (call?.status === 'SKIPPED') {
+    return { phase: 'SKIPPED', label: '已过号', tone: 'skipped' }
+  }
+  if (call?.status === 'VISITED') {
+    return { phase: 'VISITED', label: '已完成', tone: 'done' }
+  }
+  return { phase: 'WAITING', label: '候诊中', tone: 'wait' }
+}
+
+export function formatArrivalClock(iso: string | null | undefined): string {
+  if (!iso || typeof iso !== 'string') {
+    return ''
+  }
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) {
+    return ''
+  }
+  const hours = String(parsed.getHours()).padStart(2, '0')
+  const minutes = String(parsed.getMinutes()).padStart(2, '0')
+  return `${hours}:${minutes}`
+}
+
 export interface PayerUserIdState {
   payerUserId: string
   manuallyEdited: boolean

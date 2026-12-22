@@ -2,8 +2,14 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { OutpatientCallStation } from '@/composables/useOutpatientCall'
+import type { OutpatientCallView } from '@/api/outpatientCall'
 import { useRolePermissions } from '@/composables/useRolePermissions'
-import { callResultMatchesVisitDate, visibleCurrentCall } from './outpatientPanelHelpers'
+import {
+  callDisplayPhase,
+  callResultMatchesVisitDate,
+  formatArrivalClock,
+  visibleCurrentCall,
+} from './outpatientPanelHelpers'
 
 const props = defineProps<{
   station: OutpatientCallStation
@@ -14,6 +20,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:registrationId', value: string): void
   (e: 'update:patientId', value: string): void
+  (e: 'confirm-arrival', call: OutpatientCallView): void
+  (e: 'complete-visit', call: OutpatientCallView): void
 }>()
 
 const { canAccessOutpatientStation } = useRolePermissions()
@@ -33,6 +41,22 @@ const currentCall = computed(() => visibleCurrentCall(
   props.station.lastCall.value,
   props.station.activeVisitDate.value,
 ))
+
+const currentCallArrived = computed(() => props.station.isCallArrived(currentCall.value))
+
+const currentPhase = computed(() => callDisplayPhase(currentCall.value, currentCallArrived.value))
+
+const currentPhaseLabel = computed(() => {
+  const info = currentPhase.value
+  if (info.phase === 'CALLING') {
+    return `呼叫中（第 ${currentCall.value?.callCount ?? 1} 次）`
+  }
+  if (info.phase === 'ARRIVED') {
+    const time = formatArrivalClock(props.station.arrivalTimeOf(currentCall.value))
+    return time ? `已到诊 ${time}` : '已到诊'
+  }
+  return info.label
+})
 
 const waitingRows = computed(() => {
   const queue = props.station.queue.value
@@ -173,6 +197,21 @@ async function doSkipPatient(registrationId: string) {
   }
 }
 
+function doConfirmArrival(call: OutpatientCallView | null | undefined) {
+  if (!canAccessOutpatientStation.value || !call) {
+    return
+  }
+  syncContext(call.registrationId, call.patientId)
+  emit('confirm-arrival', call)
+}
+
+function doCompleteVisit(call: OutpatientCallView | null | undefined) {
+  if (!canAccessOutpatientStation.value || !call || props.station.submitting.value) {
+    return
+  }
+  emit('complete-visit', call)
+}
+
 onMounted(async () => {
   if (!visitDate.value) {
     const now = new Date()
@@ -288,32 +327,78 @@ onMounted(async () => {
         :class="{ active: currentCall.registrationId === registrationId }"
         @click="selectRow(currentCall)"
       >
-        <span class="live-dot" aria-label="实时叫号"></span>
+        <span class="live-dot" :class="currentPhase.tone" aria-label="实时叫号"></span>
         <span class="call-card-main">
           <span class="call-card-top">
             <strong>挂号 {{ currentCall.registrationId }}</strong>
             <span class="queue-no">#{{ currentCall.queueNo ?? '—' }}</span>
           </span>
-          <span class="call-card-meta">患者 {{ currentCall.patientId }} · {{ statusLabel(currentCall.status) }}</span>
+          <span class="call-card-meta">患者 {{ currentCall.patientId }} · {{ currentPhaseLabel }}</span>
         </span>
       </button>
       <div class="pinned-actions">
-        <el-button
-          size="small"
-          type="primary"
-          :disabled="!canAccessOutpatientStation || station.submitting.value"
-          @click="doCallPatient(currentCall.registrationId, currentCall.patientId)"
-        >
-          重呼
-        </el-button>
-        <el-button
-          size="small"
-          type="warning"
-          :disabled="!canAccessOutpatientStation || station.submitting.value"
-          @click="doSkipPatient(currentCall.registrationId)"
-        >
-          过号
-        </el-button>
+        <template v-if="currentPhase.phase === 'CALLING'">
+          <el-button
+            size="small"
+            type="primary"
+            :disabled="!canAccessOutpatientStation || station.submitting.value"
+            @click="doConfirmArrival(currentCall)"
+          >
+            确认患者到达
+          </el-button>
+          <el-button
+            size="small"
+            :disabled="!canAccessOutpatientStation || station.submitting.value"
+            @click="doCallPatient(currentCall.registrationId, currentCall.patientId)"
+          >
+            重呼
+          </el-button>
+          <el-button
+            size="small"
+            type="warning"
+            :disabled="!canAccessOutpatientStation || station.submitting.value"
+            @click="doSkipPatient(currentCall.registrationId)"
+          >
+            过号
+          </el-button>
+        </template>
+        <template v-else-if="currentPhase.phase === 'ARRIVED'">
+          <el-button
+            size="small"
+            type="success"
+            :loading="station.submitting.value"
+            :disabled="!canAccessOutpatientStation || station.submitting.value"
+            @click="doCompleteVisit(currentCall)"
+          >
+            完成接诊
+          </el-button>
+          <el-button
+            size="small"
+            type="warning"
+            :disabled="!canAccessOutpatientStation || station.submitting.value"
+            @click="doSkipPatient(currentCall.registrationId)"
+          >
+            过号
+          </el-button>
+        </template>
+        <template v-else>
+          <el-button
+            size="small"
+            type="primary"
+            :disabled="!canAccessOutpatientStation || station.submitting.value"
+            @click="doCallPatient(currentCall.registrationId, currentCall.patientId)"
+          >
+            重呼
+          </el-button>
+          <el-button
+            size="small"
+            type="warning"
+            :disabled="!canAccessOutpatientStation || station.submitting.value"
+            @click="doSkipPatient(currentCall.registrationId)"
+          >
+            过号
+          </el-button>
+        </template>
       </div>
     </div>
 
@@ -558,6 +643,18 @@ onMounted(async () => {
   background: var(--info);
   box-shadow: 0 0 0 3px var(--info-soft);
   animation: pulse 1.8s ease-in-out infinite;
+}
+
+.live-dot.calling {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-soft);
+  animation: pulse 1.8s ease-in-out infinite;
+}
+
+.live-dot.arrived {
+  background: var(--success);
+  box-shadow: 0 0 0 3px var(--success-soft);
+  animation: none;
 }
 
 @keyframes pulse {

@@ -227,4 +227,68 @@ class DemoMockSandboxContractTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code", is(200)));
     }
+
+    @Test
+    @DisplayName("本地虚拟完成接诊接口释放当前诊位后可顺畅呼叫下一位，且支持幂等与非法状态拦截")
+    void mockSandboxShouldCompleteInProgressVisitAndReleaseCallSlot() throws Exception {
+        String attendingOp = loginOutpatient("ATTENDING");
+        String chiefOp = loginOutpatient("CHIEF");
+
+        // 重置当日演示队列，确保 60001/60002 处于 CHECKED_IN
+        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
+                .andExpect(status().isOk());
+
+        try {
+            // 1. 呼叫下一位 -> 60001 进入 IN_PROGRESS 占诊位
+            mockMvc.perform(post("/api/inpatient/v1/outpatient-visits/call-next")
+                            .header("Authorization", attendingOp)
+                            .header("Idempotency-Key", "idem-mock-complete-call-1"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.registrationId", is("60001")))
+                    .andExpect(jsonPath("$.data.status", is("IN_PROGRESS")));
+
+            // 2. 未完成前再次 call-next 必须被 409 拦截
+            mockMvc.perform(post("/api/inpatient/v1/outpatient-visits/call-next")
+                            .header("Authorization", attendingOp)
+                            .header("Idempotency-Key", "idem-mock-complete-call-blocked"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code", is(50005)));
+
+            // 3. 尚未叫号的 CHECKED_IN 挂号 60002 不允许直接完成接诊 -> 409
+            mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/outpatient-visits/60002/complete")
+                            .header("Authorization", attendingOp))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code", is(50005)));
+
+            // 4. 非本人医生（3004 主任医师）尝试结束 60001 -> 403
+            mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/outpatient-visits/60001/complete")
+                            .header("Authorization", chiefOp))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code", is(50003)));
+
+            // 5. 本人主治医师完成 60001 接诊 -> VISITED，且重复调用幂等
+            mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/outpatient-visits/60001/complete")
+                            .header("Authorization", attendingOp))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code", is(200)))
+                    .andExpect(jsonPath("$.data.registrationId", is("60001")))
+                    .andExpect(jsonPath("$.data.status", is("VISITED")));
+
+            mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/outpatient-visits/60001/complete")
+                            .header("Authorization", attendingOp))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.status", is("VISITED")));
+
+            // 6. 释放诊位后，再次 call-next 顺畅叫出 60002
+            mockMvc.perform(post("/api/inpatient/v1/outpatient-visits/call-next")
+                            .header("Authorization", attendingOp)
+                            .header("Idempotency-Key", "idem-mock-complete-call-2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.registrationId", is("60002")))
+                    .andExpect(jsonPath("$.data.status", is("IN_PROGRESS")));
+        } finally {
+            mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
+                    .andExpect(status().isOk());
+        }
+    }
 }
