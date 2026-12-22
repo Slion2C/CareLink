@@ -5,11 +5,14 @@ import type { AllergyItemView } from '@/api/allergy'
 import type { AllergyStation } from '@/composables/useAllergy'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   station: AllergyStation
   registrationId: string
   patientId: string
-}>()
+  managedContext?: boolean
+}>(), {
+  managedContext: false,
+})
 
 const emit = defineEmits<{
   (e: 'update:patientId', value: string): void
@@ -47,7 +50,9 @@ const historyTotal = ref(0)
 const reviewLoading = ref(false)
 
 watch([() => props.patientId, () => props.registrationId], () => {
-  props.station.resetContext()
+  if (!props.managedContext) {
+    props.station.resetContext()
+  }
   reviewForm.version = 0
   reviewForm.allergyId = ''
   reviewForm.reason = ''
@@ -246,7 +251,7 @@ async function loadHistoryPage(page: number) {
 </script>
 
 <template>
-  <div class="outpatient-panel">
+  <div class="outpatient-panel calm-panel">
     <el-alert
       v-if="station.errorMessage.value"
       type="error"
@@ -423,7 +428,30 @@ async function loadHistoryPage(page: number) {
 </template>
 
 <style scoped>
-.outpatient-panel { display: flex; flex-direction: column; gap: 14px; }
+.outpatient-panel { display: flex; flex-direction: column; gap: 16px; }
 .panel-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.calm-panel :deep(.el-card) {
+  border-color: var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  background: var(--surface);
+}
+.calm-panel :deep(.el-card__header) {
+  padding: 14px 18px;
+  border-bottom-color: var(--border);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+}
+.calm-panel :deep(.el-card__body) { padding: 14px 18px 18px; }
+.calm-panel :deep(.el-table th) {
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.calm-panel :deep(.el-tag) { border-radius: 999px; }
+.calm-panel :deep(.el-alert) { border-radius: 8px; }
+.calm-panel :deep(.el-pagination) { font-family: var(--font-mono); }
 </style>

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
-import OutpatientCallPanel from '@/components/outpatient/OutpatientCallPanel.vue'
+import OutpatientQueueSidebar from '@/components/outpatient/OutpatientQueueSidebar.vue'
+import OutpatientConsultationSection from '@/components/outpatient/OutpatientConsultationSection.vue'
+import OutpatientCopilotAside from '@/components/outpatient/OutpatientCopilotAside.vue'
 import OutpatientAllergyPanel from '@/components/outpatient/OutpatientAllergyPanel.vue'
 import OutpatientExamPanel from '@/components/outpatient/OutpatientExamPanel.vue'
 import OutpatientPrescriptionPanel from '@/components/outpatient/OutpatientPrescriptionPanel.vue'
@@ -10,85 +12,565 @@ import { useOutpatientCall } from '@/composables/useOutpatientCall'
 import { useAllergy } from '@/composables/useAllergy'
 import { useOutpatientExam } from '@/composables/useOutpatientExam'
 import { useOutpatientPrescription } from '@/composables/useOutpatientPrescription'
+import { useConsultations } from '@/composables/useConsultations'
+import { useRolePermissions } from '@/composables/useRolePermissions'
+import { callResultMatchesVisitDate, visibleCurrentCall } from '@/components/outpatient/outpatientPanelHelpers'
+import { safeMessage } from '@/composables/clinicalAsync'
+
+type VisitStep = 'queue' | 'consultation' | 'exam' | 'prescription'
 
 const route = useRoute()
+const router = useRouter()
+const { canAccessOutpatientStation } = useRolePermissions()
+
 const registrationId = ref(typeof route.query.registrationId === 'string' ? route.query.registrationId : '')
 const patientId = ref(typeof route.query.patientId === 'string' ? route.query.patientId : '')
-const activeTab = ref('call')
+const activeStep = ref<VisitStep>((registrationId.value || patientId.value) ? 'consultation' : 'queue')
+const allergyDrawerOpen = ref(false)
 
 const callStation = useOutpatientCall()
 const allergyStation = useAllergy()
 const examStation = useOutpatientExam()
 const prescriptionStation = useOutpatientPrescription()
+const consultationStation = useConsultations()
+
+const currentCall = computed(() => visibleCurrentCall(
+  callStation.queue.value?.currentCall ?? null,
+  callStation.lastCall.value,
+  callStation.activeVisitDate.value,
+))
+
+const selectedQueueRow = computed(() => {
+  const id = registrationId.value.trim()
+  if (!id) return null
+  if (currentCall.value?.registrationId === id) return currentCall.value
+  const queue = callStation.queue.value
+  return queue && queue.visitDate === callStation.activeVisitDate.value
+    ? queue.waiting.find((row) => row.registrationId === id) ?? null
+    : null
+})
+
+const allergyRisk = computed(() => {
+  const status = allergyStation.profile.value?.allergyStatus
+  if (!status) {
+    return { label: '过敏史待核查', tone: 'neutral' }
+  }
+  if (status === 'UNKNOWN') {
+    return { label: '过敏史未核实', tone: 'danger' }
+  }
+  if (status === 'HAS_ALLERGY') {
+    return { label: '有已知过敏史', tone: 'warning' }
+  }
+  if (status === 'NONE_KNOWN') {
+    return { label: '无已知过敏', tone: 'success' }
+  }
+  return { label: status, tone: 'neutral' }
+})
+
+const step1Done = computed(() => {
+  const id = registrationId.value.trim()
+  if (!id) return false
+  return currentCall.value?.registrationId === id
+    || Boolean(selectedQueueRow.value)
+    || (callResultMatchesVisitDate(callStation.lastCheckIn.value, callStation.activeVisitDate.value)
+      && callStation.lastCheckIn.value?.registrationId === id)
+    || (callResultMatchesVisitDate(callStation.lastCall.value, callStation.activeVisitDate.value)
+      && callStation.lastCall.value?.registrationId === id)
+})
+
+const step2Done = computed(() =>
+  Boolean(
+    consultationStation.current.value?.emrRecordId
+    || consultationStation.current.value?.status === 'RECORD_SIGNED'
+    || consultationStation.current.value?.status === 'RECORD_GENERATED'
+    || consultationStation.generation.value?.status === 'SUCCEEDED'
+    || consultationStation.form.chiefComplaint.trim(),
+  ))
+
+const step3Done = computed(() =>
+  Boolean(examStation.currentOrder.value) || examStation.ordersHistory.value.length > 0)
+
+const step4Done = computed(() =>
+  prescriptionStation.prescriptions.value.length > 0 || Boolean(prescriptionStation.lastArchive.value))
+
+const steps = computed<Array<{ id: VisitStep; index: string; label: string; done: boolean }>>(() => [
+  { id: 'queue', index: '1', label: '候诊叫号', done: step1Done.value },
+  { id: 'consultation', index: '2', label: '问病与病历', done: step2Done.value },
+  { id: 'exam', index: '3', label: '检查检验', done: step3Done.value },
+  { id: 'prescription', index: '4', label: '处方归档', done: step4Done.value },
+])
+
+watch([registrationId, patientId], ([nextReg, nextPid]) => {
+  const cleanReg = nextReg.trim()
+  const cleanPid = nextPid.trim()
+  allergyStation.resetContext()
+  examStation.resetContext()
+  prescriptionStation.resetContext()
+  consultationStation.registrationId.value = cleanReg
+  consultationStation.resetDraft()
+  if (!cleanReg && !cleanPid) {
+    activeStep.value = 'queue'
+  } else if (activeStep.value === 'queue') {
+    activeStep.value = 'consultation'
+  }
+  if (cleanPid) {
+    void nextTick(() => {
+      if (registrationId.value.trim() !== cleanReg || patientId.value.trim() !== cleanPid) {
+        return
+      }
+      void allergyStation.loadProfile(cleanPid, {
+        purpose: 'OUTPATIENT',
+        registrationId: cleanReg,
+      }).catch(() => undefined)
+    })
+  }
+}, { flush: 'sync', immediate: true })
+
+function selectStep(step: VisitStep) {
+  activeStep.value = step
+}
+
+async function recallSelected() {
+  const id = registrationId.value.trim()
+  if (!canAccessOutpatientStation.value || !id || callStation.submitting.value) {
+    return
+  }
+  try {
+    const call = await callStation.callPatient(id)
+    if (callResultMatchesVisitDate(call, callStation.activeVisitDate.value)) {
+      safeMessage('success', '已重呼当前患者')
+    }
+  } catch {
+    safeMessage('error', callStation.errorMessage.value || '重呼失败')
+  }
+}
+
+async function skipSelected() {
+  const id = registrationId.value.trim()
+  if (!canAccessOutpatientStation.value || !id || callStation.submitting.value) {
+    return
+  }
+  try {
+    await callStation.skipPatient(id, '门诊工作站过号')
+    safeMessage('success', '已标记过号')
+  } catch {
+    safeMessage('error', callStation.errorMessage.value || '过号操作失败')
+  }
+}
+
+function openEmr() {
+  void router.push({
+    path: '/emr',
+    query: {
+      category: 'OUTPATIENT',
+      registrationId: registrationId.value,
+      patientId: patientId.value,
+    },
+  })
+}
 
 onUnmounted(() => {
   callStation.dispose()
   allergyStation.dispose()
   examStation.dispose()
   prescriptionStation.dispose()
+  consultationStation.clearPoll()
 })
 </script>
 
 <template>
   <AppShell title="门诊医生站">
-    <div class="outpatient-station">
-      <el-card shadow="never" class="context-bar">
-        <div class="context-row">
-          <div class="context-title">当前接诊上下文</div>
-          <el-input
-            v-model="registrationId"
-            placeholder="挂号单号 registrationId"
-            style="width: 220px"
-          />
-          <el-input
-            v-model="patientId"
-            placeholder="患者ID patientId"
-            style="width: 200px"
-          />
-          <el-tag type="info">四面板联动共享该上下文</el-tag>
-        </div>
-      </el-card>
+    <div class="outpatient-workbench">
+      <OutpatientQueueSidebar
+        :station="callStation"
+        :registration-id="registrationId"
+        :patient-id="patientId"
+        @update:registration-id="(value) => (registrationId = value)"
+        @update:patient-id="(value) => (patientId = value)"
+      />
 
-      <el-tabs v-model="activeTab" type="border-card">
-        <el-tab-pane label="候诊签到 / 叫号" name="call">
-          <OutpatientCallPanel
-            :station="callStation"
+      <main class="encounter-panel">
+        <header class="patient-header">
+          <div class="patient-heading">
+            <div class="patient-avatar" aria-hidden="true">
+              {{ (patientId || registrationId || '患').slice(-1) }}
+            </div>
+            <div class="patient-info">
+              <div class="patient-title-line">
+                <h1>患者 {{ patientId || '未选择' }}</h1>
+                <span class="status-tag" :class="selectedQueueRow?.status === 'IN_PROGRESS' ? 'treating' : 'wait'">
+                  挂号 {{ registrationId || '未设置' }}
+                </span>
+                <span class="allergy-pill" :class="allergyRisk.tone">{{ allergyRisk.label }}</span>
+              </div>
+              <p v-if="selectedQueueRow">
+                排队号 {{ selectedQueueRow.queueNo ?? '—' }} · {{ selectedQueueRow.status }}
+              </p>
+              <p v-else>从左侧候诊队列选择患者，或手动输入挂号单号与患者ID进行联调。</p>
+            </div>
+          </div>
+
+          <div class="patient-actions">
+            <el-button
+              size="small"
+              type="primary"
+              :loading="callStation.submitting.value"
+              :disabled="!canAccessOutpatientStation || !registrationId || callStation.submitting.value"
+              @click="recallSelected"
+            >
+              重呼
+            </el-button>
+            <el-button
+              size="small"
+              type="warning"
+              :disabled="!canAccessOutpatientStation || !registrationId || callStation.submitting.value"
+              @click="skipSelected"
+            >
+              过号
+            </el-button>
+            <el-button size="small" @click="openEmr">打开电子病历</el-button>
+          </div>
+
+          <div class="context-manual">
+            <span class="context-manual-label">手动接诊上下文</span>
+            <el-input
+              v-model="registrationId"
+              size="small"
+              placeholder="挂号单号 registrationId"
+              style="width: 190px"
+            />
+            <el-input
+              v-model="patientId"
+              size="small"
+              placeholder="患者ID patientId"
+              style="width: 160px"
+            />
+          </div>
+        </header>
+
+        <nav class="visit-stepper" aria-label="接诊进度">
+          <template v-for="(step, index) in steps" :key="step.id">
+            <button
+              type="button"
+              class="step"
+              :class="{ active: activeStep === step.id, done: step.done }"
+              :aria-current="activeStep === step.id ? 'step' : undefined"
+              @click="selectStep(step.id)"
+            >
+              <b>{{ step.index }}</b>
+              <span>{{ step.label }}</span>
+            </button>
+            <span v-if="index < steps.length - 1" class="step-connector" aria-hidden="true"></span>
+          </template>
+        </nav>
+
+        <div class="stage-content">
+          <template v-if="activeStep === 'queue'">
+            <section class="queue-stage section-card">
+              <div class="section-title">候诊叫号</div>
+              <div class="section-body queue-stage-body">
+                <p>当前叫号：{{ currentCall ? `挂号 ${currentCall.registrationId}（患者 ${currentCall.patientId}）` : '暂无' }}</p>
+                <p>请从左侧候诊队列选择患者、代签到或点击叫下一位，随后进入问病与病历。</p>
+                <div class="queue-stage-actions">
+                  <el-button type="primary" size="small" @click="selectStep('consultation')">进入问病与病历</el-button>
+                  <el-button size="small" @click="selectStep('exam')">查看检查检验</el-button>
+                  <el-button size="small" @click="selectStep('prescription')">查看处方归档</el-button>
+                </div>
+              </div>
+            </section>
+          </template>
+
+          <OutpatientConsultationSection
+            v-if="activeStep === 'consultation'"
+            :station="consultationStation"
             :registration-id="registrationId"
             :patient-id="patientId"
-            @update:registration-id="(value) => (registrationId = value)"
-            @update:patient-id="(value) => (patientId = value)"
           />
-        </el-tab-pane>
-        <el-tab-pane label="过敏史" name="allergy">
-          <OutpatientAllergyPanel
-            :station="allergyStation"
-            :registration-id="registrationId"
-            :patient-id="patientId"
-            @update:patient-id="(value) => (patientId = value)"
-          />
-        </el-tab-pane>
-        <el-tab-pane label="检查检验" name="exam">
-          <OutpatientExamPanel
-            :station="examStation"
-            :registration-id="registrationId"
-            :patient-id="patientId"
-          />
-        </el-tab-pane>
-        <el-tab-pane label="处方 / 归档 / 药房签到" name="prescription">
-          <OutpatientPrescriptionPanel
-            :station="prescriptionStation"
-            :registration-id="registrationId"
-            :patient-id="patientId"
-          />
-        </el-tab-pane>
-      </el-tabs>
+
+          <div v-else-if="activeStep === 'exam'" class="stage-panel">
+            <OutpatientExamPanel
+              :station="examStation"
+              :registration-id="registrationId"
+              :patient-id="patientId"
+            />
+          </div>
+
+          <div v-else-if="activeStep === 'prescription'" class="stage-panel">
+            <OutpatientPrescriptionPanel
+              :station="prescriptionStation"
+              :registration-id="registrationId"
+              :patient-id="patientId"
+            />
+          </div>
+        </div>
+      </main>
+
+      <OutpatientCopilotAside
+        :allergy-station="allergyStation"
+        :exam-station="examStation"
+        :prescription-station="prescriptionStation"
+        :consultation-station="consultationStation"
+        :registration-id="registrationId"
+        :patient-id="patientId"
+        @open-allergy="allergyDrawerOpen = true"
+      />
     </div>
+
+    <el-drawer
+      v-model="allergyDrawerOpen"
+      title="过敏史核查与审计"
+      size="760px"
+      append-to-body
+    >
+      <OutpatientAllergyPanel
+        :station="allergyStation"
+        :registration-id="registrationId"
+        :patient-id="patientId"
+        :managed-context="true"
+        @update:patient-id="(value) => (patientId = value)"
+      />
+    </el-drawer>
   </AppShell>
 </template>
 
 <style scoped>
-.outpatient-station { display: flex; flex-direction: column; gap: 12px; }
-.context-bar { background: #f8fafc; }
-.context-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.context-title { font-weight: 650; }
+.outpatient-workbench {
+  display: grid;
+  grid-template-columns: 256px minmax(480px, 1fr) 336px;
+  min-height: calc(100vh - 112px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.encounter-panel {
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--surface);
+}
+
+.patient-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.patient-heading {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.patient-avatar {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 600 16px/1 var(--font-display);
+}
+
+.patient-info {
+  min-width: 0;
+}
+
+.patient-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.patient-title-line h1 {
+  margin: 0;
+  font: 700 19px/1.2 var(--font-display);
+}
+
+.patient-info p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.allergy-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.allergy-pill.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.allergy-pill.warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.allergy-pill.success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.allergy-pill.neutral {
+  background: var(--fg-soft);
+  color: var(--muted);
+}
+
+.patient-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.context-manual {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.context-manual-label {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.visit-stepper {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.step:hover {
+  background: var(--fg-soft);
+  color: var(--fg);
+}
+
+.step b {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--fg-soft);
+  font: 600 10px/1 var(--font-mono);
+}
+
+.step.done {
+  color: var(--success);
+}
+
+.step.done b {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.step.active {
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--accent-soft);
+}
+
+.step.active b {
+  background: var(--accent);
+  color: #fff;
+}
+
+.step-connector {
+  flex: 0 1 26px;
+  height: 1px;
+  background: var(--border);
+}
+
+.stage-content {
+  min-width: 0;
+}
+
+.stage-panel {
+  padding: 16px 20px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.queue-stage {
+  margin: 16px 20px 20px;
+}
+
+.queue-stage-body p {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.queue-stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+@media (max-width: 1280px) {
+  .outpatient-workbench {
+    grid-template-columns: 256px minmax(0, 1fr);
+  }
+
+  .outpatient-workbench > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 860px) {
+  .outpatient-workbench {
+    grid-template-columns: 1fr;
+  }
+
+  .outpatient-workbench > :last-child {
+    grid-column: auto;
+  }
+
+  .patient-header {
+    padding: 12px 14px;
+  }
+
+  .visit-stepper {
+    padding: 10px 14px;
+  }
+
+  .stage-panel {
+    padding: 14px;
+  }
+}
 </style>

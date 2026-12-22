@@ -26,6 +26,7 @@ const demo = useDemoAuth()
 const showDemoSwitch = import.meta.env.DEV
 
 const roleText = computed(() => auth.roles.map((role) => ROLE_LABEL[role]).join('、') || '未登录')
+const doctorAvatar = computed(() => (auth.username || '医').slice(0, 1))
 const demoRoles = computed<readonly RoleCode[]>(() =>
   auth.isOutpatientWorkspace ? OUTPATIENT_DOCTOR_ROLES : ROLE_CODES)
 
@@ -72,51 +73,73 @@ function switchWorkstation(path: string) {
   >
     <aside class="shell__side">
       <div class="shell__brand">
-        {{ auth.isOutpatientWorkspace ? '门诊医生站' : '住院病历助手' }}
+        <span class="shell__logo" aria-hidden="true">+</span>
+        <span class="shell__brand-text">
+          {{ auth.isOutpatientWorkspace ? '门诊医生站' : '住院病历助手' }}
+        </span>
       </div>
-      <el-menu :default-active="route.path" router class="shell__menu">
+
+      <div class="shell__nav">
         <template v-if="auth.isOutpatientWorkspace">
-          <el-menu-item index="/outpatient">门诊医生站</el-menu-item>
-          <el-menu-item index="/consultations">门诊问病</el-menu-item>
-          <el-menu-item index="/emr">门诊电子病历</el-menu-item>
+          <div class="shell__nav-label">门诊工作</div>
+          <el-menu :default-active="route.path" router class="shell__menu">
+            <el-menu-item index="/outpatient">门诊医生站</el-menu-item>
+            <el-menu-item index="/consultations">门诊问病</el-menu-item>
+            <el-menu-item index="/emr">门诊电子病历</el-menu-item>
+          </el-menu>
         </template>
         <template v-else>
-          <el-menu-item index="/">住院工作台</el-menu-item>
-          <el-menu-item v-if="showClinicalNav" index="/admissions">入院申请与接收</el-menu-item>
-          <el-menu-item v-if="showClinicalNav" index="/beds">病区床位看板</el-menu-item>
-          <el-menu-item v-if="showClinicalNav" index="/orders">住院医嘱</el-menu-item>
-          <el-menu-item v-if="showClinicalNav" index="/nursing">护理任务与工作量</el-menu-item>
-          <el-menu-item v-if="canManageConsultations" index="/consultations">医生问病</el-menu-item>
-          <el-menu-item v-if="showClinicalNav" index="/emr">电子病历</el-menu-item>
-          <el-menu-item v-if="showClinicalNav && !auth.isInpatientWorkspace" index="/outpatient">门诊医生站</el-menu-item>
-          <el-menu-item v-if="showClinicalNav" index="/qc">质控看板</el-menu-item>
-          <el-menu-item v-if="showClinicalNav" index="/discharge">出院准备与结算</el-menu-item>
-          <el-menu-item v-if="showClinicalNav" index="/handover">危急值与交接班</el-menu-item>
-          <el-menu-item v-if="auth.canManageConfig" index="/config">基础配置管理</el-menu-item>
+          <div class="shell__nav-label">{{ auth.isInpatientWorkspace ? '住院工作' : '临床工作' }}</div>
+          <el-menu :default-active="route.path" router class="shell__menu">
+            <el-menu-item index="/">住院工作台</el-menu-item>
+            <el-menu-item v-if="showClinicalNav" index="/admissions">入院申请与接收</el-menu-item>
+            <el-menu-item v-if="showClinicalNav" index="/beds">病区床位看板</el-menu-item>
+            <el-menu-item v-if="showClinicalNav" index="/orders">住院医嘱</el-menu-item>
+            <el-menu-item v-if="showClinicalNav" index="/nursing">护理任务与工作量</el-menu-item>
+            <el-menu-item v-if="canManageConsultations" index="/consultations">医生问病</el-menu-item>
+            <el-menu-item v-if="showClinicalNav" index="/emr">电子病历</el-menu-item>
+            <el-menu-item v-if="showClinicalNav && !auth.isInpatientWorkspace" index="/outpatient">门诊医生站</el-menu-item>
+            <el-menu-item v-if="showClinicalNav" index="/qc">质控看板</el-menu-item>
+            <el-menu-item v-if="showClinicalNav" index="/discharge">出院准备与结算</el-menu-item>
+            <el-menu-item v-if="showClinicalNav" index="/handover">危急值与交接班</el-menu-item>
+            <el-menu-item v-if="auth.canManageConfig" index="/config">基础配置管理</el-menu-item>
+          </el-menu>
         </template>
-      </el-menu>
+      </div>
+
       <div v-if="showDemoSwitch" class="shell__demo">
         <p>演示角色</p>
-        <el-button
-          v-for="role in demoRoles"
-          :key="role"
-          size="small"
-          :loading="demo.loading.value"
-          @click="switchRole(role)"
-        >
-          {{ ROLE_LABEL[role] }}
-        </el-button>
+        <div class="shell__demo-grid">
+          <el-button
+            v-for="role in demoRoles"
+            :key="role"
+            size="small"
+            :loading="demo.loading.value"
+            @click="switchRole(role)"
+          >
+            {{ ROLE_LABEL[role] }}
+          </el-button>
+        </div>
         <p v-if="demo.errorMessage.value" class="shell__demo-error">{{ demo.errorMessage.value }}</p>
       </div>
     </aside>
+
     <section class="shell__main">
       <header class="shell__top">
-        <h1>{{ title }}</h1>
+        <div class="shell__top-left">
+          <h1>{{ title }}</h1>
+          <span class="shell__crumb">{{ auth.isOutpatientWorkspace ? '门诊工作站' : '住院工作站' }}</span>
+        </div>
         <div class="shell__user">
           <el-tag v-if="auth.isOutpatientWorkspace" type="info" size="small">门诊工作站</el-tag>
           <el-tag v-else-if="auth.isInpatientWorkspace" type="info" size="small">住院工作站</el-tag>
-          <span>{{ auth.username || '未登录' }}</span>
-          <el-tag size="small">{{ roleText }}</el-tag>
+          <div class="shell__doctor">
+            <span class="shell__avatar" aria-hidden="true">{{ doctorAvatar }}</span>
+            <div class="shell__doctor-meta">
+              <strong>{{ auth.username || '未登录' }}</strong>
+              <span>{{ roleText }}</span>
+            </div>
+          </div>
           <el-button
             v-if="auth.isOutpatientWorkspace"
             link
@@ -146,7 +169,7 @@ function switchWorkstation(path: string) {
 <style scoped>
 .shell {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: var(--sidebar-w, 240px) minmax(0, 1fr);
   min-height: 100vh;
   background: var(--bg);
 }
@@ -156,30 +179,52 @@ function switchWorkstation(path: string) {
   flex-direction: column;
   background: var(--surface);
   border-right: 1px solid var(--border);
-}
-
-.shell--admin .shell__side {
-  background: oklch(24% 0.02 200);
-  color: oklch(96% 0.01 200);
-}
-
-.shell--outpatient .shell__side {
-  background: linear-gradient(180deg, #ecfeff 0%, #f0f9ff 100%);
-  border-right-color: #a5f3fc;
-}
-
-.shell--outpatient .shell__brand {
-  color: #0e7490;
-}
-
-.shell--admin .shell__brand,
-.shell--admin .shell__demo {
-  color: inherit;
+  box-shadow: var(--sidebar-shadow, none);
+  min-width: 0;
 }
 
 .shell__brand {
-  padding: 18px 16px 8px;
-  font-weight: 650;
+  height: var(--header-h, 56px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.shell__logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: #fff;
+  font: 700 18px/1 var(--font-display);
+  flex-shrink: 0;
+}
+
+.shell__brand-text {
+  font: 600 15px/1.3 var(--font-display);
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shell__nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 10px;
+}
+
+.shell__nav-label {
+  padding: 12px 12px 8px;
+  color: var(--muted);
+  font: 500 11px/1 var(--font-body);
+  letter-spacing: 0.08em;
 }
 
 .shell__menu {
@@ -187,46 +232,201 @@ function switchWorkstation(path: string) {
   background: transparent;
 }
 
+.shell__menu :deep(.el-menu-item) {
+  position: relative;
+  height: 42px;
+  line-height: 42px;
+  margin-bottom: 2px;
+  padding: 0 12px !important;
+  border-radius: 8px;
+  color: var(--sidebar-fg, var(--fg));
+  font: 500 14px/1 var(--font-body);
+}
+
+.shell__menu :deep(.el-menu-item:hover) {
+  background: var(--fg-soft);
+  color: var(--fg);
+}
+
+.shell__menu :deep(.el-menu-item.is-active) {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.shell__menu :deep(.el-menu-item.is-active::before) {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+
 .shell__demo {
   margin-top: auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
   padding: 12px;
+  border-top: 1px solid var(--border);
 }
 
 .shell__demo p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: 12px;
+  margin: 0 0 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.shell__demo-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .shell__demo-error {
-  color: var(--danger);
+  color: var(--danger) !important;
+}
+
+.shell__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100vh;
 }
 
 .shell__top {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  height: var(--header-h, 56px);
+  padding: 0 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: var(--header-h);
-  padding: 0 20px;
-  background: var(--surface);
+  gap: 16px;
+  background: color-mix(in oklch, var(--surface) 94%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
+}
+
+.shell__top-left {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
 }
 
 .shell__top h1 {
   margin: 0;
-  font-size: 18px;
+  font: 600 16px/1 var(--font-display);
+  color: var(--fg);
+}
+
+.shell__crumb {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .shell__user {
   display: flex;
   align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.shell__doctor {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+}
+
+.shell__avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 600 13px/1 var(--font-display);
+}
+
+.shell__doctor-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.2;
+}
+
+.shell__doctor-meta strong {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.shell__doctor-meta span {
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .shell__body {
-  padding: 16px 20px 28px;
+  flex: 1;
+  min-width: 0;
+  padding: 18px 22px 26px;
+}
+
+.shell--outpatient .shell__side {
+  background: var(--surface);
+}
+
+@media (max-width: 1024px) {
+  .shell {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+
+  .shell__brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .shell__brand-text,
+  .shell__nav-label,
+  .shell__demo {
+    display: none;
+  }
+
+  .shell__menu :deep(.el-menu-item) {
+    padding: 0 8px !important;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 720px) {
+  .shell {
+    grid-template-columns: 1fr;
+  }
+
+  .shell__side {
+    display: none;
+  }
+
+  .shell__top {
+    padding: 0 14px;
+  }
+
+  .shell__doctor-meta,
+  .shell__crumb {
+    display: none;
+  }
+
+  .shell__body {
+    padding: 12px 12px 20px;
+  }
 }
 </style>

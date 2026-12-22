@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
+import PhysicalExamEditor from '@/components/consultation/PhysicalExamEditor.vue'
 import {
   isConsultationReadonly,
   templatesForConsultationTrack,
@@ -24,6 +25,35 @@ const recordDate = ref(new Date().toISOString().slice(0, 10))
 const missing = computed(() => validateConsultationForAi(page.form))
 const readonly = computed(() => isConsultationReadonly(page.current.value?.status))
 const visibleTemplates = computed(() => templatesForConsultationTrack(page.templates.value, page.category.value))
+
+const statusTone = computed(() => {
+  if (readonly.value) return 'warning'
+  if (page.generation.value) return 'accent'
+  if (page.saving.value) return 'saving'
+  return 'info'
+})
+
+const statusText = computed(() => {
+  if (readonly.value) return '问诊已签名锁定，请到电子病历修订新版本。'
+  if (page.saving.value) return '保存中，请稍候…'
+  if (page.generation.value) {
+    const task = page.generation.value
+    return `AI 病历生成中：${task.status} ${task.progressPercent ?? ''}%`
+  }
+  if (page.current.value) {
+    return `问诊已加载（${page.current.value.status}），可继续编辑或生成 AI 病历`
+  }
+  return '编辑中 — 请填写以下问诊项目'
+})
+
+const contextSummary = computed(() => {
+  const current = page.current.value
+  const id = page.category.value === 'OUTPATIENT'
+    ? page.registrationId.value.trim()
+    : page.encounterId.value.trim()
+  if (current?.emrRecordId) return `已关联病历 ${current.emrRecordId}`
+  return id ? `${page.category.value === 'OUTPATIENT' ? '挂号单' : '住院记录'} ${id}` : '尚未选择就诊上下文'
+})
 
 watch(visibleTemplates, (list) => {
   if (!list.some((item) => item.code === templateCode.value)) {
@@ -72,56 +102,432 @@ function generate() {
   }
   void page.saveAndGenerate(selected.code, selected.recordType, recordDate.value)
 }
+
+function goOutpatientStation() {
+  void router.push('/outpatient')
+}
 </script>
 
 <template>
   <AppShell :title="pageTitle">
-    <el-radio-group v-if="!page.lockedTrack.value" v-model="page.category.value" @change="reload">
-      <el-radio-button value="INPATIENT">住院问诊</el-radio-button>
-      <el-radio-button value="OUTPATIENT">门诊问诊</el-radio-button>
-    </el-radio-group>
-    <div class="toolbar">
-      <el-select v-if="page.category.value === 'INPATIENT'" v-model="page.encounterId.value" placeholder="选择住院记录" @change="reload">
-        <el-option v-for="item in page.encounters.value" :key="item.encounterId" :label="item.inpatientNo" :value="item.encounterId" />
-      </el-select>
-      <el-input v-else v-model="page.registrationId.value" placeholder="挂号单号" @change="reload" />
+    <div class="consultation-page">
+      <section class="section-card context-card">
+        <div class="patient-context-bar">
+          <div class="patient-context-avatar" aria-hidden="true">患</div>
+          <div class="patient-context-info">
+            <div class="patient-context-name">
+              {{ page.category.value === 'OUTPATIENT' ? '门诊问诊' : '住院问诊' }}
+              <span class="patient-context-meta">{{ contextSummary }}</span>
+            </div>
+            <div class="patient-context-complaint">
+              主诉：{{ page.form.chiefComplaint.trim() || '待填写' }}
+            </div>
+          </div>
+          <div class="patient-context-actions">
+            <el-radio-group
+              v-if="!page.lockedTrack.value"
+              v-model="page.category.value"
+              size="small"
+              @change="reload"
+            >
+              <el-radio-button value="INPATIENT">住院问诊</el-radio-button>
+              <el-radio-button value="OUTPATIENT">门诊问诊</el-radio-button>
+            </el-radio-group>
+            <el-select
+              v-if="page.category.value === 'INPATIENT'"
+              v-model="page.encounterId.value"
+              size="small"
+              placeholder="选择住院记录"
+              style="width: 180px"
+              @change="reload"
+            >
+              <el-option
+                v-for="item in page.encounters.value"
+                :key="item.encounterId"
+                :label="item.inpatientNo"
+                :value="item.encounterId"
+              />
+            </el-select>
+            <el-input
+              v-else
+              v-model="page.registrationId.value"
+              size="small"
+              placeholder="挂号单号"
+              style="width: 170px"
+              @change="reload"
+            />
+            <el-button v-if="auth.isOutpatientWorkspace" size="small" @click="goOutpatientStation">
+              门诊医生站
+            </el-button>
+            <el-button v-if="page.current.value?.emrRecordId" size="small" type="primary" plain @click="openEmr">
+              打开病历
+            </el-button>
+          </div>
+        </div>
+      </section>
+
+      <div class="status-banner" :class="statusTone" role="status" aria-live="polite">
+        <span class="status-dot"></span>
+        <span>{{ statusText }}</span>
+      </div>
+
+      <el-alert
+        v-if="page.errorMessage.value"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="page.errorMessage.value"
+        class="consult-alert"
+      />
+
+      <div v-if="missing.length" class="alert alert-warning consult-alert" role="alert">
+        生成前仍缺：{{ missing.join('、') }}
+      </div>
+
+      <section class="section-card">
+        <div class="section-title">
+          结构化问诊记录
+          <span class="section-subtitle">{{ readonly ? '已锁定 · 只读' : '门诊 / 住院双轨锁定' }}</span>
+        </div>
+        <div class="section-body">
+          <div class="consult-form-grid" :class="{ 'is-readonly': readonly }">
+            <label class="form-field form-field--full">
+              <span class="required">主诉</span>
+              <textarea
+                v-model="page.form.chiefComplaint"
+                :disabled="readonly"
+                rows="2"
+                maxlength="1000"
+                placeholder="患者主要症状、持续时间…"
+              ></textarea>
+            </label>
+            <label class="form-field form-field--full">
+              <span>现病史</span>
+              <textarea
+                v-model="page.form.presentIllness"
+                :disabled="readonly"
+                rows="3"
+                maxlength="2000"
+                placeholder="起病情况、症状演变、诊疗经过…"
+              ></textarea>
+            </label>
+            <label class="form-field form-field--full">
+              <span>既往史</span>
+              <textarea
+                v-model="page.form.pastHistory"
+                :disabled="readonly"
+                rows="2"
+                maxlength="2000"
+                placeholder="既往疾病史、手术史、过敏史…"
+              ></textarea>
+            </label>
+            <div class="form-field form-field--full">
+              <span>体格检查</span>
+              <PhysicalExamEditor
+                v-model="page.form.physicalExam"
+                :disabled="readonly"
+              />
+            </div>
+            <label class="form-field">
+              <span>初步诊断</span>
+              <textarea
+                v-model="page.form.initialDiagnosis"
+                :disabled="readonly"
+                rows="2"
+                maxlength="1000"
+                placeholder="初步诊断意见…"
+              ></textarea>
+            </label>
+            <label class="form-field">
+              <span>问诊备注</span>
+              <textarea
+                v-model="page.form.note"
+                :disabled="readonly"
+                rows="2"
+                maxlength="2000"
+                placeholder="其他需要记录的信息…"
+              ></textarea>
+            </label>
+          </div>
+        </div>
+        <div class="form-footer">
+          <div class="template-group">
+            <label for="consultation-template">模板</label>
+            <el-select
+              id="consultation-template"
+              v-model="templateCode"
+              size="small"
+              placeholder="选择模板"
+              :disabled="readonly"
+              style="width: 190px"
+            >
+              <el-option
+                v-for="item in visibleTemplates"
+                :key="item.code"
+                :label="item.name"
+                :value="item.code"
+              />
+            </el-select>
+            <input
+              v-model="recordDate"
+              class="date-input"
+              type="date"
+              aria-label="记录日期"
+              :disabled="readonly"
+            />
+          </div>
+          <div class="action-group">
+            <el-button
+              size="small"
+              type="primary"
+              :loading="page.saving.value"
+              :disabled="readonly || page.saving.value"
+              @click="page.saveDraft()"
+            >
+              保存问诊草稿
+            </el-button>
+            <el-button
+              size="small"
+              :disabled="readonly || !templateCode || page.saving.value"
+              @click="generate"
+            >
+              保存并生成 AI 病历
+            </el-button>
+            <el-button
+              v-if="page.generation.value"
+              size="small"
+              type="warning"
+              @click="page.cancelGeneration()"
+            >
+              取消生成
+            </el-button>
+            <el-button
+              v-if="page.current.value?.emrRecordId"
+              size="small"
+              @click="openEmr"
+            >
+              打开病历
+            </el-button>
+          </div>
+        </div>
+      </section>
     </div>
-    <el-alert v-if="readonly" type="warning" show-icon title="问诊已签名锁定。请到电子病历修订新版本。" />
-    <el-alert v-if="page.errorMessage.value" type="error" :title="page.errorMessage.value" />
-    <el-form label-width="96px" :disabled="readonly">
-      <el-form-item label="主诉" required>
-        <el-input v-model="page.form.chiefComplaint" type="textarea" maxlength="1000" />
-      </el-form-item>
-      <el-form-item label="现病史">
-        <el-input v-model="page.form.presentIllness" type="textarea" maxlength="2000" />
-      </el-form-item>
-      <el-form-item label="既往史">
-        <el-input v-model="page.form.pastHistory" type="textarea" maxlength="2000" />
-      </el-form-item>
-      <el-form-item label="体格检查">
-        <el-input v-model="page.form.physicalExam" type="textarea" maxlength="2000" />
-      </el-form-item>
-      <el-form-item label="初步诊断">
-        <el-input v-model="page.form.initialDiagnosis" maxlength="1000" />
-      </el-form-item>
-      <el-form-item label="备注">
-        <el-input v-model="page.form.note" type="textarea" maxlength="2000" />
-      </el-form-item>
-    </el-form>
-    <p v-if="missing.length">生成前仍缺：{{ missing.join('、') }}</p>
-    <div class="toolbar">
-      <el-button type="primary" :loading="page.saving.value" :disabled="readonly" @click="page.saveDraft()">保存问诊草稿</el-button>
-      <el-select v-model="templateCode" placeholder="模板">
-        <el-option v-for="item in visibleTemplates" :key="item.code" :label="item.name" :value="item.code" />
-      </el-select>
-      <el-button :disabled="readonly || !templateCode" @click="generate">保存并生成 AI 病历</el-button>
-      <el-button v-if="page.generation.value" @click="page.cancelGeneration()">取消生成</el-button>
-      <el-button v-if="page.current.value?.emrRecordId" @click="openEmr">打开病历</el-button>
-    </div>
-    <p v-if="page.generation.value">生成状态：{{ page.generation.value.status }} {{ page.generation.value.progressPercent ?? '' }}</p>
   </AppShell>
 </template>
 
 <style scoped>
-.toolbar { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
+.consultation-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.context-card {
+  margin-bottom: 0;
+}
+
+.patient-context-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  flex-wrap: wrap;
+}
+
+.patient-context-avatar {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 600 14px/1 var(--font-display);
+}
+
+.patient-context-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.patient-context-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font: 600 14px/1.3 var(--font-body);
+}
+
+.patient-context-meta {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.patient-context-complaint {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.patient-context-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.status-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 8px;
+  font: 500 12px/1.4 var(--font-body);
+}
+
+.status-banner.info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.status-banner.saving {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.status-banner.accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.status-banner.warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.consult-alert {
+  margin-bottom: 0;
+}
+
+.section-subtitle {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.consult-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.consult-form-grid.is-readonly {
+  opacity: 0.88;
+}
+
+.form-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.form-field--full {
+  grid-column: 1 / -1;
+}
+
+.form-field > span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.form-field > span.required::after {
+  content: ' *';
+  color: var(--danger);
+}
+
+.form-field textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg);
+  font: 13px/1.6 var(--font-body);
+  outline: none;
+}
+
+.form-field textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.form-field textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in oklch, var(--bg) 50%, var(--surface));
+}
+
+.template-group,
+.action-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.template-group label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.date-input {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg);
+  font: 12px/1.4 var(--font-mono);
+  outline: none;
+}
+
+.date-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+@media (max-width: 720px) {
+  .consult-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .patient-context-bar {
+    padding: 12px 14px;
+  }
+
+  .form-footer {
+    padding: 12px 14px;
+  }
+}
 </style>

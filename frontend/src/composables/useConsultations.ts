@@ -76,6 +76,7 @@ export function useConsultations() {
   const cancelBag: WriteKeyBag = emptyWriteKey()
   const requests = createAsyncScope()
   const polls = createAsyncScope()
+  const lookups = createAsyncScope()
   let pollTimer: ReturnType<typeof setTimeout> | null = null
 
   function scopeId(): string {
@@ -94,6 +95,13 @@ export function useConsultations() {
     safeMessage('error', message)
   }
 
+  function invalidateRequests(): number {
+    const token = nextAsyncToken(requests)
+    loading.value = false
+    saving.value = false
+    return token
+  }
+
   // 工作站会话锁定问诊轨道，忽略用户/外部对 category 的越轨修改。
   watch(lockedTrack, (track) => {
     if (track && category.value !== track) {
@@ -109,7 +117,7 @@ export function useConsultations() {
 
   // flush sync：模型先变、@change 再 load。同步失效旧轮询，避免预刷新把刚发出的 load 作废。
   watch([category, encounterId, registrationId], () => {
-    nextAsyncToken(requests)
+    invalidateRequests()
     nextAsyncToken(polls)
     clearTimer()
   }, { flush: 'sync' })
@@ -117,6 +125,9 @@ export function useConsultations() {
   onUnmounted(() => {
     disposeAsyncScope(requests)
     disposeAsyncScope(polls)
+    disposeAsyncScope(lookups)
+    loading.value = false
+    saving.value = false
     clearTimer()
   })
 
@@ -131,13 +142,13 @@ export function useConsultations() {
   }
 
   async function loadLookups() {
-    const token = nextAsyncToken(requests)
+    const token = nextAsyncToken(lookups)
     try {
       let encounterOptions: ConsultationEncounterOption[] = []
       const needEncounters = !auth.isOutpatientWorkspace && (lockedTrack.value ?? category.value) === 'INPATIENT'
       if (needEncounters) {
         const pageResult = await fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 50 })
-        if (!asyncScopeAllows(requests, token, true)) {
+        if (!asyncScopeAllows(lookups, token, true)) {
           return
         }
         encounterOptions = pageResult.items.map((item) => ({
@@ -146,13 +157,13 @@ export function useConsultations() {
         }))
       }
       const templateRows = await fetchEmrTemplates()
-      if (!asyncScopeAllows(requests, token, true)) {
+      if (!asyncScopeAllows(lookups, token, true)) {
         return
       }
       encounters.value = encounterOptions
       templates.value = templateRows
     } catch (error) {
-      if (!asyncScopeAllows(requests, token, true)) {
+      if (!asyncScopeAllows(lookups, token, true)) {
         return
       }
       fail(toErrorMessage(error, '问诊选项加载失败'))
@@ -160,7 +171,7 @@ export function useConsultations() {
   }
 
   async function load() {
-    const token = nextAsyncToken(requests)
+    const token = invalidateRequests()
     nextAsyncToken(polls)
     clearTimer()
     generation.value = null
@@ -219,7 +230,7 @@ export function useConsultations() {
       return null
     }
     const track = category.value
-    const token = nextAsyncToken(requests)
+    const token = invalidateRequests()
     const body = payload()
     const key = stableWriteKey(saveBag, { category: track, id, ...body })
     saving.value = true
@@ -241,7 +252,9 @@ export function useConsultations() {
       }
       return null
     } finally {
-      saving.value = false
+      if (asyncScopeAllows(requests, token, true)) {
+        saving.value = false
+      }
     }
   }
 
@@ -336,7 +349,7 @@ export function useConsultations() {
     if (!task) {
       return
     }
-    const token = nextAsyncToken(requests)
+    const token = invalidateRequests()
     nextAsyncToken(polls)
     clearTimer()
     const track = category.value
@@ -354,6 +367,21 @@ export function useConsultations() {
       fail,
       stopPoll: clearTimer,
     })
+  }
+
+  function resetDraft() {
+    invalidateRequests()
+    nextAsyncToken(polls)
+    clearTimer()
+    current.value = null
+    generation.value = null
+    errorMessage.value = ''
+    form.chiefComplaint = ''
+    form.presentIllness = ''
+    form.pastHistory = ''
+    form.physicalExam = ''
+    form.initialDiagnosis = ''
+    form.note = ''
   }
 
   return {
@@ -374,7 +402,10 @@ export function useConsultations() {
     saveDraft,
     saveAndGenerate,
     cancelGeneration,
+    resetDraft,
     clearPoll: clearTimer,
     readonly: () => isConsultationReadonly(current.value?.status),
   }
 }
+
+export type ConsultationStation = ReturnType<typeof useConsultations>

@@ -1,0 +1,80 @@
+/* Element Plus 主题覆盖：将「沉静诊室」OKLCH 设计令牌映射到 Element Plus 变量 */
+:root {
+  /* 主色 — 智慧青绿 */
+  --el-color-primary: oklch(52% 0.135 150);
+  --el-color-primary-light-3: oklch(63% 0.115 150);
+  --el-color-primary-light-5: oklch(74% 0.09 150);
+  --el-color-primary-light-7: oklch(85% 0.06 150);
+  --el-color-primary-light-8: oklch(90% 0.04 150);
+  --el-color-primary-light-9: oklch(95.5% 0.02 150);
+  --el-color-primary-dark-2: oklch(44% 0.12 150);
+
+  /* 语义色 */
+  --el-color-success: oklch(54% 0.16 145);
+  --el-color-warning: oklch(60% 0.16 65);
+  --el-color-danger: oklch(54% 0.18 35);
+  --el-color-info: oklch(55% 0.10 200);
+
+  /* 背景 & 表面 */
+  --el-bg-color: #fff;
+  --el-bg-color-page: oklch(97.6% 0.008 150);
+  --el-bg-color-overlay: #fff;
+  --el-fill-color: oklch(95% 0.008 150);
+  --el-fill-color-light: oklch(96.5% 0.007 150);
+  --el-fill-color-lighter: oklch(98% 0.005 150);
+
+  /* 文字 */
+  --el-text-color-primary: oklch(22% 0.015 150);
+  --el-text-color-regular: oklch(32% 0.012 150);
+  --el-text-color-secondary: oklch(49% 0.012 150);
+  --el-text-color-placeholder: oklch(68% 0.008 150);
+
+  /* 边框 */
+  --el-border-color: oklch(91% 0.01 150);
+  --el-border-color-light: oklch(93% 0.008 150);
+  --el-border-color-lighter: oklch(95% 0.006 150);
+  --el-border-color-extra-light: oklch(97% 0.004 150);
+
+  /* 圆角 */
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-border-radius-round: 20px;
+
+  /* 字体 */
+  --el-font-size-base: 14px;
+  --el-font-size-small: 13px;
+  --el-font-size-large: 16px;
+
+  /* 阴影 */
+  --el-box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
+  --el-box-shadow-light: 0 1px 4px rgba(0, 0, 0, 0.05);
+}
+
+.el-button--primary {
+  --el-button-hover-bg-color: var(--accent-hover);
+  border-radius: var(--radius-md);
+}
+
+.el-button {
+  border-radius: var(--radius-md);
+}
+
+.el-input__wrapper,
+.el-textarea__inner,
+.el-select__wrapper {
+  border-radius: 8px;
+}
+
+.el-card {
+  --el-card-border-color: var(--border);
+  --el-card-border-radius: var(--radius-lg);
+  --el-card-padding: 16px;
+}
+
+.dark {
+  --el-bg-color: oklch(12% 0.01 160);
+  --el-bg-color-overlay: oklch(16% 0.012 160);
+  --el-text-color-primary: oklch(90% 0.008 160);
+  --el-text-color-regular: oklch(80% 0.006 160);
+  --el-border-color: oklch(25% 0.01 160);
+}

@@ -170,7 +170,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="outpatient-panel">
+  <div class="outpatient-panel calm-panel">
     <el-alert
       v-if="station.errorMessage.value"
       type="error"
@@ -284,10 +284,16 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.outpatient-panel { display: flex; flex-direction: column; gap: 14px; }
+.outpatient-panel { display: flex; flex-direction: column; gap: 16px; }
 .panel-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.section-title { font-weight: 600; margin-bottom: 8px; }
+.section-title { font-weight: 600; margin-bottom: 8px; color: var(--fg); }
 .call-card { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .call-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.muted { color: var(--muted, #6b7280); font-size: 12px; margin-left: 8px; }
+.muted { color: var(--muted, #6b7280); font-size: 12px; margin-left: 8px; font-family: var(--font-mono); }
+.calm-panel :deep(.el-card) {
+  border-color: var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+.calm-panel :deep(.el-tag) { border-radius: 999px; }
 </style>

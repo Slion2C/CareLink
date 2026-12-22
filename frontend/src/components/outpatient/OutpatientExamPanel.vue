@@ -173,7 +173,7 @@ async function doCheckIn(examRequestId: string) {
 </script>
 
 <template>
-  <div class="outpatient-panel">
+  <div class="outpatient-panel calm-panel">
     <el-alert
       v-if="station.errorMessage.value"
       type="error"
@@ -331,9 +331,33 @@ async function doCheckIn(examRequestId: string) {
 </template>
 
 <style scoped>
-.outpatient-panel { display: flex; flex-direction: column; gap: 14px; }
+.outpatient-panel { display: flex; flex-direction: column; gap: 16px; }
 .panel-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .item-list { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .item-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.muted { color: var(--muted, #6b7280); font-size: 12px; }
+.muted { color: var(--muted, #6b7280); font-size: 12px; font-family: var(--font-mono); }
+.calm-panel :deep(.el-card) {
+  border-color: var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  background: var(--surface);
+}
+.calm-panel :deep(.el-card__header) {
+  padding: 14px 18px;
+  border-bottom-color: var(--border);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+}
+.calm-panel :deep(.el-card__body) { padding: 14px 18px 18px; }
+.calm-panel :deep(.el-table th) {
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.calm-panel :deep(.el-descriptions__content),
+.calm-panel :deep(.el-table td .cell) { font-variant-numeric: tabular-nums; }
+.calm-panel :deep(.el-tag) { border-radius: 999px; }
+.calm-panel :deep(.el-button) { border-radius: var(--radius-md); }
 </style>
