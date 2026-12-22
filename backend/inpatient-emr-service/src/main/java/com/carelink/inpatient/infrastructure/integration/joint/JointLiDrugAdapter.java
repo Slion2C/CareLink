@@ -1,0 +1,116 @@
+package com.carelink.inpatient.infrastructure.integration.joint;
+
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.domain.exception.InpatientException;
+import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Supplier;
+
+/**
+ * 李组药品与用药安全 joint 适配器（LI-DRUG-01~04）。非法入参本地 400，外部故障 fail-closed 424。
+ */
+@Component
+@ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "joint")
+public class JointLiDrugAdapter implements LiDrugPort {
+
+    private final LiInternalFeignClient li;
+
+    public JointLiDrugAdapter(LiInternalFeignClient li) {
+        this.li = li;
+    }
+
+    @Override
+    public List<LiDrugItem> listDrugs(String keyword) {
+        String kw = trimToNull(keyword);
+        List<LiDrugItem> result = externalCall(() -> {
+            RemoteEnvelope<List<LiDrugItem>> envelope = li.listDrugs(kw);
+            return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+        }, "李组药品目录");
+        return result == null ? List.of() : List.copyOf(result);
+    }
+
+    @Override
+    public LiDrugItem getDrug(String drugId) {
+        String id = required(drugId, "药品编号");
+        return externalCall(() -> {
+            RemoteEnvelope<LiDrugItem> envelope = li.getDrug(id);
+            return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+        }, "李组药品详情");
+    }
+
+    @Override
+    public StockCheckResult checkStock(List<StockCheckItem> items) {
+        if (items == null || items.isEmpty()) {
+            throw new DomainExceptions.ValidationException("库存预检明细不能为空");
+        }
+        List<StockCheckItem> validated = new ArrayList<>();
+        for (StockCheckItem item : items) {
+            if (item == null) {
+                throw new DomainExceptions.ValidationException("库存预检明细不能包含空行");
+            }
+            String drugId = required(item.drugId(), "药品编号");
+            if (item.drugNumber() == null || item.drugNumber().signum() <= 0) {
+                throw new DomainExceptions.ValidationException("库存预检数量必须大于 0");
+            }
+            validated.add(new StockCheckItem(drugId, item.drugNumber()));
+        }
+        StockCheckRequest request = new StockCheckRequest(List.copyOf(validated));
+        return externalCall(() -> {
+            RemoteEnvelope<StockCheckResult> envelope = li.checkStock(request);
+            StockCheckResult result = JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+            if (result == null) {
+                throw new DomainExceptions.ExternalServiceException("李组库存预检返回为空");
+            }
+            return result;
+        }, "李组库存预检");
+    }
+
+    @Override
+    public InteractionCheckResult checkInteractions(List<InteractionCheckItem> items) {
+        if (items == null || items.isEmpty()) {
+            throw new DomainExceptions.ValidationException("相互作用检查明细不能为空");
+        }
+        List<InteractionCheckItem> validated = new ArrayList<>();
+        for (InteractionCheckItem item : items) {
+            if (item == null) {
+                throw new DomainExceptions.ValidationException("相互作用检查明细不能包含空行");
+            }
+            String drugId = required(item.drugId(), "药品编号");
+            validated.add(new InteractionCheckItem(drugId, item.drugName()));
+        }
+        InteractionCheckRequest request = new InteractionCheckRequest(List.copyOf(validated));
+        return externalCall(() -> {
+            RemoteEnvelope<InteractionCheckResult> envelope = li.checkInteractions(request);
+            InteractionCheckResult result = JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+            if (result == null) {
+                throw new DomainExceptions.ExternalServiceException("李组相互作用检查返回为空");
+            }
+            return result;
+        }, "李组相互作用检查");
+    }
+
+    private static String required(String raw, String label) {
+        if (raw == null || raw.isBlank()) {
+            throw new DomainExceptions.ValidationException(label + "不能为空");
+        }
+        return raw.trim();
+    }
+
+    private static String trimToNull(String raw) {
+        return raw == null || raw.isBlank() ? null : raw.trim();
+    }
+
+    private static <T> T externalCall(Supplier<T> action, String label) {
+        try {
+            return action.get();
+        } catch (InpatientException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new DomainExceptions.ExternalServiceException(label + "调用失败", ex);
+        }
+    }
+}

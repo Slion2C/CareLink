@@ -5,6 +5,7 @@ import com.carelink.inpatient.infrastructure.integration.joint.JointRequestInter
 import com.carelink.inpatient.infrastructure.integration.joint.LiInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.PayInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
+import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
 import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
 import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
@@ -153,6 +154,39 @@ class JointOutboundHeaderTest {
             assertThat(captured.get().url()).contains("registrationId=60001");
             li.listLisResults("60001");
             assertThat(captured.get().url()).contains("/internal/li/v1/lis-results");
+
+            // LI-DRUG-01：GET /internal/li/v1/drugs?keyword=... 与 X-Request-Id
+            var drugs = li.listDrugs("阿莫西林");
+            assertThat(drugs.code()).isEqualTo(200);
+            assertThat(drugs.data()).hasSize(1);
+            assertThat(drugs.data().get(0).drugId()).isEqualTo("5");
+            assertThat(captured.get().url()).contains("/internal/li/v1/drugs");
+            assertThat(captured.get().url()).contains("keyword=");
+            assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
+
+            // LI-DRUG-02：GET /internal/li/v1/drugs/{drugId}
+            var drug = li.getDrug("5");
+            assertThat(drug.code()).isEqualTo(200);
+            assertThat(drug.data().drugId()).isEqualTo("5");
+            assertThat(captured.get().url()).contains("/internal/li/v1/drugs/5");
+            assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
+
+            // LI-DRUG-03：POST /internal/li/v1/drugs/stock-check
+            var stock = li.checkStock(new LiDrugPort.StockCheckRequest(List.of(
+                    new LiDrugPort.StockCheckItem("5", new BigDecimal("2")))));
+            assertThat(stock.code()).isEqualTo(200);
+            assertThat(stock.data().enough()).isTrue();
+            assertThat(captured.get().url()).contains("/internal/li/v1/drugs/stock-check");
+            assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
+
+            // LI-DRUG-04：POST /internal/li/v1/drugs/interaction-check
+            var interactions = li.checkInteractions(new LiDrugPort.InteractionCheckRequest(List.of(
+                    new LiDrugPort.InteractionCheckItem("7", "华法林钠片"),
+                    new LiDrugPort.InteractionCheckItem("8", "阿司匹林肠溶片"))));
+            assertThat(interactions.code()).isEqualTo(200);
+            assertThat(interactions.data().blocked()).isTrue();
+            assertThat(captured.get().url()).contains("/internal/li/v1/drugs/interaction-check");
+            assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
         } finally {
             MDC.remove(TraceContext.MDC_TRACE_ID);
         }
@@ -211,6 +245,18 @@ class JointOutboundHeaderTest {
     }
 
     private static String liBody(String url) {
+        if (url.contains("/drugs/stock-check")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"enough\":true,\"shortageItems\":[]},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
+        if (url.contains("/drugs/interaction-check")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"unchecked\":false,\"blocked\":true,\"warnings\":[{\"drugId\":\"7\",\"relatedDrugId\":\"8\",\"severity\":\"HIGH\",\"message\":\"出血风险\"}]},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
+        if (url.contains("/drugs/5")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"drugId\":\"5\",\"drugName\":\"阿莫西林胶囊\",\"drugFormat\":\"0.25g*24粒\",\"drugPrice\":18.00,\"stockQuantity\":100,\"substituteGroup\":\"BETA_LACTAM\",\"enabled\":true},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
+        if (url.contains("/drugs")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":[{\"drugId\":\"5\",\"drugName\":\"阿莫西林胶囊\",\"drugFormat\":\"0.25g*24粒\",\"drugPrice\":18.00,\"stockQuantity\":100,\"substituteGroup\":\"BETA_LACTAM\",\"enabled\":true}],\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
         if (url.contains("/cancel")) {
             return "{\"code\":200,\"message\":\"ok\",\"data\":{\"examOrderId\":\"7001\",\"cancelled\":true,\"message\":\"已撤销\"},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
         }

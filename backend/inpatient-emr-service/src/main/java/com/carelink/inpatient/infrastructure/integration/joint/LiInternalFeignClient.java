@@ -1,5 +1,6 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
+import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
 import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -67,5 +68,27 @@ public interface LiInternalFeignClient {
     @GetMapping("/internal/li/v1/exam-orders/{examOrderId}/diagnosis-advice")
     RemoteEnvelope<LiExamPort.LiDiagnosisAdvice> getDiagnosisAdvice(
             @PathVariable("examOrderId") String examOrderId
+    );
+
+    // ---- LI-DRUG-01~04 药品与用药安全 ----
+
+    @GetMapping("/internal/li/v1/drugs")
+    RemoteEnvelope<List<LiDrugPort.LiDrugItem>> listDrugs(
+            @RequestParam(value = "keyword", required = false) String keyword
+    );
+
+    @GetMapping("/internal/li/v1/drugs/{drugId}")
+    RemoteEnvelope<LiDrugPort.LiDrugItem> getDrug(
+            @PathVariable("drugId") String drugId
+    );
+
+    @PostMapping("/internal/li/v1/drugs/stock-check")
+    RemoteEnvelope<LiDrugPort.StockCheckResult> checkStock(
+            @RequestBody LiDrugPort.StockCheckRequest request
+    );
+
+    @PostMapping("/internal/li/v1/drugs/interaction-check")
+    RemoteEnvelope<LiDrugPort.InteractionCheckResult> checkInteractions(
+            @RequestBody LiDrugPort.InteractionCheckRequest request
     );
 }

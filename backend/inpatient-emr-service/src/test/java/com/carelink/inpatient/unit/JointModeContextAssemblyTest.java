@@ -3,6 +3,7 @@ package com.carelink.inpatient.unit;
 import com.carelink.inpatient.infrastructure.integration.joint.JointAiAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.JointBillingAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.JointFileAdapter;
+import com.carelink.inpatient.infrastructure.integration.joint.JointLiDrugAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.JointLiExamAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.JointNotificationAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.JointOutpatientAdapter;
@@ -13,6 +14,7 @@ import com.carelink.inpatient.infrastructure.integration.port.AuditPort;
 import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
 import com.carelink.inpatient.infrastructure.integration.port.DiagnosticPort;
 import com.carelink.inpatient.infrastructure.integration.port.FilePort;
+import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
 import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
 import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
 import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
@@ -60,6 +62,8 @@ class JointModeContextAssemblyTest {
     private AuditPort auditPort;
     @Autowired
     private LiExamPort liExamPort;
+    @Autowired
+    private LiDrugPort liDrugPort;
 
     @Test
     void jointModeLoadsHttpAdaptersAndKeepsLocalClinicalStubs() {
@@ -71,6 +75,7 @@ class JointModeContextAssemblyTest {
         assertThat(filePort).isInstanceOf(JointFileAdapter.class);
         assertThat(notificationPort).isInstanceOf(JointNotificationAdapter.class);
         assertThat(liExamPort).isInstanceOf(JointLiExamAdapter.class);
+        assertThat(liDrugPort).isInstanceOf(JointLiDrugAdapter.class);
         assertThat(pharmacyPort).isInstanceOf(StubPharmacyPort.class);
         assertThat(diagnosticPort).isInstanceOf(StubDiagnosticPort.class);
         assertThat(auditPort).isInstanceOf(StubAuditPort.class);
