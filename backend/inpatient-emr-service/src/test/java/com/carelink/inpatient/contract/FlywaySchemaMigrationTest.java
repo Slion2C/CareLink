@@ -13,9 +13,9 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * AGY 数据库迁移契约红灯测试（严禁 Grok 删改断言）：
- * 验证 Flyway V1__init_inpatient_emr_v1_3.sql 在测试库完整创建全部 38 张表，
- * 并包含 v1.3 联合设计新增字段、可空规则与默认值约束。
+ * AGY 数据库迁移契约测试（严禁 Grok 删改断言）：
+ * 验证 Flyway V1~V5 在测试库完整创建全部 48 张沈组业务表（含 v1.3/v1.4 既有 39 张表与
+ * v2.0 三组联合设计新增 9 张表 S1~S10），并包含关键字段、可空规则与默认值约束。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -25,14 +25,14 @@ class FlywaySchemaMigrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("Flyway 迁移后应存在全部 39 张住院与医生问病业务表（不含 flyway_schema_history）")
-    void shouldCreateAll39InpatientTables() {
+    @DisplayName("Flyway V1~V5 迁移后应存在全部 48 张沈组业务表（不含 flyway_schema_history）")
+    void shouldCreateAll48InpatientTables() {
         List<String> tables = jdbcTemplate.queryForList(
                 "SELECT LOWER(TABLE_NAME) FROM INFORMATION_SCHEMA.TABLES " +
                         "WHERE TABLE_SCHEMA = SCHEMA() AND LOWER(TABLE_NAME) <> 'flyway_schema_history'",
                 String.class
         );
-        assertThat(tables).hasSize(39);
+        assertThat(tables).hasSize(48);
         assertThat(tables).contains(
                 "ward", "room_type", "room", "bed", "care_level",
                 "inpatient_application", "inpatient_encounter", "bed_assignment", "doctor_assignment", "ai_recommendation",
@@ -41,8 +41,40 @@ class FlywaySchemaMigrationTest {
                 "doctor_intent", "emr_template", "emr_record", "emr_record_version", "emr_evidence",
                 "emr_ai_generation", "ai_context_snapshot", "ai_tool_call", "emr_signature", "emr_archive",
                 "inpatient_discharge", "critical_value_alert", "ward_floor_layout", "nurse_zone", "nurse_zone_room",
-                "emr_conflict", "rag_knowledge_doc", "rag_skill", "consultation_record"
+                "emr_conflict", "rag_knowledge_doc", "rag_skill", "consultation_record",
+                "exam_order", "exam_request", "exam_check_in", "pharmacy_check_in",
+                "prescription", "prescription_item", "allergy_profile", "patient_allergy", "allergy_event"
         );
+    }
+
+    @Test
+    @DisplayName("v2.0 三组联合设计 V5 新增 9 张表的关键字段与默认值必须生效")
+    void shouldContainThreeGroupV5TablesAndConstraints() {
+        Map<String, List<String>> expectedCols = Map.of(
+                "exam_order", List.of("exam_order_no", "pay_order_no", "pay_status", "payer_user_id", "all_done", "advice_status", "cancel_state", "version"),
+                "exam_request", List.of("exam_order_id", "medical_technology_id", "exam_type", "exam_state", "check_in_status", "executor_doctor_id", "result_file_id"),
+                "exam_check_in", List.of("exam_request_id", "check_in_status", "operator_doctor_id"),
+                "pharmacy_check_in", List.of("prescription_id", "prescription_no", "check_in_status"),
+                "prescription", List.of("prescription_no", "previous_prescription_no", "pharmacy_status", "pay_order_no", "payer_user_id", "refund_no", "shortages", "pharmacist_id"),
+                "prescription_item", List.of("prescription_id", "drug_id", "drug_name", "drug_usage", "drug_number", "drug_price", "amount"),
+                "allergy_profile", List.of("patient_id", "allergy_status", "reviewed_by", "version"),
+                "patient_allergy", List.of("patient_id", "allergy_type", "allergen_name", "severity", "source_type", "status", "recorded_by"),
+                "allergy_event", List.of("patient_id", "allergy_id", "profile_version", "action", "actor_user_id", "snapshot")
+        );
+        for (Map.Entry<String, List<String>> entry : expectedCols.entrySet()) {
+            List<String> actualCols = jdbcTemplate.queryForList(
+                    "SELECT LOWER(COLUMN_NAME) FROM INFORMATION_SCHEMA.COLUMNS " +
+                            "WHERE TABLE_SCHEMA = SCHEMA() AND LOWER(TABLE_NAME) = ?",
+                    String.class, entry.getKey()
+            );
+            assertThat(actualCols).as("表 %s 字段完整性", entry.getKey()).containsAll(entry.getValue());
+        }
+
+        Map<String, Object> allergyStatusDefault = jdbcTemplate.queryForMap(
+                "SELECT COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS " +
+                        "WHERE TABLE_SCHEMA = SCHEMA() AND LOWER(TABLE_NAME) = 'allergy_profile' AND LOWER(COLUMN_NAME) = 'allergy_status'"
+        );
+        assertThat(allergyStatusDefault.get("COLUMN_DEFAULT").toString()).contains("UNKNOWN");
     }
 
     @Test

@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $deployDir = Split-Path -Parent $scriptDir
@@ -178,11 +178,17 @@ Check-True ($readme -match 'docker compose') "deploy/README.md documents Docker 
 Check-True ($readme -match 'joint') "deploy/README.md documents joint integration mode"
 Check-True ($readme -match '-Token') "deploy/README.md documents smoke-check -Token option"
 Check-True ($prChecklist -match 'base:\s*develop') "PR_CHECKLIST.md specifies base: develop"
-Check-True ($prChecklist -match '39') "PR_CHECKLIST.md records 39 tables"
-Check-True ($prChecklist -match '121') "PR_CHECKLIST.md records 121 business endpoints"
+Check-True ($prChecklist -match '## 二、48 张表覆盖摘要') "PR_CHECKLIST.md documents 48 tables coverage section (three-group v2.0)"
+Check-True ($prChecklist -match 'COUNT\(\*\)\s*=\s*48') "PR_CHECKLIST.md expects COUNT(*) = 48 after Flyway V1-V5"
+Check-True ($prChecklist -match '150') "PR_CHECKLIST.md records 150 three-group v2.0 target interfaces"
+Check-True ($prChecklist -match '121') "PR_CHECKLIST.md records 121 implemented business endpoints"
 Check-True ($prChecklist -match 'H-02b') "PR_CHECKLIST.md explains 121 endpoint accounting with H-02b"
 Check-True ($prChecklist -match 'outpatient-visits') "PR_CHECKLIST.md documents authoritative M-01/M-02 route"
-Check-True ($prChecklist -match 'V1') "PR_CHECKLIST.md records Flyway V1-V4 path"
+Check-True ($prChecklist -match '## 五、Flyway `V1`～`V5`') "PR_CHECKLIST.md documents Flyway V1-V5 section"
+Check-True ($prChecklist -match 'V5__three_group_outpatient_and_allergy') "PR_CHECKLIST.md records Flyway V5 migration path"
+Check-True (-not ($prChecklist -match '## 二、39 张表覆盖摘要')) "PR_CHECKLIST.md has no stale 39 tables section heading"
+Check-True (-not ($prChecklist -match 'COUNT\(\*\)\s*=\s*39')) "PR_CHECKLIST.md has no stale COUNT(*) = 39 expectation"
+Check-True (-not ($prChecklist -match '## 五、Flyway `V1`～`V4`')) "PR_CHECKLIST.md has no stale Flyway V1-V4 section heading"
 
 Write-Host ""
 Write-Host ("[validate-deploy] checks=" + $checks + " failures=" + $failures.Count)

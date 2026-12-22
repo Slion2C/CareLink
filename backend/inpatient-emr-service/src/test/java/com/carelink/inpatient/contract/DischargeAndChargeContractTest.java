@@ -26,7 +26,9 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -407,10 +409,15 @@ class DischargeAndChargeContractTest {
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
     }
 
+    private static String hospitalToday() {
+        return LocalDate.now(ZoneId.of("Asia/Shanghai")).toString();
+    }
+
     @Test
     @DisplayName("首轮联调第 5 步：H-01→H-07(PAY-C01)→H-08(PAY-C02只读)→H-03 服务端复核与床位释放")
     void shouldCompleteFullScenario5DischargeWithServerSidePayCheckAndBedRelease() throws Exception {
         String tag = "S5" + UUID.randomUUID().toString().replace("-", "").substring(0, 6);
+        String today = hospitalToday();
         AdmittedContext ctx = createAdmittedEncounter(tag);
         String resident = tokenFor("2001", RoleCode.RESIDENT, Set.of(ctx.wardCode()));
         String headNurse = tokenFor("2010", RoleCode.HEAD_NURSE, Set.of(ctx.wardCode()));
@@ -419,7 +426,7 @@ class DischargeAndChargeContractTest {
                         .header("Authorization", resident)
                         .header("Idempotency-Key", "idem-s5-gen-" + tag)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"fromDate\":\"2026-12-21\",\"toDate\":\"2026-12-21\",\"forceRecalculate\":false}"))
+                        .content("{\"fromDate\":\"" + today + "\",\"toDate\":\"" + today + "\",\"forceRecalculate\":false}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.generatedCount", is(2)));
 
@@ -428,7 +435,7 @@ class DischargeAndChargeContractTest {
                         .header("Authorization", resident)
                         .header("Idempotency-Key", "idem-s5-init-" + tag)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plannedDischargeDate\":\"2026-12-21\",\"reason\":\"病情好转\"}"))
+                        .content("{\"plannedDischargeDate\":\"" + today + "\",\"reason\":\"病情好转\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.code", is(200)))
                 .andExpect(jsonPath("$.data.dischargeId", notNullValue()))
@@ -678,6 +685,7 @@ class DischargeAndChargeContractTest {
     @DisplayName("首轮联调第 6 步：未付已建单拒撤；已付未出院先置 REFUND_PENDING 阻断 H-03 再调 PAY-C03 全额退并保留追溯")
     void shouldRejectCancelWhenUnpaidAndRefundFullWhenPaidInScenario6() throws Exception {
         String tag = "S6" + UUID.randomUUID().toString().replace("-", "").substring(0, 6);
+        String today = hospitalToday();
         AdmittedContext ctx = createAdmittedEncounter(tag);
         String resident = tokenFor("2001", RoleCode.RESIDENT, Set.of(ctx.wardCode()));
         String headNurse = tokenFor("2010", RoleCode.HEAD_NURSE, Set.of(ctx.wardCode()));
@@ -686,14 +694,14 @@ class DischargeAndChargeContractTest {
                         .header("Authorization", resident)
                         .header("Idempotency-Key", "idem-s6-gen-" + tag)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"fromDate\":\"2026-12-21\",\"toDate\":\"2026-12-21\"}"))
+                        .content("{\"fromDate\":\"" + today + "\",\"toDate\":\"" + today + "\"}"))
                 .andExpect(status().isOk());
 
         MvcResult initRes = mockMvc.perform(post("/api/inpatient/v1/encounters/" + ctx.encounterId() + "/discharge")
                         .header("Authorization", resident)
                         .header("Idempotency-Key", "idem-s6-init-" + tag)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"plannedDischargeDate\":\"2026-12-21\"}"))
+                        .content("{\"plannedDischargeDate\":\"" + today + "\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
         String dischargeId = objectMapper.readTree(initRes.getResponse().getContentAsString()).path("data").path("dischargeId").asText();
