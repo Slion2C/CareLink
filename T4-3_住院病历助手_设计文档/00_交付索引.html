@@ -62,7 +62,7 @@
       <div class="kicker">T4-3 云脑诊疗（病历助手）</div>
       <h1>住院病历助手 · 设计文档包</h1>
       <p class="sub">AI 智慧云脑诊疗平台 · 住院域</p>
-      <span class="hero-tag">团队协作文档 · v1.4（余沈联合设计 + 医生问病模块 M） · 2026-12-21</span>
+      <span class="hero-tag">团队协作文档 · v2.0（三组联合设计对齐：48 表 / 150 接口） · 2026-12-21</span>
     </div>
     <div class="seal">
       <b>设计输出</b>
@@ -74,8 +74,8 @@
     <div class="stat"><b>6</b><span>核心 Word 文档</span></div>
     <div class="stat"><b>12</b><span>系统 / 用例 / 流程 / 时序 / ER / 类图 / 技术全景</span></div>
     <div class="stat"><b>87</b><span>P0/P1/P2 技术清单项</span></div>
-    <div class="stat"><b>39</b><span>张本模块独有数据表</span></div>
-    <div class="stat"><b>120 / 103</b><span>接口 / 输入输出 Schema</span></div>
+    <div class="stat"><b>48</b><span>张本模块独有数据表</span></div>
+    <div class="stat"><b>150</b><span>沈组总接口（Web 134+跨组 14+工具 2）</span></div>
   </div>
 
   <h2>文档</h2>
@@ -90,12 +90,12 @@
       <tr><td><b>06 技术栈确认与选型说明书</b></td><td>v1.2：87 项全栈清单、技术栈全景、实验要求对照、Pinia、技术栈确认记录</td><td class="links"><a href="docs/06_住院病历助手_技术栈确认与选型说明书.docx">DOCX</a><a class="pdf" href="docs/06_住院病历助手_技术栈确认与选型说明书.pdf">PDF</a></td></tr>
     </tbody>
   </table>
-  <p class="lead">配套：<a href="database/inpatient_emr_schema.sql">database/inpatient_emr_schema.sql（v1.4 39表）</a> · <a href="database/inpatient_emr_v1_1_migration.sql">v1.1 增量迁移</a> · <a href="database/inpatient_emr_v1_2_id_convention.sql">v1.2 主键迁移</a> · <a href="database/inpatient_emr_v1_3_joint_migration.sql">v1.3 联合设计迁移</a> · <a href="database/inpatient_emr_v1_4_migration.sql">v1.4 增量迁移</a> · <a href="docs/T4-3_统一技术栈.md">统一技术栈</a> · <a href="docs/T4-3_v1_1_前后端契约与业务规则定稿.md">契约与业务规则（v1.4）</a> · <a href="docs/T4-3_v1_4_医生问病流程设计草案.md">v1.4 医生问病定稿</a> · <a href="T4-3_住院病历助手_交接文档.md">单文件交接（v1.4）</a> · <a href="diagrams/">diagrams/（PNG + SVG）</a></p>
+  <p class="lead">配套：<a href="database/inpatient_emr_schema.sql">database/inpatient_emr_schema.sql（v2.0 48表）</a> · <a href="database/inpatient_emr_v1_1_migration.sql">v1.1 增量迁移</a> · <a href="database/inpatient_emr_v1_2_id_convention.sql">v1.2 主键迁移</a> · <a href="database/inpatient_emr_v1_3_joint_migration.sql">v1.3 联合设计迁移</a> · <a href="database/inpatient_emr_v1_4_migration.sql">v1.4 增量迁移</a> · <a href="database/inpatient_emr_v2_0_three_group_migration.sql">v2.0 三组联合迁移</a> · <a href="docs/T4-3_v2_0_三组联合对齐说明.md">v2.0 三组联合对齐说明</a> · <a href="docs/T4-3_统一技术栈.md">统一技术栈</a> · <a href="docs/T4-3_v1_1_前后端契约与业务规则定稿.md">契约与业务规则</a> · <a href="docs/T4-3_v1_4_医生问病流程设计草案.md">v1.4 医生问病定稿</a> · <a href="T4-3_住院病历助手_交接文档.md">单文件交接（v2.0）</a> · <a href="diagrams/">diagrams/（PNG + SVG）</a></p>
 
   <h2>关键设计</h2>
   <div class="conclusion">
-    <div class="box"><b><span class="pill own">独有</span>住院域与双轨问病状态机</b><span>医生问病（M） → 住院申请 → 住院号 → 床位/责任医生 → 医嘱/护理 → 门诊/住院双轨病历版本 → 签名/归档 → 出院；v1.1 增加危急值、审签质控、医嘱校对、RAG 与分区布局，v1.2 统一 UTC/服务生成 ID，v1.3 对齐余沈联合设计，v1.4 新增医生问病表 consultation_record、G-09 与 12 个受控 AI 工具，共 39 张表、120 个端点、103 个 Schema 由本模块拥有。</span></div>
-    <div class="box"><b><span class="pill public">公共</span>跨域只走联合接口</b><span>对接余组 COM-01～17（患者/过敏/科室/医护/通知/受控文件）、R026/R035（挂号来源）、PAY-C01～03（公共模拟缴费）、AI-001/002（公共 AI）；本模块只存 ID，不跨库 JOIN。</span></div>
+    <div class="box"><b><span class="pill own">独有</span>住院域、双轨问病与门诊检查/处方/过敏史主域</b><span>医生问病（M） → 住院申请 → 住院号 → 床位/责任医生 → 医嘱/护理 → 门诊/住院双轨病历版本 → 签名/归档 → 出院；v2.0 对齐三组联合设计，新增门诊检查与分项签到（S1～S3）、门诊处方与药房签到（S4～S6）及患者过敏史主域（S8～S10），全库共 48 张表、150 个三组联合契约接口（当前已实现 v1.4 基线 120 + H-02b 共 121 个业务端点，新增 30 个接口按 Wave 7 落地）与 12 个受控 AI 工具由本模块拥有。</span></div>
+    <div class="box"><b><span class="pill public">公共</span>三组跨域只走联合接口</b><span>对接余组 COM-01～12/14～18（患者档案与本人校验、科室/医护、通知、受控文件）、R026/R035（挂号来源）、PAY-C01～04（公共模拟缴费与关单）、AI-001/002（公共 AI）；对接李组 /internal/li/v1（12 个检查与药房接口）并开放 /internal/shen/v1（8 个接口，含取代原 COM-13 的 SH-EMR-01 过敏史接口）；本模块不跨库 JOIN。</span></div>
     <div class="box"><b>传统分层与统一契约</b><span>前端 → 共享 API 网关 → 住院病历助手服务 → inpatient_emr；响应体统一整数 code（200 / 50001～50012）与 X-Request-Id / Idempotency-Key。</span></div>
     <div class="box"><b>AI 安全闭环</b><span>AI 只写草稿；医生审核签名；医生确认后由归档工具经 COM-12 上传并置 ACTIVE；未确认写工具拒绝，签名后病历只读。</span></div>
   </div>
@@ -126,11 +126,11 @@
   <p><a href="diagrams/">查看全部 12 张图（PNG / SVG）</a></p>
 
   <div class="note">
-    复杂图采用横向整页以保证可读性；Word/PDF 与 12 张图表保持 v1.3 基线，将在 Wave 5/6 全功能收口后统一重生成，当前最新契约以单文件交接文档（v1.4）、SQL 建表/迁移脚本与 Markdown 契约文档为准。跨组公共接口已对齐 main 分支《余组与沈组联合设计》（COM-01～17、R026/R035、PAY-C01～03、AI-001/002）。
+    复杂图采用横向整页以保证可读性；6 份 Word/PDF 与 12 张图表保持 v1.3 历史基线，将在 Wave 7 收口后统一重生成，当前最新契约以 v2.0 三组联合对齐说明、单文件交接文档（v2.0）、48 表 SQL 建表/迁移脚本与 Markdown 契约文档为准。跨组接口已对齐《三组联合设计》（余组 COM-01～12/14～18、R026/R035、PAY-C01～04、AI-001/002；李组 /internal/li/v1 12 接口；沈组 /internal/shen/v1 8 接口含 SH-EMR-01 过敏史主域）。
   </div>
 
   <div class="foot">
-    <span>T4-3 病历助手（住院）小组 · 设计包 v1.4</span>
+    <span>T4-3 病历助手（住院）小组 · 设计包 v2.0</span>
     <span>教学实训使用 · 不含真实患者数据</span>
   </div>
 </div>
