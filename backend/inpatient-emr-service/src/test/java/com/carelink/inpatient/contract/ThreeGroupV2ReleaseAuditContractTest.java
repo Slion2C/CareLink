@@ -1,0 +1,104 @@
+package com.carelink.inpatient.contract;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+
+import java.util.HashSet;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * AGY Wave 7D-2 三组联合设计 v2.0 全量端点覆盖审计契约测试：
+ * 校验沈组 150 个三组联合契约接口（v1.4 120 + Wave 7A~7C 30）+ Wave 5 补充 H-02b = 151 业务端点全部准确注册。
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+class ThreeGroupV2ReleaseAuditContractTest {
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private RequestMappingHandlerMapping handlerMapping;
+
+    @Test
+    @DisplayName("v2.0 全量业务端点覆盖审计：150 三组契约接口 + H-02b 全部准确注册，Wave 7 全部 30 个增量端点无遗漏")
+    void shouldRegisterAllThreeGroupV2BusinessEndpoints() {
+        Set<String> businessRoutes = new HashSet<>();
+        for (RequestMappingInfo info : handlerMapping.getHandlerMethods().keySet()) {
+            for (String pattern : info.getPatternValues()) {
+                boolean isBusinessPrefix = pattern.startsWith("/api/inpatient/v1")
+                        || pattern.startsWith("/open/inpatient/v1")
+                        || pattern.startsWith("/internal/inpatient/v1")
+                        || pattern.startsWith("/internal/shen/v1");
+                if (!isBusinessPrefix) {
+                    continue;
+                }
+                if (pattern.equals("/api/inpatient/v1/health")
+                        || pattern.startsWith("/api/inpatient/v1/demo-auth")) {
+                    continue;
+                }
+                if (info.getMethodsCondition().getMethods().isEmpty()) {
+                    businessRoutes.add("ANY " + pattern);
+                } else {
+                    info.getMethodsCondition().getMethods()
+                            .forEach(method -> businessRoutes.add(method.name() + " " + pattern));
+                }
+            }
+        }
+
+        // v1.4 基线 120 + Wave 5 本地补充只读 H-02b (1) + Wave 7A~7C 增量 30 = 精确共 151 个业务端点
+        assertThat(businessRoutes).hasSize(151);
+
+        // 逐一断言 Wave 7A~7C 全部 30 个三组联合增量接口（6 过敏 + 5 叫号 + 8 检查 + 11 处方与病历共享）
+        assertThat(businessRoutes).contains(
+                // Wave 7A: ALG-01~05 + SH-EMR-01 (6)
+                "GET /api/inpatient/v1/patients/{patientId}/allergies",
+                "POST /api/inpatient/v1/patients/{patientId}/allergies",
+                "PATCH /api/inpatient/v1/patients/{patientId}/allergies/review",
+                "PATCH /api/inpatient/v1/patients/{patientId}/allergies/{allergyId}",
+                "GET /api/inpatient/v1/patients/{patientId}/allergies/history",
+                "GET /internal/shen/v1/patients/{patientId}/allergies",
+
+                // Wave 7B-1: N-01~05 (5)
+                "POST /api/inpatient/v1/outpatient-visits/{registrationId}/check-in",
+                "GET /api/inpatient/v1/outpatient-visits/call-queue",
+                "POST /api/inpatient/v1/outpatient-visits/call-next",
+                "POST /api/inpatient/v1/outpatient-visits/{registrationId}/call",
+                "POST /api/inpatient/v1/outpatient-visits/{registrationId}/skip",
+
+                // Wave 7B-2: SH-EXAM-01~06 + SH-CHK-01~02 (8)
+                "POST /api/inpatient/v1/outpatient-visits/{registrationId}/exam-orders",
+                "POST /api/inpatient/v1/exam-orders/{examOrderId}/submit",
+                "POST /api/inpatient/v1/exam-orders/{examOrderId}/sync-payment",
+                "GET /api/inpatient/v1/exam-orders/{examOrderId}",
+                "POST /internal/shen/v1/exam-requests/{examRequestId}/execution",
+                "POST /api/inpatient/v1/exam-orders/{examOrderId}/cancel",
+                "POST /api/inpatient/v1/exam-requests/{examRequestId}/check-in",
+                "GET /internal/shen/v1/exam-requests/{examRequestId}/check-in",
+
+                // Wave 7C-1: SH-EMR-02~03 (2)
+                "GET /internal/shen/v1/outpatient-visits/{registrationId}/emr-summary",
+                "GET /internal/shen/v1/patients/{patientId}/emr-history",
+
+                // Wave 7C-2: SH-RX-01~07 + SH-CHK-03~04 (9)
+                "POST /api/inpatient/v1/outpatient-visits/{registrationId}/prescriptions",
+                "GET /api/inpatient/v1/prescriptions/{prescriptionId}",
+                "GET /api/inpatient/v1/outpatient-visits/{registrationId}/prescriptions",
+                "POST /api/inpatient/v1/prescriptions/{prescriptionId}/cancel",
+                "POST /api/inpatient/v1/prescriptions/{prescriptionId}/archive-emr",
+                "GET /internal/shen/v1/prescriptions/{prescriptionNo}",
+                "POST /internal/shen/v1/prescriptions/{prescriptionNo}/pharmacy-status",
+                "POST /api/inpatient/v1/prescriptions/{prescriptionNo}/check-in",
+                "GET /internal/shen/v1/prescriptions/{prescriptionNo}/check-in",
+
+                // Wave 5 补充 H-02b (1)
+                "GET /api/inpatient/v1/encounters/{encounterId}/discharge"
+        );
+    }
+}

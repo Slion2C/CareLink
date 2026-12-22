@@ -40,6 +40,9 @@ $smokePath = Join-Path $scriptDir "smoke-check.ps1"
 $readmePath = Join-Path $deployDir "README.md"
 $prChecklistPath = Join-Path $deployDir "PR_CHECKLIST.md"
 $dockerignorePath = Join-Path $rootDir ".dockerignore"
+$designDocDir = Get-ChildItem -LiteralPath $rootDir -Directory | Where-Object { $_.Name -like "T4-3_*" } | Select-Object -First 1
+$handoffDocPath = if ($designDocDir) { Join-Path $designDocDir.FullName ($designDocDir.Name.Replace("设计文档", "交接文档") + ".md") } else { "" }
+$v2AlignDocPath = if ($designDocDir) { Join-Path (Join-Path $designDocDir.FullName "docs") "T4-3_v2_0_三组联合对齐说明.md" } else { "" }
 
 $compose = Read-RequiredFile $composePath
 $backendDockerfile = Read-RequiredFile $backendDockerfilePath
@@ -50,6 +53,8 @@ $smoke = Read-RequiredFile $smokePath
 $readme = Read-RequiredFile $readmePath
 $prChecklist = Read-RequiredFile $prChecklistPath
 $dockerignore = Read-RequiredFile $dockerignorePath
+$handoffDoc = if ($handoffDocPath) { Read-RequiredFile $handoffDocPath } else { "" }
+$v2AlignDoc = if ($v2AlignDocPath) { Read-RequiredFile $v2AlignDocPath } else { "" }
 
 # ---- docker-compose.yml ----
 Check-True ($compose -match '(?m)^\s{2}mysql:\s*$') "compose defines mysql service"
@@ -180,15 +185,27 @@ Check-True ($readme -match '-Token') "deploy/README.md documents smoke-check -To
 Check-True ($prChecklist -match 'base:\s*develop') "PR_CHECKLIST.md specifies base: develop"
 Check-True ($prChecklist -match '## 二、48 张表覆盖摘要') "PR_CHECKLIST.md documents 48 tables coverage section (three-group v2.0)"
 Check-True ($prChecklist -match 'COUNT\(\*\)\s*=\s*48') "PR_CHECKLIST.md expects COUNT(*) = 48 after Flyway V1-V5"
-Check-True ($prChecklist -match '150') "PR_CHECKLIST.md records 150 three-group v2.0 target interfaces"
-Check-True ($prChecklist -match '121') "PR_CHECKLIST.md records 121 implemented business endpoints"
-Check-True ($prChecklist -match 'H-02b') "PR_CHECKLIST.md explains 121 endpoint accounting with H-02b"
+Check-True ($prChecklist -match '150') "PR_CHECKLIST.md records 150 three-group v2.0 contract interfaces"
+Check-True ($prChecklist -match '151') "PR_CHECKLIST.md records 151 implemented business endpoints"
+Check-True ($prChecklist -match 'H-02b') "PR_CHECKLIST.md explains 151 endpoint accounting with H-02b"
+Check-True ($prChecklist -match 'ThreeGroupV2ReleaseAuditContractTest') "PR_CHECKLIST.md references ThreeGroupV2ReleaseAuditContractTest"
+Check-True ($prChecklist -match '/outpatient') "PR_CHECKLIST.md documents /outpatient station"
 Check-True ($prChecklist -match 'outpatient-visits') "PR_CHECKLIST.md documents authoritative M-01/M-02 route"
 Check-True ($prChecklist -match '## 五、Flyway `V1`～`V5`') "PR_CHECKLIST.md documents Flyway V1-V5 section"
 Check-True ($prChecklist -match 'V5__three_group_outpatient_and_allergy') "PR_CHECKLIST.md records Flyway V5 migration path"
 Check-True (-not ($prChecklist -match '## 二、39 张表覆盖摘要')) "PR_CHECKLIST.md has no stale 39 tables section heading"
 Check-True (-not ($prChecklist -match 'COUNT\(\*\)\s*=\s*39')) "PR_CHECKLIST.md has no stale COUNT(*) = 39 expectation"
 Check-True (-not ($prChecklist -match '## 五、Flyway `V1`～`V4`')) "PR_CHECKLIST.md has no stale Flyway V1-V4 section heading"
+$staleEndpointPattern = '121\s*个?业务端点|已实现\s*121\b|实际注册[^。\r\n]*121|分波次(落地|实现|推进)|后续.*Wave\s*7|Wave\s*7.*(后续|待|分波)'
+Check-True (-not ($prChecklist -match $staleEndpointPattern)) "PR_CHECKLIST.md has no stale 121-only or pending-Wave-7 wording"
+Check-True ($handoffDoc -match '48\s*张') "handoff doc records 48 tables"
+Check-True ($handoffDoc -match '150\s*个') "handoff doc records 150 three-group contract interfaces"
+Check-True ($handoffDoc -match '151\s*个?业务端点') "handoff doc records 151 implemented business endpoints"
+Check-True ($handoffDoc -match 'H-02b') "handoff doc explains H-02b accounting"
+Check-True ($handoffDoc -match '/outpatient') "handoff doc references /outpatient station"
+Check-True (-not ($handoffDoc -match $staleEndpointPattern)) "handoff doc has no stale 121-only or pending-Wave-7 wording"
+Check-True ($v2AlignDoc -match '151\s*个?业务端点') "v2.0 alignment doc records 151 implemented business endpoints"
+Check-True (-not ($v2AlignDoc -match $staleEndpointPattern)) "v2.0 alignment doc has no stale 121-only or pending-Wave-7 wording"
 
 Write-Host ""
 Write-Host ("[validate-deploy] checks=" + $checks + " failures=" + $failures.Count)
