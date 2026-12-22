@@ -22,6 +22,8 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
+import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
 import com.carelink.inpatient.interfaces.rest.PageResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.session.SqlSession;
@@ -71,7 +73,8 @@ public class EmrQueryService {
             int page,
             int size
     ) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
+        WorkstationGuard.assertEmrCategoryAllowed(actor, EmrRules.INPATIENT);
         long id = EmrRules.parseId(encounterId, "住院记录编号");
         int safePage = EmrRules.page(page);
         int safeSize = EmrRules.size(size);
@@ -91,7 +94,8 @@ public class EmrQueryService {
     }
 
     public PageResult<EmrRecord> listOutpatient(String registrationId, String recordType, String status, int page, int size) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
+        WorkstationGuard.assertEmrCategoryAllowed(actor, EmrRules.OUTPATIENT);
         long id = EmrRules.parseId(registrationId, "挂号单编号");
         int safePage = EmrRules.page(page);
         int safeSize = EmrRules.size(size);
@@ -104,17 +108,19 @@ public class EmrQueryService {
     }
 
     public EmrRecord get(String recordId) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         flush();
         EmrRecordEntity record = requireRecord(EmrRules.parseId(recordId, "病历编号"));
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         return EmrViews.record(record, notice(record));
     }
 
     public List<EmrVersion> versions(String recordId) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
-        requireRecord(id);
+        EmrRecordEntity record = requireRecord(id);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         return versionMapper.selectList(new LambdaQueryWrapper<EmrRecordVersionEntity>()
                         .eq(EmrRecordVersionEntity::getRecordId, id)
                         .orderByAsc(EmrRecordVersionEntity::getVersionNo))
@@ -124,24 +130,26 @@ public class EmrQueryService {
     }
 
     public EmrVersion version(String recordId, int versionNo) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         if (versionNo < 1) {
             throw new DomainExceptions.ValidationException("版本号必须大于等于 1");
         }
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
-        requireRecord(id);
+        EmrRecordEntity record = requireRecord(id);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         return EmrViews.version(objectMapper, requireVersion(id, versionNo));
     }
 
     public EmrDiff diff(String recordId, int fromVersion, int toVersion) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         if (fromVersion < 1 || toVersion < 1) {
             throw new DomainExceptions.ValidationException("版本号必须大于等于 1");
         }
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
-        requireRecord(id);
+        EmrRecordEntity record = requireRecord(id);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         EmrRecordVersionEntity from = requireVersion(id, fromVersion);
         EmrRecordVersionEntity to = requireVersion(id, toVersion);
         List<Section> left = EmrDocuments.read(objectMapper, from.getContentJson());
@@ -150,10 +158,11 @@ public class EmrQueryService {
     }
 
     public List<EmrEvidence> evidence(String recordId, Integer versionNo) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
         EmrRecordEntity record = requireRecord(id);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         long versionId;
         if (versionNo == null) {
             if (record.getCurrentVersionId() == null) {
@@ -175,10 +184,11 @@ public class EmrQueryService {
     }
 
     public List<EmrConflict> conflicts(String recordId) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
-        requireRecord(id);
+        EmrRecordEntity record = requireRecord(id);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         return conflictMapper.selectList(new LambdaQueryWrapper<EmrConflictEntity>()
                         .eq(EmrConflictEntity::getRecordId, id)
                         .orderByDesc(EmrConflictEntity::getCreatedAt)

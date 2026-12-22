@@ -26,6 +26,10 @@ export const ROLE_CODES = [
 
 export type RoleCode = (typeof ROLE_CODES)[number]
 
+export type WorkstationMode = 'INPATIENT' | 'OUTPATIENT'
+
+export const OUTPATIENT_DOCTOR_ROLES: readonly RoleCode[] = ['RESIDENT', 'ATTENDING', 'CHIEF']
+
 export const InpatientErrorCode = {
   INVALID_PARAMETER: 50001,
   UNAUTHORIZED: 50002,

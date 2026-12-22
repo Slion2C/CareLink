@@ -1,5 +1,5 @@
 import { apiPost } from './client'
-import type { RoleCode } from '../types/api'
+import type { RoleCode, WorkstationMode } from '../types/api'
 
 export interface DemoToken {
   token: string
@@ -9,8 +9,13 @@ export interface DemoToken {
   wardIds: string[]
   departmentId: string | null
   expiresInSeconds: number
+  workstation?: WorkstationMode | null
 }
 
-export function issueDemoToken(role: RoleCode): Promise<DemoToken> {
-  return apiPost<DemoToken>('/demo-auth/token', { role })
+export function issueDemoToken(role: RoleCode, workstation?: WorkstationMode): Promise<DemoToken> {
+  const body: { role: RoleCode; workstation?: WorkstationMode } = { role }
+  if (workstation) {
+    body.workstation = workstation
+  }
+  return apiPost<DemoToken>('/demo-auth/token', body)
 }

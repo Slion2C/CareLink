@@ -1,4 +1,4 @@
-import { ROLE_CODES, type RoleCode } from '../types/api'
+import { ROLE_CODES, type RoleCode, type WorkstationMode } from '../types/api'
 
 export class JwtRejected extends Error {
   constructor(message: string) {
@@ -14,6 +14,7 @@ export interface ParsedAccessToken {
   roles: RoleCode[]
   wardIds: string[]
   departmentId: string | null
+  workstation: WorkstationMode | null
 }
 
 export function parseAccessToken(raw: string, nowSeconds = Date.now() / 1000): ParsedAccessToken {
@@ -49,6 +50,7 @@ export function parseAccessToken(raw: string, nowSeconds = Date.now() / 1000): P
     roles,
     wardIds: readWards(claims.wards),
     departmentId: textClaim(claims.departmentId),
+    workstation: readWorkstation(claims.workstation),
   }
 }
 
@@ -96,4 +98,18 @@ function readWards(value: unknown): string[] {
 
 function textClaim(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function readWorkstation(value: unknown): WorkstationMode | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+  if (typeof value !== 'string') {
+    throw new JwtRejected('令牌工作站类型无效')
+  }
+  const normalized = value.trim()
+  if (normalized === 'INPATIENT' || normalized === 'OUTPATIENT') {
+    return normalized
+  }
+  throw new JwtRejected('令牌工作站类型无效')
 }

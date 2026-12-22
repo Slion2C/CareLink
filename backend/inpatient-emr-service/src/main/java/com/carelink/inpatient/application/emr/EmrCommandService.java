@@ -48,6 +48,7 @@ import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.SecurityProperties;
+import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -140,6 +141,7 @@ public class EmrCommandService {
 
     public EmrRecord createInpatient(String encounterId, String idempotencyKey, EmrRecordCreateRequest command) {
         AuthenticatedActor actor = requireWriter();
+        WorkstationGuard.assertEmrCategoryAllowed(actor, EmrRules.INPATIENT);
         if (command == null) {
             throw new DomainExceptions.ValidationException("请求体不能为空");
         }
@@ -178,6 +180,7 @@ public class EmrCommandService {
 
     public EmrRecord createOutpatient(String registrationId, String idempotencyKey, OutpatientEmrCreateRequest command) {
         AuthenticatedActor actor = requireWriter();
+        WorkstationGuard.assertEmrCategoryAllowed(actor, EmrRules.OUTPATIENT);
         if (command == null) {
             throw new DomainExceptions.ValidationException("请求体不能为空");
         }
@@ -232,6 +235,7 @@ public class EmrCommandService {
         return idempotencyGuard.execute(actor.userId(), "F-04:" + id, idempotencyKey, canonical(command), () -> {
             flush();
             EmrRecordEntity record = requireRecord(id);
+            WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
             assertEditable(record);
             EmrRecordVersionEntity latest = requireCurrent(record);
             if (!Objects.equals(latest.getVersionNo(), command.baseVersionNo())) {
@@ -240,6 +244,7 @@ public class EmrCommandService {
             return write(() -> {
                 flush();
                 EmrRecordEntity fresh = requireRecord(id);
+                WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 assertEditable(fresh);
                 EmrRecordVersionEntity freshLatest = requireCurrent(fresh);
                 if (!Objects.equals(freshLatest.getVersionNo(), command.baseVersionNo())) {
@@ -274,6 +279,7 @@ public class EmrCommandService {
         return idempotencyGuard.execute(actor.userId(), "F-11:" + id, idempotencyKey, canonical(command), () -> {
             flush();
             EmrRecordEntity record = requireRecord(id);
+            WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
             assertAmendable(record);
             EmrRecordVersionEntity latest = requireCurrent(record);
             if (!Objects.equals(latest.getVersionNo(), command.baseVersionNo())) {
@@ -284,6 +290,7 @@ public class EmrCommandService {
             return write(() -> {
                 flush();
                 EmrRecordEntity fresh = requireRecord(id);
+                WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 assertAmendable(fresh);
                 EmrRecordVersionEntity freshLatest = requireCurrent(fresh);
                 if (!Objects.equals(freshLatest.getVersionNo(), command.baseVersionNo())) {
@@ -314,6 +321,7 @@ public class EmrCommandService {
         return idempotencyGuard.execute(actor.userId(), "F-14:" + id, idempotencyKey, canonical(command), () -> {
             flush();
             EmrRecordEntity record = requireRecord(id);
+            WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
             if (!EmrRules.DRAFT.equals(record.getStatus())) {
                 throw new DomainExceptions.StateConflictException("只有草稿可以提交审签");
             }
@@ -321,6 +329,7 @@ public class EmrCommandService {
             return write(() -> {
                 flush();
                 EmrRecordEntity fresh = requireRecord(id);
+                WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 if (!EmrRules.DRAFT.equals(fresh.getStatus())) {
                     throw new DomainExceptions.StateConflictException("只有草稿可以提交审签");
                 }
@@ -348,6 +357,7 @@ public class EmrCommandService {
         return idempotencyGuard.execute(actor.userId(), "F-10:" + id, idempotencyKey, canonical(command), () -> {
             flush();
             EmrRecordEntity record = requireRecord(id);
+            WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
             assertCanSign(actor, record);
             if (terminal(record.getStatus())) {
                 throw new DomainExceptions.StateConflictException("病历已签名、归档或作废，不能再次签名");
@@ -365,6 +375,7 @@ public class EmrCommandService {
             return write(() -> {
                 flush();
                 EmrRecordEntity fresh = requireRecord(id);
+                WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 assertCanSign(actor, fresh);
                 if (terminal(fresh.getStatus())) {
                     throw new DomainExceptions.StateConflictException("病历已签名、归档或作废，不能再次签名");
@@ -426,11 +437,13 @@ public class EmrCommandService {
         return idempotencyGuard.execute(actor.userId(), "F-15:" + id, idempotencyKey, canonical(command), () -> {
             flush();
             EmrRecordEntity record = requireRecord(id);
+            WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
             assertReturnable(record, command.expectedStatus());
             EmrRules.requireVersion(record.getVersion(), command.version());
             return write(() -> {
                 flush();
                 EmrRecordEntity fresh = requireRecord(id);
+                WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 assertReturnable(fresh, command.expectedStatus());
                 EmrRules.requireVersion(fresh.getVersion(), command.version());
                 List<EmrArchiveEntity> archives = archiveMapper.selectList(new LambdaQueryWrapper<EmrArchiveEntity>()
@@ -474,6 +487,7 @@ public class EmrCommandService {
                 throw new DomainExceptions.StateConflictException("冲突已解决");
             }
             EmrRecordEntity record = requireRecord(conflict.getRecordId());
+            WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
             EmrRules.requireVersion(record.getVersion(), command.version());
             StaffPort.DoctorBrief doctor = requireDoctor(actor, record.getDepartmentId());
             long doctorId = EmrRules.parseId(doctor.doctorId(), "医生编号");
@@ -491,6 +505,7 @@ public class EmrCommandService {
                     throw new DomainExceptions.StateConflictException("冲突已解决");
                 }
                 EmrRecordEntity fresh = requireRecord(freshConflict.getRecordId());
+                WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 EmrRules.requireVersion(fresh.getVersion(), command.version());
                 if (command.applySuggestedFix()) {
                     EmrRecordVersionEntity current = requireCurrent(fresh);
@@ -522,10 +537,11 @@ public class EmrCommandService {
     }
 
     public ValidationResult validate(String recordId, ValidateEmrRequest request) {
-        requireClinicalOrQc();
+        AuthenticatedActor actor = requireClinicalOrQc();
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
         EmrRecordEntity record = requireRecord(id);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         EmrRecordVersionEntity version = resolveVersion(record, request == null ? null : request.versionId());
         Outcome outcome = inspect(record, version);
         return new ValidationResult(
@@ -875,8 +891,8 @@ public class EmrCommandService {
         return actor;
     }
 
-    private static void requireClinicalOrQc() {
-        ActorContext.requireRole(
+    private static AuthenticatedActor requireClinicalOrQc() {
+        return ActorContext.requireRole(
                 RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
                 RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER);
     }

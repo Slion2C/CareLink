@@ -14,7 +14,8 @@ public record AuthenticatedActor(
         Set<String> wardIds,
         String departmentId,
         String authSource,
-        Set<String> scopes
+        Set<String> scopes,
+        WorkstationMode workstation
 ) {
     public AuthenticatedActor {
         roles = roles == null ? Set.of() : Set.copyOf(roles);
@@ -23,7 +24,22 @@ public record AuthenticatedActor(
     }
 
     /**
-     * 兼容旧调用方与既有测试的 6 参构造，未携带服务 scope。
+     * 兼容旧调用方与既有测试的 7 参构造，未携带工作站维度。
+     */
+    public AuthenticatedActor(
+            String userId,
+            String username,
+            Set<RoleCode> roles,
+            Set<String> wardIds,
+            String departmentId,
+            String authSource,
+            Set<String> scopes
+    ) {
+        this(userId, username, roles, wardIds, departmentId, authSource, scopes, null);
+    }
+
+    /**
+     * 兼容旧调用方与既有测试的 6 参构造，未携带服务 scope 与工作站维度。
      */
     public AuthenticatedActor(
             String userId,
@@ -33,7 +49,15 @@ public record AuthenticatedActor(
             String departmentId,
             String authSource
     ) {
-        this(userId, username, roles, wardIds, departmentId, authSource, Set.of());
+        this(userId, username, roles, wardIds, departmentId, authSource, Set.of(), null);
+    }
+
+    public boolean isOutpatientWorkstation() {
+        return workstation == WorkstationMode.OUTPATIENT;
+    }
+
+    public boolean isInpatientWorkstation() {
+        return workstation == WorkstationMode.INPATIENT;
     }
 
     public boolean hasRole(RoleCode role) {
@@ -52,6 +76,9 @@ public record AuthenticatedActor(
     }
 
     public boolean canAccessWard(String wardId) {
+        if (isOutpatientWorkstation()) {
+            return false;
+        }
         if (!isStaff()) {
             return false;
         }

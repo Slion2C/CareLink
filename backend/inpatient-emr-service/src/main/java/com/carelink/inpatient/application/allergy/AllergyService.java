@@ -36,6 +36,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
+import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
 import com.carelink.inpatient.interfaces.rest.PageResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -631,6 +632,7 @@ public class AllergyService {
             String applicationId
     ) {
         String normalizedPurpose = required(purpose, "purpose");
+        WorkstationGuard.assertAllergyPurposeAllowed(actor, normalizedPurpose);
         PatientAccessContext context;
         switch (normalizedPurpose) {
             case PatientAccessContext.PURPOSE_INPATIENT_RECORD, PatientAccessContext.PURPOSE_NURSING -> {

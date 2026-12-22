@@ -5,6 +5,7 @@ import com.carelink.inpatient.infrastructure.security.InpatientAuthenticationFil
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
 import com.carelink.inpatient.infrastructure.security.SecurityProperties;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
+import com.carelink.inpatient.infrastructure.security.WorkstationIsolationFilter;
 import com.carelink.inpatient.interfaces.rest.ApiResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -57,10 +58,25 @@ public class SecurityConfig {
     }
 
     @Bean
+    public WorkstationIsolationFilter workstationIsolationFilter(ObjectMapper objectMapper) {
+        return new WorkstationIsolationFilter(objectMapper);
+    }
+
+    @Bean
+    public FilterRegistrationBean<WorkstationIsolationFilter> workstationIsolationFilterRegistration(
+            WorkstationIsolationFilter filter
+    ) {
+        FilterRegistrationBean<WorkstationIsolationFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             ObjectMapper objectMapper,
             InpatientAuthenticationFilter inpatientAuthenticationFilter,
+            WorkstationIsolationFilter workstationIsolationFilter,
             @Value("${carelink.security.demo-auth-enabled:false}") boolean demoAuthEnabled
     ) throws Exception {
         http
@@ -69,6 +85,7 @@ public class SecurityConfig {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(inpatientAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(workstationIsolationFilter, UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(
                             "/api/inpatient/v1/health",

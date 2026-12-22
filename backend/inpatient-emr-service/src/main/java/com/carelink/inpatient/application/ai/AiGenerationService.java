@@ -51,6 +51,7 @@ import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
+import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -140,6 +141,7 @@ public class AiGenerationService {
 
     public GenerationTask start(String encounterId, String idempotencyKey, GenerateEmrRequest command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, ConsultationRules.INPATIENT);
         if (command == null) {
             throw new DomainExceptions.ValidationException("请求体不能为空");
         }
@@ -200,6 +202,7 @@ public class AiGenerationService {
         }
         long consultationKey = EmrIds.parse(consultationId, "问诊编号");
         ConsultationRecordEntity located = requireConsultation(consultationKey);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, located.getEmrCategory());
         if (command.templateCode() == null || command.templateCode().isBlank()) {
             throw new DomainExceptions.ValidationException("模板编码不能为空");
         }
@@ -209,6 +212,12 @@ public class AiGenerationService {
         Long existing = command.existingRecordId() == null || command.existingRecordId().isBlank()
                 ? null
                 : EmrIds.parse(command.existingRecordId(), "病历编号");
+        if (existing != null) {
+            EmrRecordEntity existingRecord = recordMapper.selectById(existing);
+            if (existingRecord != null) {
+                WorkstationGuard.assertEmrCategoryAllowed(actor, existingRecord.getEmrCategory());
+            }
+        }
         AtomicBoolean created = new AtomicBoolean(false);
         long[] doctorIdHolder = new long[1];
         String[] instructionHolder = new String[1];
@@ -1041,6 +1050,7 @@ public class AiGenerationService {
     }
 
     private void authorize(AuthenticatedActor actor, EmrAiGenerationEntity row) {
+        WorkstationGuard.assertEmrCategoryAllowed(actor, generationCategory(row));
         if (row.getEncounterId() != null) {
             assertScope(actor, requireEncounter(row.getEncounterId()));
             return;
@@ -1260,6 +1270,13 @@ public class AiGenerationService {
         if (!OPEN.contains(encounter.getStatus())) {
             throw new DomainExceptions.StateConflictException("当前住院状态不能生成病历");
         }
+    }
+
+    private static String generationCategory(EmrAiGenerationEntity row) {
+        if (row.getEmrCategory() != null && !row.getEmrCategory().isBlank()) {
+            return row.getEmrCategory();
+        }
+        return row.getEncounterId() != null ? ConsultationRules.INPATIENT : ConsultationRules.OUTPATIENT;
     }
 
     private static long userId(EmrAiGenerationEntity row) {

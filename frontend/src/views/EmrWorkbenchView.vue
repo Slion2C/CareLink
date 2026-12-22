@@ -6,8 +6,20 @@ import { archiveTokenAligned, evidenceDegraded, templatesForConsultationTrack, u
 import { safeMessage } from '@/composables/clinicalAsync'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useAiAssistantStore } from '@/stores/aiAssistant'
+import { useAuthStore } from '@/stores/auth'
 
 const { canEditEmr, canUseAiAssistant } = useRolePermissions()
+const auth = useAuthStore()
+const lockedTrack = computed(() => auth.isOutpatientWorkspace
+  ? 'OUTPATIENT'
+  : auth.isInpatientWorkspace
+    ? 'INPATIENT'
+    : null)
+const pageTitle = computed(() => {
+  if (auth.isOutpatientWorkspace) return '门诊电子病历'
+  if (auth.isInpatientWorkspace) return '住院电子病历'
+  return '电子病历'
+})
 const editor = useEmrEditor()
 const assistant = useAiAssistantStore()
 const templateId = ref('')
@@ -39,8 +51,9 @@ onMounted(async () => {
 })
 
 function switchCategory(value: string | number | boolean | undefined) {
+  const next = lockedTrack.value ?? (value === 'OUTPATIENT' ? 'OUTPATIENT' : 'INPATIENT')
   editor.invalidateLoads()
-  editor.store.setCategory(value === 'OUTPATIENT' ? 'OUTPATIENT' : 'INPATIENT')
+  editor.store.setCategory(next)
   const selected = visibleTemplates.value.find((item) => item.templateId === templateId.value)
   if (!selected) {
     templateId.value = visibleTemplates.value[0]?.templateId ?? ''
@@ -109,16 +122,18 @@ async function exportRecord() {
 </script>
 
 <template>
-  <AppShell title="电子病历">
+  <AppShell :title="pageTitle">
     <div class="toolbar">
-      <el-radio-group :model-value="editor.store.category" @change="switchCategory">
+      <el-radio-group v-if="!lockedTrack" :model-value="editor.store.category" @change="switchCategory">
         <el-radio-button value="INPATIENT">住院</el-radio-button>
         <el-radio-button value="OUTPATIENT">门诊</el-radio-button>
       </el-radio-group>
       <el-input v-if="editor.store.category === 'INPATIENT'" v-model="editor.store.encounterId" placeholder="住院编号" />
       <el-input v-else v-model="editor.store.registrationId" placeholder="挂号单号" />
       <el-button @click="editor.loadRecords()">加载病历</el-button>
-      <el-button v-if="canUseAiAssistant" @click="assistant.open = true">AI 助手</el-button>
+      <template v-if="!auth.isOutpatientWorkspace">
+        <el-button v-if="canUseAiAssistant" @click="assistant.open = true">AI 助手</el-button>
+      </template>
     </div>
     <el-alert v-if="editor.store.errorMessage" type="error" :title="editor.store.errorMessage" />
     <div class="layout">
@@ -209,7 +224,7 @@ async function exportRecord() {
         <el-button type="primary" :disabled="!archiveReady" @click="confirmArchive">确认归档</el-button>
       </template>
     </el-dialog>
-    <AiAssistantDrawer @refreshed="editor.loadRecords()" />
+    <AiAssistantDrawer v-if="!auth.isOutpatientWorkspace" @refreshed="editor.loadRecords()" />
   </AppShell>
 </template>
 

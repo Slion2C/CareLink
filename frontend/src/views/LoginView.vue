@@ -2,10 +2,11 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ROLE_CODES, type RoleCode } from '@/types/api'
+import { ROLE_CODES, type RoleCode, type WorkstationMode } from '@/types/api'
 import { homePathFor, useAuthStore } from '@/stores/auth'
 import { useDemoAuth } from '@/composables/useDemoAuth'
 import { JwtRejected, parseAccessToken } from '@/utils/jwt'
+import { inpatientManualTokenError } from '@/utils/workstation'
 
 const ROLE_LABEL: Record<RoleCode, string> = {
   RESIDENT: '住院医师',
@@ -36,7 +37,7 @@ const manualOpen = ref<string[]>([])
 
 async function loginAs(role: RoleCode) {
   try {
-    const issued = await demo.loginAs(role)
+    const issued = await demo.loginAs(role, 'INPATIENT')
     auth.setSession({
       userId: issued.userId,
       username: issued.username,
@@ -44,8 +45,9 @@ async function loginAs(role: RoleCode) {
       token: issued.token,
       wardIds: issued.wardIds,
       departmentId: issued.departmentId,
+      workspace: 'INPATIENT',
     })
-    await goNext(issued.roles)
+    await goNext(issued.roles, 'INPATIENT')
   } catch (error) {
     ElMessage.error(demo.errorMessage.value || '演示登录失败')
   }
@@ -54,6 +56,12 @@ async function loginAs(role: RoleCode) {
 function loginWithToken() {
   try {
     const parsed = parseAccessToken(manualToken.value)
+    const rejection = inpatientManualTokenError(parsed)
+    if (rejection) {
+      ElMessage.error(rejection)
+      return
+    }
+    const workspace: WorkstationMode = parsed.workstation ?? 'INPATIENT'
     auth.setSession({
       userId: parsed.userId,
       username: parsed.username,
@@ -61,20 +69,25 @@ function loginWithToken() {
       token: parsed.token,
       wardIds: parsed.wardIds,
       departmentId: parsed.departmentId,
+      workspace,
     })
-    void goNext(parsed.roles)
+    void goNext(parsed.roles, workspace)
   } catch (error) {
     ElMessage.error(error instanceof JwtRejected ? error.message : '令牌无法解析，请粘贴完整 JWT')
   }
 }
 
-async function goNext(roles: readonly RoleCode[]) {
+async function goNext(roles: readonly RoleCode[], workspace: WorkstationMode) {
   const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
   if (redirect.startsWith('/') && !redirect.startsWith('/login')) {
     await router.replace(redirect)
     return
   }
-  await router.replace(homePathFor(roles))
+  await router.replace(homePathFor(roles, workspace))
+}
+
+function goOutpatientLogin() {
+  void router.push('/login/outpatient')
 }
 
 </script>
@@ -82,8 +95,11 @@ async function goNext(roles: readonly RoleCode[]) {
 <template>
   <main class="login">
     <section class="login__panel">
-      <h1>住院病历助手</h1>
-      <p>选择演示角色获取本地 JWT。管理员进入基础配置，临床角色进入工作台。</p>
+      <div class="login__switch">
+        <el-button type="primary" plain @click="goOutpatientLogin">前往门诊医生站登录</el-button>
+      </div>
+      <h1>住院工作站 · 住院病历助手</h1>
+      <p>以住院工作站身份登录，包含入院、床位、医嘱、护理、住院问病与住院电子病历功能。选择演示角色获取本地 JWT。</p>
       <div class="login__grid">
         <button
           v-for="role in ROLE_CODES"
@@ -122,6 +138,12 @@ async function goNext(roles: readonly RoleCode[]) {
 
 .login__panel {
   width: min(920px, 100%);
+}
+
+.login__switch {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
 }
 
 .login__panel h1 {

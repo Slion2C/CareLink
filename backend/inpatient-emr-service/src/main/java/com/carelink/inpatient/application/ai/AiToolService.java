@@ -55,6 +55,7 @@ import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
+import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -64,11 +65,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 @Service
 public class AiToolService {
 
     private static final String REDACTED_AUDIT = "{\"redacted\":true}";
+    private static final Set<String> ARCHIVE_TOOL_NAMES = Set.of(
+            "emr_archive", "propose_emr_archive", "archive_emr_record");
 
     private final EmrArchiveService archiveService;
     private final InpatientEncounterMapper encounterMapper;
@@ -162,6 +166,9 @@ public class AiToolService {
         if (command == null) {
             throw new DomainExceptions.ValidationException("请求体不能为空");
         }
+        if (ARCHIVE_TOOL_NAMES.contains(toolName)) {
+            guardArchiveTool(actor, command);
+        }
         if (tool == null) {
             auditUnknown(actor, toolName, command);
             throw new DomainExceptions.ResourceNotFoundException("AI 工具不存在");
@@ -216,6 +223,7 @@ public class AiToolService {
         if (record == null) {
             throw new DomainExceptions.ResourceNotFoundException("病历不存在");
         }
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         String encounterText = null;
         if (!ClinicalAccess.outpatient(record)) {
             String supplied = suppliedEncounter(command, args);
@@ -650,6 +658,7 @@ public class AiToolService {
         if (record == null) {
             throw new DomainExceptions.ResourceNotFoundException("病历不存在");
         }
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         if (ClinicalAccess.outpatient(record)) {
             ClinicalAccess.assertOutpatientRead(actor, record, staffPort, outpatientPort);
         } else {
@@ -825,6 +834,27 @@ public class AiToolService {
         }
         ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
         return encounter;
+    }
+
+    private void guardArchiveTool(AuthenticatedActor actor, ToolExecuteRequest command) {
+        Map<String, Object> args = command.args() == null ? Map.of() : command.args();
+        String encounter = text(command.encounterId());
+        if (encounter == null || encounter.isBlank()) {
+            encounter = text(args.get("encounterId"));
+        }
+        String category = null;
+        String recordText = text(args.get("recordId"));
+        if (recordText != null && !recordText.isBlank()) {
+            try {
+                EmrRecordEntity record = recordMapper.selectById(EmrIds.parse(recordText, "病历编号"));
+                if (record != null) {
+                    category = record.getEmrCategory();
+                }
+            } catch (RuntimeException ignored) {
+                // 无效病历编号交由后续参数校验/资源不存在处理，这里只做已存在病历的轨道守卫。
+            }
+        }
+        WorkstationGuard.assertOutpatientArchiveToolAllowed(actor, encounter, category);
     }
 
     private static void requireSchema(ToolDescriptor tool, Map<String, Object> args) {

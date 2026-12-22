@@ -58,6 +58,9 @@ public class JwtTokenService {
         if (!actor.scopes().isEmpty()) {
             builder.claim("scopes", List.copyOf(actor.scopes()));
         }
+        if (actor.workstation() != null) {
+            builder.claim("workstation", actor.workstation().name());
+        }
         return builder
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(ttl)))
@@ -89,7 +92,8 @@ public class JwtTokenService {
                     parseWards(claims.get("wards")),
                     claims.get("departmentId", String.class),
                     AUTH_SOURCE_JWT,
-                    parseScopes(claims.get("scopes"), claims.get("scope"))
+                    parseScopes(claims.get("scopes"), claims.get("scope")),
+                    parseWorkstation(claims.get("workstation"))
             );
         } catch (InpatientException ex) {
             throw ex;
@@ -141,6 +145,23 @@ public class JwtTokenService {
         collectScopes(scopes, scopesClaim);
         collectScopes(scopes, scopeClaim);
         return scopes.isEmpty() ? Set.of() : Set.copyOf(scopes);
+    }
+
+    private static WorkstationMode parseWorkstation(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof String value)) {
+            throw new InpatientException(ErrorCode.UNAUTHORIZED, "令牌工作站类型无效");
+        }
+        if (value.isBlank()) {
+            return null;
+        }
+        try {
+            return WorkstationMode.parseOptional(value);
+        } catch (IllegalArgumentException ex) {
+            throw new InpatientException(ErrorCode.UNAUTHORIZED, "令牌工作站类型无效", ex);
+        }
     }
 
     private static void collectScopes(Set<String> target, Object raw) {

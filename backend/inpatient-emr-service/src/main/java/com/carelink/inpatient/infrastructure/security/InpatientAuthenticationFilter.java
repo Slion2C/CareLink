@@ -33,6 +33,7 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
     public static final String HEADER_USER_WARDS = "X-User-Wards";
     public static final String HEADER_USER_DEPARTMENT = "X-User-Department";
     public static final String HEADER_SERVICE_SCOPES = "X-Service-Scopes";
+    public static final String HEADER_USER_WORKSTATION = "X-User-Workstation";
     public static final String AUTH_SOURCE_GATEWAY = "GATEWAY";
 
     private final JwtTokenService jwtTokenService;
@@ -89,6 +90,12 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
         if (userId == null || rolesHeader == null || rolesHeader.isBlank()) {
             throw new InpatientException(ErrorCode.UNAUTHORIZED, "网关身份缺少用户或角色");
         }
+        WorkstationMode workstation;
+        try {
+            workstation = WorkstationMode.parseOptional(request.getHeader(HEADER_USER_WORKSTATION));
+        } catch (IllegalArgumentException ex) {
+            throw new InpatientException(ErrorCode.UNAUTHORIZED, "网关工作站类型无效", ex);
+        }
         return new AuthenticatedActor(
                 userId,
                 trimToNull(request.getHeader(HEADER_USER_NAME)),
@@ -96,7 +103,8 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
                 parseWards(request.getHeader(HEADER_USER_WARDS)),
                 trimToNull(request.getHeader(HEADER_USER_DEPARTMENT)),
                 AUTH_SOURCE_GATEWAY,
-                parseScopes(request.getHeader(HEADER_SERVICE_SCOPES))
+                parseScopes(request.getHeader(HEADER_SERVICE_SCOPES)),
+                workstation
         );
     }
 
@@ -124,7 +132,8 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
                 || request.getHeader(HEADER_USER_ROLES) != null
                 || request.getHeader(HEADER_USER_WARDS) != null
                 || request.getHeader(HEADER_USER_DEPARTMENT) != null
-                || request.getHeader(HEADER_SERVICE_SCOPES) != null;
+                || request.getHeader(HEADER_SERVICE_SCOPES) != null
+                || request.getHeader(HEADER_USER_WORKSTATION) != null;
     }
 
     private static Set<RoleCode> parseRoles(String raw) {

@@ -1,0 +1,128 @@
+package com.carelink.inpatient.infrastructure.security;
+
+import com.carelink.inpatient.domain.exception.ErrorCode;
+import com.carelink.inpatient.interfaces.rest.ApiResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.MediaType;
+import org.springframework.lang.NonNull;
+import org.springframework.util.AntPathMatcher;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+/**
+ * 双工作站会话隔离过滤器，紧跟 InpatientAuthenticationFilter 之后执行。
+ * workstation == null、未认证或开放/对内接口放行；OUTPATIENT 严格白名单放行门诊路径，INPATIENT 拦截门诊专属路径。
+ */
+public class WorkstationIsolationFilter extends OncePerRequestFilter {
+
+    private static final String OUTPATIENT_BLOCK_MESSAGE = "当前为门诊医生工作站会话，禁止访问住院业务接口";
+    private static final String INPATIENT_BLOCK_MESSAGE = "当前为住院工作站会话，禁止访问门诊业务接口";
+    private static final String CONFIG_EMR_TEMPLATES = "/api/inpatient/v1/config/emr-templates";
+
+    private static final List<String> OUTPATIENT_ALLOWED_PATTERNS = List.of(
+            "/api/inpatient/v1/health",
+            "/api/inpatient/v1/demo-auth/**",
+            "/api/inpatient/v1/outpatient-visits/**",
+            "/api/inpatient/v1/exam-orders/**",
+            "/api/inpatient/v1/exam-requests/**",
+            "/api/inpatient/v1/prescriptions/**",
+            "/api/inpatient/v1/patients/*/allergies",
+            "/api/inpatient/v1/patients/*/allergies/**",
+            "/api/inpatient/v1/consultations/*/ai/emr-generations",
+            "/api/inpatient/v1/ai/emr-generations/**",
+            "/api/inpatient/v1/emr-records/**",
+            "/api/inpatient/v1/emr-conflicts/**",
+            "/api/inpatient/v1/emr-exports/**",
+            "/internal/inpatient/v1/ai/tools/emr_archive:execute",
+            "/internal/inpatient/v1/ai/tools/propose_emr_archive:execute",
+            "/internal/inpatient/v1/ai/tools/archive_emr_record:execute"
+    );
+
+    private static final List<String> INPATIENT_BLOCKED_PATTERNS = List.of(
+            "/api/inpatient/v1/outpatient-visits/**",
+            "/api/inpatient/v1/exam-orders/**",
+            "/api/inpatient/v1/exam-requests/**",
+            "/api/inpatient/v1/prescriptions/**"
+    );
+
+    private static final List<String> BYPASS_PATTERNS = List.of(
+            "/open/inpatient/v1/**",
+            "/internal/shen/v1/**"
+    );
+
+    private final ObjectMapper objectMapper;
+    private final AntPathMatcher matcher = new AntPathMatcher();
+
+    public WorkstationIsolationFilter(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    protected void doFilterInternal(
+            @NonNull HttpServletRequest request,
+            @NonNull HttpServletResponse response,
+            @NonNull FilterChain filterChain
+    ) throws ServletException, IOException {
+        AuthenticatedActor actor = ActorContext.currentActor().orElse(null);
+        if (actor == null || actor.workstation() == null) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+        String path = requestPath(request);
+        if (matchesAny(path, BYPASS_PATTERNS)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+        if (actor.isOutpatientWorkstation() && !outpatientAllowed(request.getMethod(), path)) {
+            writeForbidden(response, OUTPATIENT_BLOCK_MESSAGE);
+            return;
+        }
+        if (actor.isInpatientWorkstation() && matchesAny(path, INPATIENT_BLOCKED_PATTERNS)) {
+            writeForbidden(response, INPATIENT_BLOCK_MESSAGE);
+            return;
+        }
+        filterChain.doFilter(request, response);
+    }
+
+    private boolean outpatientAllowed(String method, String path) {
+        if ("GET".equalsIgnoreCase(method) && CONFIG_EMR_TEMPLATES.equals(path)) {
+            return true;
+        }
+        return matchesAny(path, OUTPATIENT_ALLOWED_PATTERNS);
+    }
+
+    private boolean matchesAny(String path, List<String> patterns) {
+        for (String pattern : patterns) {
+            if (matcher.match(pattern, path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String requestPath(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        String contextPath = request.getContextPath();
+        if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
+            return uri.substring(contextPath.length());
+        }
+        return uri;
+    }
+
+    private void writeForbidden(HttpServletResponse response, String message) throws IOException {
+        response.setStatus(ErrorCode.FORBIDDEN.getHttpStatus().value());
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        objectMapper.writeValue(
+                response.getWriter(),
+                ApiResponse.error(ErrorCode.FORBIDDEN, message, TraceContext.currentTraceId())
+        );
+    }
+}

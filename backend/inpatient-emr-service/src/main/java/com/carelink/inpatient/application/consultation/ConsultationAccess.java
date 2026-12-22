@@ -16,6 +16,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncount
 import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
+import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -44,6 +45,11 @@ public class ConsultationAccess {
         this.wardMapper = wardMapper;
     }
 
+    public void assertOutpatientTrackAllowed(AuthenticatedActor actor) {
+        requireStaffActor(actor);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, ConsultationRules.OUTPATIENT);
+    }
+
     public RegistrationSummary requireRegistration(String registrationId) {
         RegistrationSummary summary;
         try {
@@ -65,6 +71,7 @@ public class ConsultationAccess {
 
     public void assertOutpatientReader(AuthenticatedActor actor, RegistrationSummary summary) {
         requireStaffActor(actor);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, ConsultationRules.OUTPATIENT);
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return;
         }
@@ -73,6 +80,7 @@ public class ConsultationAccess {
 
     public StaffPort.DoctorBrief assertOutpatientDoctor(AuthenticatedActor actor, RegistrationSummary summary) {
         requireStaffActor(actor);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, ConsultationRules.OUTPATIENT);
         StaffPort.DoctorBrief doctor = requireDoctor(actor, summary.departmentId());
         if (summary.doctorId() == null || summary.doctorId().isBlank()
                 || !summary.doctorId().equals(doctor.doctorId())) {
@@ -87,6 +95,7 @@ public class ConsultationAccess {
 
     public InpatientEncounterEntity requireInpatient(AuthenticatedActor actor, long encounterId) {
         requireStaffActor(actor);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, ConsultationRules.INPATIENT);
         InpatientEncounterEntity encounter = encounterMapper.selectById(encounterId);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
@@ -133,6 +142,7 @@ public class ConsultationAccess {
         if (row == null) {
             throw new DomainExceptions.ResourceNotFoundException("问诊记录不存在");
         }
+        WorkstationGuard.assertEmrCategoryAllowed(actor, row.getEmrCategory());
         if (ConsultationRules.OUTPATIENT.equals(row.getEmrCategory())) {
             if (row.getRegistrationId() == null) {
                 throw new DomainExceptions.StateConflictException("门诊问诊缺少挂号单");
@@ -150,6 +160,7 @@ public class ConsultationAccess {
 
     public void assertGenerationVisible(AuthenticatedActor actor, Long registrationId, Long requestedBy) {
         requireStaffActor(actor);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, ConsultationRules.OUTPATIENT);
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return;
         }

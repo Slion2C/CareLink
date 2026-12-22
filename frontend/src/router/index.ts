@@ -7,8 +7,10 @@ import {
 } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { homePathFor, useAuthStore } from '@/stores/auth'
+import type { WorkstationMode } from '@/types/api'
 import WorkbenchHomeView from '@/views/WorkbenchHomeView.vue'
 import LoginView from '@/views/LoginView.vue'
+import OutpatientLoginView from '@/views/OutpatientLoginView.vue'
 import ConfigManagementView from '@/views/ConfigManagementView.vue'
 import AdmissionListView from '@/views/AdmissionListView.vue'
 import BedBoardView from '@/views/BedBoardView.vue'
@@ -28,6 +30,7 @@ declare module 'vue-router' {
     requiresAdmin?: boolean
     requiresDoctor?: boolean
     requiresClinical?: boolean
+    workstation?: WorkstationMode | 'SHARED'
     title?: string
   }
 }
@@ -37,93 +40,119 @@ export const routes: RouteRecordRaw[] = [
     path: '/login',
     name: 'login',
     component: LoginView,
-    meta: { public: true, title: '登录' },
+    meta: { public: true, title: '住院工作站登录' },
+  },
+  {
+    path: '/login/outpatient',
+    name: 'outpatient-login',
+    component: OutpatientLoginView,
+    meta: { public: true, title: '门诊医生站登录' },
   },
   {
     path: '/',
     name: 'workbench',
     component: WorkbenchHomeView,
-    meta: { title: '住院工作台' },
+    meta: { workstation: 'INPATIENT', title: '住院工作台' },
   },
   {
     path: '/admissions',
     name: 'admissions',
     component: AdmissionListView,
-    meta: { title: '入院申请与接收' },
+    meta: { workstation: 'INPATIENT', title: '入院申请与接收' },
   },
   {
     path: '/beds',
     name: 'beds',
     component: BedBoardView,
-    meta: { title: '病区床位看板' },
+    meta: { workstation: 'INPATIENT', title: '病区床位看板' },
   },
   {
     path: '/orders',
     name: 'orders',
     component: OrderManagementView,
-    meta: { title: '住院医嘱' },
+    meta: { workstation: 'INPATIENT', title: '住院医嘱' },
   },
   {
     path: '/nursing',
     name: 'nursing',
     component: NursingWorkbenchView,
-    meta: { title: '护理任务与工作量' },
+    meta: { workstation: 'INPATIENT', title: '护理任务与工作量' },
   },
   {
     path: '/config',
     name: 'config',
     component: ConfigManagementView,
-    meta: { requiresAdmin: true, title: '基础配置' },
+    meta: { requiresAdmin: true, workstation: 'INPATIENT', title: '基础配置' },
   },
   {
     path: '/consultations',
     name: 'consultations',
     component: ConsultationView,
-    meta: { requiresDoctor: true, title: '医生问病' },
+    meta: { requiresDoctor: true, workstation: 'SHARED', title: '医生问病' },
   },
   {
     path: '/emr',
     name: 'emr',
     component: EmrWorkbenchView,
-    meta: { requiresClinical: true, title: '电子病历' },
+    meta: { requiresClinical: true, workstation: 'SHARED', title: '电子病历' },
   },
   {
     path: '/qc',
     name: 'qc',
     component: QualityControlView,
-    meta: { requiresClinical: true, title: '质控看板' },
+    meta: { requiresClinical: true, workstation: 'INPATIENT', title: '质控看板' },
   },
   {
     path: '/discharge',
     name: 'discharge',
     component: DischargeSettlementView,
-    meta: { requiresClinical: true, title: '出院准备与结算' },
+    meta: { requiresClinical: true, workstation: 'INPATIENT', title: '出院准备与结算' },
   },
   {
     path: '/handover',
     name: 'handover',
     component: HandoverSafetyView,
-    meta: { requiresClinical: true, title: '危急值与交接班' },
+    meta: { requiresClinical: true, workstation: 'INPATIENT', title: '危急值与交接班' },
   },
   {
     path: '/outpatient',
     name: 'outpatient',
     component: OutpatientStationView,
-    meta: { requiresClinical: true, title: '门诊医生站' },
+    meta: { requiresClinical: true, workstation: 'OUTPATIENT', title: '门诊医生站' },
   },
 ]
 
-function deniedTargetFor(meta: {
+interface GuardMeta {
   public?: boolean
   requiresAdmin?: boolean
   requiresDoctor?: boolean
   requiresClinical?: boolean
-}, auth: ReturnType<typeof useAuthStore>): string | null {
+  workstation?: WorkstationMode | 'SHARED'
+}
+
+function workspaceDeniedTarget(
+  meta: GuardMeta,
+  auth: ReturnType<typeof useAuthStore>,
+): string | null {
+  if (auth.isOutpatientWorkspace && meta.workstation === 'INPATIENT') {
+    return '/outpatient'
+  }
+  if (auth.isInpatientWorkspace && meta.workstation === 'OUTPATIENT') {
+    return homePathFor(auth.roles, auth.workspace)
+  }
+  return null
+}
+
+function deniedTargetFor(meta: GuardMeta, auth: ReturnType<typeof useAuthStore>): string | null {
   if (meta.public) {
     return null
   }
   if (!auth.isAuthenticated) {
-    return '/login'
+    return meta.workstation === 'OUTPATIENT' ? '/login/outpatient' : '/login'
+  }
+  const workspaceDenied = workspaceDeniedTarget(meta, auth)
+  if (workspaceDenied) {
+    return workspaceDenied
   }
   if (meta.requiresAdmin && !auth.canManageConfig) {
     return '/'
@@ -142,13 +171,27 @@ export function applyAuthGuards(router: Router): void {
   router.beforeEach((to) => {
     const auth = useAuthStore()
     if (to.meta.public) {
-      if (to.path === '/login' && auth.isAuthenticated) {
-        return homePathFor(auth.roles)
+      if (auth.isAuthenticated && (to.path === '/login' || to.path === '/login/outpatient')) {
+        return homePathFor(auth.roles, auth.workspace)
       }
       return true
     }
     if (!auth.isAuthenticated) {
-      return { path: '/login', query: { redirect: to.fullPath } }
+      const loginPath = to.meta.workstation === 'OUTPATIENT' ? '/login/outpatient' : '/login'
+      return { path: loginPath, query: { redirect: to.fullPath } }
+    }
+    const workspaceDenied = workspaceDeniedTarget(to.meta, auth)
+    if (workspaceDenied) {
+      try {
+        ElMessage.warning(
+          auth.isOutpatientWorkspace
+            ? '当前为门诊医生站会话，已拦截住院页面'
+            : '当前为住院工作站会话，请先退出并切换至门诊医生站',
+        )
+      } catch {
+        // 没有消息容器时仍然拦截路由。
+      }
+      return workspaceDenied
     }
     if (to.meta.requiresAdmin && !auth.canManageConfig) {
       try {

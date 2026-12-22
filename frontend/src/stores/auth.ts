@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { ROLE_CODES, type RoleCode } from '../types/api'
+import { ROLE_CODES, type RoleCode, type WorkstationMode } from '../types/api'
 import { sessionTokenUsable } from '../utils/jwt'
 
 const SESSION_KEY = 'carelink.inpatient.session'
@@ -12,6 +12,7 @@ export interface AuthSession {
   token: string
   wardIds?: readonly string[]
   departmentId?: string | null
+  workspace?: WorkstationMode | null
 }
 
 interface StoredSession {
@@ -21,6 +22,7 @@ interface StoredSession {
   token: string
   wardIds: string[]
   departmentId: string | null
+  workspace: WorkstationMode | null
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -31,11 +33,14 @@ export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(restored?.token ?? null)
   const wardIds = ref<string[]>(restored?.wardIds ?? [])
   const departmentId = ref<string | null>(restored?.departmentId ?? null)
+  const workspace = ref<WorkstationMode | null>(restored?.workspace ?? null)
 
   const isAuthenticated = computed(() => Boolean(token.value))
   const canSignEmr = computed(() => hasRole('ATTENDING') || hasRole('CHIEF'))
   const canApproveOverflowTemporaryBed = computed(() => hasRole('CHIEF'))
   const canManageConfig = computed(() => hasRole('ADMIN'))
+  const isOutpatientWorkspace = computed(() => workspace.value === 'OUTPATIENT')
+  const isInpatientWorkspace = computed(() => workspace.value === 'INPATIENT')
 
   function setSession(session: AuthSession) {
     userId.value = session.userId
@@ -44,6 +49,7 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = session.token
     wardIds.value = [...(session.wardIds ?? [])]
     departmentId.value = session.departmentId ?? null
+    workspace.value = session.workspace ?? null
     writeSession()
   }
 
@@ -54,6 +60,7 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = null
     wardIds.value = []
     departmentId.value = null
+    workspace.value = null
     try {
       sessionStorage.removeItem(SESSION_KEY)
     } catch {
@@ -76,6 +83,7 @@ export const useAuthStore = defineStore('auth', () => {
       token: token.value,
       wardIds: [...wardIds.value],
       departmentId: departmentId.value,
+      workspace: workspace.value,
     }
     try {
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload))
@@ -91,18 +99,31 @@ export const useAuthStore = defineStore('auth', () => {
     token,
     wardIds,
     departmentId,
+    workspace,
     isAuthenticated,
     canSignEmr,
     canApproveOverflowTemporaryBed,
     canManageConfig,
+    isOutpatientWorkspace,
+    isInpatientWorkspace,
     setSession,
     clearSession,
     hasRole,
   }
 })
 
-export function homePathFor(roles: readonly RoleCode[]): string {
+export function homePathFor(
+  roles: readonly RoleCode[],
+  workspace?: WorkstationMode | null,
+): string {
+  if (workspace === 'OUTPATIENT') {
+    return '/outpatient'
+  }
   return roles.includes('ADMIN') ? '/config' : '/'
+}
+
+export function loginPathFor(workspace?: WorkstationMode | null): string {
+  return workspace === 'OUTPATIENT' ? '/login/outpatient' : '/login'
 }
 
 function readSession(): StoredSession | null {
@@ -121,6 +142,10 @@ function readSession(): StoredSession | null {
     const roles = Array.isArray(parsed.roles)
       ? parsed.roles.filter((role): role is RoleCode => ROLE_CODES.includes(role as RoleCode))
       : []
+    const workspace: WorkstationMode | null =
+      parsed.workspace === 'INPATIENT' || parsed.workspace === 'OUTPATIENT'
+        ? parsed.workspace
+        : null
     return {
       userId: parsed.userId,
       username: parsed.username,
@@ -128,6 +153,7 @@ function readSession(): StoredSession | null {
       token: parsed.token,
       wardIds: Array.isArray(parsed.wardIds) ? parsed.wardIds.filter((id) => typeof id === 'string') : [],
       departmentId: typeof parsed.departmentId === 'string' ? parsed.departmentId : null,
+      workspace,
     }
   } catch {
     return null

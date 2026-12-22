@@ -50,6 +50,13 @@ public class StubStaffPort implements StaffPort {
             case "2011" -> new UserBrief(userId, "护士", "ACTIVE");
             case "2012" -> new UserBrief(userId, "住院护士", "ACTIVE");
             case "2013" -> new UserBrief(userId, "门诊护士", "ACTIVE");
+            case "90001" -> new UserBrief(userId, "演示管理员", "ACTIVE");
+            case "90002" -> new UserBrief(userId, "演示住院医师", "ACTIVE");
+            case "90003" -> new UserBrief(userId, "演示主治医师", "ACTIVE");
+            case "90004" -> new UserBrief(userId, "演示主任医师", "ACTIVE");
+            case "90005" -> new UserBrief(userId, "演示护士", "ACTIVE");
+            case "90006" -> new UserBrief(userId, "演示护士长", "ACTIVE");
+            case "90007" -> new UserBrief(userId, "演示质控员", "ACTIVE");
             default -> throw new DomainExceptions.ResourceNotFoundException("用户不存在: " + userId);
         };
     }
@@ -143,8 +150,11 @@ public class StubStaffPort implements StaffPort {
         if ("2003".equals(userId)) {
             return new DoctorIdentity("3003", "ACTIVE");
         }
-        if ("2004".equals(userId)) {
+        if ("2004".equals(userId) || "90004".equals(userId)) {
             return new DoctorIdentity("3004", "ACTIVE");
+        }
+        if ("90002".equals(userId) || "90003".equals(userId)) {
+            return new DoctorIdentity("3001", "ACTIVE");
         }
         throw new DomainExceptions.ResourceNotFoundException("该账号没有医生档案: " + userId);
     }
@@ -177,8 +187,13 @@ public class StubStaffPort implements StaffPort {
 
     @Override
     public NurseIdentity getNurseByUser(String userId) {
+        String effectiveUserId = switch (userId == null ? "" : userId) {
+            case "90005" -> "2011";
+            case "90006" -> "2010";
+            default -> userId;
+        };
         NurseBrief nurse = nurses.stream()
-                .filter(item -> item.userId().equals(userId))
+                .filter(item -> item.userId().equals(effectiveUserId))
                 .findFirst()
                 .orElseThrow(() -> new DomainExceptions.ResourceNotFoundException("该账号没有护士档案: " + userId));
         return new NurseIdentity(nurse.nurseId(), nurse.departmentId(), nurse.nurseType(), nurse.status());

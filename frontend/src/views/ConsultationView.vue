@@ -9,9 +9,16 @@ import {
   validateConsultationForAi,
 } from '@/composables/useConsultations'
 import { safeMessage } from '@/composables/clinicalAsync'
+import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
+const auth = useAuthStore()
 const page = useConsultations()
+const pageTitle = computed(() => {
+  if (auth.isOutpatientWorkspace) return '门诊问病'
+  if (auth.isInpatientWorkspace) return '住院问病'
+  return '医生问病'
+})
 const templateCode = ref('')
 const recordDate = ref(new Date().toISOString().slice(0, 10))
 const missing = computed(() => validateConsultationForAi(page.form))
@@ -68,8 +75,8 @@ function generate() {
 </script>
 
 <template>
-  <AppShell title="医生问病">
-    <el-radio-group v-model="page.category.value" @change="reload">
+  <AppShell :title="pageTitle">
+    <el-radio-group v-if="!page.lockedTrack.value" v-model="page.category.value" @change="reload">
       <el-radio-button value="INPATIENT">住院问诊</el-radio-button>
       <el-radio-button value="OUTPATIENT">门诊问诊</el-radio-button>
     </el-radio-group>

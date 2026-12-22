@@ -8,16 +8,17 @@ import '@/assets/styles/workbench.scss'
 import App from './App.vue'
 import router from './router'
 import { onUnauthorized, setTokenProvider } from './api/client'
-import { useAuthStore } from './stores/auth'
+import { loginPathFor, useAuthStore } from './stores/auth'
 
 const pinia = createPinia()
 setTokenProvider(() => useAuthStore(pinia).token)
 onUnauthorized(() => {
   const auth = useAuthStore(pinia)
+  const loginPath = loginPathFor(auth.workspace)
   auth.clearSession()
   const current = router.currentRoute.value
-  if (current.path !== '/login') {
-    void router.replace({ path: '/login', query: { redirect: current.fullPath } })
+  if (current.path !== loginPath) {
+    void router.replace({ path: loginPath, query: { redirect: current.fullPath } })
   }
 })
 

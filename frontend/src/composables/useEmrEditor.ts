@@ -19,8 +19,17 @@ import { rolePermissions, type RolePermissionFlags } from './useRolePermissions'
 import { useAuthStore } from '../stores/auth'
 import { useEmrEditorStore } from '../stores/emrEditor'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
+import type { WorkstationMode } from '../types/api'
 
 export { templatesForConsultationTrack } from './clinicalAsync'
+
+export function lockedEmrTrack(
+  workspace: WorkstationMode | null | undefined,
+): 'INPATIENT' | 'OUTPATIENT' | null {
+  if (workspace === 'OUTPATIENT') return 'OUTPATIENT'
+  if (workspace === 'INPATIENT') return 'INPATIENT'
+  return null
+}
 
 export interface EmrActionVisibility {
   canSaveDraft: boolean
@@ -119,6 +128,11 @@ export function useEmrEditor() {
   const auth = useAuthStore()
   const store = useEmrEditorStore()
   const flags = computed(() => rolePermissions(auth.roles))
+  const lockedTrack = computed<'INPATIENT' | 'OUTPATIENT' | null>(() =>
+    lockedEmrTrack(auth.workspace))
+  if (lockedTrack.value && store.category !== lockedTrack.value) {
+    store.setCategory(lockedTrack.value)
+  }
   const saveBag: WriteKeyBag = emptyWriteKey()
   const actionBag: WriteKeyBag = emptyWriteKey()
   const proposeBag: WriteKeyBag = emptyWriteKey()
@@ -213,7 +227,8 @@ export function useEmrEditor() {
   }
 
   function applyQuery() {
-    const next = route.query.category === 'OUTPATIENT' ? 'OUTPATIENT' : 'INPATIENT'
+    const queryTrack = route.query.category === 'OUTPATIENT' ? 'OUTPATIENT' : 'INPATIENT'
+    const next = lockedTrack.value ?? queryTrack
     if (store.category !== next) {
       store.setCategory(next)
     }
@@ -237,7 +252,7 @@ export function useEmrEditor() {
   async function loadRecords(): Promise<boolean> {
     const token = nextAsyncToken(loads)
     const listToken = ++listEpoch
-    const track = store.category
+    const track = lockedTrack.value ?? store.category
     const id = scopeId()
     const requestAlive = () => asyncScopeAllows(loads, token, store.category === track && scopeId() === id)
     const finishedHere = () => loads.disposed === false
@@ -308,6 +323,10 @@ export function useEmrEditor() {
         return
       }
       const track = record.emrCategory === 'OUTPATIENT' ? 'OUTPATIENT' : 'INPATIENT'
+      if (lockedTrack.value && track !== lockedTrack.value) {
+        report(new Error('当前工作站与病历轨道不一致'), '病历详情加载失败')
+        return
+      }
       store.adoptTrack(track)
       if (track === 'INPATIENT') {
         store.encounterId = record.encounterId ?? store.encounterId
@@ -644,6 +663,19 @@ export function useEmrEditor() {
     })
   }
 
+  watch(lockedTrack, (track) => {
+    if (track && store.category !== track) {
+      invalidateLoads()
+      store.setCategory(track)
+    }
+  }, { flush: 'sync' })
+  watch(() => store.category, (value) => {
+    const locked = lockedTrack.value
+    if (locked && value !== locked) {
+      store.setCategory(locked)
+    }
+  }, { flush: 'sync' })
+
   watch(
     () => [route.query.category, route.query.encounterId, route.query.registrationId, route.query.recordId],
     () => {
@@ -657,6 +689,7 @@ export function useEmrEditor() {
 
   return {
     store,
+    lockedTrack,
     templates,
     visibility,
     unresolvedCount,

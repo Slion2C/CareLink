@@ -5,6 +5,7 @@ import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
+import com.carelink.inpatient.infrastructure.security.WorkstationMode;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -42,14 +43,35 @@ public class DemoAuthController {
         } catch (IllegalArgumentException ex) {
             throw new DomainExceptions.ValidationException("演示角色不在允许的角色范围内");
         }
+        WorkstationMode workstation;
+        try {
+            workstation = WorkstationMode.parseOptional(command.workstation());
+        } catch (IllegalArgumentException ex) {
+            throw new DomainExceptions.ValidationException("演示工作站类型不在允许范围内");
+        }
+        if (workstation == WorkstationMode.OUTPATIENT
+                && role != RoleCode.RESIDENT && role != RoleCode.ATTENDING && role != RoleCode.CHIEF) {
+            throw new DomainExceptions.ValidationException("仅医生角色可登录门诊医生站");
+        }
+        if (workstation == WorkstationMode.INPATIENT && role == RoleCode.PATIENT) {
+            throw new DomainExceptions.ValidationException("患者角色不能登录住院工作站");
+        }
         DemoIdentity identity = identity(role);
+        Set<String> wardIds = identity.wardIds();
+        String departmentId = identity.departmentId();
+        if (workstation == WorkstationMode.OUTPATIENT) {
+            wardIds = Set.of();
+            departmentId = "1001";
+        }
         AuthenticatedActor actor = new AuthenticatedActor(
                 identity.userId(),
                 identity.username(),
                 Set.of(role),
-                identity.wardIds(),
-                identity.departmentId(),
-                JwtTokenService.AUTH_SOURCE_JWT
+                wardIds,
+                departmentId,
+                JwtTokenService.AUTH_SOURCE_JWT,
+                Set.of(),
+                workstation
         );
         String token = jwtTokenService.issueToken(actor, Duration.ofSeconds(EXPIRES_IN_SECONDS));
         return ApiResponse.ok(new DemoTokenView(
@@ -57,9 +79,10 @@ public class DemoAuthController {
                 identity.userId(),
                 identity.username(),
                 List.of(role.name()),
-                List.copyOf(identity.wardIds()),
-                identity.departmentId(),
-                EXPIRES_IN_SECONDS
+                List.copyOf(wardIds),
+                departmentId,
+                EXPIRES_IN_SECONDS,
+                workstation == null ? null : workstation.name()
         ), TraceContext.currentTraceId());
     }
 
@@ -76,7 +99,7 @@ public class DemoAuthController {
         };
     }
 
-    public record DemoTokenCommand(String role) {
+    public record DemoTokenCommand(String role, String workstation) {
     }
 
     public record DemoTokenView(
@@ -86,7 +109,8 @@ public class DemoAuthController {
             List<String> roles,
             List<String> wardIds,
             String departmentId,
-            long expiresInSeconds
+            long expiresInSeconds,
+            String workstation
     ) {
     }
 

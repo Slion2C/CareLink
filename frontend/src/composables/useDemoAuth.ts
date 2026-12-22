@@ -1,17 +1,17 @@
 import { ref } from 'vue'
 import { ApiError } from '../api/client'
 import { issueDemoToken, type DemoToken } from '../api/demoAuth'
-import type { RoleCode } from '../types/api'
+import type { RoleCode, WorkstationMode } from '../types/api'
 
 export function useDemoAuth() {
   const loading = ref(false)
   const errorMessage = ref('')
 
-  async function loginAs(role: RoleCode): Promise<DemoToken> {
+  async function loginAs(role: RoleCode, workstation?: WorkstationMode): Promise<DemoToken> {
     loading.value = true
     errorMessage.value = ''
     try {
-      return await issueDemoToken(role)
+      return await issueDemoToken(role, workstation)
     } catch (error) {
       errorMessage.value = error instanceof ApiError && error.message
         ? error.message

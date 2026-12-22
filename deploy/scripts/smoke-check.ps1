@@ -1,6 +1,5 @@
-# CareLink 住院病历助手运行态烟雾验收脚本（兼容 Windows PowerShell 5.1）。
-# 默认依赖本地演示 profile（local）：会调用 demo-auth 获取 RESIDENT 演示 JWT。
-# 在 joint / 关闭演示登录的环境下，请使用 -Token 传入已有 JWT，脚本将跳过 demo-auth 登录。
+# CareLink Inpatient EMR runtime smoke check (Windows PowerShell 5.1 & PowerShell 7+ compatible).
+# Uses local demo profile login (RESIDENT) by default; pass -Token <jwt> for joint / non-demo environments.
 param(
     [string]$BaseUrl = "http://localhost:8082",
     [string]$FrontendUrl = "http://localhost:8080",

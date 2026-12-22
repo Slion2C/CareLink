@@ -39,6 +39,7 @@ import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
+import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -136,6 +137,8 @@ public class EmrArchiveService {
         long version = EmrIds.parse(versionId, "版本编号");
         String type = requiredFormat(archiveType, "归档格式不能为空");
         EmrRecordEntity current = requireRecord(record);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, current.getEmrCategory());
+        WorkstationGuard.assertOutpatientArchiveToolAllowed(actor, encounterId, current.getEmrCategory());
         assertArchiveRole(actor, current);
         if (current.getEncounterId() != null) {
             long encounter = EmrIds.parse(encounterId, "住院编号");
@@ -167,6 +170,7 @@ public class EmrArchiveService {
         }
         long record = EmrIds.parse(recordId, "病历编号");
         EmrRecordEntity current = requireRecord(record);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, current.getEmrCategory());
         assertArchiveRole(actor, current);
         return idempotencyGuard.execute(actor.userId(), "F-12:" + record, idempotencyKey, json(command), () ->
                 archiveAfterGuard(actor, record, command, auditUploadFailure));
@@ -196,6 +200,7 @@ public class EmrArchiveService {
             throw new DomainExceptions.ResourceNotFoundException("导出文件已过期");
         }
         EmrRecordEntity record = requireRecord(file.recordId());
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         assertScope(actor, record);
         return file;
     }
@@ -208,6 +213,7 @@ public class EmrArchiveService {
     ) {
         long versionId = EmrIds.parse(command.versionId(), "版本编号");
         EmrRecordEntity record = requireRecord(recordId);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         assertArchiveRole(actor, record);
         assertScope(actor, record);
         EmrRecordVersionEntity version = requireVersion(record, versionId);
@@ -290,6 +296,7 @@ public class EmrArchiveService {
     ) {
         refresh();
         EmrRecordEntity locked = lockRecord(recordId);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, locked.getEmrCategory());
         EmrRecordVersionEntity version = requireVersion(locked, versionId);
         assertSigned(locked, version);
         List<EmrArchiveEntity> pending = archiveMapper.selectList(new LambdaQueryWrapper<EmrArchiveEntity>()
@@ -333,6 +340,7 @@ public class EmrArchiveService {
         refresh();
         AiToolCallEntity token = lockToolCall(tokenId);
         EmrRecordEntity record = lockRecord(recordId);
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         EmrRecordVersionEntity version = requireVersion(record, versionId);
         if (!tokenHeld(token, actor, record, version, type, CLAIMED)) {
             insertBlocked(actor, record, command, version.getContentHash(), type);
@@ -575,6 +583,7 @@ public class EmrArchiveService {
     }
 
     private Prepared prepare(AuthenticatedActor actor, EmrRecordEntity record, long versionId, String type) {
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         assertScope(actor, record);
         EmrRecordVersionEntity version = requireVersion(record, versionId);
         assertSigned(record, version);
@@ -643,6 +652,7 @@ public class EmrArchiveService {
     }
 
     private void assertScope(AuthenticatedActor actor, EmrRecordEntity record) {
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
         if (outpatient(record)) {
             assertOutpatientScope(actor, record);
             return;

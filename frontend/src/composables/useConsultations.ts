@@ -1,5 +1,6 @@
-import { onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
 import * as consultationApi from '../api/consultations'
 import type { ConsultationForm, ConsultationView } from '../api/consultations'
 import * as aiApi from '../api/ai'
@@ -46,7 +47,13 @@ const POLL_MS = 1000
 
 export function useConsultations() {
   const router = useRouter()
-  const category = ref<'INPATIENT' | 'OUTPATIENT'>('INPATIENT')
+  const auth = useAuthStore()
+  const lockedTrack = computed<'INPATIENT' | 'OUTPATIENT' | null>(() => {
+    if (auth.isOutpatientWorkspace) return 'OUTPATIENT'
+    if (auth.isInpatientWorkspace) return 'INPATIENT'
+    return null
+  })
+  const category = ref<'INPATIENT' | 'OUTPATIENT'>(lockedTrack.value ?? 'INPATIENT')
   const encounterId = ref('')
   const registrationId = ref('')
   const current = ref<ConsultationView | null>(null)
@@ -87,6 +94,19 @@ export function useConsultations() {
     safeMessage('error', message)
   }
 
+  // 工作站会话锁定问诊轨道，忽略用户/外部对 category 的越轨修改。
+  watch(lockedTrack, (track) => {
+    if (track && category.value !== track) {
+      category.value = track
+    }
+  }, { flush: 'sync' })
+  watch(category, (value) => {
+    const locked = lockedTrack.value
+    if (locked && value !== locked) {
+      category.value = locked
+    }
+  }, { flush: 'sync' })
+
   // flush sync：模型先变、@change 再 load。同步失效旧轮询，避免预刷新把刚发出的 load 作废。
   watch([category, encounterId, registrationId], () => {
     nextAsyncToken(requests)
@@ -113,15 +133,23 @@ export function useConsultations() {
   async function loadLookups() {
     const token = nextAsyncToken(requests)
     try {
-      const pageResult = await fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 50 })
+      let encounterOptions: ConsultationEncounterOption[] = []
+      const needEncounters = !auth.isOutpatientWorkspace && (lockedTrack.value ?? category.value) === 'INPATIENT'
+      if (needEncounters) {
+        const pageResult = await fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 50 })
+        if (!asyncScopeAllows(requests, token, true)) {
+          return
+        }
+        encounterOptions = pageResult.items.map((item) => ({
+          encounterId: item.encounterId,
+          inpatientNo: item.inpatientNo,
+        }))
+      }
       const templateRows = await fetchEmrTemplates()
       if (!asyncScopeAllows(requests, token, true)) {
         return
       }
-      encounters.value = pageResult.items.map((item) => ({
-        encounterId: item.encounterId,
-        inpatientNo: item.inpatientNo,
-      }))
+      encounters.value = encounterOptions
       templates.value = templateRows
     } catch (error) {
       if (!asyncScopeAllows(requests, token, true)) {
@@ -340,6 +368,7 @@ export function useConsultations() {
     saving,
     errorMessage,
     form,
+    lockedTrack,
     loadLookups,
     load,
     saveDraft,

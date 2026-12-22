@@ -186,7 +186,7 @@ describe('Wave 7D-1 Outpatient Station Frontend Contract', () => {
 
     await router.push('/outpatient')
     await router.isReady()
-    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.path).toBe('/login/outpatient')
 
     const auth = useAuthStore()
     auth.setSession({ userId: '9001', username: 'admin', roles: ['ADMIN'], token: 'tok-admin', wardIds: [] })
