@@ -35,6 +35,10 @@ export interface RolePermissionFlags {
   canCompleteDischarge: boolean
   canCancelDischarge: boolean
   canAckCriticalValue: boolean
+  canAccessOutpatientStation: boolean
+  canCheckInOutpatientOrder: boolean
+  canReviewAllergy: boolean
+  canViewAllergy: boolean
 }
 
 export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags {
@@ -71,6 +75,10 @@ export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags
     canCompleteDischarge: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
     canCancelDischarge: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
     canAckCriticalValue: has('RESIDENT', 'ATTENDING', 'CHIEF') && !has('ADMIN'),
+    canAccessOutpatientStation: has('RESIDENT', 'ATTENDING', 'CHIEF') && !has('ADMIN'),
+    canCheckInOutpatientOrder: has('RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HEAD_NURSE') && !has('ADMIN'),
+    canReviewAllergy: has('RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HEAD_NURSE') && !has('ADMIN'),
+    canViewAllergy: clinicalNav,
   }
 }
 
@@ -112,5 +120,9 @@ export function useRolePermissions() {
     canCompleteDischarge: computed(() => flags.value.canCompleteDischarge),
     canCancelDischarge: computed(() => flags.value.canCancelDischarge),
     canAckCriticalValue: computed(() => flags.value.canAckCriticalValue),
+    canAccessOutpatientStation: computed(() => flags.value.canAccessOutpatientStation),
+    canCheckInOutpatientOrder: computed(() => flags.value.canCheckInOutpatientOrder),
+    canReviewAllergy: computed(() => flags.value.canReviewAllergy),
+    canViewAllergy: computed(() => flags.value.canViewAllergy),
   }
 }

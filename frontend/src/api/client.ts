@@ -142,6 +142,13 @@ export async function apiPut<T>(url: string, body: unknown, idempotencyKey?: str
   return unwrapApiResponse(response.data)
 }
 
+export async function apiPatch<T>(url: string, body: unknown, idempotencyKey?: string | null): Promise<T> {
+  const response = await http.patch<ApiResponse<T>>(url, body, {
+    headers: buildWriteHeaders(idempotencyKey),
+  })
+  return unwrapApiResponse(response.data)
+}
+
 export interface BlobDownload {
   blob: Blob
   fileName: string

@@ -1,0 +1,112 @@
+import { apiGet, apiPost } from './client'
+
+export interface ExamItemCreate {
+  medicalTechnologyId: string
+  examType: string
+  requestInfo: string
+  quantity?: number | null
+}
+
+export interface ExamOrderCreateRequest {
+  clinicalDiagnosis?: string | null
+  items: ExamItemCreate[]
+}
+
+export interface ExamSubmitRequest {
+  version: number
+  payerUserId: string
+}
+
+export interface ExamCancelRequest {
+  version: number
+  reason?: string | null
+}
+
+export interface ExamRequestView {
+  examRequestId: string
+  medicalTechnologyId: string
+  examType: string
+  requestInfo: string
+  itemName: string
+  itemPrice: number
+  quantity: number
+  examState: string
+  checkInStatus: string
+  equipmentId: string | null
+  assignReason: string | null
+  examResult: string | null
+  resultFileId: string | null
+  finishTime: string | null
+  executorDoctorId: string | null
+}
+
+export interface ExamOrderView {
+  examOrderId: string
+  examOrderNo: string
+  registrationId: string
+  patientId: string
+  doctorId: string
+  departmentId: string
+  clinicalDiagnosis: string | null
+  payOrderNo: string | null
+  payStatus: string | null
+  payerUserId: string | null
+  totalAmount: number
+  itemCount: number
+  allDone: boolean
+  adviceStatus: string
+  cancelState: string
+  version: number
+  items: ExamRequestView[]
+}
+
+export interface ExamCheckInView {
+  examRequestId: string
+  registrationId: string
+  checkInStatus: string
+  checkedInAt: string | null
+  payStatus: string | null
+  examState: string
+}
+
+export function createExamOrder(
+  registrationId: string,
+  body: ExamOrderCreateRequest,
+  idempotencyKey?: string,
+): Promise<ExamOrderView> {
+  return apiPost<ExamOrderView>(`/outpatient-visits/${registrationId}/exam-orders`, body, idempotencyKey)
+}
+
+export function submitExamOrder(
+  examOrderId: string,
+  body: ExamSubmitRequest,
+  idempotencyKey?: string,
+): Promise<ExamOrderView> {
+  return apiPost<ExamOrderView>(`/exam-orders/${examOrderId}/submit`, body, idempotencyKey)
+}
+
+export function syncExamPayment(
+  examOrderId: string,
+  idempotencyKey?: string,
+): Promise<ExamOrderView> {
+  return apiPost<ExamOrderView>(`/exam-orders/${examOrderId}/sync-payment`, {}, idempotencyKey)
+}
+
+export function getExamOrder(examOrderId: string): Promise<ExamOrderView> {
+  return apiGet<ExamOrderView>(`/exam-orders/${examOrderId}`)
+}
+
+export function cancelExamOrder(
+  examOrderId: string,
+  body: ExamCancelRequest,
+  idempotencyKey?: string,
+): Promise<ExamOrderView> {
+  return apiPost<ExamOrderView>(`/exam-orders/${examOrderId}/cancel`, body, idempotencyKey)
+}
+
+export function checkInExamRequest(
+  examRequestId: string,
+  idempotencyKey?: string,
+): Promise<ExamCheckInView> {
+  return apiPost<ExamCheckInView>(`/exam-requests/${examRequestId}/check-in`, {}, idempotencyKey)
+}

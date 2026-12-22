@@ -82,6 +82,10 @@ function actions(order: Order) {
       canCompleteDischarge: false,
       canCancelDischarge: false,
       canAckCriticalValue: false,
+      canAccessOutpatientStation: false,
+      canCheckInOutpatientOrder: false,
+      canReviewAllergy: false,
+      canViewAllergy: false,
     },
     order.status,
   )

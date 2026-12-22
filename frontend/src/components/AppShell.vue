@@ -62,6 +62,7 @@ function logout() {
         <el-menu-item v-if="showClinicalNav" index="/nursing">护理任务与工作量</el-menu-item>
         <el-menu-item v-if="canManageConsultations" index="/consultations">医生问病</el-menu-item>
         <el-menu-item v-if="showClinicalNav" index="/emr">电子病历</el-menu-item>
+        <el-menu-item v-if="showClinicalNav" index="/outpatient">门诊医生站</el-menu-item>
         <el-menu-item v-if="showClinicalNav" index="/qc">质控看板</el-menu-item>
         <el-menu-item v-if="showClinicalNav" index="/discharge">出院准备与结算</el-menu-item>
         <el-menu-item v-if="showClinicalNav" index="/handover">危急值与交接班</el-menu-item>

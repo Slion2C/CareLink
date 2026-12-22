@@ -1,0 +1,335 @@
+import { getCurrentInstance, onUnmounted, ref } from 'vue'
+import { ApiError } from '../api/client'
+import * as examApi from '../api/outpatientExam'
+import type {
+  ExamCancelRequest,
+  ExamCheckInView,
+  ExamOrderCreateRequest,
+  ExamOrderView,
+  ExamSubmitRequest,
+} from '../api/outpatientExam'
+import { InpatientErrorCode } from '../types/api'
+import {
+  asyncScopeAllows,
+  createAsyncScope,
+  disposeAsyncScope,
+  nextAsyncToken,
+  toErrorMessage,
+} from './clinicalAsync'
+import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
+
+function isExamConflict(error: unknown): boolean {
+  return error instanceof ApiError
+    && (error.code === InpatientErrorCode.STATE_CONFLICT
+      || error.code === InpatientErrorCode.VERSION_CONFLICT
+      || error.code === 409)
+}
+
+export function useOutpatientExam() {
+  const currentOrder = ref<ExamOrderView | null>(null)
+  const ordersHistory = ref<ExamOrderView[]>([])
+  const lastCheckIn = ref<ExamCheckInView | null>(null)
+  const loading = ref(false)
+  const submitting = ref(false)
+  const errorMessage = ref('')
+
+  const scope = createAsyncScope()
+  const refreshScope = createAsyncScope()
+  const createBag: WriteKeyBag = emptyWriteKey()
+  const submitBag: WriteKeyBag = emptyWriteKey()
+  const syncBag: WriteKeyBag = emptyWriteKey()
+  const cancelBag: WriteKeyBag = emptyWriteKey()
+  const checkInBag: WriteKeyBag = emptyWriteKey()
+  let activeOrderId = ''
+  let writeSeq = 0
+
+  if (getCurrentInstance()) {
+    onUnmounted(() => dispose())
+  }
+
+  function dispose() {
+    disposeAsyncScope(scope)
+    disposeAsyncScope(refreshScope)
+    loading.value = false
+    submitting.value = false
+    writeSeq += 1
+  }
+
+  function resetContext() {
+    nextAsyncToken(scope)
+    nextAsyncToken(refreshScope)
+    activeOrderId = ''
+    currentOrder.value = null
+    ordersHistory.value = []
+    lastCheckIn.value = null
+    loading.value = false
+    submitting.value = false
+    errorMessage.value = ''
+    resetWriteKey(createBag)
+    resetWriteKey(submitBag)
+    resetWriteKey(syncBag)
+    resetWriteKey(cancelBag)
+    resetWriteKey(checkInBag)
+    writeSeq += 1
+  }
+
+  function stillCurrent(orderId: string, contextSeq = scope.seq): boolean {
+    return asyncScopeAllows(scope, contextSeq, activeOrderId === orderId)
+  }
+
+  function rememberOrder(view: ExamOrderView) {
+    const index = ordersHistory.value.findIndex((item) => item.examOrderId === view.examOrderId)
+    if (index >= 0) {
+      ordersHistory.value = ordersHistory.value.map((item, idx) => idx === index ? view : item)
+    } else {
+      ordersHistory.value = [view, ...ordersHistory.value]
+    }
+  }
+
+  function applyOrder(view: ExamOrderView) {
+    currentOrder.value = view
+    rememberOrder(view)
+  }
+
+  async function refreshOrderAfterConflict(orderId: string, contextSeq: number): Promise<void> {
+    if (!stillCurrent(orderId, contextSeq)) {
+      return
+    }
+    const token = nextAsyncToken(refreshScope)
+    try {
+      const latest = await examApi.getExamOrder(orderId)
+      if (asyncScopeAllows(refreshScope, token, stillCurrent(orderId, contextSeq))) {
+        applyOrder(latest)
+      }
+    } catch {
+      // 冲突刷新失败时保留原错误提示，等待用户手动重试。
+    }
+  }
+
+  async function handleWriteConflict(
+    error: unknown,
+    orderId: string,
+    message: string,
+    contextSeq: number,
+  ): Promise<never> {
+    if (isExamConflict(error) && stillCurrent(orderId, contextSeq)) {
+      errorMessage.value = message
+      await refreshOrderAfterConflict(orderId, contextSeq)
+      if (stillCurrent(orderId, contextSeq)) {
+        errorMessage.value = message
+      }
+    } else if (stillCurrent(orderId, contextSeq)) {
+      errorMessage.value = message
+    }
+    throw error
+  }
+
+  async function createOrder(
+    registrationId: string,
+    body: ExamOrderCreateRequest,
+  ): Promise<ExamOrderView> {
+    const regId = registrationId.trim()
+    const writeId = ++writeSeq
+    const token = nextAsyncToken(scope)
+    const key = stableWriteKey(createBag, { action: 'createOrder', registrationId: regId, body })
+    submitting.value = true
+    errorMessage.value = ''
+    try {
+      const created = await examApi.createExamOrder(regId, body, key)
+      resetWriteKey(createBag)
+      if (asyncScopeAllows(scope, token, true)) {
+        activeOrderId = created.examOrderId
+        applyOrder(created)
+      }
+      return created
+    } catch (error) {
+      if (asyncScopeAllows(scope, token, true)) {
+        errorMessage.value = toErrorMessage(error, '检查申请创建失败')
+      }
+      throw error
+    } finally {
+      if (writeId === writeSeq) {
+        submitting.value = false
+      }
+    }
+  }
+
+  async function submitOrder(
+    examOrderId: string,
+    body: ExamSubmitRequest,
+  ): Promise<ExamOrderView> {
+    const orderId = examOrderId.trim()
+    const contextSeq = scope.seq
+    activeOrderId = orderId
+    const writeId = ++writeSeq
+    const key = stableWriteKey(submitBag, { action: 'submitOrder', examOrderId: orderId, body })
+    submitting.value = true
+    errorMessage.value = ''
+    try {
+      const view = await examApi.submitExamOrder(orderId, body, key)
+      resetWriteKey(submitBag)
+      if (stillCurrent(orderId, contextSeq)) {
+        applyOrder(view)
+      }
+      return view
+    } catch (error) {
+      return handleWriteConflict(error, orderId, toErrorMessage(error, '检查申请提交失败'), contextSeq)
+    } finally {
+      if (writeId === writeSeq) {
+        submitting.value = false
+      }
+    }
+  }
+
+  async function syncPayment(examOrderId: string): Promise<ExamOrderView> {
+    const orderId = examOrderId.trim()
+    const contextSeq = scope.seq
+    activeOrderId = orderId
+    const writeId = ++writeSeq
+    const key = stableWriteKey(syncBag, { action: 'syncPayment', examOrderId: orderId })
+    submitting.value = true
+    errorMessage.value = ''
+    try {
+      const view = await examApi.syncExamPayment(orderId, key)
+      resetWriteKey(syncBag)
+      if (stillCurrent(orderId, contextSeq)) {
+        applyOrder(view)
+      }
+      return view
+    } catch (error) {
+      // 50010 外部依赖失败绝不伪造 PAID；仅保留错误提示供原键重试。
+      return handleWriteConflict(
+        error,
+        orderId,
+        toErrorMessage(error, '缴费核验失败，请稍后重试'),
+        contextSeq,
+      )
+    } finally {
+      if (writeId === writeSeq) {
+        submitting.value = false
+      }
+    }
+  }
+
+  async function loadOrder(examOrderId: string): Promise<ExamOrderView | null> {
+    const orderId = examOrderId.trim()
+    activeOrderId = orderId
+    const token = nextAsyncToken(scope)
+    loading.value = true
+    errorMessage.value = ''
+    try {
+      const view = await examApi.getExamOrder(orderId)
+      if (!asyncScopeAllows(scope, token, activeOrderId === orderId)) {
+        return null
+      }
+      applyOrder(view)
+      return view
+    } catch (error) {
+      if (asyncScopeAllows(scope, token, activeOrderId === orderId)) {
+        currentOrder.value = null
+        errorMessage.value = toErrorMessage(error, '检查申请加载失败')
+      }
+      throw error
+    } finally {
+      if (asyncScopeAllows(scope, token, activeOrderId === orderId)) {
+        loading.value = false
+      }
+    }
+  }
+
+  async function cancelOrder(
+    examOrderId: string,
+    body: ExamCancelRequest,
+  ): Promise<ExamOrderView> {
+    const orderId = examOrderId.trim()
+    const contextSeq = scope.seq
+    activeOrderId = orderId
+    const writeId = ++writeSeq
+    const key = stableWriteKey(cancelBag, { action: 'cancelOrder', examOrderId: orderId, body })
+    submitting.value = true
+    errorMessage.value = ''
+    try {
+      const view = await examApi.cancelExamOrder(orderId, body, key)
+      resetWriteKey(cancelBag)
+      if (stillCurrent(orderId, contextSeq)) {
+        applyOrder(view)
+      }
+      return view
+    } catch (error) {
+      return handleWriteConflict(error, orderId, toErrorMessage(error, '撤销检查申请失败'), contextSeq)
+    } finally {
+      if (writeId === writeSeq) {
+        submitting.value = false
+      }
+    }
+  }
+
+  async function checkInRequest(examRequestId: string): Promise<ExamCheckInView> {
+    const requestId = examRequestId.trim()
+    const contextOrderId = activeOrderId
+    const contextSeq = scope.seq
+    const writeId = ++writeSeq
+    const key = stableWriteKey(checkInBag, {
+      action: 'checkInRequest',
+      examRequestId: requestId,
+      examOrderId: contextOrderId,
+    })
+    submitting.value = true
+    errorMessage.value = ''
+    try {
+      const view = await examApi.checkInExamRequest(requestId, key)
+      resetWriteKey(checkInBag)
+      if (stillCurrent(contextOrderId, contextSeq)) {
+        lastCheckIn.value = view
+        if (currentOrder.value) {
+          currentOrder.value = {
+            ...currentOrder.value,
+            items: currentOrder.value.items.map((item) =>
+              item.examRequestId === view.examRequestId
+                ? { ...item, checkInStatus: view.checkInStatus, examState: view.examState }
+                : item),
+          }
+          rememberOrder(currentOrder.value)
+        }
+      }
+      return view
+    } catch (error) {
+      const message = toErrorMessage(error, '检查分项签到失败')
+      if (isExamConflict(error)
+        && contextOrderId
+        && stillCurrent(contextOrderId, contextSeq)) {
+        errorMessage.value = message
+        await refreshOrderAfterConflict(contextOrderId, contextSeq)
+        if (stillCurrent(contextOrderId, contextSeq)) {
+          errorMessage.value = message
+        }
+      } else if (stillCurrent(contextOrderId, contextSeq)) {
+        errorMessage.value = message
+      }
+      throw error
+    } finally {
+      if (writeId === writeSeq) {
+        submitting.value = false
+      }
+    }
+  }
+
+  return {
+    currentOrder,
+    ordersHistory,
+    lastCheckIn,
+    loading,
+    submitting,
+    errorMessage,
+    createOrder,
+    submitOrder,
+    syncPayment,
+    loadOrder,
+    cancelOrder,
+    checkInRequest,
+    resetContext,
+    dispose,
+  }
+}
+
+export type OutpatientExamStation = ReturnType<typeof useOutpatientExam>

@@ -60,6 +60,10 @@ function actions(task: ExecutionTask) {
       canCompleteDischarge: false,
       canCancelDischarge: false,
       canAckCriticalValue: false,
+      canAccessOutpatientStation: false,
+      canCheckInOutpatientOrder: false,
+      canReviewAllergy: false,
+      canViewAllergy: false,
     },
     task.status,
   )
