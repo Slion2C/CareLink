@@ -14,7 +14,7 @@ import { useConsultations } from '../composables/useConsultations'
  * 1. /login 与 /login/outpatient 双独立登录页路由并存，未登录访问 /outpatient 跳转 /login/outpatient；
  * 2. OUTPATIENT 会话拦截所有住院路由并重定向 /outpatient，仅放行 /outpatient、/consultations、/emr；
  * 3. INPATIENT 会话拦截 /outpatient 并重定向回住院首页，仅放行住院相关路由；
- * 4. 未指定 workspace 的既有会话与 7 角色 ROLE_CODES 100% 向下兼容；
+ * 4. 未指定 workspace 的既有会话与 10 角色 ROLE_CODES 向下兼容（原 7 角色保留）；
  * 5. JWT workstation 解析与门诊问病 loadLookups 不触发住院 encounters 请求。
  */
 
@@ -57,9 +57,9 @@ describe('Dual Workstation Login & Isolation Frontend Contract', () => {
     http.defaults.adapter = undefined
   })
 
-  it('exposes separate /login and /login/outpatient routes while preserving 7 ROLE_CODES', async () => {
-    expect(ROLE_CODES).toHaveLength(7)
-    expect(OUTPATIENT_DOCTOR_ROLES).toEqual(['RESIDENT', 'ATTENDING', 'CHIEF'])
+  it('exposes separate /login and /login/outpatient routes while preserving 10 ROLE_CODES', async () => {
+    expect(ROLE_CODES).toHaveLength(10)
+    expect(OUTPATIENT_DOCTOR_ROLES).toEqual(['DOCTOR', 'RESIDENT', 'ATTENDING', 'CHIEF'])
 
     const router = createRouter({ history: createMemoryHistory(), routes })
     applyAuthGuards(router)

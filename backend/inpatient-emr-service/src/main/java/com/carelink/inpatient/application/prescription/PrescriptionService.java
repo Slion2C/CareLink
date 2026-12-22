@@ -14,6 +14,7 @@ import com.carelink.inpatient.application.prescription.PrescriptionModels.Pharma
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyStatusRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionItemView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
+import com.carelink.inpatient.application.emr.TreatmentPlanSyncService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
@@ -79,8 +80,9 @@ public class PrescriptionService {
 
     private static final Logger log = LoggerFactory.getLogger(PrescriptionService.class);
 
+    // DOCTOR 为基础临床角色；职级角色保留既有演示兼容，实际门诊资格由 COM-07 outpatientOnly 严格校验。
     private static final RoleCode[] DOCTOR_ROLES = {
-            RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF
+            RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF
     };
     private static final Set<String> VALID_REGISTRATION_STATUSES = Set.of(
             "RESERVED", "CHECKED_IN", "IN_PROGRESS", "VISITED"
@@ -126,6 +128,7 @@ public class PrescriptionService {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private final TreatmentPlanSyncService treatmentPlanSync;
 
     public PrescriptionService(
             PrescriptionMapper prescriptionMapper,
@@ -144,7 +147,8 @@ public class PrescriptionService {
             IdempotencyGuard idempotencyGuard,
             ObjectMapper objectMapper,
             Clock clock,
-            PlatformTransactionManager transactionManager
+            PlatformTransactionManager transactionManager,
+            TreatmentPlanSyncService treatmentPlanSync
     ) {
         this.prescriptionMapper = prescriptionMapper;
         this.prescriptionItemMapper = prescriptionItemMapper;
@@ -163,6 +167,7 @@ public class PrescriptionService {
         this.objectMapper = objectMapper;
         this.clock = clock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.treatmentPlanSync = treatmentPlanSync;
         for (int i = 0; i < LOCK_STRIPES; i++) {
             this.registrationLocks[i] = new ReentrantLock();
         }
@@ -200,6 +205,7 @@ public class PrescriptionService {
             }
             long patientId = parsePositiveId(summary.patientId(), "患者编号");
             long departmentId = parsePositiveId(summary.departmentId(), "科室编号");
+            staffPort.requireOutpatientDoctor(doctorId, summary.departmentId());
             if (valid.examOrderId() != null) {
                 ExamOrderEntity examOrder = examOrderMapper.selectById(valid.examOrderId());
                 if (examOrder == null) {
@@ -215,7 +221,7 @@ public class PrescriptionService {
             ReentrantLock lock = lockForRegistration(regId);
             lock.lock();
             try {
-                return transactionTemplate.execute(status -> createInTx(
+                PrescriptionView created = transactionTemplate.execute(status -> createInTx(
                         regId,
                         patientId,
                         doctorKey,
@@ -223,6 +229,13 @@ public class PrescriptionService {
                         valid,
                         priced
                 ));
+                StringBuilder line = new StringBuilder("处方：");
+                for (PricedItem item : priced.items()) {
+                    line.append(item.drugName()).append(" ").append(item.drugUsage())
+                            .append(" ×").append(item.drugNumber()).append("；");
+                }
+                treatmentPlanSync.appendToDraft(regId, line.toString(), Long.parseLong(actor.userId()));
+                return created;
             } finally {
                 lock.unlock();
             }
@@ -930,6 +943,13 @@ public class PrescriptionService {
                 }
                 if ("REJECTED".equals(valid.pharmacyStatus()) || "RETURNED".equals(valid.pharmacyStatus())) {
                     notifyReturnOutcome(outcome, valid.returnReason());
+                    // 病历草稿处理计划留痕：原处方被驳回/缺药，待医生按原方重开后以新方为准。
+                    treatmentPlanSync.appendToDraft(snapshot.getRegistrationId(),
+                            "处方 " + rxNo + ("REJECTED".equals(valid.pharmacyStatus()) ? " 已被药房驳回" : " 缺药退回")
+                                    + (valid.returnReason() == null || valid.returnReason().isBlank()
+                                            ? "" : "（" + valid.returnReason().trim() + "）")
+                                    + "，待重开。",
+                            Long.parseLong(actor.userId()));
                 }
                 return readView(outcome.prescriptionId(), false, List.of());
             } finally {
@@ -1358,9 +1378,7 @@ public class PrescriptionService {
     }
 
     private static boolean isDoctor(AuthenticatedActor actor) {
-        return actor.hasRole(RoleCode.RESIDENT)
-                || actor.hasRole(RoleCode.ATTENDING)
-                || actor.hasRole(RoleCode.CHIEF);
+        return actor.roles().stream().anyMatch(RoleCode::isClinicalDoctor);
     }
 
     // ---------------------------------------------------------------------

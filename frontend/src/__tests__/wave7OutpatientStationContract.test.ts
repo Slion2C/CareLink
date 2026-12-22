@@ -178,8 +178,8 @@ describe('Wave 7D-1 Outpatient Station Frontend Contract', () => {
     http.defaults.adapter = undefined
   })
 
-  it('keeps 7 ROLE_CODES intact and enforces /outpatient route and fine-grained permissions', async () => {
-    expect(ROLE_CODES).toHaveLength(7)
+  it('keeps 10 ROLE_CODES intact and enforces /outpatient route and fine-grained permissions', async () => {
+    expect(ROLE_CODES).toHaveLength(10)
 
     const router = createRouter({ history: createMemoryHistory(), routes })
     applyAuthGuards(router)
@@ -210,8 +210,8 @@ describe('Wave 7D-1 Outpatient Station Frontend Contract', () => {
       expect(router.currentRoute.value.path).toBe('/outpatient')
     }
 
-    // 医生三角色专属门诊开单/叫号/开方权限
-    for (const doc of ['RESIDENT', 'ATTENDING', 'CHIEF'] as RoleCode[]) {
+    // 门诊医生角色（DOCTOR 为基础，RESIDENT/ATTENDING/CHIEF 演示兼容）专属开单/叫号/开方权限
+    for (const doc of ['DOCTOR', 'RESIDENT', 'ATTENDING', 'CHIEF'] as RoleCode[]) {
       const p = rolePermissions([doc])
       expect(p.canAccessOutpatientStation).toBe(true)
       expect(p.canCheckInOutpatientOrder).toBe(true)
@@ -235,8 +235,46 @@ describe('Wave 7D-1 Outpatient Station Frontend Contract', () => {
     expect(qc.canReviewAllergy).toBe(false)
     expect(qc.canViewAllergy).toBe(true)
 
+    // 纯 EXAM_DOCTOR/PHARMACIST 不得进入门诊工作站，且不放宽住院临床/签名权限
+    for (const role of ['EXAM_DOCTOR', 'PHARMACIST'] as RoleCode[]) {
+      const p = rolePermissions([role])
+      expect(p.canAccessOutpatientStation).toBe(false)
+      expect(p.canCheckInOutpatientOrder).toBe(false)
+      expect(p.canReviewAllergy).toBe(false)
+      expect(p.canViewAllergy).toBe(false)
+      expect(p.showClinicalNav).toBe(false)
+      expect(p.canSignInpatientEmr).toBe(false)
+      expect(p.canEditEmr).toBe(false)
+      auth.setSession({ userId: '2002', username: role, roles: [role], token: 'tok-' + role, wardIds: [] })
+      await router.push('/outpatient')
+      expect(router.currentRoute.value.path).not.toBe('/outpatient')
+    }
+
+    // DOCTOR 可进门诊工作站（含路由），但住院签名仍仅 ATTENDING/CHIEF
+    expect(rolePermissions(['DOCTOR']).canSignInpatientEmr).toBe(false)
+    expect(rolePermissions(['DOCTOR']).showClinicalNav).toBe(false)
+    auth.setSession({ userId: '2003', username: 'doctor', roles: ['DOCTOR'], token: 'tok-doctor', wardIds: [] })
+    await router.push('/outpatient')
+    expect(router.currentRoute.value.path).toBe('/outpatient')
+
+    // DOCTOR+EXAM_DOCTOR 组合可进门诊工作站
+    const combo = rolePermissions(['DOCTOR', 'EXAM_DOCTOR'])
+    expect(combo.canAccessOutpatientStation).toBe(true)
+    expect(combo.canCheckInOutpatientOrder).toBe(true)
+    expect(combo.canReviewAllergy).toBe(true)
+    expect(combo.canViewAllergy).toBe(true)
+    auth.setSession({
+      userId: '2004',
+      username: 'doctor-exam',
+      roles: ['DOCTOR', 'EXAM_DOCTOR'],
+      token: 'tok-doctor-exam',
+      wardIds: [],
+    })
+    await router.push('/outpatient')
+    expect(router.currentRoute.value.path).toBe('/outpatient')
+
     // ADMIN 及混合 ADMIN 严格剥离门诊临床权限
-    for (const roles of [['ADMIN'], ['ADMIN', 'CHIEF']] as RoleCode[][]) {
+    for (const roles of [['ADMIN'], ['ADMIN', 'CHIEF'], ['ADMIN', 'DOCTOR']] as RoleCode[][]) {
       const p = rolePermissions(roles)
       expect(p.canAccessOutpatientStation).toBe(false)
       expect(p.canCheckInOutpatientOrder).toBe(false)

@@ -141,3 +141,50 @@ export function serializePhysicalExam(form: PhysicalExamForm): string {
   }
   return sections.join('；')
 }
+
+export type VitalField = 'temperature' | 'pulse' | 'respiration' | 'systolic' | 'diastolic' | 'spo2' | 'pain'
+
+export interface VitalIssue {
+  field: VitalField
+  level: 'invalid' | 'abnormal'
+  message: string
+}
+
+// plausible: 生理上不可能/明显录入错误，阻止保存；normal: 超出参考范围，仅标红提醒医生复核。
+const VITAL_RANGES: Record<VitalField, { label: string; unit: string; plausible: [number, number]; normal: [number, number] }> = {
+  temperature: { label: '体温', unit: '℃', plausible: [30, 45], normal: [36, 37.3] },
+  pulse: { label: '脉搏', unit: '次/分', plausible: [20, 250], normal: [60, 100] },
+  respiration: { label: '呼吸', unit: '次/分', plausible: [5, 60], normal: [12, 20] },
+  systolic: { label: '收缩压', unit: 'mmHg', plausible: [50, 300], normal: [90, 139] },
+  diastolic: { label: '舒张压', unit: 'mmHg', plausible: [30, 200], normal: [60, 89] },
+  spo2: { label: 'SpO₂', unit: '%', plausible: [50, 100], normal: [95, 100] },
+  pain: { label: '疼痛评分', unit: '/10', plausible: [0, 10], normal: [0, 3] },
+}
+
+export function validatePhysicalExam(form: PhysicalExamForm): VitalIssue[] {
+  const issues: VitalIssue[] = []
+  for (const field of Object.keys(VITAL_RANGES) as VitalField[]) {
+    const raw = form[field].trim()
+    if (!raw) continue
+    const { label, unit, plausible, normal } = VITAL_RANGES[field]
+    const value = Number(raw)
+    if (!Number.isFinite(value) || value < plausible[0] || value > plausible[1]) {
+      issues.push({ field, level: 'invalid', message: `${label} ${raw}${unit} 超出合理范围（${plausible[0]}–${plausible[1]}${unit}），请核对录入` })
+    } else if (value < normal[0] || value > normal[1]) {
+      issues.push({ field, level: 'abnormal', message: `${label} ${raw}${unit} 超出参考范围（${normal[0]}–${normal[1]}${unit}）` })
+    }
+  }
+  const systolic = Number(form.systolic)
+  const diastolic = Number(form.diastolic)
+  if (form.systolic.trim() && form.diastolic.trim()
+    && Number.isFinite(systolic) && Number.isFinite(diastolic) && systolic <= diastolic) {
+    issues.push({ field: 'diastolic', level: 'invalid', message: '收缩压应高于舒张压，请核对血压录入' })
+  }
+  return issues
+}
+
+export function invalidVitalMessages(text: string): string[] {
+  return validatePhysicalExam(parsePhysicalExam(text))
+    .filter((issue) => issue.level === 'invalid')
+    .map((issue) => issue.message)
+}

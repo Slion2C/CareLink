@@ -167,7 +167,7 @@ public class AiToolService {
 
     public List<ToolDescriptor> list() {
         ActorContext.requireRole(
-                RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
+                RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
                 RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER, RoleCode.ADMIN);
         return AiToolCatalog.tools();
     }
@@ -175,7 +175,7 @@ public class AiToolService {
     public ToolExecutionResult execute(String toolName, String idempotencyKey, ToolExecuteRequest command) {
         ToolDescriptor tool = AiToolCatalog.require(toolName);
         AuthenticatedActor actor = ActorContext.requireRole(
-                RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
+                RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
                 RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER, RoleCode.ADMIN);
         if (command == null) {
             throw new DomainExceptions.ValidationException("请求体不能为空");
@@ -978,7 +978,7 @@ public class AiToolService {
     }
 
     private StaffPort.DoctorBrief currentDoctor(AuthenticatedActor actor) {
-        if (!actor.hasRole(RoleCode.RESIDENT) && !actor.hasRole(RoleCode.ATTENDING) && !actor.hasRole(RoleCode.CHIEF)) {
+        if (!actor.hasRole(RoleCode.DOCTOR) && !actor.hasRole(RoleCode.RESIDENT) && !actor.hasRole(RoleCode.ATTENDING) && !actor.hasRole(RoleCode.CHIEF)) {
             return null;
         }
         try {

@@ -84,7 +84,7 @@ class InpatientNursePolicyTest {
         }
 
         @Override
-        public DoctorBrief getDoctor(String doctorId, String departmentId) {
+        public DoctorBrief getDoctor(String doctorId, String departmentId, String roleCode, Boolean outpatientOnly) {
             throw new UnsupportedOperationException();
         }
 

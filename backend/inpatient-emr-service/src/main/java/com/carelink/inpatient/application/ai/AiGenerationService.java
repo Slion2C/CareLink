@@ -198,7 +198,7 @@ public class AiGenerationService {
     }
 
     public GenerationTask startFromConsultation(String consultationId, String idempotencyKey, GenerateEmrRequest command) {
-        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
         if (command == null) {
             throw new DomainExceptions.ValidationException("请求体不能为空");
         }
@@ -287,7 +287,7 @@ public class AiGenerationService {
 
     public GenerationTask get(String generationId) {
         AuthenticatedActor actor = ActorContext.requireRole(
-                RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
+                RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
                 RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER, RoleCode.ADMIN);
         EmrAiGenerationEntity row = requireGeneration(EmrIds.parse(generationId, "生成任务编号"));
         authorize(actor, row);
@@ -295,7 +295,7 @@ public class AiGenerationService {
     }
 
     public GenerationTask cancel(String generationId, String idempotencyKey, AiModels.VersionedActionRequest command) {
-        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
         if (command == null || command.version() == null) {
             throw new DomainExceptions.ValidationException("version 不能为空");
         }

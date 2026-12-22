@@ -25,6 +25,7 @@ import {
   templatesForConsultationTrack,
   toErrorMessage,
 } from './clinicalAsync'
+import { invalidVitalMessages } from '../utils/physicalExam'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
 
 const AI_FIELDS: Array<[keyof ConsultationForm, string]> = [
@@ -271,6 +272,11 @@ export function useConsultations() {
   }
 
   async function saveDraft(): Promise<ConsultationView | null> {
+    const invalidVitals = invalidVitalMessages(form.physicalExam)
+    if (invalidVitals.length > 0) {
+      safeMessage('warning', invalidVitals[0])
+      return null
+    }
     if (!form.chiefComplaint.trim()) {
       safeMessage('warning', '主诉不能为空')
       return null

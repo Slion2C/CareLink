@@ -18,6 +18,9 @@ export const ROLE_CODES = [
   'RESIDENT',
   'ATTENDING',
   'CHIEF',
+  'DOCTOR',
+  'EXAM_DOCTOR',
+  'PHARMACIST',
   'NURSE',
   'HEAD_NURSE',
   'QC_OFFICER',
@@ -28,7 +31,29 @@ export type RoleCode = (typeof ROLE_CODES)[number]
 
 export type WorkstationMode = 'INPATIENT' | 'OUTPATIENT'
 
-export const OUTPATIENT_DOCTOR_ROLES: readonly RoleCode[] = ['RESIDENT', 'ATTENDING', 'CHIEF']
+// 门诊准入以三组联合 DOCTOR 为基础；RESIDENT/ATTENDING/CHIEF 为沈组演示兼容。
+// 纯 EXAM_DOCTOR / PHARMACIST 不得进入门诊工作站（须叠加 DOCTOR 等门诊医生角色）。
+export const OUTPATIENT_DOCTOR_ROLES: readonly RoleCode[] = [
+  'DOCTOR',
+  'RESIDENT',
+  'ATTENDING',
+  'CHIEF',
+]
+
+// 登录页按工作站岗位展示，不按账号角色全集展示：
+// 门诊站只有“门诊医生”一个入口（职级是住院审签层级，不是门诊登录类型）；
+// 住院站按住院职责展示，DOCTOR/EXAM_DOCTOR/PHARMACIST 是账号角色，不作住院登录卡片。
+export const OUTPATIENT_LOGIN_ROLES: readonly RoleCode[] = ['DOCTOR']
+
+export const INPATIENT_LOGIN_ROLES: readonly RoleCode[] = [
+  'RESIDENT',
+  'ATTENDING',
+  'CHIEF',
+  'NURSE',
+  'HEAD_NURSE',
+  'QC_OFFICER',
+  'ADMIN',
+]
 
 export const InpatientErrorCode = {
   INVALID_PARAMETER: 50001,

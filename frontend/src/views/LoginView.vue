@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ROLE_CODES, type RoleCode, type WorkstationMode } from '@/types/api'
+import { INPATIENT_LOGIN_ROLES, type RoleCode, type WorkstationMode } from '@/types/api'
 import { homePathFor, useAuthStore } from '@/stores/auth'
 import { useDemoAuth } from '@/composables/useDemoAuth'
 import { JwtRejected, parseAccessToken } from '@/utils/jwt'
@@ -12,6 +12,9 @@ const ROLE_LABEL: Record<RoleCode, string> = {
   RESIDENT: '住院医师',
   ATTENDING: '主治医师',
   CHIEF: '主任医师',
+  DOCTOR: '医生',
+  EXAM_DOCTOR: '检查医生',
+  PHARMACIST: '药师',
   NURSE: '护士',
   HEAD_NURSE: '护士长',
   QC_OFFICER: '质控员',
@@ -22,6 +25,9 @@ const ROLE_HINT: Record<RoleCode, string> = {
   RESIDENT: '书写病程，不能签字',
   ATTENDING: '可审核并签字',
   CHIEF: '终审，并可批超上限加床',
+  DOCTOR: '基础医生角色，门诊准入见门诊医生站',
+  EXAM_DOCTOR: '检查医生，纯检查角色不可进门诊医生站',
+  PHARMACIST: '药师，纯药师角色不可进门诊医生站',
   NURSE: '校对医嘱与护理任务',
   HEAD_NURSE: '病区护士长',
   QC_OFFICER: '质控阅览，无签字权',
@@ -102,7 +108,7 @@ function goOutpatientLogin() {
       <p>以住院工作站身份登录，包含入院、床位、医嘱、护理、住院问病与住院电子病历功能。选择演示角色获取本地 JWT。</p>
       <div class="login__grid">
         <button
-          v-for="role in ROLE_CODES"
+          v-for="role in INPATIENT_LOGIN_ROLES"
           :key="role"
           type="button"
           class="login__card"

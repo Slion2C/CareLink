@@ -156,7 +156,7 @@ function updateVisible(value: boolean) {
     <div class="sandbox">
       <div class="sandbox__intro">
         <span class="eyebrow">DEV · LOCAL STUB</span>
-        <p>仅开发环境可见，用于模拟余组支付、患者到院签到与李组检查/药房回调。</p>
+        <p>仅开发环境可见，用于模拟支付、患者到院签到与检查/药房回调。</p>
       </div>
 
       <div v-if="errorMessage" class="alert alert-danger" role="alert">{{ errorMessage }}</div>
@@ -229,7 +229,7 @@ function updateVisible(value: boolean) {
       <section class="sandbox-section">
         <div class="sandbox-section__head">
           <div>
-            <h3>模拟余组患者支付</h3>
+            <h3>模拟患者支付</h3>
             <span>PAY-C01～04 本地支付模拟</span>
           </div>
         </div>
@@ -244,7 +244,7 @@ function updateVisible(value: boolean) {
       <section class="sandbox-section">
         <div class="sandbox-section__head">
           <div>
-            <h3>模拟李组检查回调（SH-EXAM-05）</h3>
+            <h3>模拟检查回调（SH-EXAM-05）</h3>
             <span>按真实状态机推进为 DONE</span>
           </div>
         </div>
@@ -266,7 +266,7 @@ function updateVisible(value: boolean) {
       <section class="sandbox-section">
         <div class="sandbox-section__head">
           <div>
-            <h3>模拟李组药房回调（SH-RX-07）</h3>
+            <h3>模拟药房回调（SH-RX-07）</h3>
             <span>按真实状态机推进处方状态</span>
           </div>
         </div>

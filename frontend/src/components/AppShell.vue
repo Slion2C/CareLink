@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { OUTPATIENT_DOCTOR_ROLES, ROLE_CODES, type RoleCode, type WorkstationMode } from '@/types/api'
+import { INPATIENT_LOGIN_ROLES, OUTPATIENT_LOGIN_ROLES, type RoleCode, type WorkstationMode } from '@/types/api'
 import { homePathFor, useAuthStore } from '@/stores/auth'
 import { useDemoAuth } from '@/composables/useDemoAuth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
@@ -13,6 +13,9 @@ const ROLE_LABEL: Record<RoleCode, string> = {
   RESIDENT: '住院医师',
   ATTENDING: '主治医师',
   CHIEF: '主任医师',
+  DOCTOR: '医生',
+  EXAM_DOCTOR: '检查医生',
+  PHARMACIST: '药师',
   NURSE: '护士',
   HEAD_NURSE: '护士长',
   QC_OFFICER: '质控员',
@@ -30,7 +33,7 @@ const sandboxOpen = ref(false)
 const roleText = computed(() => auth.roles.map((role) => ROLE_LABEL[role]).join('、') || '未登录')
 const doctorAvatar = computed(() => (auth.username || '医').slice(0, 1))
 const demoRoles = computed<readonly RoleCode[]>(() =>
-  auth.isOutpatientWorkspace ? OUTPATIENT_DOCTOR_ROLES : ROLE_CODES)
+  auth.isOutpatientWorkspace ? OUTPATIENT_LOGIN_ROLES : INPATIENT_LOGIN_ROLES)
 
 async function switchRole(role: RoleCode) {
   try {

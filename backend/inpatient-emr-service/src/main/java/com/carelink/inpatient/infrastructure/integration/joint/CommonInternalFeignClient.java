@@ -43,7 +43,9 @@ public interface CommonInternalFeignClient {
     @GetMapping("/internal/v1/doctors/{doctorId}")
     RemoteEnvelope<StaffPort.DoctorBrief> getDoctor(
             @PathVariable("doctorId") String doctorId,
-            @RequestParam(value = "departmentId", required = false) String departmentId
+            @RequestParam(value = "departmentId", required = false) String departmentId,
+            @RequestParam(value = "roleCode", required = false) String roleCode,
+            @RequestParam(value = "outpatientOnly", required = false) Boolean outpatientOnly
     );
 
     @PostMapping("/internal/v1/doctors/search")

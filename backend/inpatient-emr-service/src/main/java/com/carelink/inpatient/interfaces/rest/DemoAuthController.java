@@ -49,8 +49,7 @@ public class DemoAuthController {
         } catch (IllegalArgumentException ex) {
             throw new DomainExceptions.ValidationException("演示工作站类型不在允许范围内");
         }
-        if (workstation == WorkstationMode.OUTPATIENT
-                && role != RoleCode.RESIDENT && role != RoleCode.ATTENDING && role != RoleCode.CHIEF) {
+        if (workstation == WorkstationMode.OUTPATIENT && !role.isOutpatientClinicalRole()) {
             throw new DomainExceptions.ValidationException("仅医生角色可登录门诊医生站");
         }
         if (workstation == WorkstationMode.INPATIENT && role == RoleCode.PATIENT) {
@@ -63,10 +62,15 @@ public class DemoAuthController {
             wardIds = Set.of();
             departmentId = "1001";
         }
+        // 演示职级账号同时携带基础 DOCTOR 角色，与三组真实账号模型一致；纯检查/药师不补 DOCTOR。
+        Set<RoleCode> roles = switch (role) {
+            case RESIDENT, ATTENDING, CHIEF -> Set.of(RoleCode.DOCTOR, role);
+            default -> Set.of(role);
+        };
         AuthenticatedActor actor = new AuthenticatedActor(
                 identity.userId(),
                 identity.username(),
-                Set.of(role),
+                roles,
                 wardIds,
                 departmentId,
                 JwtTokenService.AUTH_SOURCE_JWT,
@@ -78,7 +82,7 @@ public class DemoAuthController {
                 token,
                 identity.userId(),
                 identity.username(),
-                List.of(role.name()),
+                roles.stream().map(RoleCode::name).sorted().toList(),
                 List.copyOf(wardIds),
                 departmentId,
                 EXPIRES_IN_SECONDS,
@@ -96,6 +100,9 @@ public class DemoAuthController {
             case HEAD_NURSE -> new DemoIdentity("90006", "demo_head_nurse", Set.of("W01"), "1001");
             case QC_OFFICER -> new DemoIdentity("90007", "demo_qc", Set.of(), "1001");
             case PATIENT -> new DemoIdentity("10001", "demo_patient", Set.of(), null);
+            case DOCTOR -> new DemoIdentity("2001", "demo_doctor", Set.of("W01"), "1001");
+            case EXAM_DOCTOR -> new DemoIdentity("2005", "demo_exam_doctor", Set.of(), "1003");
+            case PHARMACIST -> new DemoIdentity("2006", "demo_pharmacist", Set.of(), "1004");
         };
     }
 

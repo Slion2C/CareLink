@@ -190,7 +190,7 @@ public class DoctorAssignmentService {
 
     private List<DoctorCandidate> scoreDoctors(String departmentId, String specialtyCode, boolean includeWorkload) {
         StaffPort.PortPage<StaffPort.DoctorBrief> page = staffPort.searchDoctors(
-                new StaffPort.DoctorSearchQuery(null, List.of(departmentId), true, 1, 100));
+                new StaffPort.DoctorSearchQuery(null, List.of(departmentId), true, "DOCTOR", null, 1, 100));
         List<DraftDoctor> drafts = new ArrayList<>();
         for (StaffPort.DoctorBrief doctor : page.items()) {
             if (doctor == null || doctor.doctorId() == null || !"ACTIVE".equals(doctor.status())) {

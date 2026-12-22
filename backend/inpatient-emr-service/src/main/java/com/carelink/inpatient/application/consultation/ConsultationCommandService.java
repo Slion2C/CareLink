@@ -64,7 +64,7 @@ public class ConsultationCommandService {
     }
 
     public ConsultationView saveOutpatient(String registrationId, String idempotencyKey, ConsultationSaveRequest command) {
-        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
         Fields fields = ConsultationRules.fields(command);
         long registrationKey = EmrIds.parse(registrationId, "挂号单编号");
         return idempotencyGuard.execute(actor.userId(), "M-02:" + registrationKey, idempotencyKey, json(command), () -> {
@@ -84,7 +84,7 @@ public class ConsultationCommandService {
     }
 
     public ConsultationView saveInpatient(String encounterId, String idempotencyKey, ConsultationSaveRequest command) {
-        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
         Fields fields = ConsultationRules.fields(command);
         long encounterKey = EmrIds.parse(encounterId, "住院编号");
         return idempotencyGuard.execute(actor.userId(), "M-04:" + encounterKey, idempotencyKey, json(command), () -> {
