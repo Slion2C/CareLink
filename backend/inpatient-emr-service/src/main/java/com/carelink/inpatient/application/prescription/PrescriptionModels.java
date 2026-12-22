@@ -1,0 +1,128 @@
+package com.carelink.inpatient.application.prescription;
+
+import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort.InteractionWarning;
+import com.fasterxml.jackson.databind.JsonNode;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+/**
+ * Wave 7C-2 门诊处方、药房签到与李组回写模型（SH-RX-01~07 / SH-CHK-03~04）。
+ */
+public final class PrescriptionModels {
+
+    private PrescriptionModels() {
+    }
+
+    public record CreatePrescriptionRequest(
+            String diagnosis,
+            String examOrderId,
+            String previousPrescriptionNo,
+            List<CreatePrescriptionItem> items
+    ) {
+    }
+
+    public record CreatePrescriptionItem(
+            String drugId,
+            String drugUsage,
+            BigDecimal drugNumber
+    ) {
+    }
+
+    public record CancelPrescriptionRequest(
+            Long version,
+            String reason
+    ) {
+    }
+
+    public record PharmacyStatusRequest(
+            String pharmacyStatus,
+            String payOrderNo,
+            String payStatus,
+            String payerUserId,
+            String refundNo,
+            JsonNode shortages,
+            String checkInTime,
+            String callTime,
+            String reviewResult,
+            String reviewRemark,
+            String returnReason,
+            String pharmacistId,
+            String dispensedAt
+    ) {
+    }
+
+    public record PrescriptionItemView(
+            String prescriptionItemId,
+            String drugId,
+            String drugName,
+            String drugUsage,
+            BigDecimal drugNumber,
+            BigDecimal drugPrice,
+            BigDecimal amount
+    ) {
+    }
+
+    public record PrescriptionView(
+            String prescriptionId,
+            String prescriptionNo,
+            String registrationId,
+            String patientId,
+            String doctorId,
+            String departmentId,
+            String diagnosis,
+            String examOrderId,
+            String previousPrescriptionNo,
+            String pharmacyStatus,
+            String payOrderNo,
+            String payStatus,
+            String payerUserId,
+            String refundNo,
+            JsonNode shortages,
+            OffsetDateTime checkInTime,
+            OffsetDateTime callTime,
+            OffsetDateTime arriveTime,
+            String reviewResult,
+            String reviewRemark,
+            String returnReason,
+            String pharmacistId,
+            OffsetDateTime dispensedAt,
+            OffsetDateTime createdAt,
+            OffsetDateTime updatedAt,
+            Integer version,
+            BigDecimal totalAmount,
+            boolean interactionUnchecked,
+            List<InteractionWarning> interactionWarnings,
+            List<PrescriptionItemView> items
+    ) {
+        public PrescriptionView {
+            interactionWarnings = interactionWarnings == null ? List.of() : List.copyOf(interactionWarnings);
+            items = items == null ? List.of() : List.copyOf(items);
+        }
+    }
+
+    public record PharmacyCheckInView(
+            String prescriptionId,
+            String prescriptionNo,
+            String registrationId,
+            String patientId,
+            String checkInStatus,
+            OffsetDateTime checkedInAt,
+            String pharmacyStatus
+    ) {
+    }
+
+    public record ArchivePrescriptionEmrView(
+            String prescriptionId,
+            String registrationId,
+            String recordId,
+            String versionId,
+            String archiveId,
+            String archiveNo,
+            String fileId,
+            String status,
+            OffsetDateTime archivedAt
+    ) {
+    }
+}
