@@ -85,6 +85,49 @@ export interface ToolExecutionResult {
   message: string | null
 }
 
+export interface EmrHistorySourceItem {
+  recordId: string
+  recordType?: string | null
+  recordDate?: string | null
+  title?: string | null
+  status?: string | null
+  excerpt?: string | null
+}
+
+export interface EmrHistoryToolPayload {
+  patientId?: string | null
+  allergyStatus?: string | null
+  synthesisMode?: string | null
+  modelVersion?: string | null
+  degradedReason?: string | null
+  suggestedPastHistory?: string | null
+  sources?: EmrHistorySourceItem[]
+  warnings?: string[]
+  items?: unknown[]
+  [key: string]: unknown
+}
+
+export interface EmrHistoryToolRequestBody {
+  encounterId?: string | null
+  args: {
+    patientId?: string
+    encounterId?: string
+    registrationId?: string
+    synthesizePastHistory?: string
+  }
+}
+
+export function executeEmrHistoryTool(
+  body: EmrHistoryToolRequestBody,
+  idempotencyKey: string,
+): Promise<ToolExecutionResult> {
+  return apiInternalPost(
+    '/internal/inpatient/v1/ai/tools/get_emr_history:execute',
+    body,
+    idempotencyKey,
+  )
+}
+
 export function startEncounterGeneration(
   encounterId: string,
   body: GenerateEmrRequest,

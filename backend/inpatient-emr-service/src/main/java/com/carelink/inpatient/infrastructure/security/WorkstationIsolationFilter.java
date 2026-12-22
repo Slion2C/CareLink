@@ -42,7 +42,8 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
             "/api/inpatient/v1/emr-exports/**",
             "/internal/inpatient/v1/ai/tools/emr_archive:execute",
             "/internal/inpatient/v1/ai/tools/propose_emr_archive:execute",
-            "/internal/inpatient/v1/ai/tools/archive_emr_record:execute"
+            "/internal/inpatient/v1/ai/tools/archive_emr_record:execute",
+            "/internal/inpatient/v1/ai/tools/get_emr_history:execute"
     );
 
     private static final List<String> INPATIENT_BLOCKED_PATTERNS = List.of(

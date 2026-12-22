@@ -24,6 +24,14 @@ const readonly = computed(() => isConsultationReadonly(props.station.current.val
 const missing = computed(() => validateConsultationForAi(props.station.form))
 const visibleTemplates = computed(() =>
   templatesForConsultationTrack(props.station.templates.value, 'OUTPATIENT'))
+const canExtractPastHistory = computed(() =>
+  !readonly.value
+  && Boolean(props.registrationId.trim())
+  && !props.station.extractingPastHistory.value)
+
+function pastHistoryModeLabel(mode: string | null | undefined): string {
+  return mode === 'AI_FUNCTION_CALLING' ? 'AI Function Calling 总结' : '规则提取（本地降级）'
+}
 
 const statusText = computed(() => {
   if (readonly.value) return '问诊已签名锁定'
@@ -96,6 +104,21 @@ async function generate() {
 
 async function cancelGeneration() {
   await props.station.cancelGeneration()
+}
+
+async function extractPastHistory() {
+  if (readonly.value || !props.registrationId.trim()) {
+    return
+  }
+  await props.station.extractPastHistory({ patientId: props.patientId.trim() || undefined })
+}
+
+function applyPastHistoryDraft(mode: 'append' | 'replace') {
+  props.station.applyPastHistoryDraft(mode)
+}
+
+function undoPastHistoryApply() {
+  props.station.undoPastHistoryApply()
 }
 
 function openEmr() {
@@ -174,16 +197,87 @@ function openEmr() {
           ></textarea>
         </label>
 
-        <label class="form-field form-field--full">
-          <span>既往史</span>
+        <div class="form-field form-field--full">
+          <div class="field-heading">
+            <span>既往史</span>
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :loading="station.extractingPastHistory.value"
+              :disabled="!canExtractPastHistory"
+              @click="extractPastHistory"
+            >
+              {{ station.extractingPastHistory.value ? '正在调取历史病历…' : 'AI 调取历史病历填写' }}
+            </el-button>
+          </div>
           <textarea
             v-model="station.form.pastHistory"
             :disabled="readonly"
             rows="2"
             maxlength="2000"
             placeholder="既往疾病史、手术史、过敏史…"
+            aria-label="既往史"
           ></textarea>
-        </label>
+          <div v-if="station.pastHistoryTrace.value" class="past-history-trace">
+            <div class="trace-head">
+              <span class="trace-tool">
+                {{ station.pastHistoryTrace.value.toolName || 'get_emr_history' }}
+                · 调用编号 {{ station.pastHistoryTrace.value.toolCallId || '—' }}
+              </span>
+              <span
+                class="trace-mode"
+                :class="{ fallback: station.pastHistoryTrace.value.synthesisMode !== 'AI_FUNCTION_CALLING' }"
+              >
+                {{ pastHistoryModeLabel(station.pastHistoryTrace.value.synthesisMode) }}
+              </span>
+            </div>
+            <p v-if="station.pastHistoryTrace.value.degradedReason" class="trace-degraded">
+              {{ station.pastHistoryTrace.value.degradedReason }}
+            </p>
+            <p v-if="station.pastHistoryTrace.value.suggestedPastHistory" class="trace-suggestion">
+              建议填入：{{ station.pastHistoryTrace.value.suggestedPastHistory }}
+            </p>
+            <div v-if="station.pastHistoryTrace.value.sources.length" class="trace-sources">
+              <span
+                v-for="source in station.pastHistoryTrace.value.sources"
+                :key="source.recordId"
+                class="trace-source"
+              >
+                {{ source.recordDate || '日期未知' }} ·
+                {{ source.title || source.recordType || '历史病历' }}
+                <template v-if="source.status">（{{ source.status }}）</template>
+                ：{{ source.excerpt || '无摘要' }}
+              </span>
+            </div>
+            <div v-if="station.pastHistoryTrace.value.warnings.length" class="trace-warnings">
+              <span
+                v-for="(warning, index) in station.pastHistoryTrace.value.warnings"
+                :key="index"
+              >
+                {{ warning }}
+              </span>
+            </div>
+            <div class="trace-actions">
+              <el-button
+                v-if="['AUTO', 'APPEND', 'REPLACE'].includes(station.pastHistoryTrace.value.appliedMode)"
+                size="small"
+                link
+                @click="undoPastHistoryApply"
+              >
+                撤销填入
+              </el-button>
+              <template v-if="station.pastHistoryTrace.value.appliedMode === 'PREVIEW'">
+                <el-button size="small" link type="primary" @click="applyPastHistoryDraft('append')">
+                  追加到末尾
+                </el-button>
+                <el-button size="small" link type="warning" @click="applyPastHistoryDraft('replace')">
+                  替换原内容
+                </el-button>
+              </template>
+            </div>
+          </div>
+        </div>
 
         <div class="form-field form-field--full">
           <span>体格检查</span>
@@ -357,6 +451,88 @@ function openEmr() {
 .form-field > span.required::after {
   content: ' *';
   color: var(--danger);
+}
+
+.field-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.field-heading > span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.past-history-trace {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in oklch, var(--accent) 26%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in oklch, var(--accent-soft) 45%, var(--surface));
+  font-size: 11px;
+}
+
+.trace-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.trace-tool {
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.trace-mode {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-weight: 600;
+}
+
+.trace-mode.fallback {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.trace-degraded {
+  margin: 0;
+  color: var(--warning);
+}
+
+.trace-suggestion {
+  margin: 0;
+  color: var(--fg);
+  line-height: 1.5;
+}
+
+.trace-sources,
+.trace-warnings {
+  display: grid;
+  gap: 3px;
+}
+
+.trace-source {
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.trace-warnings span {
+  color: var(--warning);
+}
+
+.trace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .form-field textarea {

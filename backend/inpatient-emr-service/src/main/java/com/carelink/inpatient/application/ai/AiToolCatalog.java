@@ -27,7 +27,7 @@ public final class AiToolCatalog {
     private static final List<ToolDescriptor> TOOLS = List.of(
             tool("get_patient_context", "读取脱敏后的住院上下文", "READ", false, List.of("encounterId"), List.of()),
             tool("get_outpatient_history", "仅在存在挂号单时读取门诊摘要", "READ", false, List.of("encounterId"), List.of()),
-            tool("get_emr_history", "读取同患者最近病历的脱敏摘要", "READ", false, List.of(), List.of("patientId", "encounterId")),
+            tool("get_emr_history", "读取同患者最近病历的脱敏摘要", "READ", false, List.of(), List.of("patientId", "encounterId", "registrationId", "synthesizePastHistory")),
             tool("get_active_orders", "读取当前有效医嘱与执行计划进度", "READ", false, List.of("encounterId"), List.of()),
             tool("get_diagnostic_results", "读取带来源标记的检验检查", "READ", false, List.of("encounterId"), List.of()),
             tool("get_drug_info", "读取药品知识，未校验结果不得当成事实", "READ", false, List.of("drugId"), List.of()),

@@ -2,12 +2,16 @@ package com.carelink.inpatient.infrastructure.config;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AllergyEventEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.AllergyProfileEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrTemplateEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.PatientAllergyEntity;
@@ -18,6 +22,9 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.AllergyProfileMa
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrTemplateMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PatientAllergyMapper;
@@ -36,10 +43,14 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.HexFormat;
 import java.util.List;
 
 /**
@@ -68,6 +79,9 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
     private final RoomMapper roomMapper;
     private final CareLevelMapper careLevelMapper;
     private final BedAssignmentMapper bedAssignmentMapper;
+    private final EmrRecordMapper emrRecordMapper;
+    private final EmrRecordVersionMapper emrRecordVersionMapper;
+    private final EmrTemplateMapper emrTemplateMapper;
     private final ObjectMapper objectMapper;
 
     public DemoMockScenarioRunner(
@@ -84,6 +98,9 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             RoomMapper roomMapper,
             CareLevelMapper careLevelMapper,
             BedAssignmentMapper bedAssignmentMapper,
+            EmrRecordMapper emrRecordMapper,
+            EmrRecordVersionMapper emrRecordVersionMapper,
+            EmrTemplateMapper emrTemplateMapper,
             ObjectMapper objectMapper
     ) {
         this.self = self;
@@ -99,6 +116,9 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         this.roomMapper = roomMapper;
         this.careLevelMapper = careLevelMapper;
         this.bedAssignmentMapper = bedAssignmentMapper;
+        this.emrRecordMapper = emrRecordMapper;
+        this.emrRecordVersionMapper = emrRecordVersionMapper;
+        this.emrTemplateMapper = emrTemplateMapper;
         this.objectMapper = objectMapper;
     }
 
@@ -117,6 +137,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         stubOutpatientPort.seedLocalDemoQueue(today());
         seedAllergyProfiles();
         seedDemoInpatient();
+        seedDemoHistoricalEmrRecords();
     }
 
     public void resetDemoQueue() {
@@ -128,6 +149,137 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         stubOutpatientPort.seedLocalDemoQueue(today());
         seedAllergyProfiles();
         seedDemoInpatient();
+        seedDemoHistoricalEmrRecords();
+    }
+
+    /**
+     * 本地演示历史已签名门诊病历（幂等，按 record_no 查重存在即跳过）。
+     * 患者 10002 不预置任何病历，保留零病历 + UNKNOWN 过敏对照样本。
+     */
+    public void seedDemoHistoricalEmrRecords() {
+        seedHistoricalRecord(
+                "EMR-DEMO-HIST-10001-1",
+                10001L,
+                59001L,
+                "OUTPATIENT_FOLLOWUP",
+                "TPL_OUTPATIENT_FOLLOWUP",
+                "门诊复诊病历（高血压与阑尾切除术后）",
+                LocalDate.of(2026, 8, 15),
+                "既往高血压3级病史5年，规律口服氨氯地平5mg qd；2021年行腹腔镜阑尾切除术，术后恢复良好。",
+                "原发性高血压3级"
+        );
+        seedHistoricalRecord(
+                "EMR-DEMO-HIST-10001-2",
+                10001L,
+                59002L,
+                "OUTPATIENT_INITIAL",
+                "TPL_OUTPATIENT_INITIAL",
+                "门诊初诊病历（2型糖尿病）",
+                LocalDate.of(2026, 10, 12),
+                "既往2型糖尿病病史2年，口服二甲双胍控制血糖，无传染病史及输血史。",
+                "2型糖尿病"
+        );
+        seedHistoricalRecord(
+                "EMR-DEMO-HIST-10005-1",
+                10005L,
+                59005L,
+                "OUTPATIENT_INITIAL",
+                "TPL_OUTPATIENT_INITIAL",
+                "门诊初诊病历（支气管哮喘）",
+                LocalDate.of(2026, 9, 20),
+                "既往支气管哮喘病史4年，季节性发作，无手术及外伤史。",
+                "支气管哮喘"
+        );
+    }
+
+    private void seedHistoricalRecord(
+            String recordNo,
+            long patientId,
+            long registrationId,
+            String recordType,
+            String templateCode,
+            String title,
+            LocalDate recordDate,
+            String pastHistory,
+            String diagnosis
+    ) {
+        Long existing = emrRecordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getRecordNo, recordNo));
+        if (existing != null && existing > 0) {
+            return;
+        }
+        EmrTemplateEntity template = emrTemplateMapper.selectOne(new LambdaQueryWrapper<EmrTemplateEntity>()
+                .eq(EmrTemplateEntity::getCode, templateCode)
+                .orderByDesc(EmrTemplateEntity::getId)
+                .last("LIMIT 1"));
+        long templateId = template == null || template.getId() == null ? 0L : template.getId();
+        String templateVersion = template == null || template.getTemplateVersion() == null
+                ? "1.0" : template.getTemplateVersion();
+
+        ObjectNode content = objectMapper.createObjectNode();
+        ArrayNode sections = content.putArray("sections");
+        sections.addObject()
+                .put("code", "pastHistory")
+                .put("title", "既往史")
+                .put("content", pastHistory);
+        sections.addObject()
+                .put("code", "diagnosis")
+                .put("title", "初步诊断")
+                .put("content", diagnosis);
+        String contentJson = ConfigJson.write(objectMapper, content);
+        String plainText = "既往史：" + pastHistory + "\n初步诊断：" + diagnosis;
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+
+        EmrRecordEntity record = new EmrRecordEntity();
+        record.setVersion(0);
+        record.setRecordNo(recordNo);
+        record.setEncounterId(null);
+        record.setPatientId(patientId);
+        record.setEmrCategory("OUTPATIENT");
+        record.setRegistrationId(registrationId);
+        record.setRecordType(recordType);
+        record.setTitle(title);
+        record.setRecordDate(recordDate);
+        record.setRecordSeq(1);
+        record.setTemplateId(templateId);
+        record.setTemplateVersion(templateVersion);
+        record.setAuthorDoctorId(DEMO_ACTOR_ID);
+        record.setDepartmentId(1001L);
+        record.setStatus("SIGNED");
+        record.setCreationSource("MANUAL");
+        record.setSignedAt(now);
+        record.setSignedBy(DEMO_ACTOR_ID);
+        record.setReviewStage("SIGNED");
+        record.setQcStatus("ON_TIME");
+        record.setCreatedBy(90003L);
+        record.setUpdatedBy(90003L);
+        emrRecordMapper.insert(record);
+
+        EmrRecordVersionEntity version = new EmrRecordVersionEntity();
+        version.setRecordId(record.getId());
+        version.setVersionNo(1);
+        version.setContentJson(contentJson);
+        version.setPlainText(plainText);
+        version.setContentHash(sha256Hex(contentJson));
+        version.setSource("MANUAL");
+        version.setVersionStatus("SIGNED");
+        version.setCreatedBy(90003L);
+        emrRecordVersionMapper.insert(version);
+
+        emrRecordMapper.update(null, new LambdaUpdateWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getId, record.getId())
+                .set(EmrRecordEntity::getCurrentVersionId, version.getId())
+                .set(EmrRecordEntity::getUpdatedAt, now));
+    }
+
+    private static String sha256Hex(String text) {
+        try {
+            byte[] hashed = MessageDigest.getInstance("SHA-256")
+                    .digest((text == null ? "" : text).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hashed);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 不可用", ex);
+        }
     }
 
     private void seedAllergyProfiles() {

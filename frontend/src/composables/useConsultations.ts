@@ -6,7 +6,12 @@ import type { ConsultationForm, ConsultationView } from '../api/consultations'
 import { ApiError } from '../api/client'
 import { InpatientErrorCode } from '../types/api'
 import * as aiApi from '../api/ai'
-import type { GenerationTask } from '../api/ai'
+import type {
+  EmrHistorySourceItem,
+  EmrHistoryToolPayload,
+  EmrHistoryToolRequestBody,
+  GenerationTask,
+} from '../api/ai'
 import { fetchEncounters } from '../api/encounters'
 import { fetchEmrTemplates, type EmrTemplate } from '../api/emr'
 import {
@@ -44,6 +49,22 @@ export interface ConsultationEncounterOption {
   inpatientNo: string
 }
 
+export type PastHistoryAppliedMode = 'AUTO' | 'APPEND' | 'REPLACE' | 'PREVIEW' | 'EMPTY'
+
+export interface PastHistoryTrace {
+  toolName: string
+  toolCallId: string | null
+  synthesisMode: string
+  modelVersion: string | null
+  degradedReason: string | null
+  suggestedPastHistory: string
+  sources: EmrHistorySourceItem[]
+  warnings: string[]
+  allergyStatus: string | null
+  appliedMode: PastHistoryAppliedMode
+  previousPastHistory: string | null
+}
+
 const POLL_LIMIT = 30
 const POLL_MS = 1000
 
@@ -74,6 +95,8 @@ export function useConsultations() {
   const templates = ref<EmrTemplate[]>([])
   const loading = ref(false)
   const saving = ref(false)
+  const extractingPastHistory = ref(false)
+  const pastHistoryTrace = ref<PastHistoryTrace | null>(null)
   const errorMessage = ref('')
   const form = reactive<ConsultationForm>({
     chiefComplaint: '',
@@ -86,9 +109,11 @@ export function useConsultations() {
   const saveBag: WriteKeyBag = emptyWriteKey()
   const generateBag: WriteKeyBag = emptyWriteKey()
   const cancelBag: WriteKeyBag = emptyWriteKey()
+  const pastHistoryWriteBag: WriteKeyBag = emptyWriteKey()
   const requests = createAsyncScope()
   const polls = createAsyncScope()
   const lookups = createAsyncScope()
+  const pastHistoryScope = createAsyncScope()
   let pollTimer: ReturnType<typeof setTimeout> | null = null
 
   function scopeId(): string {
@@ -109,8 +134,11 @@ export function useConsultations() {
 
   function invalidateRequests(): number {
     const token = nextAsyncToken(requests)
+    nextAsyncToken(pastHistoryScope)
     loading.value = false
     saving.value = false
+    extractingPastHistory.value = false
+    pastHistoryTrace.value = null
     return token
   }
 
@@ -138,8 +166,11 @@ export function useConsultations() {
     disposeAsyncScope(requests)
     disposeAsyncScope(polls)
     disposeAsyncScope(lookups)
+    disposeAsyncScope(pastHistoryScope)
     loading.value = false
     saving.value = false
+    extractingPastHistory.value = false
+    pastHistoryTrace.value = null
     clearTimer()
   })
 
@@ -386,10 +417,133 @@ export function useConsultations() {
     })
   }
 
+  async function extractPastHistory(options?: { patientId?: string }): Promise<PastHistoryTrace | null> {
+    const track = category.value
+    const id = track === 'INPATIENT' ? encounterId.value.trim() : registrationId.value.trim()
+    if (!id) {
+      safeMessage('warning', track === 'INPATIENT' ? '请先选择住院记录' : '请先填写挂号单号')
+      return null
+    }
+    const cleanPatientId = (options?.patientId ?? '').trim()
+    const args: {
+      patientId?: string
+      encounterId?: string
+      registrationId?: string
+      synthesizePastHistory: string
+    } = {
+      ...(cleanPatientId ? { patientId: cleanPatientId } : {}),
+      synthesizePastHistory: 'true',
+    }
+    if (track === 'INPATIENT') {
+      args.encounterId = id
+    } else {
+      args.registrationId = id
+    }
+    const body: EmrHistoryToolRequestBody = track === 'INPATIENT'
+      ? { encounterId: id, args }
+      : { args }
+    const token = nextAsyncToken(pastHistoryScope)
+    const alive = () => asyncScopeAllows(pastHistoryScope, token, category.value === track && scopeId() === id)
+    extractingPastHistory.value = true
+    pastHistoryTrace.value = null
+    errorMessage.value = ''
+    const key = stableWriteKey(pastHistoryWriteBag, {
+      action: 'extractPastHistory',
+      track,
+      id,
+      patientId: cleanPatientId,
+    })
+    try {
+      const execution = await aiApi.executeEmrHistoryTool(body, key)
+      if (!alive()) {
+        return null
+      }
+      resetWriteKey(pastHistoryWriteBag)
+      const payload = execution.result && typeof execution.result === 'object'
+        ? execution.result as EmrHistoryToolPayload
+        : {}
+      const suggestion = (payload.suggestedPastHistory ?? '').trim()
+      const previous = form.pastHistory
+      let appliedMode: PastHistoryAppliedMode = 'EMPTY'
+      let previousPastHistory: string | null = null
+      if (!suggestion) {
+        appliedMode = 'EMPTY'
+      } else if (!previous.trim()) {
+        previousPastHistory = previous
+        form.pastHistory = suggestion
+        appliedMode = 'AUTO'
+      } else {
+        previousPastHistory = previous
+        appliedMode = 'PREVIEW'
+      }
+      const trace: PastHistoryTrace = {
+        toolName: execution.toolName || 'get_emr_history',
+        toolCallId: execution.toolCallId ?? null,
+        synthesisMode: payload.synthesisMode || 'FALLBACK_EXTRACTION',
+        modelVersion: payload.modelVersion ?? null,
+        degradedReason: payload.degradedReason ?? null,
+        suggestedPastHistory: suggestion,
+        sources: Array.isArray(payload.sources) ? payload.sources : [],
+        warnings: Array.isArray(payload.warnings) ? payload.warnings : [],
+        allergyStatus: payload.allergyStatus ?? null,
+        appliedMode,
+        previousPastHistory,
+      }
+      pastHistoryTrace.value = trace
+      return trace
+    } catch (error) {
+      if (alive()) {
+        fail(toErrorMessage(error, 'AI 调取历史病历失败'))
+      }
+      return null
+    } finally {
+      if (asyncScopeAllows(pastHistoryScope, token, true)) {
+        extractingPastHistory.value = false
+      }
+    }
+  }
+
+  function applyPastHistoryDraft(mode: 'append' | 'replace') {
+    const trace = pastHistoryTrace.value
+    if (!trace) {
+      return
+    }
+    const suggestion = trace.suggestedPastHistory.trim()
+    if (!suggestion) {
+      return
+    }
+    const previous = form.pastHistory
+    if (mode === 'append') {
+      form.pastHistory = previous.trim() ? `${previous.trimEnd()}\n${suggestion}` : suggestion
+    } else {
+      form.pastHistory = suggestion
+    }
+    pastHistoryTrace.value = {
+      ...trace,
+      previousPastHistory: previous,
+      appliedMode: mode === 'append' ? 'APPEND' : 'REPLACE',
+    }
+  }
+
+  function undoPastHistoryApply() {
+    const trace = pastHistoryTrace.value
+    if (!trace) {
+      return
+    }
+    form.pastHistory = trace.previousPastHistory ?? ''
+    pastHistoryTrace.value = {
+      ...trace,
+      appliedMode: 'PREVIEW',
+    }
+  }
+
   function resetDraft() {
     invalidateRequests()
     nextAsyncToken(polls)
     clearTimer()
+    resetWriteKey(pastHistoryWriteBag)
+    extractingPastHistory.value = false
+    pastHistoryTrace.value = null
     current.value = null
     generation.value = null
     errorMessage.value = ''
@@ -411,6 +565,8 @@ export function useConsultations() {
     templates,
     loading,
     saving,
+    extractingPastHistory,
+    pastHistoryTrace,
     errorMessage,
     form,
     lockedTrack,
@@ -419,6 +575,9 @@ export function useConsultations() {
     saveDraft,
     saveAndGenerate,
     cancelGeneration,
+    extractPastHistory,
+    applyPastHistoryDraft,
+    undoPastHistoryApply,
     resetDraft,
     clearPoll: clearTimer,
     readonly: () => isConsultationReadonly(current.value?.status),
