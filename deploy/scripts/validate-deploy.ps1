@@ -43,6 +43,8 @@ $dockerignorePath = Join-Path $rootDir ".dockerignore"
 $designDocDir = Get-ChildItem -LiteralPath $rootDir -Directory | Where-Object { $_.Name -like "T4-3_*" } | Select-Object -First 1
 $handoffDocPath = if ($designDocDir) { Join-Path $designDocDir.FullName ($designDocDir.Name.Replace("设计文档", "交接文档") + ".md") } else { "" }
 $v2AlignDocPath = if ($designDocDir) { Join-Path (Join-Path $designDocDir.FullName "docs") "T4-3_v2_0_三组联合对齐说明.md" } else { "" }
+$designReadmePath = if ($designDocDir) { Join-Path $designDocDir.FullName "README.md" } else { "" }
+$designIndexHtmlPath = if ($designDocDir) { Join-Path $designDocDir.FullName "00_交付索引.html" } else { "" }
 
 $compose = Read-RequiredFile $composePath
 $backendDockerfile = Read-RequiredFile $backendDockerfilePath
@@ -55,6 +57,8 @@ $prChecklist = Read-RequiredFile $prChecklistPath
 $dockerignore = Read-RequiredFile $dockerignorePath
 $handoffDoc = if ($handoffDocPath) { Read-RequiredFile $handoffDocPath } else { "" }
 $v2AlignDoc = if ($v2AlignDocPath) { Read-RequiredFile $v2AlignDocPath } else { "" }
+$designReadme = if ($designReadmePath) { Read-RequiredFile $designReadmePath } else { "" }
+$designIndexHtml = if ($designIndexHtmlPath) { Read-RequiredFile $designIndexHtmlPath } else { "" }
 
 # ---- docker-compose.yml ----
 Check-True ($compose -match '(?m)^\s{2}mysql:\s*$') "compose defines mysql service"
@@ -81,6 +85,7 @@ Check-True ($compose -match '\$\{NACOS_ENABLED') "compose maps NACOS_ENABLED"
 Check-True ($compose -match '\$\{NACOS_SERVER_ADDR') "compose maps NACOS_SERVER_ADDR"
 Check-True ($compose -match '\$\{NACOS_NAMESPACE') "compose maps NACOS_NAMESPACE"
 Check-True ($compose -match '\$\{NACOS_GROUP') "compose maps NACOS_GROUP"
+Check-True ($compose -match '\$\{CARELINK_LI_BASE_URL') "compose maps CARELINK_LI_BASE_URL"
 
 $secretAssignments = [regex]::Matches(
     $compose,
@@ -153,7 +158,8 @@ $requiredEnvKeys = @(
     "NACOS_ENABLED",
     "NACOS_SERVER_ADDR",
     "NACOS_NAMESPACE",
-    "NACOS_GROUP"
+    "NACOS_GROUP",
+    "CARELINK_LI_BASE_URL"
 )
 foreach ($key in $requiredEnvKeys) {
     $pattern = '(?m)^' + [regex]::Escape($key) + '=.+$'
@@ -206,6 +212,10 @@ Check-True ($handoffDoc -match '/outpatient') "handoff doc references /outpatien
 Check-True (-not ($handoffDoc -match $staleEndpointPattern)) "handoff doc has no stale 121-only or pending-Wave-7 wording"
 Check-True ($v2AlignDoc -match '151\s*个?业务端点') "v2.0 alignment doc records 151 implemented business endpoints"
 Check-True (-not ($v2AlignDoc -match $staleEndpointPattern)) "v2.0 alignment doc has no stale 121-only or pending-Wave-7 wording"
+Check-True ($designReadme -match '151\s*个?业务端点') "design README records 151 implemented business endpoints"
+Check-True (-not ($designReadme -match $staleEndpointPattern)) "design README has no stale 121-only or pending-Wave-7 wording"
+Check-True ($designIndexHtml -match '151\s*个?业务端点') "design index HTML records 151 implemented business endpoints"
+Check-True (-not ($designIndexHtml -match $staleEndpointPattern)) "design index HTML has no stale 121-only or pending-Wave-7 wording"
 
 Write-Host ""
 Write-Host ("[validate-deploy] checks=" + $checks + " failures=" + $failures.Count)

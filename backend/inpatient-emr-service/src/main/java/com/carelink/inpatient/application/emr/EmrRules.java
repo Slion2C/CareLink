@@ -30,7 +30,7 @@ final class EmrRules {
     static final String ON_TIME = "ON_TIME";
     static final String BLOCKING = "BLOCKING";
     static final String WARNING = "WARNING";
-    static final String ALLERGY_SOURCE = "患者过敏档案(COM-13)";
+    static final String ALLERGY_SOURCE = "患者过敏档案(SH-EMR-01)";
 
     static final Set<String> INPATIENT_TYPES = Set.of(
             "ADMISSION", "FIRST_COURSE", "WARD_ROUND", "DAILY_COURSE", "RESCUE", "DISCHARGE", "SUMMARY");

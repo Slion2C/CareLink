@@ -81,7 +81,7 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File D:\CareLink\deploy\scripts\validate-deploy.ps1
   ```
 
-  - 实测结果：退出码 `0`，`[validate-deploy] checks=112 failures=0`、`[validate-deploy] PASS`（`smoke-check.ps1` PowerShell AST 语法解析通过），完成时间：`2026-12-22T00:26-08:00`
+  - 实测结果：退出码 `0`，`[validate-deploy] checks=118 failures=0`、`[validate-deploy] PASS`（`smoke-check.ps1` PowerShell AST 语法解析通过），完成时间：`2026-12-22T00:39-08:00`
 
 - **运行中实例烟雾验收（三组联调环境执行后填实）**：
 
