@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 
 /**
- * PAY-C01～03。
+ * PAY-C01～04。
  */
 @FeignClient(
         name = "carelink-pay-internal",
@@ -32,5 +32,12 @@ public interface PayInternalFeignClient {
     RemoteEnvelope<BillingPort.RefundView> refund(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestBody BillingPort.RefundRequest request
+    );
+
+    @PostMapping("/internal/v1/pay/orders/{payOrderNo}/close")
+    RemoteEnvelope<BillingPort.ClosePayOrderView> closePayOrder(
+            @PathVariable("payOrderNo") String payOrderNo,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestBody BillingPort.ClosePayOrderRequest request
     );
 }

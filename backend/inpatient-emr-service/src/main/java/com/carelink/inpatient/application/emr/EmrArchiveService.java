@@ -878,7 +878,7 @@ public class EmrArchiveService {
     }
 
     private static AuthenticatedActor requireHuman() {
-        return ActorContext.requireActor();
+        return ActorContext.requireStaff();
     }
 
     private static AuthenticatedActor requireReader() {

@@ -117,7 +117,7 @@ public class DischargeService {
     }
 
     public DischargeProcess get(String dischargeId) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         InpatientDischargeEntity discharge = requireDischarge(dischargeId);
         InpatientEncounterEntity encounter = requireEncounter(text(discharge.getEncounterId()));
         assertWard(actor, encounter);

@@ -3,6 +3,7 @@ package com.carelink.inpatient.application.ai;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.ai.AiModels.AiRecommendation;
 import com.carelink.inpatient.application.ai.AiModels.OrderPreReviewRequest;
+import com.carelink.inpatient.application.allergy.AllergyStatusText;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.PersistenceFailures;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
@@ -154,6 +155,7 @@ public class OrderPreReviewService {
                 row.put("name", EmrRedactor.redact(allergy.allergenName(), secrets));
                 row.put("severity", allergy.severity() == null ? "" : allergy.severity());
                 row.put("status", allergy.status() == null ? "" : allergy.status());
+                row.put("statusLabel", AllergyStatusText.label(allergy.status()));
             }
         }
         String modelNote = "";
@@ -269,8 +271,12 @@ public class OrderPreReviewService {
                 }
                 for (OrderItemEntity item : items) {
                     if (overlaps(item.getItemName(), allergy.allergenName()) || overlaps(item.getItemCode(), allergy.allergenName())) {
-                        builder.append("过敏原").append(allergy.allergenName())
-                                .append("与医嘱项").append(item.getItemName())
+                        boolean confirmed = AllergyStatusText.isConfirmed(allergy.status());
+                        builder.append(confirmed ? "过敏原" : "待核过敏原").append(allergy.allergenName());
+                        if (!confirmed) {
+                            builder.append("（").append(AllergyStatusText.label(allergy.status())).append("，未确认）");
+                        }
+                        builder.append("与医嘱项").append(item.getItemName())
                                 .append("交叉，严重程度 ").append(allergy.severity() == null ? "未分级" : allergy.severity())
                                 .append("。");
                     }

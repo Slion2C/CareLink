@@ -138,7 +138,7 @@ public class BedAllocationService {
             int page,
             int size
     ) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         if (page < 1 || size < 1 || size > 100) {
             throw new DomainExceptions.ValidationException("分页参数必须满足 page>=1 且 1<=size<=100");
         }
@@ -469,7 +469,7 @@ public class BedAllocationService {
         if (overflow && !chief) {
             throw new DomainExceptions.AccessDeniedForResourceException("超上限加床只有主任医师可以分配");
         }
-        Long actorId = requireActorId(ActorContext.requireActor());
+        Long actorId = requireActorId(ActorContext.requireStaff());
         LocalDateTime now = utcNow();
         List<BedAssignmentEntity> held = heldAssignments(plan.encounterId);
         if (!held.isEmpty() && !"TRANSFER".equals(plan.assignmentType)) {
@@ -1102,7 +1102,7 @@ public class BedAllocationService {
     }
 
     private boolean chiefActor() {
-        return ActorContext.requireActor().hasRole(RoleCode.CHIEF);
+        return ActorContext.requireStaff().hasRole(RoleCode.CHIEF);
     }
 
     private String json(Object value) {

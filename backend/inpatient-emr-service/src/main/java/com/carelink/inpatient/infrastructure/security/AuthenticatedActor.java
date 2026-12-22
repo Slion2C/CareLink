@@ -47,7 +47,14 @@ public record AuthenticatedActor(
         return scopes.contains(scope.trim());
     }
 
+    public boolean isStaff() {
+        return roles.stream().anyMatch(RoleCode::isStaff);
+    }
+
     public boolean canAccessWard(String wardId) {
+        if (!isStaff()) {
+            return false;
+        }
         if (wardId == null || wardId.isBlank()) {
             return false;
         }

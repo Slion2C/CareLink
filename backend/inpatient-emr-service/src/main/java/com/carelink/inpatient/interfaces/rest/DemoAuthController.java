@@ -40,7 +40,7 @@ public class DemoAuthController {
         try {
             role = RoleCode.valueOf(command.role().trim());
         } catch (IllegalArgumentException ex) {
-            throw new DomainExceptions.ValidationException("演示角色不在 7 个住院角色内");
+            throw new DomainExceptions.ValidationException("演示角色不在允许的角色范围内");
         }
         DemoIdentity identity = identity(role);
         AuthenticatedActor actor = new AuthenticatedActor(
@@ -72,6 +72,7 @@ public class DemoAuthController {
             case NURSE -> new DemoIdentity("90005", "demo_nurse", Set.of("W01"), "1001");
             case HEAD_NURSE -> new DemoIdentity("90006", "demo_head_nurse", Set.of("W01"), "1001");
             case QC_OFFICER -> new DemoIdentity("90007", "demo_qc", Set.of(), "1001");
+            case PATIENT -> new DemoIdentity("10001", "demo_patient", Set.of(), null);
         };
     }
 

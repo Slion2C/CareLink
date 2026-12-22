@@ -1,0 +1,96 @@
+package com.carelink.inpatient.unit;
+
+import com.carelink.inpatient.application.allergy.LocalAllergyLookup;
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.integration.joint.CommonInternalFeignClient;
+import com.carelink.inpatient.infrastructure.integration.joint.JointPatientAdapter;
+import com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope;
+import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class JointPatientAdapterFailClosedTest {
+
+    private final CommonInternalFeignClient common = mock(CommonInternalFeignClient.class);
+    private final LocalAllergyLookup local = mock(LocalAllergyLookup.class);
+    private final JointPatientAdapter adapter = new JointPatientAdapter(common, local);
+    private final PatientPort.PatientAccessContext access = new PatientPort.PatientAccessContext(
+            PatientPort.PatientAccessContext.PURPOSE_INPATIENT_APPLICATION, "APP-1", null, null);
+
+    @Test
+    void verifySelfRejectsNonPositivePatientIdBeforeRemoteCall() {
+        assertThatThrownBy(() -> adapter.verifySelf("abc", "abc"))
+                .isInstanceOf(DomainExceptions.ValidationException.class);
+        assertThatThrownBy(() -> adapter.verifySelf("0", "0"))
+                .isInstanceOf(DomainExceptions.ValidationException.class);
+        assertThatThrownBy(() -> adapter.verifySelf("-1", "-1"))
+                .isInstanceOf(DomainExceptions.ValidationException.class);
+        verify(common, never()).verifySelf(any(), any());
+    }
+
+    @Test
+    void verifySelfMapsNonBusinessFailureToExternalExceptionAndPreservesBusinessFailure() {
+        org.mockito.Mockito.doThrow(new RuntimeException("connect timeout"))
+                .when(common).verifySelf("10001", "10001");
+        assertThatThrownBy(() -> adapter.verifySelf("10001", "10001"))
+                .isInstanceOf(DomainExceptions.ExternalServiceException.class);
+
+        org.mockito.Mockito.doReturn(new RemoteEnvelope<>(403, "forbidden", null, "t", "2026-12-21T00:00:00Z"))
+                .when(common).verifySelf("10002", "10001");
+        assertThatThrownBy(() -> adapter.verifySelf("10002", "10001"))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+
+        org.mockito.Mockito.doReturn(new RemoteEnvelope<>(
+                        200, "ok", new PatientPort.SelfCheckResult(true), "t", "2026-12-21T00:00:00Z"))
+                .when(common).verifySelf("10001", "10001");
+        assertThat(adapter.verifySelf("10001", "10001").isSelf()).isTrue();
+    }
+
+    @Test
+    void getAllergiesValidatesPatientIdAndAccessResultIdentity() {
+        assertThatThrownBy(() -> adapter.getAllergies("abc", access))
+                .isInstanceOf(DomainExceptions.ValidationException.class);
+
+        when(common.verifyAccess(any())).thenReturn(new RemoteEnvelope<>(
+                200, "ok", new PatientPort.AccessCheckResult(true, "99999", "STAFF"), "t", "2026-12-21T00:00:00Z"));
+        assertThatThrownBy(() -> adapter.getAllergies("10001", access))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+
+        when(common.verifyAccess(any())).thenReturn(new RemoteEnvelope<>(
+                200, "ok", new PatientPort.AccessCheckResult(false, "10001", "SELF"), "t", "2026-12-21T00:00:00Z"));
+        assertThatThrownBy(() -> adapter.getAllergies("10001", access))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+
+        org.mockito.Mockito.doThrow(new RuntimeException("gateway down")).when(common).verifyAccess(any());
+        assertThatThrownBy(() -> adapter.getAllergies("10001", access))
+                .isInstanceOf(DomainExceptions.ExternalServiceException.class);
+    }
+
+    @Test
+    void getAllergiesReadsLocalDomainAfterVerifiedAccessAndFallsBackToUnknown() {
+        PatientPort.AllergyProfile localProfile = new PatientPort.AllergyProfile(
+                "HAS_ALLERGY",
+                List.of(new PatientPort.AllergyItem("1", "DRUG", "青霉素", "皮疹", "SEVERE", "STAFF_RECORDED", "CONFIRMED"))
+        );
+        when(common.verifyAccess(any())).thenReturn(new RemoteEnvelope<>(
+                200, "ok", new PatientPort.AccessCheckResult(true, "10001", "STAFF"), "t", "2026-12-21T00:00:00Z"));
+        when(local.lookup("10001")).thenReturn(localProfile);
+        assertThat(adapter.getAllergies("10001", access).allergyStatus()).isEqualTo("HAS_ALLERGY");
+
+        when(local.lookup("10001")).thenReturn(null);
+        PatientPort.AllergyProfile fallback = adapter.getAllergies("10001", access);
+        assertThat(fallback.allergyStatus()).isEqualTo("UNKNOWN");
+        assertThat(fallback.items()).isEmpty();
+        verify(common, org.mockito.Mockito.times(2)).verifyAccess(any());
+    }
+}

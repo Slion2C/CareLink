@@ -148,6 +148,33 @@ class OrderReviewFixesTest {
     }
 
     @Test
+    @DisplayName("D-01 必填字段：source 缺失/空白/非法与 startTime 缺失均返回 400/50001")
+    void orderCreateRequiresValidSourceAndStartTime() throws Exception {
+        String admin = token("9001", RoleCode.ADMIN);
+        String doctor = token("2001", RoleCode.RESIDENT);
+        String headNurse = token("2010", RoleCode.HEAD_NURSE);
+        String encounterId = admit(admin, doctor, headNurse, "10001", "R2REQ", "825");
+        String items = """
+                [{"itemType":"LAB","itemCode":"LAB-R2REQ","itemName":"血常规","quantity":1,"unitPrice":10.00}]
+                """;
+        List<String> bodies = List.of(
+                "{\"orderType\":\"STAT\",\"startTime\":\"2026-12-20T02:00:00Z\",\"items\":" + items + "}",
+                "{\"orderType\":\"STAT\",\"startTime\":\"2026-12-20T02:00:00Z\",\"source\":\"  \",\"items\":" + items + "}",
+                "{\"orderType\":\"STAT\",\"startTime\":\"2026-12-20T02:00:00Z\",\"source\":\"BAD\",\"items\":" + items + "}",
+                "{\"orderType\":\"STAT\",\"source\":\"MANUAL\",\"items\":" + items + "}"
+        );
+        for (int i = 0; i < bodies.size(); i++) {
+            mockMvc.perform(post("/api/inpatient/v1/encounters/" + encounterId + "/orders")
+                            .header("Authorization", doctor)
+                            .header("Idempotency-Key", "idem-t3a-r2-req-" + i)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(bodies.get(i)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code", is(50001)));
+        }
+    }
+
+    @Test
     @DisplayName("待确认过敏原拦截药品校对")
     void pendingAllergenBlocksDrugVerify() throws Exception {
         Prepared prepared = prepare("R2PEND", "822", "注射用青霉素钠", "idem-t3a-r2-pend");

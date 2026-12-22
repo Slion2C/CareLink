@@ -117,7 +117,7 @@ public class AdmissionApplicationService {
             int page,
             int size
     ) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         if (page < 1 || size < 1 || size > 100) {
             throw new DomainExceptions.ValidationException("分页参数必须满足 page>=1 且 1<=size<=100");
         }
@@ -152,7 +152,7 @@ public class AdmissionApplicationService {
     }
 
     public AdmissionApplicationView get(String applicationId) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         return toView(requireApplication(AdmissionRules.requiredId(applicationId, "申请单编号")));
     }
 

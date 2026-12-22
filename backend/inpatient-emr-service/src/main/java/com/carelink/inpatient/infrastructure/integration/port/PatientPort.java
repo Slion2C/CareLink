@@ -6,7 +6,8 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * 患者与过敏防腐层，对接余组 COM-02、COM-03、COM-04、COM-13。
+ * 患者与过敏防腐层，对接余组 COM-02、COM-03、COM-04、COM-18。
+ * v2.0 起过敏史由沈组本地三表主写；getAllergies 保留统一查询语义并优先读本地主域。
  * 查询失败必须抛出异常，禁止返回空列表冒充无过敏。医保类型未知保持 null，禁止默认 SELF_PAY。
  */
 public interface PatientPort {
@@ -18,6 +19,11 @@ public interface PatientPort {
     List<PatientBasic> batchGetBasic(String purpose, List<PatientBatchItem> items);
 
     AllergyProfile getAllergies(String patientId, PatientAccessContext access);
+
+    /**
+     * COM-18 本人关系校验：由余组公共域返回当前登录账号是否与患者本人一致。
+     */
+    SelfCheckResult verifySelf(String patientId, String userId);
 
     /**
      * 与 patientId 同层传递。purpose 必填。
@@ -92,6 +98,9 @@ public interface PatientPort {
     }
 
     record AccessCheckResult(boolean allowed, String patientId, String relationType) {
+    }
+
+    record SelfCheckResult(boolean isSelf) {
     }
 
     record AllergyItem(

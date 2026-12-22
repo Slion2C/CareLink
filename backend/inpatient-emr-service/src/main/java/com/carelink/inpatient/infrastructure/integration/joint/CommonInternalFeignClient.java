@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RequestPart;
 import java.util.List;
 
 /**
- * COM-01～17。路径以联合设计 02_服务间接口为准。
+ * COM-01～18（含 v2.0 COM-18 本人关系校验；原 COM-13 过敏查询已下线）。路径以三组联合设计为准。
  */
 @FeignClient(
         name = "carelink-common-internal",
@@ -82,13 +82,10 @@ public interface CommonInternalFeignClient {
     @PostMapping("/internal/v1/patients/batch")
     RemoteEnvelope<PatientBatchData> batchPatients(@RequestBody PatientBatchRequest request);
 
-    @GetMapping("/internal/v1/patients/{patientId}/allergies")
-    RemoteEnvelope<PatientPort.AllergyProfile> getAllergies(
+    @GetMapping("/internal/v1/patients/{patientId}/self")
+    RemoteEnvelope<PatientPort.SelfCheckResult> verifySelf(
             @PathVariable("patientId") String patientId,
-            @RequestParam("purpose") String purpose,
-            @RequestParam(value = "applicationId", required = false) String applicationId,
-            @RequestParam(value = "encounterId", required = false) String encounterId,
-            @RequestParam(value = "registrationId", required = false) String registrationId
+            @RequestHeader("X-User-Id") String userId
     );
 
     @GetMapping("/internal/v1/files/{fileId}")

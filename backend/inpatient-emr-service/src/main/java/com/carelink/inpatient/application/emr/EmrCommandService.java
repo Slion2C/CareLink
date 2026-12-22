@@ -864,7 +864,7 @@ public class EmrCommandService {
     }
 
     private static AuthenticatedActor requirePotentialSigner() {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.NURSE)
                 || actor.hasRole(RoleCode.HEAD_NURSE) || actor.hasRole(RoleCode.QC_OFFICER)) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前角色不能签名");

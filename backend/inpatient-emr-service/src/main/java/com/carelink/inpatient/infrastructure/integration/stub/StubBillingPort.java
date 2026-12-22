@@ -81,11 +81,53 @@ public class StubBillingPort implements BillingPort {
         }
     }
 
+    @Override
+    public ClosePayOrderView closePayOrder(ClosePayOrderRequest request, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        Order order = byPayOrderNo.get(request.payOrderNo());
+        if (order == null) {
+            throw new DomainExceptions.ResourceNotFoundException("支付单不存在: " + request.payOrderNo());
+        }
+        CloseFingerprint fingerprint = new CloseFingerprint(
+                request.payOrderNo(), request.bizType(), request.bizOrderNo(), request.reasonCode()
+        );
+        synchronized (order) {
+            if (order.closeView != null) {
+                if (order.closeFingerprint.equals(fingerprint)) {
+                    return order.closeView;
+                }
+                if (idempotencyKey.equals(order.closeKey)) {
+                    throw new DomainExceptions.IdempotencyConflictException("关单幂等键复用但请求体不一致");
+                }
+                throw new DomainExceptions.StateConflictException("支付单已关闭，不能变更关单请求");
+            }
+            if (!order.request.bizType().equals(request.bizType())
+                    || !order.request.bizOrderNo().equals(request.bizOrderNo())) {
+                throw new DomainExceptions.ResourceNotFoundException("支付单不存在或不属于该批次");
+            }
+            if (!"PENDING_PAYMENT".equals(order.status)) {
+                throw new DomainExceptions.StateConflictException("只有待支付订单可以关闭");
+            }
+            order.status = "CLOSED";
+            order.closeView = new ClosePayOrderView(
+                    order.payOrderNo,
+                    "CLOSED",
+                    OffsetDateTime.now(ZoneOffset.UTC)
+            );
+            order.closeFingerprint = fingerprint;
+            order.closeKey = idempotencyKey;
+            return order.closeView;
+        }
+    }
+
     public void markPaid(String payOrderNo) {
         Order order = require(payOrderNo);
         synchronized (order) {
             if ("REFUNDED".equals(order.status)) {
                 throw new DomainExceptions.StateConflictException("已退款订单不能再次标记支付");
+            }
+            if ("CLOSED".equals(order.status)) {
+                throw new DomainExceptions.StateConflictException("已关闭订单不能标记支付");
             }
             order.status = "PAID";
             order.paidAmount = order.request.amount();
@@ -158,6 +200,14 @@ public class StubBillingPort implements BillingPort {
     ) {
     }
 
+    private record CloseFingerprint(
+            String payOrderNo,
+            String bizType,
+            String bizOrderNo,
+            String reasonCode
+    ) {
+    }
+
     private static final class Order {
         private final PaymentCreateRequest request;
         private final ChargeFingerprint fingerprint;
@@ -167,6 +217,9 @@ public class StubBillingPort implements BillingPort {
         private BigDecimal refundedAmount = BigDecimal.ZERO.setScale(2);
         private OffsetDateTime paidAt;
         private RefundView refund;
+        private ClosePayOrderView closeView;
+        private CloseFingerprint closeFingerprint;
+        private String closeKey;
 
         private Order(PaymentCreateRequest request, ChargeFingerprint fingerprint, String payOrderNo) {
             this.request = request;

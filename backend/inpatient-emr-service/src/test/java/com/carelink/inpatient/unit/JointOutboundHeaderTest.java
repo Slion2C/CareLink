@@ -47,7 +47,7 @@ class JointOutboundHeaderTest {
                 .requestInterceptor(new JointRequestInterceptor("  ", ""))
                 .client((request, options) -> {
                     captured.set(request);
-                    return json(request, payBody(request.url().contains("/refunds")));
+                    return json(request, payBody(request.url()));
                 })
                 .target(PayInternalFeignClient.class, "http://pay.internal");
         CommonInternalFeignClient common = Feign.builder()
@@ -57,7 +57,7 @@ class JointOutboundHeaderTest {
                 .requestInterceptor(new JointRequestInterceptor("  ", ""))
                 .client((request, options) -> {
                     captured.set(request);
-                    return json(request, "{\"code\":200,\"message\":\"ok\",\"data\":{\"acceptedCount\":1,\"items\":[]},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}");
+                    return json(request, commonBody(request.url()));
                 })
                 .target(CommonInternalFeignClient.class, "http://common.internal");
 
@@ -81,6 +81,22 @@ class JointOutboundHeaderTest {
                     "NURSING_TASK", "TASK-01"
             ));
             assertThat(header(captured.get(), "Idempotency-Key")).isEqualTo("notice-key-01");
+            assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
+
+            // COM-18：GET /internal/v1/patients/{patientId}/self 携带 X-User-Id 与 X-Request-Id
+            var self = common.verifySelf("10001", "10001");
+            assertThat(self.data().isSelf()).isTrue();
+            assertThat(captured.get().url()).contains("/internal/v1/patients/10001/self");
+            assertThat(header(captured.get(), "X-User-Id")).isEqualTo("10001");
+            assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
+
+            // PAY-C04：POST /internal/v1/pay/orders/{payOrderNo}/close 携带 Idempotency-Key 与 X-Request-Id
+            var closed = pay.closePayOrder("PAY-1", "close-key-01", new BillingPort.ClosePayOrderRequest(
+                    "PAY-1", BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-1", BillingPort.CLOSE_REASON_EXAM_CANCEL
+            ));
+            assertThat(closed.data().status()).isEqualTo("CLOSED");
+            assertThat(captured.get().url()).contains("/internal/v1/pay/orders/PAY-1/close");
+            assertThat(header(captured.get(), "Idempotency-Key")).isEqualTo("close-key-01");
             assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
         } finally {
             MDC.remove(TraceContext.MDC_TRACE_ID);
@@ -122,11 +138,21 @@ class JointOutboundHeaderTest {
                 .build();
     }
 
-    private static String payBody(boolean refund) {
-        if (refund) {
+    private static String payBody(String url) {
+        if (url.contains("/refunds")) {
             return "{\"code\":200,\"message\":\"ok\",\"data\":{\"refundNo\":\"RF-1\",\"payOrderNo\":\"PAY-1\",\"refundAmount\":200.00,\"refundedAt\":\"2026-12-20T00:00:00Z\",\"status\":\"SUCCESS\"},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
         }
+        if (url.contains("/close")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"payOrderNo\":\"PAY-1\",\"status\":\"CLOSED\",\"closedAt\":\"2026-12-20T00:00:00Z\"},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
         return "{\"code\":200,\"message\":\"ok\",\"data\":{\"payOrderNo\":\"PAY-1\",\"bizType\":\"INPATIENT_SETTLEMENT\",\"bizOrderNo\":\"JS-1\",\"amount\":200.00,\"status\":\"PENDING_PAYMENT\"},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+    }
+
+    private static String commonBody(String url) {
+        if (url.contains("/self")) {
+            return "{\"code\":200,\"message\":\"ok\",\"data\":{\"isSelf\":true},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
+        }
+        return "{\"code\":200,\"message\":\"ok\",\"data\":{\"acceptedCount\":1,\"items\":[]},\"traceId\":\"tr\",\"timestamp\":\"2026-12-20T00:00:00Z\"}";
     }
 
     private static String header(Request request, String name) {

@@ -816,6 +816,10 @@ public class OrderCommandService {
         return text.length() <= 1000 ? text : text.substring(0, 1000);
     }
 
+    /**
+     * 临床保守拦截：除 EXCLUDED/REFUTED/INACTIVE/REVOKED 外，PENDING 待核项同样阻止药品校对
+     * （已由 OrderReviewFixesTest 固化）；AI 预审与 SBAR 展示须显式标注“待核”以区分已确认事实。
+     */
     private static boolean blockingAllergen(AllergyItem item) {
         if (item == null || item.allergenName() == null || item.allergenName().isBlank()) {
             return false;

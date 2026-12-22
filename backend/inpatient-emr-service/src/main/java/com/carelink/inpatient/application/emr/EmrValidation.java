@@ -1,5 +1,6 @@
 package com.carelink.inpatient.application.emr;
 
+import com.carelink.inpatient.application.allergy.AllergyStatusText;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.emr.EmrDocuments.Section;
 import com.carelink.inpatient.application.emr.EmrModels.ValidationIssue;
@@ -130,8 +131,18 @@ public final class EmrValidation {
         if (!"HAS_ALLERGY".equals(profile.allergyStatus())) {
             return;
         }
-        String actual = actualFact(profile.items());
-        String fix = suggestedFix(profile.items());
+        List<AllergyItem> confirmed = confirmedItems(profile.items());
+        if (confirmed.isEmpty()) {
+            issues.add(issue(
+                    EmrRules.WARNING,
+                    "ALLERGY_PENDING_ONLY",
+                    null,
+                    "过敏档案仅存在待核或未确认项，不能作为已确认过敏事实处理"
+            ));
+            return;
+        }
+        String actual = actualFact(confirmed);
+        String fix = suggestedFix(confirmed);
         for (Section section : sections) {
             String denial = denialIn(section.content());
             if (denial == null) {
@@ -181,12 +192,26 @@ public final class EmrValidation {
         return null;
     }
 
-    private static String actualFact(List<AllergyItem> items) {
+    private static List<AllergyItem> confirmedItems(List<AllergyItem> items) {
         if (items == null || items.isEmpty()) {
-            return EmrRules.clip("过敏档案标记为有过敏，但未返回过敏原明细", 500);
+            return List.of();
+        }
+        List<AllergyItem> result = new ArrayList<>();
+        for (AllergyItem item : items) {
+            if (item != null && AllergyStatusText.isConfirmed(item.status())) {
+                result.add(item);
+            }
+        }
+        return result;
+    }
+
+    private static String actualFact(List<AllergyItem> items) {
+        List<AllergyItem> confirmed = confirmedItems(items);
+        if (confirmed.isEmpty()) {
+            return EmrRules.clip("过敏档案标记为有过敏，但未返回已确认过敏原明细", 500);
         }
         List<String> parts = new ArrayList<>();
-        for (AllergyItem item : items) {
+        for (AllergyItem item : confirmed) {
             String name = item.allergenName() == null ? "" : item.allergenName().trim();
             String reaction = item.reaction() == null ? "" : item.reaction().trim();
             if (name.isEmpty()) {
@@ -195,7 +220,7 @@ public final class EmrValidation {
             parts.add(reaction.isEmpty() ? name : name + "，" + reaction);
         }
         if (parts.isEmpty()) {
-            return EmrRules.clip("过敏档案标记为有过敏，但未返回过敏原名称", 500);
+            return EmrRules.clip("过敏档案标记为有过敏，但未返回已确认过敏原名称", 500);
         }
         return EmrRules.clip(String.join("；", parts), 500);
     }
@@ -203,7 +228,7 @@ public final class EmrValidation {
     private static String suggestedFix(List<AllergyItem> items) {
         String fact = actualFact(items);
         if (fact.startsWith("过敏档案")) {
-            return EmrRules.clip("请按过敏档案补充具体过敏原", 500);
+            return EmrRules.clip("请按过敏档案补充已确认的过敏原", 500);
         }
         return EmrRules.clip("对" + fact + "过敏", 500);
     }

@@ -92,7 +92,7 @@ public class WardAdvancedConfigService {
     }
 
     public List<WardFloorLayoutView> listFloorLayouts(String wardId, String floorCode) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         long wardKey = ConfigChecks.requiredId(wardId, "病区编号");
         String floor = ConfigChecks.optional(floorCode);
         if (floor != null && floor.length() > 16) {
@@ -137,7 +137,7 @@ public class WardAdvancedConfigService {
     }
 
     public List<NurseZoneView> listNurseZones(String wardId) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         long wardKey = ConfigChecks.requiredId(wardId, "病区编号");
         WardEntity ward = requireWard(wardKey);
         assertWardRead(actor, ward);

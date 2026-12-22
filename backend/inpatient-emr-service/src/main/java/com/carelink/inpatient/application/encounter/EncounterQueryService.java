@@ -63,7 +63,7 @@ public class EncounterQueryService {
             int page,
             int size
     ) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         requirePage(page, size);
         String normalizedStatus = normalizeStatus(status);
         Long ward = optionalId(wardId, "病区编号");
@@ -89,12 +89,12 @@ public class EncounterQueryService {
     }
 
     public Encounter get(String encounterId) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         return EncounterModels.toEncounter(requireEncounter(requiredId(encounterId, "住院记录编号")));
     }
 
     public List<BedAssignment> bedAssignments(String encounterId) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         long id = requiredId(encounterId, "住院记录编号");
         requireEncounter(id);
         List<BedAssignmentEntity> rows = assignmentMapper.selectList(new LambdaQueryWrapper<BedAssignmentEntity>()
@@ -112,7 +112,7 @@ public class EncounterQueryService {
             int page,
             int size
     ) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         requirePage(page, size);
         long id = requiredId(encounterId, "住院记录编号");
         InpatientEncounterEntity encounter = requireEncounter(id);
@@ -142,7 +142,7 @@ public class EncounterQueryService {
     }
 
     public InpatientSummary summary(String encounterId) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         Encounter encounter = get(encounterId);
         List<String> diagnosis = encounter.admissionDiagnosisName() == null || encounter.admissionDiagnosisName().isBlank()
                 ? List.of()

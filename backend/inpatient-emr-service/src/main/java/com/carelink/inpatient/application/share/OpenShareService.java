@@ -107,7 +107,7 @@ public class OpenShareService {
 
     /** J-01：住院摘要（有效医嘱 + 对外可见归档病历 + 脱敏时间轴）。 */
     public InpatientSummary summary(String inpatientNo) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         OpenShareRules.assertScope(actor, OpenShareRules.SCOPE_INPATIENT_READ);
         flush();
         InpatientEncounterEntity encounter = requireEncounterByInpatientNo(inpatientNo);
@@ -144,7 +144,7 @@ public class OpenShareService {
 
     /** J-02：住院状态（Encounter 视图）。 */
     public Encounter status(String inpatientNo) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         OpenShareRules.assertScope(actor, OpenShareRules.SCOPE_INPATIENT_READ);
         flush();
         InpatientEncounterEntity encounter = requireEncounterByInpatientNo(inpatientNo);
@@ -159,7 +159,7 @@ public class OpenShareService {
             String careLevelId,
             Boolean isolationRequired
     ) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         OpenShareRules.assertScope(actor, OpenShareRules.SCOPE_BED_READ);
         long wardKey = OpenShareRules.parseId(wardId, "病区编号");
         flush();
@@ -241,7 +241,7 @@ public class OpenShareService {
 
     /** J-04：有效医嘱，只返回 ACTIVE。 */
     public List<Order> activeOrders(String encounterId) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         OpenShareRules.assertScope(actor, OpenShareRules.SCOPE_ORDER_READ);
         long encounterKey = OpenShareRules.parseId(encounterId, "住院记录编号");
         flush();
@@ -252,7 +252,7 @@ public class OpenShareService {
 
     /** J-05：对外只读病历元数据，未归档草稿不外露，质控退回仅露有效版本提醒。 */
     public List<EmrRecord> emrRecords(String encounterId, String recordType, String status) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         OpenShareRules.assertScope(actor, OpenShareRules.SCOPE_EMR_READ);
         long encounterKey = OpenShareRules.parseId(encounterId, "住院记录编号");
         flush();
@@ -263,7 +263,7 @@ public class OpenShareService {
 
     /** J-06：只读读取护士工作量日统计，绝不触发重算或写库。 */
     public List<NurseWorkload> workload(String wardId, String date, String shiftCode) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         OpenShareRules.assertScope(actor, OpenShareRules.SCOPE_WORKLOAD_READ);
         long wardKey = OpenShareRules.parseId(wardId, "病区编号");
         LocalDate day = OpenShareRules.dateOrToday(date, clock);

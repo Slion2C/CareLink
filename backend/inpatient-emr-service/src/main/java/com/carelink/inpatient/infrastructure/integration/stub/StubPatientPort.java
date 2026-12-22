@@ -1,7 +1,9 @@
 package com.carelink.inpatient.infrastructure.integration.stub;
 
+import com.carelink.inpatient.application.allergy.LocalAllergyLookup;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -11,6 +13,7 @@ import java.util.List;
 
 /**
  * 本地患者桩。P-UNKNOWN 的医保保持 null，过敏状态保持 UNKNOWN，查询失败不返回空列表冒充无过敏。
+ * v2.0 起优先读取沈组本地过敏主域档案，本地无档案时回退既有测试桩。
  */
 @Component
 @ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "local-stub", matchIfMissing = true)
@@ -20,6 +23,20 @@ public class StubPatientPort implements PatientPort {
     static final String UNKNOWN = "P-UNKNOWN";
     static final String FORBIDDEN = "P-FORBIDDEN";
     static final String FAIL = "P-FAIL";
+
+    private final LocalAllergyLookup localAllergies;
+
+    /**
+     * 无参构造供既有单元测试直接实例化，不依赖 Spring 上下文与本地过敏查询。
+     */
+    public StubPatientPort() {
+        this.localAllergies = null;
+    }
+
+    @Autowired
+    public StubPatientPort(LocalAllergyLookup localAllergies) {
+        this.localAllergies = localAllergies;
+    }
 
     @Override
     public PatientBasic getPatientBasic(String patientId, PatientAccessContext access) {
@@ -65,11 +82,17 @@ public class StubPatientPort implements PatientPort {
         if (patientId == null || patientId.isBlank()) {
             throw new DomainExceptions.ValidationException("患者编号不能为空");
         }
-        if (FAIL.equals(patientId)) {
+        if (FAIL.equals(patientId) || "10004".equals(patientId)) {
             throw new DomainExceptions.ExternalServiceException("过敏查询失败");
         }
-        if (FORBIDDEN.equals(patientId)) {
+        if (FORBIDDEN.equals(patientId) || "10003".equals(patientId)) {
             throw new DomainExceptions.AccessDeniedForResourceException("无权查询患者过敏 " + patientId);
+        }
+        if (localAllergies != null) {
+            AllergyProfile local = localAllergies.lookup(patientId);
+            if (local != null) {
+                return local;
+            }
         }
         if (UNKNOWN.equals(patientId) || "10002".equals(patientId)) {
             return new AllergyProfile("UNKNOWN", List.of());
@@ -77,18 +100,39 @@ public class StubPatientPort implements PatientPort {
         if (NORMAL.equals(patientId) || "10001".equals(patientId)) {
             return new AllergyProfile("NONE_KNOWN", List.of());
         }
-        if ("10003".equals(patientId)) {
-            throw new DomainExceptions.AccessDeniedForResourceException("无权查询患者过敏 " + patientId);
-        }
-        if ("10004".equals(patientId)) {
-            throw new DomainExceptions.ExternalServiceException("过敏服务暂不可用");
-        }
         if ("10005".equals(patientId)) {
             return new AllergyProfile("HAS_ALLERGY", List.of(new AllergyItem(
                     "ALG-10005", "DRUG", "青霉素", "皮疹伴呼吸困难", "SEVERE", "CLINICAL", "ACTIVE"
             )));
         }
         throw new DomainExceptions.ResourceNotFoundException("患者不存在: " + patientId);
+    }
+
+    @Override
+    public SelfCheckResult verifySelf(String patientId, String userId) {
+        if (FAIL.equals(patientId) || "10004".equals(patientId)) {
+            throw new DomainExceptions.ExternalServiceException("患者本人关系校验失败");
+        }
+        if (FORBIDDEN.equals(patientId) || "10003".equals(patientId)) {
+            return new SelfCheckResult(false);
+        }
+        if (patientId == null || patientId.isBlank()) {
+            throw new DomainExceptions.ValidationException("患者编号不能为空");
+        }
+        String pid;
+        try {
+            long value = Long.parseLong(patientId.trim());
+            if (value <= 0) {
+                throw new NumberFormatException("non-positive");
+            }
+            pid = Long.toString(value);
+        } catch (NumberFormatException ex) {
+            throw new DomainExceptions.ValidationException("患者编号必须为正整数");
+        }
+        if (userId == null || userId.isBlank()) {
+            return new SelfCheckResult(false);
+        }
+        return new SelfCheckResult(pid.equals(userId.trim()));
     }
 
     private static void requireAccess(PatientAccessContext access) {

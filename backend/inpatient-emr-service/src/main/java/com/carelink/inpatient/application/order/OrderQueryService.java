@@ -55,7 +55,7 @@ public class OrderQueryService {
     }
 
     public PageResult<Order> list(String encounterId, String status, String orderType, int page, int size) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         long id = OrderRules.parseId(encounterId, "住院记录编号");
         int pageNo = OrderRules.page(page);
         int pageSize = OrderRules.size(size);
@@ -81,7 +81,7 @@ public class OrderQueryService {
     }
 
     public Order get(String orderId) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         flush();
         return load(OrderRules.parseId(orderId, "医嘱编号"));
     }

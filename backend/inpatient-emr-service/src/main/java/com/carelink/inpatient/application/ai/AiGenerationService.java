@@ -7,6 +7,7 @@ import com.carelink.inpatient.application.ai.AiModels.GenerationTask;
 import com.carelink.inpatient.application.ai.RagRanking.GuidelineHit;
 import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
 import com.carelink.inpatient.application.ai.RagRanking.Retrieval;
+import com.carelink.inpatient.application.allergy.AllergyStatusText;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.PersistenceFailures;
 import com.carelink.inpatient.application.consultation.ConsultationAccess;
@@ -372,6 +373,14 @@ public class AiGenerationService {
         input.put("instruction", instruction);
         input.put("allergyStatus", allergies.allergyStatus());
         input.put("ragDegraded", retrieval.degraded());
+        var allergyInput = input.putArray("allergies");
+        for (PatientPort.AllergyItem item : allergies.items()) {
+            ObjectNode row = allergyInput.addObject();
+            row.put("allergen", EmrRedactor.redact(item.allergenName(), secrets));
+            row.put("severity", item.severity());
+            row.put("status", item.status());
+            row.put("statusLabel", AllergyStatusText.label(item.status()));
+        }
         var guidelineNode = input.putArray("guidelineHits");
         for (GuidelineHit hit : retrieval.guidelines()) {
             ObjectNode item = guidelineNode.addObject();
@@ -717,6 +726,7 @@ public class AiGenerationService {
             row.put("allergen", EmrRedactor.redact(item.allergenName(), secrets));
             row.put("severity", item.severity());
             row.put("status", item.status());
+            row.put("statusLabel", AllergyStatusText.label(item.status()));
         }
         var guidelineNode = input.putArray("guidelineHits");
         for (GuidelineHit hit : retrieval.guidelines()) {

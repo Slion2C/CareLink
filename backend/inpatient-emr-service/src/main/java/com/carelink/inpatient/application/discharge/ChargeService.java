@@ -127,7 +127,7 @@ public class ChargeService {
     }
 
     public PageResult<ChargeItem> list(String encounterId, String status, int page, int size) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
         assertWard(actor, encounter);
         int safePage = Math.max(page, 1);
@@ -171,7 +171,7 @@ public class ChargeService {
     }
 
     public AccountSummary account(String encounterId) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
         assertWard(actor, encounter);
         List<InpatientChargeItemEntity> rows = chargeMapper.selectList(new LambdaQueryWrapper<InpatientChargeItemEntity>()

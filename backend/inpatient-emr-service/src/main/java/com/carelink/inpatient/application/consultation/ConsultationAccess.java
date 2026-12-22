@@ -64,6 +64,7 @@ public class ConsultationAccess {
     }
 
     public void assertOutpatientReader(AuthenticatedActor actor, RegistrationSummary summary) {
+        requireStaffActor(actor);
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return;
         }
@@ -71,6 +72,7 @@ public class ConsultationAccess {
     }
 
     public StaffPort.DoctorBrief assertOutpatientDoctor(AuthenticatedActor actor, RegistrationSummary summary) {
+        requireStaffActor(actor);
         StaffPort.DoctorBrief doctor = requireDoctor(actor, summary.departmentId());
         if (summary.doctorId() == null || summary.doctorId().isBlank()
                 || !summary.doctorId().equals(doctor.doctorId())) {
@@ -84,6 +86,7 @@ public class ConsultationAccess {
     }
 
     public InpatientEncounterEntity requireInpatient(AuthenticatedActor actor, long encounterId) {
+        requireStaffActor(actor);
         InpatientEncounterEntity encounter = encounterMapper.selectById(encounterId);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
@@ -106,6 +109,7 @@ public class ConsultationAccess {
     }
 
     public StaffPort.DoctorBrief assertResponsible(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        requireStaffActor(actor);
         String departmentId = encounter.getAdmittingDepartmentId() == null
                 ? null
                 : Long.toString(encounter.getAdmittingDepartmentId());
@@ -125,6 +129,7 @@ public class ConsultationAccess {
     }
 
     public StaffPort.DoctorBrief assertCanWrite(AuthenticatedActor actor, ConsultationRecordEntity row) {
+        requireStaffActor(actor);
         if (row == null) {
             throw new DomainExceptions.ResourceNotFoundException("问诊记录不存在");
         }
@@ -144,6 +149,7 @@ public class ConsultationAccess {
     }
 
     public void assertGenerationVisible(AuthenticatedActor actor, Long registrationId, Long requestedBy) {
+        requireStaffActor(actor);
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return;
         }
@@ -164,6 +170,7 @@ public class ConsultationAccess {
     }
 
     public StaffPort.DoctorBrief requireDoctor(AuthenticatedActor actor, String departmentId) {
+        requireStaffActor(actor);
         StaffPort.DoctorIdentity identity;
         try {
             identity = staffPort.getDoctorByUser(actor.userId());
@@ -177,6 +184,12 @@ public class ConsultationAccess {
             return staffPort.getDoctor(identity.doctorId(), departmentId);
         } catch (DomainExceptions.ResourceNotFoundException ex) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
+        }
+    }
+
+    private static void requireStaffActor(AuthenticatedActor actor) {
+        if (actor == null || !actor.isStaff()) {
+            throw new DomainExceptions.AccessDeniedForResourceException("患者角色不能访问工作人员问诊接口");
         }
     }
 

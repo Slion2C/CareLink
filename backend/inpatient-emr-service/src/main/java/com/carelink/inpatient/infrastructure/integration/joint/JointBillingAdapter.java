@@ -34,4 +34,12 @@ public class JointBillingAdapter implements BillingPort {
         RemoteEnvelope<RefundView> envelope = pay.refund(idempotencyKey, request);
         return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
     }
+
+    @Override
+    public ClosePayOrderView closePayOrder(ClosePayOrderRequest request, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        RemoteEnvelope<ClosePayOrderView> envelope =
+                pay.closePayOrder(request.payOrderNo(), idempotencyKey, request);
+        return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+    }
 }

@@ -173,7 +173,7 @@ public class DoctorAssignmentService {
     }
 
     public List<DoctorAssignment> history(String encounterId) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         long id = requiredId(encounterId, "住院记录编号");
         requireEncounter(id);
         List<DoctorAssignmentEntity> rows = assignmentMapper.selectList(new LambdaQueryWrapper<DoctorAssignmentEntity>()

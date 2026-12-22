@@ -10,25 +10,38 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * AGY 领域边界契约红灯测试（严禁 Grok 删改断言）：
- * 验证 7 角色 RBAC 权限边界、PAY-C01 费用项类型映射、以及 7 个住院 AI 场景编码。
+ * 验证 8 角色（7 住院/管理角色 + v2.0 患者自助角色 PATIENT）RBAC 权限边界、
+ * PAY-C01 费用项类型映射、以及 7 个住院 AI 场景编码。
  */
 class RoleCodeAndPortContractTest {
 
     @Test
-    @DisplayName("7 角色 RBAC：ADMIN 严禁拥有病历签字权，超上限加床仅 CHIEF 可审批")
+    @DisplayName("8 角色 RBAC：ADMIN 与 PATIENT 严禁拥有病历签字/医嘱校对/加床审批权，过敏复核仅限医生三角色")
     void rbacSevenRolesBoundariesMustHold() {
-        assertThat(RoleCode.values()).hasSize(7);
+        assertThat(RoleCode.values()).hasSize(8);
         assertThat(RoleCode.ADMIN.canSignEmr()).isFalse();
+        assertThat(RoleCode.PATIENT.canSignEmr()).isFalse();
         assertThat(RoleCode.RESIDENT.canSignEmr()).isFalse();
         assertThat(RoleCode.ATTENDING.canSignEmr()).isTrue();
         assertThat(RoleCode.CHIEF.canSignEmr()).isTrue();
 
         assertThat(RoleCode.HEAD_NURSE.canApproveOverflowTemporaryBed()).isFalse();
+        assertThat(RoleCode.PATIENT.canApproveOverflowTemporaryBed()).isFalse();
         assertThat(RoleCode.CHIEF.canApproveOverflowTemporaryBed()).isTrue();
 
         assertThat(RoleCode.NURSE.canVerifyOrder()).isTrue();
         assertThat(RoleCode.HEAD_NURSE.canVerifyOrder()).isTrue();
         assertThat(RoleCode.ADMIN.canVerifyOrder()).isFalse();
+        assertThat(RoleCode.PATIENT.canVerifyOrder()).isFalse();
+
+        assertThat(RoleCode.RESIDENT.isAllergyReviewer()).isTrue();
+        assertThat(RoleCode.ATTENDING.isAllergyReviewer()).isTrue();
+        assertThat(RoleCode.CHIEF.isAllergyReviewer()).isTrue();
+        assertThat(RoleCode.NURSE.isAllergyReviewer()).isFalse();
+        assertThat(RoleCode.HEAD_NURSE.isAllergyReviewer()).isFalse();
+        assertThat(RoleCode.QC_OFFICER.isAllergyReviewer()).isFalse();
+        assertThat(RoleCode.ADMIN.isAllergyReviewer()).isFalse();
+        assertThat(RoleCode.PATIENT.isAllergyReviewer()).isFalse();
     }
 
     @Test

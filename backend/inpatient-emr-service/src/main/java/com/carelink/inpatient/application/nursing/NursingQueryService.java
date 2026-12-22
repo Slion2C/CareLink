@@ -67,7 +67,7 @@ public class NursingQueryService {
             int page,
             int size
     ) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         long wardKey = NursingRules.parseId(wardId, "病区编号");
         LocalDate day = NursingRules.dateOrToday(date, clock);
         String shift = NursingRules.optionalOneOf(shiftCode, NursingRules.SHIFTS, "班次");
@@ -90,7 +90,7 @@ public class NursingQueryService {
     }
 
     public List<NurseWorkload> workload(String wardId, String date, String shiftCode) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         long wardKey = NursingRules.parseId(wardId, "病区编号");
         LocalDate day = NursingRules.dateOrToday(date, clock);
         String shift = NursingRules.optionalOneOf(shiftCode, NursingRules.SHIFTS, "班次");

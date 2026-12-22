@@ -77,7 +77,7 @@ public class RagConfigService {
     }
 
     public List<RagKnowledgeDocView> listRagDocs(String sourceType, String status) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         flush();
         LambdaQueryWrapper<RagKnowledgeDocEntity> query = new LambdaQueryWrapper<RagKnowledgeDocEntity>()
                 .orderByAsc(RagKnowledgeDocEntity::getDocCode)
@@ -130,7 +130,7 @@ public class RagConfigService {
     }
 
     public List<RagSkillView> listRagSkills() {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         flush();
         return skillMapper.selectList(new LambdaQueryWrapper<RagSkillEntity>()
                         .orderByAsc(RagSkillEntity::getSkillCode)

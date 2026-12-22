@@ -72,6 +72,73 @@ class StubBillingPortSafetyTest {
     }
 
     @Test
+    void closePayOrderIsConcurrentIdempotentAndRejectsConflictsAndPaidOrders() throws Exception {
+        BillingPort.PaymentItem examItem = new BillingPort.PaymentItem(
+                "9001", "EXAM_FEE", "胸部CT", new BigDecimal("260.00"), BigDecimal.ONE, new BigDecimal("260.00"));
+        BillingPort.PaymentCreateRequest examOrder = new BillingPort.PaymentCreateRequest(
+                BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-RACE", "U-10001", "P-10001",
+                "门诊检查费用", new BigDecimal("260.00"), List.of(examItem));
+        BillingPort.PayOrderView created = port.createPayOrder(examOrder);
+        BillingPort.ClosePayOrderRequest close = new BillingPort.ClosePayOrderRequest(
+                created.payOrderNo(), BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-RACE",
+                BillingPort.CLOSE_REASON_EXAM_CANCEL);
+
+        int threads = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CyclicBarrier barrier = new CyclicBarrier(threads);
+        try {
+            List<Future<BillingPort.ClosePayOrderView>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    barrier.await();
+                    return port.closePayOrder(close, "close-same-key");
+                }));
+            }
+            String closedAt = null;
+            for (Future<BillingPort.ClosePayOrderView> future : futures) {
+                BillingPort.ClosePayOrderView view = future.get();
+                assertThat(view.status()).isEqualTo("CLOSED");
+                if (closedAt == null) {
+                    closedAt = view.closedAt().toString();
+                }
+                assertThat(view.closedAt().toString()).isEqualTo(closedAt);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(port.queryPayOrder(created.payOrderNo()).status()).isEqualTo("CLOSED");
+
+        BillingPort.ClosePayOrderRequest differentBody = new BillingPort.ClosePayOrderRequest(
+                created.payOrderNo(), BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-OTHER",
+                BillingPort.CLOSE_REASON_EXAM_CANCEL);
+        assertThatThrownBy(() -> port.closePayOrder(differentBody, "close-same-key"))
+                .isInstanceOf(DomainExceptions.IdempotencyConflictException.class);
+        assertThatThrownBy(() -> port.closePayOrder(differentBody, "close-other-key"))
+                .isInstanceOf(DomainExceptions.StateConflictException.class);
+
+        BillingPort.PayOrderView paid = port.createPayOrder(new BillingPort.PaymentCreateRequest(
+                BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-PAID", "U-10001", "P-10001",
+                "门诊检查费用", new BigDecimal("260.00"), List.of(examItem)));
+        port.markPaid(paid.payOrderNo());
+        assertThatThrownBy(() -> port.closePayOrder(new BillingPort.ClosePayOrderRequest(
+                paid.payOrderNo(), BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-PAID",
+                BillingPort.CLOSE_REASON_EXAM_CANCEL)))
+                .isInstanceOf(DomainExceptions.StateConflictException.class);
+
+        BillingPort.PayOrderView refunded = port.createPayOrder(new BillingPort.PaymentCreateRequest(
+                BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-REFUND", "U-10001", "P-10001",
+                "门诊检查费用", new BigDecimal("260.00"), List.of(examItem)));
+        port.markPaid(refunded.payOrderNo());
+        port.refundPayOrder(new BillingPort.RefundRequest(
+                refunded.payOrderNo(), BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-REFUND",
+                BillingPort.REFUND_REASON_EXAM_CANCEL, "取消"));
+        assertThatThrownBy(() -> port.closePayOrder(new BillingPort.ClosePayOrderRequest(
+                refunded.payOrderNo(), BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-REFUND",
+                BillingPort.CLOSE_REASON_EXAM_CANCEL)))
+                .isInstanceOf(DomainExceptions.StateConflictException.class);
+    }
+
+    @Test
     void explicitIdempotencyKeyMustBeOneToSixtyFourCharacters() {
         BillingPort.PaymentItem item = line("100.00", "2", "200.00");
         BillingPort.PaymentCreateRequest request = order("JS-KEY", "U-10001", "P-10001", "住院结算费用", item);

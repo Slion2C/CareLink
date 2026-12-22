@@ -40,4 +40,22 @@ class StubPatientPortAllergyTest {
                         assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
         assertThat(port.verifyAccess("10001", access).allowed()).isTrue();
     }
+
+    @Test
+    void verifySelfValidatesPositivePatientIdAndFailsClosed() {
+        assertThat(port.verifySelf("10001", "10001").isSelf()).isTrue();
+        assertThat(port.verifySelf("10001", "10002").isSelf()).isFalse();
+        assertThat(port.verifySelf("10003", "10003").isSelf()).isFalse();
+        assertThat(port.verifySelf("P-FORBIDDEN", "10003").isSelf()).isFalse();
+        assertThatThrownBy(() -> port.verifySelf("10004", "10004"))
+                .isInstanceOf(DomainExceptions.ExternalServiceException.class);
+        assertThatThrownBy(() -> port.verifySelf("P-FAIL", "P-FAIL"))
+                .isInstanceOf(DomainExceptions.ExternalServiceException.class);
+        assertThatThrownBy(() -> port.verifySelf("abc", "abc"))
+                .isInstanceOf(DomainExceptions.ValidationException.class);
+        assertThatThrownBy(() -> port.verifySelf("0", "0"))
+                .isInstanceOf(DomainExceptions.ValidationException.class);
+        assertThatThrownBy(() -> port.verifySelf("-1", "-1"))
+                .isInstanceOf(DomainExceptions.ValidationException.class);
+    }
 }

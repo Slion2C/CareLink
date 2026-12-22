@@ -73,7 +73,7 @@ class StubBoundaryTest {
                 "81001", "BED_FEE", "床位费", new BigDecimal("100.00"), new BigDecimal("1.0000"), new BigDecimal("100.00")))
                 .isInstanceOf(DomainExceptions.ValidationException.class);
         assertThatThrownBy(() -> new BillingPort.PaymentItem(
-                "81001", "DRUG_FEE", "药费", new BigDecimal("100.00"), new BigDecimal("1"), new BigDecimal("100.00")))
+                "81001", "UNKNOWN_FEE", "未知费用", new BigDecimal("100.00"), new BigDecimal("1"), new BigDecimal("100.00")))
                 .isInstanceOf(DomainExceptions.ValidationException.class);
     }
 }

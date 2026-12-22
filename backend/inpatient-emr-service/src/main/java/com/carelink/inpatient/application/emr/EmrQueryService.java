@@ -71,7 +71,7 @@ public class EmrQueryService {
             int page,
             int size
     ) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         long id = EmrRules.parseId(encounterId, "住院记录编号");
         int safePage = EmrRules.page(page);
         int safeSize = EmrRules.size(size);
@@ -91,7 +91,7 @@ public class EmrQueryService {
     }
 
     public PageResult<EmrRecord> listOutpatient(String registrationId, String recordType, String status, int page, int size) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         long id = EmrRules.parseId(registrationId, "挂号单编号");
         int safePage = EmrRules.page(page);
         int safeSize = EmrRules.size(size);
@@ -104,14 +104,14 @@ public class EmrQueryService {
     }
 
     public EmrRecord get(String recordId) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         flush();
         EmrRecordEntity record = requireRecord(EmrRules.parseId(recordId, "病历编号"));
         return EmrViews.record(record, notice(record));
     }
 
     public List<EmrVersion> versions(String recordId) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
         requireRecord(id);
@@ -124,7 +124,7 @@ public class EmrQueryService {
     }
 
     public EmrVersion version(String recordId, int versionNo) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         if (versionNo < 1) {
             throw new DomainExceptions.ValidationException("版本号必须大于等于 1");
         }
@@ -135,7 +135,7 @@ public class EmrQueryService {
     }
 
     public EmrDiff diff(String recordId, int fromVersion, int toVersion) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         if (fromVersion < 1 || toVersion < 1) {
             throw new DomainExceptions.ValidationException("版本号必须大于等于 1");
         }
@@ -150,7 +150,7 @@ public class EmrQueryService {
     }
 
     public List<EmrEvidence> evidence(String recordId, Integer versionNo) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
         EmrRecordEntity record = requireRecord(id);
@@ -175,7 +175,7 @@ public class EmrQueryService {
     }
 
     public List<EmrConflict> conflicts(String recordId) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
         requireRecord(id);

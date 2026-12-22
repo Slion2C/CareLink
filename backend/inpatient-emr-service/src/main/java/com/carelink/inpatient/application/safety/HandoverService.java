@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.safety;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.carelink.inpatient.application.allergy.AllergyStatusText;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.HandoverItem;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.HandoverReport;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
@@ -178,20 +179,39 @@ public class HandoverService {
                             null
                     )
             );
+            String pending = profile == null ? "" : pendingDetail(profile.items());
             if (profile == null || profile.allergyStatus() == null || profile.allergyStatus().isBlank()
                     || "UNKNOWN".equals(profile.allergyStatus())) {
                 allergyStatus = "UNKNOWN";
-                allergyText = "过敏史未知";
+                allergyText = pending.isEmpty() ? "过敏史未知" : "过敏史未知（待核：" + pending + "）";
             } else if ("HAS_ALLERGY".equals(profile.allergyStatus())) {
-                allergyStatus = "HAS_ALLERGY";
-                String detail = allergyDetail(profile);
-                allergyText = detail.isEmpty() ? "有过敏史（明细未返回）" : "有过敏史：" + detail;
+                String confirmed = confirmedDetail(profile.items());
+                if (confirmed.isEmpty()) {
+                    if (!pending.isEmpty()) {
+                        allergyStatus = "UNKNOWN";
+                        allergyText = "过敏史未知（待核：" + pending + "）";
+                    } else {
+                        allergyStatus = "HAS_ALLERGY";
+                        allergyText = "有过敏史（明细未返回）";
+                    }
+                } else {
+                    allergyStatus = "HAS_ALLERGY";
+                    String detail = allergyDetail(profile);
+                    allergyText = detail.isEmpty() ? "有过敏史（明细未返回）" : "有过敏史：" + detail;
+                }
             } else if ("NONE_KNOWN".equals(profile.allergyStatus())) {
-                allergyStatus = "NONE_KNOWN";
-                allergyText = "无已知过敏";
+                if (!pending.isEmpty()) {
+                    allergyStatus = "UNKNOWN";
+                    allergyText = "过敏史未知（待核：" + pending + "）";
+                } else {
+                    allergyStatus = "NONE_KNOWN";
+                    allergyText = "无已知过敏";
+                }
             } else {
                 allergyStatus = profile.allergyStatus();
-                allergyText = "过敏史状态：" + profile.allergyStatus();
+                allergyText = pending.isEmpty()
+                        ? "过敏史状态：" + profile.allergyStatus()
+                        : "过敏史状态：" + profile.allergyStatus() + "（待核：" + pending + "）";
             }
         } catch (RuntimeException ex) {
             allergyStatus = "FETCH_FAILED";
@@ -491,12 +511,38 @@ public class HandoverService {
     }
 
     private static String allergyDetail(PatientPort.AllergyProfile profile) {
-        if (profile.items() == null || profile.items().isEmpty()) {
+        String confirmed = confirmedDetail(profile.items());
+        String pending = pendingDetail(profile.items());
+        if (confirmed.isEmpty()) {
+            return pending.isEmpty() ? "" : "待核：" + pending;
+        }
+        if (pending.isEmpty()) {
+            return confirmed;
+        }
+        return confirmed + "；待核：" + pending;
+    }
+
+    private static String confirmedDetail(List<PatientPort.AllergyItem> items) {
+        return formatAllergyItems(items, true);
+    }
+
+    private static String pendingDetail(List<PatientPort.AllergyItem> items) {
+        return formatAllergyItems(items, false);
+    }
+
+    private static String formatAllergyItems(List<PatientPort.AllergyItem> items, boolean confirmed) {
+        if (items == null || items.isEmpty()) {
             return "";
         }
         List<String> parts = new ArrayList<>();
-        for (PatientPort.AllergyItem item : profile.items()) {
+        for (PatientPort.AllergyItem item : items) {
             if (item == null || item.allergenName() == null || item.allergenName().isBlank()) {
+                continue;
+            }
+            boolean matched = confirmed
+                    ? AllergyStatusText.isConfirmed(item.status())
+                    : AllergyStatusText.isPending(item.status());
+            if (!matched) {
                 continue;
             }
             String part = item.allergenName();

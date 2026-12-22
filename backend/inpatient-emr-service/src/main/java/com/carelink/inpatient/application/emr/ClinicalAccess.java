@@ -21,6 +21,9 @@ public final class ClinicalAccess {
         if (actor == null) {
             throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
         }
+        if (!actor.isStaff()) {
+            throw new DomainExceptions.AccessDeniedForResourceException("患者角色不能访问住院病历数据");
+        }
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return;
         }
@@ -52,6 +55,9 @@ public final class ClinicalAccess {
     ) {
         if (actor == null) {
             throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
+        }
+        if (!actor.isStaff()) {
+            throw new DomainExceptions.AccessDeniedForResourceException(OUTPATIENT_DENIED);
         }
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return;

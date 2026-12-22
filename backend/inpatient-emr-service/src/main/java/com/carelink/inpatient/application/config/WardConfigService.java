@@ -83,7 +83,7 @@ public class WardConfigService {
     }
 
     public List<WardView> listWards(String departmentId, String status) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         LambdaQueryWrapper<WardEntity> query = new LambdaQueryWrapper<WardEntity>()
                 .orderByAsc(WardEntity::getSortNo)
                 .orderByAsc(WardEntity::getId);
@@ -131,7 +131,7 @@ public class WardConfigService {
     }
 
     public List<BedView> listBeds(String wardId, String status, String roomTypeId, String bedType) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         long id = ConfigChecks.requiredId(wardId, "病区编号");
         if (wardMapper.selectById(id) == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");

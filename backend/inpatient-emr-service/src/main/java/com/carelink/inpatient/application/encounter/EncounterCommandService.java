@@ -1041,7 +1041,7 @@ public class EncounterCommandService {
     }
 
     private static AuthenticatedActor currentActor(String userId) {
-        AuthenticatedActor actor = ActorContext.requireActor();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         if (userId != null && !userId.equals(actor.userId())) {
             throw new DomainExceptions.AccessDeniedForResourceException("操作者已变化");
         }

@@ -28,6 +28,17 @@ public final class ActorContext {
         return currentActor().orElseThrow(() -> new InpatientException(ErrorCode.UNAUTHORIZED, "未登录或登录已失效"));
     }
 
+    /**
+     * 仅工作人员（除 PATIENT 外的 7 个角色）可访问既有住院/配置/开放接口；PATIENT 返回 403。
+     */
+    public static AuthenticatedActor requireStaff() {
+        AuthenticatedActor actor = requireActor();
+        if (!actor.isStaff()) {
+            throw new DomainExceptions.AccessDeniedForResourceException("患者角色不能访问工作人员接口");
+        }
+        return actor;
+    }
+
     public static AuthenticatedActor requireRole(RoleCode... roles) {
         AuthenticatedActor actor = requireActor();
         if (roles == null || roles.length == 0) {

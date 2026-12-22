@@ -7,6 +7,7 @@ import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
 import com.carelink.inpatient.application.ai.RagRanking.Retrieval;
 import com.carelink.inpatient.application.ai.AiModels.ToolExecuteRequest;
 import com.carelink.inpatient.application.ai.AiModels.ToolExecutionResult;
+import com.carelink.inpatient.application.allergy.AllergyStatusText;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveEmrRequest;
@@ -292,6 +293,7 @@ public class AiToolService {
             row.put("allergen", EmrRedactor.redact(item.allergenName(), secrets));
             row.put("severity", item.severity());
             row.put("status", item.status());
+            row.put("statusLabel", AllergyStatusText.label(item.status()));
             items.add(row);
         }
         body.put("allergies", items);

@@ -86,7 +86,7 @@ public class DictionaryConfigService {
     }
 
     public List<RoomTypeView> listRoomTypes() {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         return roomTypeMapper.selectList(new LambdaQueryWrapper<RoomTypeEntity>()
                         .orderByAsc(RoomTypeEntity::getSortNo)
                         .orderByAsc(RoomTypeEntity::getId))
@@ -118,7 +118,7 @@ public class DictionaryConfigService {
     }
 
     public List<CareLevelView> listCareLevels() {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         return careLevelMapper.selectList(new LambdaQueryWrapper<CareLevelEntity>()
                         .orderByAsc(CareLevelEntity::getLevelOrder)
                         .orderByAsc(CareLevelEntity::getSortNo)
@@ -151,7 +151,7 @@ public class DictionaryConfigService {
     }
 
     public List<EmrTemplateView> listTemplates(String recordType, String status) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         LambdaQueryWrapper<EmrTemplateEntity> query = new LambdaQueryWrapper<EmrTemplateEntity>()
                 .orderByAsc(EmrTemplateEntity::getCode)
                 .orderByAsc(EmrTemplateEntity::getId);
@@ -187,7 +187,7 @@ public class DictionaryConfigService {
     }
 
     public List<ClinicalPathwayView> listPathways(String diagnosisCode, String status) {
-        ActorContext.requireActor();
+        ActorContext.requireStaff();
         LambdaQueryWrapper<ClinicalPathwayEntity> query = new LambdaQueryWrapper<ClinicalPathwayEntity>()
                 .orderByAsc(ClinicalPathwayEntity::getCode)
                 .orderByAsc(ClinicalPathwayEntity::getId);
