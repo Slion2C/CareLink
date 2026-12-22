@@ -226,6 +226,7 @@ describe('Past History AI Function Calling Behavior', () => {
 
     const previewHtml = await renderConsultationSection(station, pinia)
     expect(previewHtml).not.toContain('AI 调取历史病历填写')
+    expect(previewHtml).toContain('past-history-box')
     expect(previewHtml).toContain('查看完整病历')
     expect(previewHtml).toContain('get_emr_history')
     expect(previewHtml).toContain('991001')
@@ -235,6 +236,8 @@ describe('Past History AI Function Calling Behavior', () => {
     expect(previewHtml).toContain('头孢克洛')
     expect(previewHtml).toContain('追加到末尾')
     expect(previewHtml).toContain('替换原内容')
+    expect(previewHtml).toContain('建议：既往高血压3级5年；2021年腹腔镜阑尾切除术。')
+    expect(previewHtml).not.toContain('既往高血压3级5年，2021年腹腔镜阑尾切除术')
 
     station.pastHistoryTrace.value = {
       ...baseTrace,
@@ -244,6 +247,15 @@ describe('Past History AI Function Calling Behavior', () => {
     const autoHtml = await renderConsultationSection(station, pinia)
     expect(autoHtml).toContain('规则提取（本地降级）')
     expect(autoHtml).toContain('撤销填入')
+    expect(autoHtml).toContain('get_emr_history')
+    expect(autoHtml).toContain('991001')
+    expect(autoHtml).toContain('最近·详')
+    expect(autoHtml).toContain('查看完整病历')
+    expect(autoHtml).toContain('头孢克洛')
+    expect(autoHtml).not.toContain('建议填入：')
+    expect(autoHtml).not.toContain('追加到末尾')
+    expect(autoHtml).not.toContain('替换原内容')
+    expect(autoHtml).not.toContain('既往高血压3级5年，2021年腹腔镜阑尾切除术')
     station.clearPoll()
   })
 })

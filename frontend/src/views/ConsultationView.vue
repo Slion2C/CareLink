@@ -282,103 +282,119 @@ function goOutpatientStation() {
               ></textarea>
             </label>
             <div class="form-field form-field--full">
-              <div class="field-heading">
-                <span>既往史</span>
-                <span v-if="page.extractingPastHistory.value" class="trace-loading">
-                  正在自动整理历史病历…
-                </span>
-              </div>
-              <textarea
-                v-model="page.form.pastHistory"
-                :disabled="readonly"
-                rows="2"
-                maxlength="2000"
-                placeholder="既往疾病史、手术史、过敏史…"
-                aria-label="既往史"
-              ></textarea>
-              <div v-if="page.pastHistoryTrace.value" class="past-history-trace">
-                <div class="trace-head">
-                  <span class="trace-tool">
-                    {{ page.pastHistoryTrace.value.toolName || 'get_emr_history' }}
-                    · 调用编号 {{ page.pastHistoryTrace.value.toolCallId || '—' }}
-                  </span>
-                  <span
-                    class="trace-mode"
-                    :class="{ fallback: page.pastHistoryTrace.value.synthesisMode !== 'AI_FUNCTION_CALLING' }"
-                  >
-                    {{ pastHistoryModeLabel(page.pastHistoryTrace.value.synthesisMode) }}
-                  </span>
-                </div>
-                <p v-if="page.pastHistoryTrace.value.degradedReason" class="trace-degraded">
-                  {{ page.pastHistoryTrace.value.degradedReason }}
-                </p>
-                <p v-if="page.pastHistoryTrace.value.suggestedPastHistory" class="trace-suggestion">
-                  建议填入：{{ page.pastHistoryTrace.value.suggestedPastHistory }}
-                </p>
-                <div v-if="page.pastHistoryTrace.value.sources.length" class="trace-sources">
-                  <div
-                    v-for="source in page.pastHistoryTrace.value.sources"
-                    :key="source.recordId"
-                    class="trace-source"
-                  >
-                    <span v-if="source.detailTier" class="trace-tier">
-                      {{ detailTierLabel(source.detailTier) }}
+              <div class="past-history-box" :class="{ 'is-readonly': readonly }">
+                <div class="past-history-head">
+                  <span class="past-history-label">既往史</span>
+                  <div class="past-history-meta">
+                    <template v-if="page.pastHistoryTrace.value">
+                      <span class="trace-tool">
+                        {{ page.pastHistoryTrace.value.toolName || 'get_emr_history' }}
+                        · 调用编号 {{ page.pastHistoryTrace.value.toolCallId || '—' }}
+                      </span>
+                      <span
+                        class="trace-mode"
+                        :class="{ fallback: page.pastHistoryTrace.value.synthesisMode !== 'AI_FUNCTION_CALLING' }"
+                      >
+                        {{ pastHistoryModeLabel(page.pastHistoryTrace.value.synthesisMode) }}
+                      </span>
+                      <el-button
+                        v-if="['AUTO', 'APPEND', 'REPLACE'].includes(page.pastHistoryTrace.value.appliedMode)"
+                        size="small"
+                        link
+                        type="primary"
+                        class="head-undo-btn"
+                        @click="undoPastHistoryApply"
+                      >
+                        撤销填入
+                      </el-button>
+                    </template>
+                    <span v-else-if="page.extractingPastHistory.value" class="trace-loading">
+                      正在自动整理历史病历…
                     </span>
-                    <span class="trace-source-text">
-                      {{ source.recordDate || '日期未知' }} ·
-                      {{ source.title || source.recordType || '历史病历' }}
-                      <template v-if="source.status">（{{ source.status }}）</template>
-                      ：{{ source.excerpt || '无摘要' }}
-                    </span>
-                    <el-button
-                      size="small"
-                      link
-                      type="primary"
-                      class="trace-view-btn"
-                      @click="openFullRecord(source.recordId)"
-                    >
-                      查看完整病历
-                    </el-button>
                   </div>
                 </div>
-                <div v-if="page.pastHistoryTrace.value.warnings.length" class="trace-warnings">
-                  <span
-                    v-for="(warning, index) in page.pastHistoryTrace.value.warnings"
-                    :key="index"
+                <textarea
+                  v-model="page.form.pastHistory"
+                  class="past-history-input"
+                  :disabled="readonly"
+                  rows="5"
+                  maxlength="2000"
+                  placeholder="既往疾病史、手术史、过敏史…"
+                  aria-label="既往史"
+                ></textarea>
+                <template v-if="page.pastHistoryTrace.value">
+                  <div v-if="page.pastHistoryTrace.value.sources.length" class="past-history-sources">
+                    <div
+                      v-for="source in page.pastHistoryTrace.value.sources"
+                      :key="source.recordId"
+                      class="past-source-row"
+                    >
+                      <span v-if="source.detailTier" class="trace-tier">
+                        {{ detailTierLabel(source.detailTier) }}
+                      </span>
+                      <span class="past-source-main">
+                        {{ source.recordDate || '日期未知' }} ·
+                        {{ source.title || source.recordType || '历史病历' }}
+                        <template v-if="source.status">（{{ source.status }}）</template>
+                      </span>
+                      <el-button
+                        size="small"
+                        link
+                        type="primary"
+                        class="trace-view-btn"
+                        @click="openFullRecord(source.recordId)"
+                      >
+                        查看完整病历
+                      </el-button>
+                    </div>
+                  </div>
+                  <div
+                    v-if="page.pastHistoryTrace.value.degradedReason
+                      || page.pastHistoryTrace.value.warnings.length
+                      || (page.pastHistoryTrace.value.appliedMode === 'PREVIEW'
+                        && page.pastHistoryTrace.value.suggestedPastHistory)"
+                    class="past-history-foot"
                   >
-                    {{ warning }}
-                  </span>
-                </div>
-                <div class="trace-actions">
+                    <p v-if="page.pastHistoryTrace.value.degradedReason" class="trace-degraded">
+                      {{ page.pastHistoryTrace.value.degradedReason }}
+                    </p>
+                    <div v-if="page.pastHistoryTrace.value.warnings.length" class="trace-warnings">
+                      <span
+                        v-for="(warning, index) in page.pastHistoryTrace.value.warnings"
+                        :key="index"
+                      >
+                        {{ warning }}
+                      </span>
+                    </div>
+                    <div
+                      v-if="page.pastHistoryTrace.value.appliedMode === 'PREVIEW'
+                        && page.pastHistoryTrace.value.suggestedPastHistory"
+                      class="preview-bar"
+                    >
+                      <span class="preview-text">建议：{{ page.pastHistoryTrace.value.suggestedPastHistory }}</span>
+                      <span class="preview-actions">
+                        <el-button size="small" link type="primary" @click="applyPastHistoryDraft('append')">
+                          追加到末尾
+                        </el-button>
+                        <el-button size="small" link type="warning" @click="applyPastHistoryDraft('replace')">
+                          替换原内容
+                        </el-button>
+                      </span>
+                    </div>
+                  </div>
+                </template>
+                <div v-if="page.pastHistoryError.value" class="past-history-foot past-history-retry">
+                  <span>{{ page.pastHistoryError.value }}</span>
                   <el-button
-                    v-if="['AUTO', 'APPEND', 'REPLACE'].includes(page.pastHistoryTrace.value.appliedMode)"
                     size="small"
                     link
-                    @click="undoPastHistoryApply"
+                    type="primary"
+                    :disabled="readonly || page.extractingPastHistory.value"
+                    @click="retryExtractPastHistory"
                   >
-                    撤销填入
+                    重试
                   </el-button>
-                  <template v-if="page.pastHistoryTrace.value.appliedMode === 'PREVIEW'">
-                    <el-button size="small" link type="primary" @click="applyPastHistoryDraft('append')">
-                      追加到末尾
-                    </el-button>
-                    <el-button size="small" link type="warning" @click="applyPastHistoryDraft('replace')">
-                      替换原内容
-                    </el-button>
-                  </template>
                 </div>
-              </div>
-              <div v-if="page.pastHistoryError.value" class="past-history-retry">
-                <span>{{ page.pastHistoryError.value }}</span>
-                <el-button
-                  size="small"
-                  link
-                  type="primary"
-                  :disabled="readonly || page.extractingPastHistory.value"
-                  @click="retryExtractPastHistory"
-                >
-                  重试
-                </el-button>
               </div>
             </div>
             <div class="form-field form-field--full">
@@ -624,36 +640,50 @@ function goOutpatientStation() {
   color: var(--danger);
 }
 
-.field-heading {
+.past-history-box {
+  display: grid;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.past-history-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.past-history-box.is-readonly {
+  opacity: 0.88;
+}
+
+.past-history-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklch, var(--bg) 55%, var(--surface));
+  font-size: 11px;
 }
 
-.field-heading > span {
+.past-history-label {
+  flex: 0 0 auto;
   color: var(--muted);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
-.past-history-trace {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in oklch, var(--accent) 26%, var(--border));
-  border-radius: 8px;
-  background: color-mix(in oklch, var(--accent-soft) 45%, var(--surface));
-  font-size: 12px;
-}
-
-.trace-head {
+.past-history-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-end;
   flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .trace-tool {
@@ -662,11 +692,13 @@ function goOutpatientStation() {
 }
 
 .trace-mode {
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: var(--success-soft);
   color: var(--success);
+  font-size: 10px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .trace-mode.fallback {
@@ -674,35 +706,55 @@ function goOutpatientStation() {
   color: var(--warning);
 }
 
-.trace-degraded {
-  margin: 0;
-  color: var(--warning);
-}
-
-.trace-suggestion {
-  margin: 0;
-  color: var(--fg);
-  line-height: 1.55;
-}
-
 .trace-loading {
   color: var(--accent);
   font-size: 11px;
 }
 
-.trace-sources,
-.trace-warnings {
-  display: grid;
-  gap: 3px;
+.head-undo-btn {
+  padding: 0;
+  height: auto;
 }
 
-.trace-source {
+.past-history-box textarea.past-history-input {
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font: 13px/1.6 var(--font-body);
+  outline: none;
+  box-shadow: none;
+}
+
+.past-history-box textarea.past-history-input:focus {
+  border: 0;
+  box-shadow: none;
+}
+
+.past-history-box textarea.past-history-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+
+.past-history-sources {
+  display: grid;
+  gap: 3px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.past-source-row {
   display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 5px;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
   color: var(--muted);
-  line-height: 1.45;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .trace-tier {
@@ -713,33 +765,74 @@ function goOutpatientStation() {
   color: var(--accent);
   font-size: 10px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.trace-source-text {
-  flex: 1 1 200px;
+.past-source-main {
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .trace-view-btn {
   flex: 0 0 auto;
+  padding: 0;
+  height: auto;
 }
 
-.past-history-retry {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--warning);
+.past-history-foot {
+  display: grid;
+  gap: 5px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in oklch, var(--accent-soft) 30%, var(--surface));
   font-size: 11px;
+}
+
+.trace-degraded {
+  margin: 0;
+  color: var(--warning);
+}
+
+.trace-warnings {
+  display: grid;
+  gap: 2px;
 }
 
 .trace-warnings span {
   color: var(--warning);
 }
 
-.trace-actions {
+.preview-bar {
   display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
   flex-wrap: wrap;
+}
+
+.preview-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  color: var(--fg);
+  line-height: 1.55;
+}
+
+.preview-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
   gap: 4px;
+}
+
+.past-history-retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--warning);
 }
 
 .form-field textarea {
