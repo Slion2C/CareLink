@@ -277,12 +277,18 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
                 .append("2. 若 allergyStatus 为 \"UNKNOWN\"，严禁输出“无过敏”“无已知过敏”“平素体健”等结论；待核实项不得写成已确认事实；\n")
                 .append("3. 仅输出合法 JSON 对象，不要输出 Markdown 代码块围栏或额外解释。\n");
         if (pastHistory) {
-            prompt.append("本次任务为既往史提取：请总结输入 sources 中的既往疾病史、手术史与诊断要点，并仅依据 confirmedAllergyFacts 写出过敏史结论。")
+            prompt.append("本次任务为既往史提取：请严格按时间轴（visitOrder 从早到近，注明日期/次序）整理既往史，遵循越近越详细、越远越精简的梯度规则：")
+                    .append("DETAILED（最近一次，recencyRank=1）详写近况、用药、诊断与处置；")
+                    .append("SUMMARY（近期，recencyRank=2~3）概括慢病、手术与主要用药；")
+                    .append("BRIEF（早期，recencyRank>=4）一句带过核心病种或手术；")
+                    .append("同一慢病以最近一次为准，仅依据 confirmedAllergyFacts 写出过敏史结论。")
                     .append("输出 JSON 格式：{\"draftText\":\"...\",\"warnings\":[]}");
             return prompt.toString();
         }
         switch (scene) {
-            case EMR_GENERATION -> prompt.append("本次任务为病历草稿生成（EMR_GENERATION）。输出 JSON 格式：{\"draftText\":\"...\",\"warnings\":[]}");
+            case EMR_GENERATION -> prompt.append("本次任务为病历草稿生成（EMR_GENERATION）。请输出多章节结构化 JSON：")
+                    .append("{\"draftText\":\"...\",\"sections\":{\"chiefComplaint\":\"...\",\"presentIllness\":\"...\",\"pastHistory\":\"...\",\"diagnosis\":\"...\",\"treatmentPlan\":\"...\"},\"warnings\":[]}。")
+                    .append("严禁编造生命体征、未查检验结果或 UNKNOWN 过敏结论。");
             case ORDER_REVIEW -> prompt.append("本次任务为医嘱预审（ORDER_REVIEW）。输出 JSON 格式：{\"explanation\":\"...\",\"warnings\":[]}");
             case DOCTOR_INTENT -> prompt.append("本次任务为医生意图解析（DOCTOR_INTENT）。输出 JSON 格式：{\"actions\":[],\"warnings\":[]}");
             case HANDOVER_SUMMARY -> prompt.append("本次任务为交班汇总（HANDOVER_SUMMARY）。输出 JSON 格式：{\"items\":[{\"encounterId\":\"...\",\"recommendation\":\"...\"}]}");

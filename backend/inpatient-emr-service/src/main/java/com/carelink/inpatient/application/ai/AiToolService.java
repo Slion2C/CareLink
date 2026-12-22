@@ -514,20 +514,51 @@ public class AiToolService {
                 .orderByDesc(EmrRecordEntity::getRecordDate)
                 .orderByDesc(EmrRecordEntity::getId)
                 .last("LIMIT 5"));
+        int total = records.size();
         List<Map<String, Object>> sources = new ArrayList<>();
-        List<String> historyPoints = new ArrayList<>();
-        for (EmrRecordEntity record : records) {
+        List<Map<String, Object>> aiSources = new ArrayList<>();
+        for (int idx = 0; idx < total; idx++) {
+            EmrRecordEntity record = records.get(idx);
             EmrRecordVersionEntity version = record.getCurrentVersionId() == null
                     ? null : versionMapper.selectById(record.getCurrentVersionId());
-            String excerpt = extractHistoryExcerpt(version, record.getTitle(), secrets);
+            int recencyRank = idx + 1;
+            int visitOrder = total - idx;
+            String detailTier = recencyRank == 1 ? "DETAILED" : (recencyRank <= 3 ? "SUMMARY" : "BRIEF");
+            Map<String, String> sectionMap = structuredSections(version, secrets);
+            String excerpt = tierHistoryExcerpt(detailTier, version, record.getTitle(), sectionMap, secrets);
+            String title = EmrRedactor.redact(record.getTitle() == null ? "" : record.getTitle(), secrets);
+            String recordDate = record.getRecordDate() == null ? null : record.getRecordDate().toString();
             Map<String, Object> source = new LinkedHashMap<>();
             source.put("recordId", EmrIds.text(record.getId()));
             source.put("recordType", record.getRecordType());
-            source.put("recordDate", record.getRecordDate() == null ? null : record.getRecordDate().toString());
-            source.put("title", EmrRedactor.redact(record.getTitle() == null ? "" : record.getTitle(), secrets));
+            source.put("recordDate", recordDate);
+            source.put("title", title);
             source.put("status", record.getStatus());
             source.put("excerpt", excerpt);
+            source.put("visitOrder", visitOrder);
+            source.put("recencyRank", recencyRank);
+            source.put("detailTier", detailTier);
             sources.add(source);
+
+            Map<String, Object> aiSource = new LinkedHashMap<>();
+            aiSource.put("recordId", EmrIds.text(record.getId()));
+            aiSource.put("recordType", record.getRecordType());
+            aiSource.put("recordDate", recordDate);
+            aiSource.put("title", title);
+            aiSource.put("status", record.getStatus());
+            aiSource.put("excerpt", excerpt);
+            aiSource.put("visitOrder", visitOrder);
+            aiSource.put("recencyRank", recencyRank);
+            aiSource.put("detailTier", detailTier);
+            if ("DETAILED".equals(detailTier) && !sectionMap.isEmpty()) {
+                aiSource.put("sections", sectionMap);
+            }
+            aiSources.add(aiSource);
+        }
+        aiSources.sort(java.util.Comparator.comparingInt(row -> ((Number) row.get("visitOrder")).intValue()));
+        List<String> historyPoints = new ArrayList<>();
+        for (Map<String, Object> aiSource : aiSources) {
+            String excerpt = aiSource.get("excerpt") == null ? "" : String.valueOf(aiSource.get("excerpt"));
             if (!excerpt.isBlank()) {
                 historyPoints.add(excerpt);
             }
@@ -558,14 +589,24 @@ public class AiToolService {
             ObjectNode input = writes.objectMapper.createObjectNode();
             input.put("allergyStatus", allergyStatus);
             ArrayNode sourceNodes = input.putArray("sources");
-            for (Map<String, Object> source : sources) {
+            for (Map<String, Object> source : aiSources) {
                 ObjectNode node = sourceNodes.addObject();
-                node.put("recordId", String.valueOf(source.get("recordId")));
+                node.put("recordId", nullableText(source.get("recordId")));
                 node.put("recordType", nullableText(source.get("recordType")));
                 node.put("recordDate", nullableText(source.get("recordDate")));
                 node.put("title", nullableText(source.get("title")));
                 node.put("status", nullableText(source.get("status")));
                 node.put("excerpt", nullableText(source.get("excerpt")));
+                node.put("visitOrder", ((Number) source.get("visitOrder")).intValue());
+                node.put("recencyRank", ((Number) source.get("recencyRank")).intValue());
+                node.put("detailTier", nullableText(source.get("detailTier")));
+                Object sectionsValue = source.get("sections");
+                if (sectionsValue instanceof Map<?, ?> sectionEntries) {
+                    ObjectNode sectionsNode = node.putObject("sections");
+                    for (Map.Entry<?, ?> entry : sectionEntries.entrySet()) {
+                        sectionsNode.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+                    }
+                }
             }
             ArrayNode factsNode = input.putArray("confirmedAllergyFacts");
             for (String fact : confirmedFacts) {
@@ -702,54 +743,96 @@ public class AiToolService {
         return null;
     }
 
-    private String extractHistoryExcerpt(
+    private Map<String, String> structuredSections(EmrRecordVersionEntity version, List<String> secrets) {
+        Map<String, String> sections = new LinkedHashMap<>();
+        if (version == null || version.getContentJson() == null || version.getContentJson().isBlank()) {
+            return sections;
+        }
+        try {
+            JsonNode root = ConfigJson.read(writes.objectMapper, version.getContentJson());
+            JsonNode array = root == null ? null : root.get("sections");
+            if (array != null && array.isArray()) {
+                for (JsonNode section : array) {
+                    String code = section.path("code").asText("").trim();
+                    String title = section.path("title").asText("").trim();
+                    String content = section.path("content").asText("");
+                    if (content.isBlank()) {
+                        content = sectionFieldsText(section.path("fields"));
+                    }
+                    if (content.isBlank()) {
+                        continue;
+                    }
+                    String key = !code.isEmpty() ? code : (!title.isEmpty() ? title : "section" + (sections.size() + 1));
+                    sections.putIfAbsent(key, EmrRedactor.redact(content.trim(), secrets));
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 内容无法解析时继续回退 plainText/标题
+        }
+        return sections;
+    }
+
+    private String tierHistoryExcerpt(
+            String detailTier,
             EmrRecordVersionEntity version,
             String fallbackTitle,
+            Map<String, String> sections,
             List<String> secrets
     ) {
-        List<String> matched = new ArrayList<>();
-        if (version != null && version.getContentJson() != null && !version.getContentJson().isBlank()) {
-            try {
-                JsonNode root = ConfigJson.read(writes.objectMapper, version.getContentJson());
-                JsonNode sections = root == null ? null : root.get("sections");
-                if (sections != null && sections.isArray()) {
-                    for (JsonNode section : sections) {
-                        String code = section.path("code").asText("");
-                        String title = section.path("title").asText("");
-                        if (!matchesHistorySection(code, title)) {
-                            continue;
-                        }
-                        String content = section.path("content").asText("");
-                        if (content.isBlank()) {
-                            content = sectionFieldsText(section.path("fields"));
-                        }
-                        if (!content.isBlank()) {
-                            matched.add(content.trim());
-                        }
-                    }
+        List<String> parts = new ArrayList<>();
+        int maxLength;
+        if ("DETAILED".equals(detailTier)) {
+            maxLength = 500;
+            for (String content : sections.values()) {
+                if (content != null && !content.isBlank()) {
+                    parts.add(content.trim());
                 }
-            } catch (RuntimeException ignored) {
-                // 内容无法解析时继续回退 plainText/标题
+            }
+        } else if ("SUMMARY".equals(detailTier)) {
+            maxLength = 240;
+            for (Map.Entry<String, String> entry : sections.entrySet()) {
+                if (matchesSummarySection(entry.getKey()) && entry.getValue() != null && !entry.getValue().isBlank()) {
+                    parts.add(entry.getValue().trim());
+                }
+            }
+        } else {
+            maxLength = 100;
+            for (Map.Entry<String, String> entry : sections.entrySet()) {
+                if (matchesBriefSection(entry.getKey()) && entry.getValue() != null && !entry.getValue().isBlank()) {
+                    parts.add(entry.getValue().trim());
+                }
             }
         }
         String excerpt;
-        if (!matched.isEmpty()) {
-            excerpt = String.join("；", new LinkedHashSet<>(matched));
+        if (!parts.isEmpty()) {
+            excerpt = String.join("；", new LinkedHashSet<>(parts));
         } else if (version != null && version.getPlainText() != null && !version.getPlainText().isBlank()) {
             excerpt = version.getPlainText().trim();
         } else {
             excerpt = fallbackTitle == null ? "" : fallbackTitle.trim();
         }
         excerpt = EmrRedactor.redact(excerpt, secrets);
-        return excerpt.length() > 240 ? excerpt.substring(0, 240) : excerpt;
+        return excerpt.length() > maxLength ? excerpt.substring(0, maxLength) : excerpt;
     }
 
-    private static boolean matchesHistorySection(String code, String title) {
-        String normalizedCode = normalizeAlias(code);
-        String normalizedTitle = normalizeAlias(title);
+    private static boolean matchesSummarySection(String key) {
+        String normalized = normalizeAlias(key);
         for (String alias : List.of(
-                "pasthistory", "既往史", "diagnosis", "初步诊断", "出院诊断", "surgery", "手术史")) {
-            if (normalizedCode.contains(alias) || normalizedTitle.contains(alias)) {
+                "pasthistory", "既往史", "diagnosis", "初步诊断", "出院诊断",
+                "surgery", "手术史", "medication", "drug", "用药", "处方",
+                "treatmentplan", "处理计划")) {
+            if (normalized.contains(alias)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesBriefSection(String key) {
+        String normalized = normalizeAlias(key);
+        for (String alias : List.of(
+                "diagnosis", "初步诊断", "出院诊断", "surgery", "手术史", "pasthistory", "既往史")) {
+            if (normalized.contains(alias)) {
                 return true;
             }
         }

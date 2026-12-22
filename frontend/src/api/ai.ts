@@ -92,6 +92,9 @@ export interface EmrHistorySourceItem {
   title?: string | null
   status?: string | null
   excerpt?: string | null
+  visitOrder?: number
+  recencyRank?: number
+  detailTier?: 'DETAILED' | 'SUMMARY' | 'BRIEF'
 }
 
 export interface EmrHistoryToolPayload {

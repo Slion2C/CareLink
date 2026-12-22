@@ -1,20 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
 import PhysicalExamEditor from '@/components/consultation/PhysicalExamEditor.vue'
+import EmrFullRecordDrawer from '@/components/emr/EmrFullRecordDrawer.vue'
 import {
   isConsultationReadonly,
   templatesForConsultationTrack,
   useConsultations,
   validateConsultationForAi,
 } from '@/composables/useConsultations'
+import { useEmrFullViewer } from '@/composables/useEmrFullViewer'
 import { safeMessage } from '@/composables/clinicalAsync'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
 const auth = useAuthStore()
 const page = useConsultations()
+const fullViewer = useEmrFullViewer()
 const pageTitle = computed(() => {
   if (auth.isOutpatientWorkspace) return '门诊问病'
   if (auth.isInpatientWorkspace) return '住院问病'
@@ -25,17 +28,18 @@ const recordDate = ref(new Date().toISOString().slice(0, 10))
 const missing = computed(() => validateConsultationForAi(page.form))
 const readonly = computed(() => isConsultationReadonly(page.current.value?.status))
 const visibleTemplates = computed(() => templatesForConsultationTrack(page.templates.value, page.category.value))
-const canExtractPastHistory = computed(() => {
-  if (readonly.value || page.extractingPastHistory.value) {
-    return false
-  }
-  return page.category.value === 'INPATIENT'
-    ? Boolean(page.encounterId.value.trim())
-    : Boolean(page.registrationId.value.trim())
-})
+const linkedRecordId = computed(() =>
+  page.generation.value?.recordId || page.current.value?.emrRecordId || null)
 
 function pastHistoryModeLabel(mode: string | null | undefined): string {
   return mode === 'AI_FUNCTION_CALLING' ? 'AI Function Calling 总结' : '规则提取（本地降级）'
+}
+
+function detailTierLabel(tier: string | null | undefined): string {
+  if (tier === 'DETAILED') return '最近·详'
+  if (tier === 'SUMMARY') return '近期·中'
+  if (tier === 'BRIEF') return '早期·简'
+  return ''
 }
 
 const statusTone = computed(() => {
@@ -73,6 +77,14 @@ watch(visibleTemplates, (list) => {
   }
 })
 
+watch([
+  () => page.category.value,
+  () => page.encounterId.value,
+  () => page.registrationId.value,
+], () => {
+  fullViewer.reset()
+}, { flush: 'sync' })
+
 onMounted(async () => {
   try {
     await page.loadLookups()
@@ -82,19 +94,50 @@ onMounted(async () => {
   }
 })
 
+onUnmounted(() => {
+  fullViewer.dispose()
+})
+
 async function reload() {
   try {
     await page.load()
+    if (!readonly.value && page.form.pastHistory.trim() === '') {
+      await page.extractPastHistory({ silent: true })
+    }
   } catch (error) {
     safeMessage('error', error instanceof Error ? error.message : '问诊加载失败')
   }
 }
 
-async function extractPastHistory() {
-  if (!canExtractPastHistory.value) {
+async function retryExtractPastHistory() {
+  if (readonly.value) {
     return
   }
   await page.extractPastHistory()
+}
+
+function openFullRecord(recordId: string | null | undefined) {
+  if (!recordId) {
+    return
+  }
+  void fullViewer.openRecord(recordId)
+}
+
+function editFullRecord() {
+  const record = fullViewer.record.value
+  if (!record) {
+    return
+  }
+  fullViewer.close()
+  void router.push({
+    path: '/emr',
+    query: {
+      category: record.emrCategory || page.category.value,
+      encounterId: record.encounterId ?? '',
+      registrationId: record.registrationId ?? '',
+      recordId: record.recordId,
+    },
+  })
 }
 
 function applyPastHistoryDraft(mode: 'append' | 'replace') {
@@ -241,16 +284,9 @@ function goOutpatientStation() {
             <div class="form-field form-field--full">
               <div class="field-heading">
                 <span>既往史</span>
-                <el-button
-                  size="small"
-                  type="primary"
-                  plain
-                  :loading="page.extractingPastHistory.value"
-                  :disabled="!canExtractPastHistory"
-                  @click="extractPastHistory"
-                >
-                  {{ page.extractingPastHistory.value ? '正在调取历史病历…' : 'AI 调取历史病历填写' }}
-                </el-button>
+                <span v-if="page.extractingPastHistory.value" class="trace-loading">
+                  正在自动整理历史病历…
+                </span>
               </div>
               <textarea
                 v-model="page.form.pastHistory"
@@ -280,16 +316,30 @@ function goOutpatientStation() {
                   建议填入：{{ page.pastHistoryTrace.value.suggestedPastHistory }}
                 </p>
                 <div v-if="page.pastHistoryTrace.value.sources.length" class="trace-sources">
-                  <span
+                  <div
                     v-for="source in page.pastHistoryTrace.value.sources"
                     :key="source.recordId"
                     class="trace-source"
                   >
-                    {{ source.recordDate || '日期未知' }} ·
-                    {{ source.title || source.recordType || '历史病历' }}
-                    <template v-if="source.status">（{{ source.status }}）</template>
-                    ：{{ source.excerpt || '无摘要' }}
-                  </span>
+                    <span v-if="source.detailTier" class="trace-tier">
+                      {{ detailTierLabel(source.detailTier) }}
+                    </span>
+                    <span class="trace-source-text">
+                      {{ source.recordDate || '日期未知' }} ·
+                      {{ source.title || source.recordType || '历史病历' }}
+                      <template v-if="source.status">（{{ source.status }}）</template>
+                      ：{{ source.excerpt || '无摘要' }}
+                    </span>
+                    <el-button
+                      size="small"
+                      link
+                      type="primary"
+                      class="trace-view-btn"
+                      @click="openFullRecord(source.recordId)"
+                    >
+                      查看完整病历
+                    </el-button>
+                  </div>
                 </div>
                 <div v-if="page.pastHistoryTrace.value.warnings.length" class="trace-warnings">
                   <span
@@ -317,6 +367,18 @@ function goOutpatientStation() {
                     </el-button>
                   </template>
                 </div>
+              </div>
+              <div v-if="page.pastHistoryError.value" class="past-history-retry">
+                <span>{{ page.pastHistoryError.value }}</span>
+                <el-button
+                  size="small"
+                  link
+                  type="primary"
+                  :disabled="readonly || page.extractingPastHistory.value"
+                  @click="retryExtractPastHistory"
+                >
+                  重试
+                </el-button>
               </div>
             </div>
             <div class="form-field form-field--full">
@@ -400,6 +462,13 @@ function goOutpatientStation() {
               取消生成
             </el-button>
             <el-button
+              size="small"
+              :disabled="!linkedRecordId"
+              @click="openFullRecord(linkedRecordId)"
+            >
+              查看完整病历
+            </el-button>
+            <el-button
               v-if="page.current.value?.emrRecordId"
               size="small"
               @click="openEmr"
@@ -409,6 +478,7 @@ function goOutpatientStation() {
           </div>
         </div>
       </section>
+      <EmrFullRecordDrawer :viewer="fullViewer" @edit="editFullRecord" />
     </div>
   </AppShell>
 </template>
@@ -615,6 +685,11 @@ function goOutpatientStation() {
   line-height: 1.55;
 }
 
+.trace-loading {
+  color: var(--accent);
+  font-size: 11px;
+}
+
 .trace-sources,
 .trace-warnings {
   display: grid;
@@ -622,8 +697,39 @@ function goOutpatientStation() {
 }
 
 .trace-source {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 5px;
   color: var(--muted);
   line-height: 1.45;
+}
+
+.trace-tier {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--fg-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.trace-source-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.trace-view-btn {
+  flex: 0 0 auto;
+}
+
+.past-history-retry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warning);
+  font-size: 11px;
 }
 
 .trace-warnings span {

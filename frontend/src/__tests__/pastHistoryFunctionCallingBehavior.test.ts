@@ -182,7 +182,7 @@ describe('Past History AI Function Calling Behavior', () => {
     station.clearPoll()
   })
 
-  it('renders AI past-history button and Function Calling trace card via SSR', async () => {
+  it('renders auto past-history timeline trace card and lazy full-record trigger via SSR', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const auth = useAuthStore()
@@ -212,6 +212,9 @@ describe('Past History AI Function Calling Behavior', () => {
           title: '门诊复诊病历',
           status: 'SIGNED',
           excerpt: '既往高血压3级5年，2021年腹腔镜阑尾切除术',
+          visitOrder: 4,
+          recencyRank: 1,
+          detailTier: 'DETAILED',
         },
       ],
       warnings: ['过敏项「头孢克洛」为待核实状态，待医生现场核实'],
@@ -222,11 +225,13 @@ describe('Past History AI Function Calling Behavior', () => {
     station.pastHistoryTrace.value = baseTrace
 
     const previewHtml = await renderConsultationSection(station, pinia)
-    expect(previewHtml).toContain('AI 调取历史病历填写')
+    expect(previewHtml).not.toContain('AI 调取历史病历填写')
+    expect(previewHtml).toContain('查看完整病历')
     expect(previewHtml).toContain('get_emr_history')
     expect(previewHtml).toContain('991001')
     expect(previewHtml).toContain('AI Function Calling 总结')
     expect(previewHtml).toContain('门诊复诊病历')
+    expect(previewHtml).toContain('最近·详')
     expect(previewHtml).toContain('头孢克洛')
     expect(previewHtml).toContain('追加到末尾')
     expect(previewHtml).toContain('替换原内容')

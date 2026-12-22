@@ -97,6 +97,7 @@ export function useConsultations() {
   const saving = ref(false)
   const extractingPastHistory = ref(false)
   const pastHistoryTrace = ref<PastHistoryTrace | null>(null)
+  const pastHistoryError = ref('')
   const errorMessage = ref('')
   const form = reactive<ConsultationForm>({
     chiefComplaint: '',
@@ -139,6 +140,7 @@ export function useConsultations() {
     saving.value = false
     extractingPastHistory.value = false
     pastHistoryTrace.value = null
+    pastHistoryError.value = ''
     return token
   }
 
@@ -171,6 +173,7 @@ export function useConsultations() {
     saving.value = false
     extractingPastHistory.value = false
     pastHistoryTrace.value = null
+    pastHistoryError.value = ''
     clearTimer()
   })
 
@@ -417,11 +420,17 @@ export function useConsultations() {
     })
   }
 
-  async function extractPastHistory(options?: { patientId?: string }): Promise<PastHistoryTrace | null> {
+  async function extractPastHistory(options?: { patientId?: string; silent?: boolean }): Promise<PastHistoryTrace | null> {
+    const silent = options?.silent === true
+    if (silent && (isConsultationReadonly(current.value?.status) || form.pastHistory.trim().length > 0)) {
+      return null
+    }
     const track = category.value
     const id = track === 'INPATIENT' ? encounterId.value.trim() : registrationId.value.trim()
     if (!id) {
-      safeMessage('warning', track === 'INPATIENT' ? '请先选择住院记录' : '请先填写挂号单号')
+      if (!silent) {
+        safeMessage('warning', track === 'INPATIENT' ? '请先选择住院记录' : '请先填写挂号单号')
+      }
       return null
     }
     const cleanPatientId = (options?.patientId ?? '').trim()
@@ -446,7 +455,10 @@ export function useConsultations() {
     const alive = () => asyncScopeAllows(pastHistoryScope, token, category.value === track && scopeId() === id)
     extractingPastHistory.value = true
     pastHistoryTrace.value = null
-    errorMessage.value = ''
+    pastHistoryError.value = ''
+    if (!silent) {
+      errorMessage.value = ''
+    }
     const key = stableWriteKey(pastHistoryWriteBag, {
       action: 'extractPastHistory',
       track,
@@ -490,10 +502,17 @@ export function useConsultations() {
         previousPastHistory,
       }
       pastHistoryTrace.value = trace
+      pastHistoryError.value = ''
       return trace
     } catch (error) {
       if (alive()) {
-        fail(toErrorMessage(error, 'AI 调取历史病历失败'))
+        const message = toErrorMessage(error, 'AI 调取历史病历失败')
+        if (silent) {
+          pastHistoryError.value = message
+        } else {
+          pastHistoryError.value = message
+          fail(message)
+        }
       }
       return null
     } finally {
@@ -544,6 +563,7 @@ export function useConsultations() {
     resetWriteKey(pastHistoryWriteBag)
     extractingPastHistory.value = false
     pastHistoryTrace.value = null
+    pastHistoryError.value = ''
     current.value = null
     generation.value = null
     errorMessage.value = ''
@@ -567,6 +587,7 @@ export function useConsultations() {
     saving,
     extractingPastHistory,
     pastHistoryTrace,
+    pastHistoryError,
     errorMessage,
     form,
     lockedTrack,

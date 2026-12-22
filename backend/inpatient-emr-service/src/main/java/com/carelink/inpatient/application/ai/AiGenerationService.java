@@ -56,6 +56,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -64,6 +65,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -187,10 +189,10 @@ public class AiGenerationService {
                 });
         if (created.get()) {
             long generationId = EmrIds.parse(queued.generationId(), "生成任务编号");
-            executor.execute(() -> run(new Job(
+            dispatch(new Job(
                     generationId, encounterIdValue, template.getId(), recordType, command.recordDate(),
                     instruction, existing, List.copyOf(additionalSourceIds), snapshot,
-                    null, null, ConsultationRules.INPATIENT, encounter.getPatientId(), encounter.getAdmittingDepartmentId())));
+                    null, null, ConsultationRules.INPATIENT, encounter.getPatientId(), encounter.getAdmittingDepartmentId()));
         }
         return queued;
     }
@@ -263,7 +265,7 @@ public class AiGenerationService {
                 });
         if (created.get()) {
             long generationId = EmrIds.parse(queued.generationId(), "生成任务编号");
-            executor.execute(() -> run(new Job(
+            dispatch(new Job(
                     generationId,
                     located.getEncounterId(),
                     templateHolder[0].getId(),
@@ -278,7 +280,7 @@ public class AiGenerationService {
                     located.getEmrCategory(),
                     located.getPatientId(),
                     located.getDepartmentId()
-            )));
+            ));
         }
         return queued;
     }
@@ -316,6 +318,15 @@ public class AiGenerationService {
                     PersistenceFailures.update(() -> generationMapper.updateById(row), "生成任务冲突");
                     return toTask(row);
                 }));
+    }
+
+    private void dispatch(Job job) {
+        // 测试或外层事务中异步线程无法看到未提交的生成任务，同步执行确保同一事务可见；生产无外层事务时保持异步。
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            run(job);
+        } else {
+            executor.execute(() -> run(job));
+        }
     }
 
     private void run(Job job) {
@@ -690,7 +701,17 @@ public class AiGenerationService {
                 PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(consultation.getEncounterId()), null);
         String patientId = EmrIds.text(consultation.getPatientId());
         PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
-        PatientPort.AllergyProfile allergies = patientPort.getAllergies(patientId, access);
+        PatientPort.AllergyProfile allergies;
+        try {
+            allergies = patientPort.getAllergies(patientId, access);
+            if (allergies == null) {
+                allergies = new PatientPort.AllergyProfile("UNKNOWN", List.of());
+            }
+        } catch (RuntimeException ex) {
+            allergies = new PatientPort.AllergyProfile("UNKNOWN", List.of());
+        }
+        String allergyStatus = allergies.allergyStatus() == null || allergies.allergyStatus().isBlank()
+                ? "UNKNOWN" : allergies.allergyStatus().trim().toUpperCase(Locale.ROOT);
         List<String> secrets = new ArrayList<>();
         if (patient.patientName() != null) {
             secrets.add(patient.patientName());
@@ -724,7 +745,7 @@ public class AiGenerationService {
         input.put("initialDiagnosis", diagnosis);
         input.put("note", note);
         input.put("instruction", instruction);
-        input.put("allergyStatus", allergies.allergyStatus());
+        input.put("allergyStatus", allergyStatus);
         input.put("ragDegraded", retrieval.degraded());
         if (retrieval.degradeReason() != null) {
             input.put("degradeReason", retrieval.degradeReason());
@@ -780,15 +801,17 @@ public class AiGenerationService {
         ));
         String warning = ai.output() == null ? "" : ai.output().path("warnings").toString();
         String draftText = ai.output() == null ? "" : ai.output().path("draftText").asText("");
+        JsonNode aiSections = aiSections(ai);
         EmrTemplateEntity template = templateMapper.selectById(job.templateId());
-        List<SectionView> sections = consultationSections(template, consultation, secrets, EmrRedactor.redact(draftText, secrets));
+        List<SectionView> sections = consultationSections(
+                template, consultation, secrets, draftText, aiSections, allergyStatus);
         ObjectNode manifest = writes.objectMapper.createObjectNode();
         manifest.put("ragDegraded", retrieval.degraded());
         manifest.put("degraded", retrieval.degraded());
         if (retrieval.degradeReason() != null) {
             manifest.put("degradeReason", retrieval.degradeReason());
         }
-        manifest.put("allergyStatus", allergies.allergyStatus() == null ? "" : allergies.allergyStatus());
+        manifest.put("allergyStatus", allergyStatus);
         manifest.put("chiefComplaint", chief);
         manifest.put("presentIllness", present);
         manifest.put("pastHistory", past);
@@ -1012,7 +1035,9 @@ public class AiGenerationService {
             EmrTemplateEntity template,
             ConsultationRecordEntity consultation,
             List<String> secrets,
-            String draftText
+            String draftText,
+            JsonNode aiSections,
+            String allergyStatus
     ) {
         List<SectionView> sections = new ArrayList<>();
         JsonNode schema = template == null ? null : ConfigJson.read(writes.objectMapper, template.getSectionSchemaJson());
@@ -1021,32 +1046,122 @@ public class AiGenerationService {
             for (JsonNode node : nodes) {
                 String code = node.path("code").asText("section");
                 String title = node.path("title").asText(code);
-                sections.add(new SectionView(code, title, redactField(sectionText(code, consultation, draftText), secrets)));
+                String content = consultationSectionContent(
+                        code, consultation, secrets, draftText, aiSections, allergyStatus);
+                sections.add(new SectionView(code, title, content));
             }
         }
         if (sections.isEmpty()) {
-            sections.add(new SectionView("chiefComplaint", "主诉", redactField(consultation.getChiefComplaint(), secrets)));
-            sections.add(new SectionView("presentIllness", "现病史", redactField(firstText(draftText, consultation.getPresentIllness()), secrets)));
-            sections.add(new SectionView("pastHistory", "既往史", redactField(consultation.getPastHistory(), secrets)));
-            sections.add(new SectionView("initialDiagnosis", "初步诊断", redactField(consultation.getInitialDiagnosis(), secrets)));
+            sections.add(new SectionView("chiefComplaint", "主诉", consultationSectionContent(
+                    "chiefComplaint", consultation, secrets, draftText, aiSections, allergyStatus)));
+            sections.add(new SectionView("presentIllness", "现病史", consultationSectionContent(
+                    "presentIllness", consultation, secrets, draftText, aiSections, allergyStatus)));
+            sections.add(new SectionView("pastHistory", "既往史", consultationSectionContent(
+                    "pastHistory", consultation, secrets, draftText, aiSections, allergyStatus)));
+            sections.add(new SectionView("physicalExam", "体格检查", consultationSectionContent(
+                    "physicalExam", consultation, secrets, draftText, aiSections, allergyStatus)));
+            sections.add(new SectionView("initialDiagnosis", "初步诊断", consultationSectionContent(
+                    "initialDiagnosis", consultation, secrets, draftText, aiSections, allergyStatus)));
+            sections.add(new SectionView("treatmentPlan", "处理计划", consultationSectionContent(
+                    "treatmentPlan", consultation, secrets, draftText, aiSections, allergyStatus)));
+            sections.add(new SectionView("note", "问诊备注", consultationSectionContent(
+                    "note", consultation, secrets, draftText, aiSections, allergyStatus)));
         }
         return sections;
     }
 
-    private static String sectionText(String code, ConsultationRecordEntity row, String draftText) {
-        String value = switch (code) {
-            case "chiefComplaint" -> row.getChiefComplaint();
-            case "presentIllness" -> firstText(draftText, row.getPresentIllness());
-            case "pastHistory" -> row.getPastHistory();
-            case "physicalExam" -> row.getPhysicalExam();
-            case "initialDiagnosis", "diagnosis" -> row.getInitialDiagnosis();
-            case "note" -> row.getNote();
-            default -> row.getChiefComplaint();
+    private String consultationSectionContent(
+            String code,
+            ConsultationRecordEntity row,
+            List<String> secrets,
+            String draftText,
+            JsonNode aiSections,
+            String allergyStatus
+    ) {
+        String aiDraft = redactField(draftText, secrets);
+        String rowChief = redactField(row.getChiefComplaint(), secrets);
+        String rowPresent = redactField(row.getPresentIllness(), secrets);
+        String rowPast = redactField(row.getPastHistory(), secrets);
+        String rowExam = redactField(row.getPhysicalExam(), secrets);
+        String rowDiagnosis = redactField(row.getInitialDiagnosis(), secrets);
+        String rowNote = redactField(row.getNote(), secrets);
+        return switch (code) {
+            case "chiefComplaint" -> firstNonBlank(
+                    aiSectionText(aiSections, secrets, "chiefComplaint"), rowChief);
+            case "presentIllness" -> firstNonBlank(
+                    aiSectionText(aiSections, secrets, "presentIllness"), aiDraft, rowPresent);
+            case "pastHistory" -> {
+                String aiPast = aiSectionText(aiSections, secrets, "pastHistory");
+                if (aiPast.isBlank() || unsafePastHistoryClaim(aiPast, allergyStatus)) {
+                    yield rowPast;
+                }
+                yield aiPast;
+            }
+            // 医生录入的体格检查为不可变临床原值，绝对禁止 AI 改写。
+            case "physicalExam" -> rowExam;
+            case "diagnosis" -> firstNonBlank(
+                    aiSectionText(aiSections, secrets, "diagnosis"),
+                    aiSectionText(aiSections, secrets, "initialDiagnosis"),
+                    rowDiagnosis);
+            case "initialDiagnosis" -> firstNonBlank(
+                    aiSectionText(aiSections, secrets, "initialDiagnosis"),
+                    aiSectionText(aiSections, secrets, "diagnosis"),
+                    rowDiagnosis);
+            case "treatmentPlan" -> firstNonBlank(
+                    aiSectionText(aiSections, secrets, "treatmentPlan"), rowNote);
+            case "note" -> rowNote;
+            default -> aiSectionText(aiSections, secrets, code);
         };
-        if (value == null || value.isBlank()) {
-            return row.getChiefComplaint();
+    }
+
+    private static JsonNode aiSections(AiStructuredResponse ai) {
+        if (ai == null || ai.output() == null) {
+            return null;
         }
-        return value;
+        JsonNode sections = ai.output().path("sections");
+        return sections != null && sections.isObject() ? sections : null;
+    }
+
+    private static String aiSectionText(JsonNode aiSections, List<String> secrets, String code) {
+        if (aiSections == null || code == null || code.isBlank()) {
+            return "";
+        }
+        JsonNode node = aiSections.path(code);
+        if (node == null || node.isMissingNode() || node.isNull() || !node.isValueNode()) {
+            return "";
+        }
+        String text = node.asText("").trim();
+        return text.isBlank() ? "" : EmrRedactor.redact(text, secrets);
+    }
+
+    private static boolean unsafePastHistoryClaim(String text, String allergyStatus) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String status = allergyStatus == null || allergyStatus.isBlank()
+                ? "UNKNOWN" : allergyStatus.trim().toUpperCase(Locale.ROOT);
+        if (!"UNKNOWN".equals(status)) {
+            return false;
+        }
+        for (String forbidden : List.of(
+                "无过敏", "无已知", "否认过敏", "否认药物过敏", "无药物过敏", "无食物过敏", "平素体健")) {
+            if (text.contains(forbidden)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) {
+            return "";
+        }
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return "";
     }
 
     private void authorize(AuthenticatedActor actor, EmrAiGenerationEntity row) {

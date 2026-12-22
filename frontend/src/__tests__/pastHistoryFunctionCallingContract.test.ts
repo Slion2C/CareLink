@@ -123,7 +123,7 @@ describe('Past History AI Function Calling Frontend Contract', () => {
     station.clearPoll()
   })
 
-  it('exposes AI past-history Function Calling controls in consultation views with zero storageUri', () => {
+  it('exposes Function Calling timeline trace and lazy full-record trigger in consultation views with zero storageUri', () => {
     const section = readFileSync(
       resolve(srcRoot, 'components/outpatient/OutpatientConsultationSection.vue'),
       'utf8',
@@ -131,10 +131,12 @@ describe('Past History AI Function Calling Frontend Contract', () => {
     const view = readFileSync(resolve(srcRoot, 'views/ConsultationView.vue'), 'utf8')
     const aiApi = readFileSync(resolve(srcRoot, 'api/ai.ts'), 'utf8')
 
-    expect(section).toContain('AI 调取历史病历填写')
+    expect(section).toContain('查看完整病历')
     expect(section).toContain('get_emr_history')
-    expect(view).toContain('AI 调取历史病历填写')
+    expect(section).not.toContain('AI 调取历史病历填写')
+    expect(view).toContain('查看完整病历')
     expect(view).toContain('get_emr_history')
+    expect(view).not.toContain('AI 调取历史病历填写')
     expect(aiApi).toContain('/internal/inpatient/v1/ai/tools/get_emr_history:execute')
 
     for (const content of [section, view, aiApi]) {

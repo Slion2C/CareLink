@@ -158,15 +158,32 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
      */
     public void seedDemoHistoricalEmrRecords() {
         seedHistoricalRecord(
+                "EMR-DEMO-HIST-10001-0",
+                10001L,
+                59000L,
+                "OUTPATIENT_INITIAL",
+                "TPL_OUTPATIENT_INITIAL",
+                "门诊复诊病历（腹腔镜阑尾切除术后）",
+                LocalDate.of(2021, 5, 10),
+                List.of(
+                        new DemoSection("pastHistory", "既往史",
+                                "2021年行腹腔镜阑尾切除术，术后恢复良好，无术后并发症。"),
+                        new DemoSection("diagnosis", "初步诊断", "腹腔镜阑尾切除术后复诊")
+                )
+        );
+        seedHistoricalRecord(
                 "EMR-DEMO-HIST-10001-1",
                 10001L,
                 59001L,
                 "OUTPATIENT_FOLLOWUP",
                 "TPL_OUTPATIENT_FOLLOWUP",
                 "门诊复诊病历（高血压与阑尾切除术后）",
-                LocalDate.of(2026, 8, 15),
-                "既往高血压3级病史5年，规律口服氨氯地平5mg qd；2021年行腹腔镜阑尾切除术，术后恢复良好。",
-                "原发性高血压3级"
+                LocalDate.of(2024, 3, 18),
+                List.of(
+                        new DemoSection("pastHistory", "既往史",
+                                "既往高血压3级病史5年，规律口服氨氯地平5mg qd；2021年行腹腔镜阑尾切除术，术后恢复良好。"),
+                        new DemoSection("diagnosis", "初步诊断", "原发性高血压3级")
+                )
         );
         seedHistoricalRecord(
                 "EMR-DEMO-HIST-10001-2",
@@ -175,9 +192,33 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
                 "OUTPATIENT_INITIAL",
                 "TPL_OUTPATIENT_INITIAL",
                 "门诊初诊病历（2型糖尿病）",
-                LocalDate.of(2026, 10, 12),
-                "既往2型糖尿病病史2年，口服二甲双胍控制血糖，无传染病史及输血史。",
-                "2型糖尿病"
+                LocalDate.of(2026, 8, 15),
+                List.of(
+                        new DemoSection("pastHistory", "既往史",
+                                "既往2型糖尿病病史2年，口服二甲双胍控制血糖，无传染病史及输血史。"),
+                        new DemoSection("diagnosis", "初步诊断", "2型糖尿病")
+                )
+        );
+        seedHistoricalRecord(
+                "EMR-DEMO-HIST-10001-3",
+                10001L,
+                59003L,
+                "OUTPATIENT_FOLLOWUP",
+                "TPL_OUTPATIENT_FOLLOWUP",
+                "门诊复诊病历（胸闷伴血压波动）",
+                LocalDate.of(2026, 11, 28),
+                List.of(
+                        new DemoSection("chiefComplaint", "主诉", "胸前区闷胀伴血压波动2周。"),
+                        new DemoSection("presentIllness", "现病史",
+                                "患者2周前无明显诱因出现胸闷，伴血压波动，家庭自测血压最高165/98mmHg。"),
+                        new DemoSection("pastHistory", "既往史",
+                                "既往高血压3级病史，规律口服氨氯地平5mg qd；2021年行腹腔镜阑尾切除术；2型糖尿病病史，口服二甲双胍控制血糖。"),
+                        new DemoSection("physicalExam", "体格检查",
+                                "体温 36.5 ℃，脉搏 78 次/分，血压 158/94 mmHg，双肺呼吸音清。"),
+                        new DemoSection("diagnosis", "初步诊断", "高血压3级（血压波动）；2型糖尿病；胸闷待查。"),
+                        new DemoSection("treatmentPlan", "处理计划",
+                                "调整氨氯地平方案，完善心电图及血脂检查，2周后门诊随访血压。")
+                )
         );
         seedHistoricalRecord(
                 "EMR-DEMO-HIST-10005-1",
@@ -187,8 +228,11 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
                 "TPL_OUTPATIENT_INITIAL",
                 "门诊初诊病历（支气管哮喘）",
                 LocalDate.of(2026, 9, 20),
-                "既往支气管哮喘病史4年，季节性发作，无手术及外伤史。",
-                "支气管哮喘"
+                List.of(
+                        new DemoSection("pastHistory", "既往史",
+                                "既往支气管哮喘病史4年，季节性发作，无手术及外伤史。"),
+                        new DemoSection("diagnosis", "初步诊断", "支气管哮喘")
+                )
         );
     }
 
@@ -200,8 +244,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             String templateCode,
             String title,
             LocalDate recordDate,
-            String pastHistory,
-            String diagnosis
+            List<DemoSection> contentSections
     ) {
         Long existing = emrRecordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getRecordNo, recordNo));
@@ -218,16 +261,19 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
 
         ObjectNode content = objectMapper.createObjectNode();
         ArrayNode sections = content.putArray("sections");
-        sections.addObject()
-                .put("code", "pastHistory")
-                .put("title", "既往史")
-                .put("content", pastHistory);
-        sections.addObject()
-                .put("code", "diagnosis")
-                .put("title", "初步诊断")
-                .put("content", diagnosis);
+        StringBuilder plainBuilder = new StringBuilder();
+        for (DemoSection section : contentSections) {
+            sections.addObject()
+                    .put("code", section.code())
+                    .put("title", section.title())
+                    .put("content", section.content());
+            if (!plainBuilder.isEmpty()) {
+                plainBuilder.append('\n');
+            }
+            plainBuilder.append(section.title()).append("：").append(section.content());
+        }
         String contentJson = ConfigJson.write(objectMapper, content);
-        String plainText = "既往史：" + pastHistory + "\n初步诊断：" + diagnosis;
+        String plainText = plainBuilder.toString();
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         EmrRecordEntity record = new EmrRecordEntity();
@@ -481,5 +527,8 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             String severity,
             String status
     ) {
+    }
+
+    private record DemoSection(String code, String title, String content) {
     }
 }

@@ -12,7 +12,7 @@ import { useOutpatientCall } from '@/composables/useOutpatientCall'
 import { useAllergy } from '@/composables/useAllergy'
 import { useOutpatientExam } from '@/composables/useOutpatientExam'
 import { useOutpatientPrescription } from '@/composables/useOutpatientPrescription'
-import { useConsultations } from '@/composables/useConsultations'
+import { isConsultationReadonly, useConsultations } from '@/composables/useConsultations'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import {
   callDisplayPhase,
@@ -230,10 +230,22 @@ async function confirmSelectedArrival(callOverride?: OutpatientCallView | null) 
   if (consultationStation.registrationId.value !== cleanReg) {
     consultationStation.registrationId.value = cleanReg
   }
-  if (consultationStation.current.value) {
+  if (!consultationStation.current.value) {
+    await consultationStation.load({ silentNotFound: true })
+  }
+  if (registrationId.value.trim() !== cleanReg || patientId.value.trim() !== cleanPid) {
     return
   }
-  await consultationStation.load({ silentNotFound: true })
+  if (isConsultationReadonly(consultationStation.current.value?.status)) {
+    return
+  }
+  if (consultationStation.form.pastHistory.trim() !== '') {
+    return
+  }
+  await consultationStation.extractPastHistory({
+    patientId: cleanPid || undefined,
+    silent: true,
+  })
 }
 
 async function completeSelectedVisit(callOverride?: OutpatientCallView | null) {
