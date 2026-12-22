@@ -24,6 +24,7 @@ public class StubBillingPort implements BillingPort {
 
     private final ConcurrentHashMap<String, Order> byBatch = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Order> byPayOrderNo = new ConcurrentHashMap<>();
+    private final java.util.Set<String> failNextRefundPayOrderNos = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final AtomicLong sequence = new AtomicLong(1);
 
     @Override
@@ -64,6 +65,9 @@ public class StubBillingPort implements BillingPort {
         synchronized (order) {
             if (order.refund != null) {
                 return order.refund;
+            }
+            if (failNextRefundPayOrderNos.remove(order.payOrderNo)) {
+                throw new DomainExceptions.ExternalServiceException("余组退款服务暂不可用（测试模拟）");
             }
             if (!"PAID".equals(order.status)) {
                 throw new DomainExceptions.StateConflictException("只有已支付订单可以退款");
@@ -118,6 +122,14 @@ public class StubBillingPort implements BillingPort {
             order.closeKey = idempotencyKey;
             return order.closeView;
         }
+    }
+
+    /**
+     * 测试辅助：让指定支付单的下一次退款调用抛出外部依赖不可用（424），验证撤销 STOPPED 后重试。
+     */
+    public void failNextRefundOnce(String payOrderNo) {
+        require(payOrderNo);
+        failNextRefundPayOrderNos.add(payOrderNo);
     }
 
     public void markPaid(String payOrderNo) {

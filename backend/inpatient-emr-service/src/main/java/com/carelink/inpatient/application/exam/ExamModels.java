@@ -1,0 +1,104 @@
+package com.carelink.inpatient.application.exam;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+/**
+ * 门诊检查检验全闭环（SH-EXAM-01～06 / SH-CHK-01～02）请求与视图模型。
+ */
+public final class ExamModels {
+
+    private ExamModels() {
+    }
+
+    public record ExamOrderCreateRequest(
+            String clinicalDiagnosis,
+            List<ExamItemCreate> items
+    ) {
+    }
+
+    public record ExamItemCreate(
+            String medicalTechnologyId,
+            String examType,
+            String requestInfo,
+            BigDecimal quantity
+    ) {
+    }
+
+    public record ExamSubmitRequest(
+            Integer version,
+            String payerUserId
+    ) {
+    }
+
+    public record ExamCancelRequest(
+            Integer version,
+            String reason
+    ) {
+    }
+
+    public record ExamExecutionRequest(
+            String examState,
+            String equipmentId,
+            String assignReason,
+            String examResult,
+            String resultFileId,
+            String finishTime,
+            String executorDoctorId
+    ) {
+    }
+
+    public record ExamOrderView(
+            String examOrderId,
+            String examOrderNo,
+            String registrationId,
+            String patientId,
+            String doctorId,
+            String departmentId,
+            String clinicalDiagnosis,
+            String payOrderNo,
+            String payStatus,
+            String payerUserId,
+            BigDecimal totalAmount,
+            Integer itemCount,
+            Boolean allDone,
+            String adviceStatus,
+            String cancelState,
+            Integer version,
+            List<ExamRequestView> items
+    ) {
+        public ExamOrderView {
+            items = items == null ? List.of() : List.copyOf(items);
+        }
+    }
+
+    public record ExamRequestView(
+            String examRequestId,
+            String medicalTechnologyId,
+            String examType,
+            String requestInfo,
+            String itemName,
+            BigDecimal itemPrice,
+            BigDecimal quantity,
+            String examState,
+            String checkInStatus,
+            String equipmentId,
+            String assignReason,
+            String examResult,
+            String resultFileId,
+            OffsetDateTime finishTime,
+            String executorDoctorId
+    ) {
+    }
+
+    public record ExamCheckInView(
+            String examRequestId,
+            String registrationId,
+            String checkInStatus,
+            OffsetDateTime checkedInAt,
+            String payStatus,
+            String examState
+    ) {
+    }
+}

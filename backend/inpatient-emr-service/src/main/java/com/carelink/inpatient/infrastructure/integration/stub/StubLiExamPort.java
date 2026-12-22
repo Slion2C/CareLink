@@ -39,6 +39,7 @@ public class StubLiExamPort implements LiExamPort {
     private final Map<String, ExamExecutionCancelResult> cancelledOrders = new HashMap<>();
     private final Set<String> cancelRejectedOrders = new HashSet<>();
     private final Set<String> failedAdviceOrders = new HashSet<>();
+    private final Set<String> throwingAdviceOrders = new HashSet<>();
 
     @Override
     public PortPage<MedicalTechItem> listMedicalTechnologies(
@@ -198,6 +199,12 @@ public class StubLiExamPort implements LiExamPort {
         synchronized (lock) {
             ExamExecutionCancelResult existing = cancelledOrders.get(orderId);
             if (existing != null) {
+                // 已确认撤销的订单若后续又被推送执行，重复撤销仍应把新分项置为 CANCELLED。
+                for (ExamRequestState state : requests.values()) {
+                    if (orderId.equals(state.examOrderId) && !"DONE".equals(state.examState)) {
+                        state.examState = "CANCELLED";
+                    }
+                }
                 return existing;
             }
             boolean started = cancelRejectedOrders.contains(orderId)
@@ -291,6 +298,9 @@ public class StubLiExamPort implements LiExamPort {
     public LiDiagnosisAdvice getDiagnosisAdvice(String examOrderId) {
         String orderId = required(examOrderId, "检查申请单编号");
         synchronized (lock) {
+            if (throwingAdviceOrders.contains(orderId)) {
+                throw new DomainExceptions.ExternalServiceException("模拟 LI-AI-01 运行时异常");
+            }
             boolean failed = failedAdviceOrders.contains(orderId);
             return new LiDiagnosisAdvice(
                     "ADV-" + orderId,
@@ -313,6 +323,7 @@ public class StubLiExamPort implements LiExamPort {
             cancelledOrders.clear();
             cancelRejectedOrders.clear();
             failedAdviceOrders.clear();
+            throwingAdviceOrders.clear();
         }
     }
 
@@ -362,6 +373,13 @@ public class StubLiExamPort implements LiExamPort {
         String orderId = required(examOrderId, "检查申请单编号");
         synchronized (lock) {
             failedAdviceOrders.add(orderId);
+        }
+    }
+
+    public void markDiagnosisAdviceThrows(String examOrderId) {
+        String orderId = required(examOrderId, "检查申请单编号");
+        synchronized (lock) {
+            throwingAdviceOrders.add(orderId);
         }
     }
 
