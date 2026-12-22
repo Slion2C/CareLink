@@ -4,7 +4,7 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.port.AiPort;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
@@ -12,7 +12,7 @@ import reactor.core.publisher.Flux;
  * 本地 AI 桩只返回占位事件，不编造诊断、医嘱或病历事实。
  */
 @Component
-@ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "local-stub", matchIfMissing = true)
+@ConditionalOnExpression("'${carelink.integration.mode:local-stub}' == 'local-stub' and '${carelink.local-ai.enabled:false}' != 'true'")
 public class StubAiPort implements AiPort {
 
     private final ObjectMapper objectMapper;

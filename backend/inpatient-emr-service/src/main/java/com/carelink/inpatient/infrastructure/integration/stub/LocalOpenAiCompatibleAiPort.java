@@ -1,0 +1,293 @@
+package com.carelink.inpatient.infrastructure.integration.stub;
+
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.infrastructure.security.TraceContext;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 本地模拟联调模式可选的真实 OpenAI 兼容 AI 适配器（默认 DeepSeek）。
+ * 仅在 carelink.local-ai.enabled=true 时替换 StubAiPort；API Key 仅从环境变量读取。
+ */
+@Component
+@ConditionalOnExpression("'${carelink.integration.mode:local-stub}' == 'local-stub' and '${carelink.local-ai.enabled:false}' == 'true'")
+public class LocalOpenAiCompatibleAiPort implements AiPort {
+
+    private static final String PROMPT_VERSION = "local-openai-v1";
+    private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
+            new ParameterizedTypeReference<>() {
+            };
+
+    private final LocalAiProperties properties;
+    private final ObjectMapper objectMapper;
+
+    public LocalOpenAiCompatibleAiPort(LocalAiProperties properties, ObjectMapper objectMapper) {
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public AiStructuredResponse structured(AiStructuredRequest request) {
+        String requestId = request == null ? null : request.requestId();
+        InpatientAiScene scene = request == null ? null : request.sceneCode();
+        requireRequest(requestId, scene);
+        String apiKey = requireApiKey();
+
+        JsonNode input = request.input() == null ? objectMapper.createObjectNode() : request.input();
+        String inputJson;
+        try {
+            inputJson = objectMapper.writeValueAsString(input);
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ExternalServiceException("本地真实 AI 请求构造失败");
+        }
+        boolean pastHistory = scene == InpatientAiScene.EMR_GENERATION
+                && input.has("sources")
+                && input.has("confirmedAllergyFacts");
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("model", modelName());
+        payload.put("temperature", properties.getTemperature());
+        payload.put("response_format", Map.of("type", "json_object"));
+        List<Map<String, String>> messages = new ArrayList<>();
+        messages.add(Map.of("role", "system", "content", clinicalSystemPrompt(scene, pastHistory)));
+        messages.add(Map.of("role", "user", "content", "输入临床上下文 JSON：\n" + inputJson));
+        payload.put("messages", messages);
+
+        String requestJson;
+        try {
+            requestJson = objectMapper.writeValueAsString(payload);
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ExternalServiceException("本地真实 AI 请求构造失败");
+        }
+
+        long timeoutMs = properties.getTimeoutMs() <= 0 ? 25000L : properties.getTimeoutMs();
+        HttpClient httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(timeoutMs))
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofMillis(timeoutMs));
+        RestClient restClient = RestClient.builder()
+                .requestFactory(requestFactory)
+                .build();
+        String rawResponse;
+        try {
+            rawResponse = restClient.post()
+                    .uri(URI.create(endpointUrl()))
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(requestJson)
+                    .retrieve()
+                    .onStatus(HttpStatusCode::isError, (req, response) -> {
+                        throw new DomainExceptions.ExternalServiceException(
+                                "本地真实 AI 服务返回 HTTP " + response.getStatusCode().value());
+                    })
+                    .body(String.class);
+        } catch (DomainExceptions.ExternalServiceException ex) {
+            throw ex;
+        } catch (RestClientResponseException ex) {
+            throw new DomainExceptions.ExternalServiceException(
+                    "本地真实 AI 服务返回 HTTP " + ex.getStatusCode().value());
+        } catch (ResourceAccessException ex) {
+            throw new DomainExceptions.ExternalServiceException("本地真实 AI 请求超时或网络不可用");
+        } catch (RuntimeException ex) {
+            throw new DomainExceptions.ExternalServiceException("本地真实 AI 请求失败");
+        }
+
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(rawResponse == null ? "" : rawResponse);
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ExternalServiceException("本地真实 AI 返回内容无法解析为 JSON");
+        }
+        if (root == null || !root.isObject()) {
+            throw new DomainExceptions.ExternalServiceException("本地真实 AI 返回内容无法解析为 JSON");
+        }
+        String content = root.path("choices").path(0).path("message").path("content").asText("");
+        if (content == null || content.isBlank()) {
+            throw new DomainExceptions.ExternalServiceException("本地真实 AI 未返回有效内容");
+        }
+        String stripped = stripCodeFence(content);
+        JsonNode outputNode;
+        try {
+            JsonNode parsed = objectMapper.readTree(stripped);
+            if (parsed != null && parsed.isObject()) {
+                outputNode = parsed;
+            } else if (scene == InpatientAiScene.EMR_GENERATION) {
+                String text = parsed != null && parsed.isTextual() ? parsed.asText() : stripped;
+                ObjectNode wrapped = objectMapper.createObjectNode();
+                wrapped.put("draftText", text);
+                wrapped.putArray("warnings");
+                outputNode = wrapped;
+            } else {
+                throw new DomainExceptions.ExternalServiceException("本地真实 AI 返回结果不是 JSON 对象");
+            }
+        } catch (DomainExceptions.ExternalServiceException ex) {
+            throw ex;
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ExternalServiceException("本地真实 AI 返回内容无法解析为 JSON");
+        }
+        String responseModel = root.path("model").asText("");
+        String modelVersion = responseModel.isBlank() ? modelName() : responseModel.trim();
+        return new AiStructuredResponse(requestId, modelVersion, PROMPT_VERSION, outputNode);
+    }
+
+    @Override
+    public Flux<AiStreamEvent> chatStream(AiChatRequest request) {
+        String requestId = request == null ? null : request.requestId();
+        InpatientAiScene scene = request == null ? null : request.sceneCode();
+        requireRequest(requestId, scene);
+        String apiKey = requireApiKey();
+        String traceId = TraceContext.currentTraceId();
+
+        List<Map<String, String>> messages = new ArrayList<>();
+        if (request.messages() != null) {
+            for (AiMessage message : request.messages()) {
+                if (message == null) {
+                    continue;
+                }
+                Map<String, String> row = new LinkedHashMap<>();
+                row.put("role", message.role());
+                row.put("content", message.content());
+                messages.add(row);
+            }
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("model", modelName());
+        payload.put("stream", true);
+        payload.put("temperature", properties.getTemperature());
+        payload.put("messages", messages);
+
+        WebClient webClient = WebClient.builder().build();
+        return webClient.post()
+                .uri(URI.create(endpointUrl()))
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .bodyValue(payload)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, response -> Mono.just(
+                        new DomainExceptions.ExternalServiceException(
+                                "本地真实 AI 服务返回 HTTP " + response.statusCode().value())))
+                .bodyToFlux(SSE_TYPE)
+                .concatMap(sse -> toStreamEvent(requestId, traceId, sse))
+                .onErrorMap(ex -> ex instanceof DomainExceptions.ExternalServiceException
+                        ? ex
+                        : new DomainExceptions.ExternalServiceException("本地真实 AI 流式请求失败"));
+    }
+
+    private Mono<AiStreamEvent> toStreamEvent(String requestId, String traceId, ServerSentEvent<String> sse) {
+        String data = sse == null || sse.data() == null ? "" : sse.data().trim();
+        if (data.isEmpty()) {
+            return Mono.empty();
+        }
+        if ("[DONE]".equals(data)) {
+            return Mono.just(new AiStreamEvent("done", requestId, null, "stop", null, traceId));
+        }
+        try {
+            JsonNode node = objectMapper.readTree(data);
+            String delta = node.path("choices").path(0).path("delta").path("content").asText("");
+            if (delta == null || delta.isEmpty()) {
+                return Mono.empty();
+            }
+            return Mono.just(new AiStreamEvent("delta", requestId, delta, null, null, traceId));
+        } catch (JsonProcessingException ex) {
+            return Mono.error(new DomainExceptions.ExternalServiceException("本地真实 AI 事件流无法解析"));
+        }
+    }
+
+    private static void requireRequest(String requestId, InpatientAiScene sceneCode) {
+        if (requestId == null || requestId.isBlank() || sceneCode == null) {
+            throw new DomainExceptions.ValidationException("AI 请求缺少 requestId 或 sceneCode");
+        }
+    }
+
+    private String requireApiKey() {
+        String key = properties.getApiKey();
+        if (key == null || key.isBlank()) {
+            throw new DomainExceptions.ExternalServiceException("本地真实 AI 未配置 API Key");
+        }
+        return key.trim();
+    }
+
+    private String endpointUrl() {
+        String base = properties.getBaseUrl();
+        if (base == null || base.isBlank()) {
+            base = "https://api.deepseek.com/v1";
+        }
+        base = base.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base + "/chat/completions";
+    }
+
+    private String modelName() {
+        String model = properties.getModel();
+        return model == null || model.isBlank() ? "deepseek-chat" : model.trim();
+    }
+
+    private static String stripCodeFence(String content) {
+        String trimmed = content == null ? "" : content.trim();
+        if (!trimmed.startsWith("```")) {
+            return trimmed;
+        }
+        int newline = trimmed.indexOf('\n');
+        if (newline >= 0) {
+            trimmed = trimmed.substring(newline + 1);
+        } else {
+            String withoutPrefix = trimmed.substring(3);
+            int brace = withoutPrefix.indexOf('{');
+            trimmed = brace >= 0 ? withoutPrefix.substring(brace) : withoutPrefix;
+        }
+        trimmed = trimmed.trim();
+        if (trimmed.endsWith("```")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 3).trim();
+        }
+        return trimmed;
+    }
+
+    private static String clinicalSystemPrompt(InpatientAiScene scene, boolean pastHistory) {
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("你是严谨的中文临床病历与辅助决策 AI 助手。必须严格遵守：\n")
+                .append("1. 严格基于输入 JSON 中的脱敏事实输出，严禁编造输入中未出现的疾病、手术、检验结果、用药或过敏史；\n")
+                .append("2. 若 allergyStatus 为 \"UNKNOWN\"，严禁输出“无过敏”“无已知过敏”“平素体健”等结论；待核实项不得写成已确认事实；\n")
+                .append("3. 仅输出合法 JSON 对象，不要输出 Markdown 代码块围栏或额外解释。\n");
+        if (pastHistory) {
+            prompt.append("本次任务为既往史提取：请总结输入 sources 中的既往疾病史、手术史与诊断要点，并仅依据 confirmedAllergyFacts 写出过敏史结论。")
+                    .append("输出 JSON 格式：{\"draftText\":\"...\",\"warnings\":[]}");
+            return prompt.toString();
+        }
+        switch (scene) {
+            case EMR_GENERATION -> prompt.append("本次任务为病历草稿生成（EMR_GENERATION）。输出 JSON 格式：{\"draftText\":\"...\",\"warnings\":[]}");
+            case ORDER_REVIEW -> prompt.append("本次任务为医嘱预审（ORDER_REVIEW）。输出 JSON 格式：{\"explanation\":\"...\",\"warnings\":[]}");
+            case DOCTOR_INTENT -> prompt.append("本次任务为医生意图解析（DOCTOR_INTENT）。输出 JSON 格式：{\"actions\":[],\"warnings\":[]}");
+            case HANDOVER_SUMMARY -> prompt.append("本次任务为交班汇总（HANDOVER_SUMMARY）。输出 JSON 格式：{\"items\":[{\"encounterId\":\"...\",\"recommendation\":\"...\"}]}");
+            default -> prompt.append("请输出符合当前临床场景的结构化 JSON 对象。");
+        }
+        return prompt.toString();
+    }
+}

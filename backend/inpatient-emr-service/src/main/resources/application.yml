@@ -82,6 +82,13 @@ carelink:
     ward-temp-bed-limit: ${CARELINK_BED_WARD_TEMP_BED_LIMIT:2}
   emr:
     signature-secret: ${CARELINK_EMR_SIGNATURE_SECRET:}
+  local-ai:
+    enabled: ${CARELINK_LOCAL_AI_ENABLED:false}
+    base-url: ${CARELINK_LOCAL_AI_BASE_URL:https://api.deepseek.com/v1}
+    api-key: ${CARELINK_LOCAL_AI_API_KEY:}
+    model: ${CARELINK_LOCAL_AI_MODEL:deepseek-chat}
+    timeout-ms: ${CARELINK_LOCAL_AI_TIMEOUT_MS:25000}
+    temperature: ${CARELINK_LOCAL_AI_TEMPERATURE:0.2}
   common-base-url: ${CARELINK_COMMON_BASE_URL:http://localhost:8081}
   registration-base-url: ${CARELINK_REGISTRATION_BASE_URL:http://localhost:8081}
   pay-base-url: ${CARELINK_PAY_BASE_URL:http://localhost:8081}
