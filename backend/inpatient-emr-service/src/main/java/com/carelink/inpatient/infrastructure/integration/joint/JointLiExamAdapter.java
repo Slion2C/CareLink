@@ -8,6 +8,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 @Component
@@ -38,20 +40,75 @@ public class JointLiExamAdapter implements LiExamPort {
         if (size != null && (size < 1 || size > 100)) {
             throw new DomainExceptions.ValidationException("size 必须在 1～100 之间");
         }
-        return externalCall(() -> {
+        PortPage<MedicalTechItem> catalogPage = externalCall(() -> {
             RemoteEnvelope<PortPage<MedicalTechItem>> envelope =
                     li.listMedicalTechnologies(normalizedType, trimToNull(keyword), enabled, page, size);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "李组检查项目目录");
+        if (catalogPage == null) {
+            return null;
+        }
+        List<MedicalTechItem> items = catalogPage.items() == null
+                ? List.of()
+                : catalogPage.items().stream()
+                        .filter(Objects::nonNull)
+                        .map(JointLiExamAdapter::normalizeMedicalTechItem)
+                        .toList();
+        return new PortPage<>(items, catalogPage.page(), catalogPage.size(), catalogPage.total());
     }
 
     @Override
     public MedicalTechItem getMedicalTechnology(String medicalTechnologyId) {
         String id = required(medicalTechnologyId, "检查项目编号");
-        return externalCall(() -> {
+        MedicalTechItem item = externalCall(() -> {
             RemoteEnvelope<MedicalTechItem> envelope = li.getMedicalTechnology(id);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "李组检查项目详情");
+        return item == null ? null : normalizeMedicalTechItem(item);
+    }
+
+    private static MedicalTechItem normalizeMedicalTechItem(MedicalTechItem source) {
+        if (!source.enabled()) {
+            return new MedicalTechItem(
+                    source.medicalTechnologyId(),
+                    source.techName(),
+                    source.techType(),
+                    source.techPrice(),
+                    source.requiredEquipType(),
+                    source.departmentId(),
+                    false,
+                    false,
+                    "DISABLED"
+            );
+        }
+        if (source.isOrderable()) {
+            return new MedicalTechItem(
+                    source.medicalTechnologyId(),
+                    source.techName(),
+                    source.techType(),
+                    source.techPrice(),
+                    source.requiredEquipType(),
+                    source.departmentId(),
+                    true,
+                    true,
+                    null
+            );
+        }
+        String reason = source.effectiveUnavailableReason();
+        if (reason == null || reason.isBlank()) {
+            reason = "UNAVAILABLE";
+        }
+        return new MedicalTechItem(
+                source.medicalTechnologyId(),
+                source.techName(),
+                source.techType(),
+                source.techPrice(),
+                source.requiredEquipType(),
+                source.departmentId(),
+                true,
+                false,
+                reason.trim().toUpperCase(Locale.ROOT)
+        );
     }
 
     @Override

@@ -1,6 +1,7 @@
 package com.carelink.inpatient.interfaces.rest;
 
 import com.carelink.inpatient.application.exam.ExamModels.ExamCancelRequest;
+import com.carelink.inpatient.application.exam.ExamModels.ExamCatalogPageView;
 import com.carelink.inpatient.application.exam.ExamModels.ExamCheckInView;
 import com.carelink.inpatient.application.exam.ExamModels.ExamOrderCreateRequest;
 import com.carelink.inpatient.application.exam.ExamModels.ExamOrderView;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -28,6 +30,17 @@ public class OutpatientExamController {
 
     public OutpatientExamController(ExamService exams) {
         this.exams = exams;
+    }
+
+    @GetMapping("/exam-orders/catalog")
+    public ApiResponse<ExamCatalogPageView> catalog(
+            @RequestParam(value = "techType", required = false) String techType,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "enabled", required = false) Boolean enabled,
+            @RequestParam(value = "page", required = false) Integer page,
+            @RequestParam(value = "size", required = false) Integer size
+    ) {
+        return ok(exams.listExamCatalog(techType, keyword, enabled, page, size));
     }
 
     @PostMapping("/outpatient-visits/{registrationId}/exam-orders")

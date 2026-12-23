@@ -52,8 +52,9 @@ class ThreeGroupV2ReleaseAuditContractTest {
             }
         }
 
-        // v1.4 基线 120 + Wave 5 本地补充只读 H-02b (1) + Wave 7A~7C 增量 30 + PR #17 入院申请按患者反查今日挂号 (1) = 精确共 152 个业务端点
-        assertThat(businessRoutes).hasSize(152);
+        // v1.4 基线 120 + Wave 5 本地补充只读 H-02b (1) + Wave 7A~7C 增量 30 + PR #17 入院申请按患者反查今日挂号 (1)
+        // + LI-CAT-01 透传只读目录端点 (1) = 精确共 153 个业务端点
+        assertThat(businessRoutes).hasSize(153);
 
         // 逐一断言 Wave 7A~7C 全部 30 个三组联合增量接口（6 过敏 + 5 叫号 + 8 检查 + 11 处方与病历共享）
         assertThat(businessRoutes).contains(
@@ -72,7 +73,8 @@ class ThreeGroupV2ReleaseAuditContractTest {
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/call",
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/skip",
 
-                // Wave 7B-2: SH-EXAM-01~06 + SH-CHK-01~02 (8)
+                // Wave 7B-2: SH-EXAM-01~06 + SH-CHK-01~02 (8) + LI-CAT-01 可开状态只读目录透传 (1)
+                "GET /api/inpatient/v1/exam-orders/catalog",
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/exam-orders",
                 "POST /api/inpatient/v1/exam-orders/{examOrderId}/submit",
                 "POST /api/inpatient/v1/exam-orders/{examOrderId}/sync-payment",

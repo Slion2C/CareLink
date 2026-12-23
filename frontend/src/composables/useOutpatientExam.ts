@@ -3,6 +3,8 @@ import { ApiError } from '../api/client'
 import * as examApi from '../api/outpatientExam'
 import type {
   ExamCancelRequest,
+  ExamCatalogItem,
+  ExamCatalogQuery,
   ExamCheckInView,
   ExamOrderCreateRequest,
   ExamOrderView,
@@ -32,9 +34,13 @@ export function useOutpatientExam() {
   const loading = ref(false)
   const submitting = ref(false)
   const errorMessage = ref('')
+  const catalogItems = ref<ExamCatalogItem[]>([])
+  const catalogLoading = ref(false)
+  const catalogError = ref('')
 
   const scope = createAsyncScope()
   const refreshScope = createAsyncScope()
+  const catalogScope = createAsyncScope()
   const createBag: WriteKeyBag = emptyWriteKey()
   const submitBag: WriteKeyBag = emptyWriteKey()
   const syncBag: WriteKeyBag = emptyWriteKey()
@@ -50,8 +56,10 @@ export function useOutpatientExam() {
   function dispose() {
     disposeAsyncScope(scope)
     disposeAsyncScope(refreshScope)
+    disposeAsyncScope(catalogScope)
     loading.value = false
     submitting.value = false
+    catalogLoading.value = false
     writeSeq += 1
   }
 
@@ -314,6 +322,26 @@ export function useOutpatientExam() {
     }
   }
 
+  async function loadCatalog(query?: ExamCatalogQuery): Promise<void> {
+    const token = nextAsyncToken(catalogScope)
+    catalogLoading.value = true
+    catalogError.value = ''
+    try {
+      const page = await examApi.fetchExamCatalog(query ?? {})
+      if (asyncScopeAllows(catalogScope, token, true)) {
+        catalogItems.value = Array.isArray(page?.items) ? page.items : []
+      }
+    } catch (error) {
+      if (asyncScopeAllows(catalogScope, token, true)) {
+        catalogError.value = toErrorMessage(error, '检查项目目录加载失败')
+      }
+    } finally {
+      if (asyncScopeAllows(catalogScope, token, true)) {
+        catalogLoading.value = false
+      }
+    }
+  }
+
   return {
     currentOrder,
     ordersHistory,
@@ -321,12 +349,16 @@ export function useOutpatientExam() {
     loading,
     submitting,
     errorMessage,
+    catalogItems,
+    catalogLoading,
+    catalogError,
     createOrder,
     submitOrder,
     syncPayment,
     loadOrder,
     cancelOrder,
     checkInRequest,
+    loadCatalog,
     resetContext,
     dispose,
   }

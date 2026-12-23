@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -26,13 +27,15 @@ import java.util.Set;
 public class StubLiExamPort implements LiExamPort {
 
     private static final List<MedicalTechItem> TECHNOLOGIES = List.of(
-            new MedicalTechItem("21", "血常规", "INSPECTION", new BigDecimal("25.00"), "LAB", "1001", true),
-            new MedicalTechItem("35", "胸部CT", "CHECK", new BigDecimal("260.00"), "CT", "1001", true),
-            new MedicalTechItem("36", "心电图", "CHECK", new BigDecimal("45.00"), "ECG", "1001", true),
-            new MedicalTechItem("99", "停用项目", "CHECK", new BigDecimal("10.00"), "CT", "1001", false)
+            new MedicalTechItem("21", "血常规", "INSPECTION", new BigDecimal("25.00"), "LAB", "1001", true, true, null),
+            new MedicalTechItem("35", "胸部CT", "CHECK", new BigDecimal("260.00"), "CT", "1001", true, true, null),
+            new MedicalTechItem("36", "心电图", "CHECK", new BigDecimal("45.00"), "ECG", "1001", true, true, null),
+            new MedicalTechItem("99", "停用项目", "CHECK", new BigDecimal("10.00"), "CT", "1001", false, false, "DISABLED")
     );
 
     private final Object lock = new Object();
+    private final Map<String, MedicalTechItem> demoTechnologies = new LinkedHashMap<>();
+    private final Map<String, OrderableOverride> orderableOverrides = new HashMap<>();
     private final Map<String, PushRecord> pushedByKey = new HashMap<>();
     private final Map<String, ExamRequestState> requests = new LinkedHashMap<>();
     private final Set<String> knownOrders = new HashSet<>();
@@ -56,18 +59,21 @@ public class StubLiExamPort implements LiExamPort {
         }
         String typeFilter = trimToNull(techType);
         String keywordFilter = trimToNull(keyword);
-        List<MedicalTechItem> matched = TECHNOLOGIES.stream()
-                .filter(item -> typeFilter == null || typeFilter.equals(item.techType()))
-                .filter(item -> keywordFilter == null
-                        || item.techName().contains(keywordFilter)
-                        || item.medicalTechnologyId().contains(keywordFilter))
-                .filter(item -> enabled == null || item.enabled() == enabled)
-                .toList();
-        int from = (safePage - 1) * safeSize;
-        List<MedicalTechItem> items = from >= matched.size()
-                ? List.of()
-                : matched.subList(from, Math.min(from + safeSize, matched.size()));
-        return new PortPage<>(items, safePage, safeSize, matched.size());
+        synchronized (lock) {
+            List<MedicalTechItem> matched = allTechnologies().stream()
+                    .map(this::applyOverrideAndNormalize)
+                    .filter(item -> typeFilter == null || typeFilter.equals(item.techType()))
+                    .filter(item -> keywordFilter == null
+                            || item.techName().contains(keywordFilter)
+                            || item.medicalTechnologyId().contains(keywordFilter))
+                    .filter(item -> enabled == null || item.enabled() == enabled)
+                    .toList();
+            int from = (safePage - 1) * safeSize;
+            List<MedicalTechItem> items = from >= matched.size()
+                    ? List.of()
+                    : matched.subList(from, Math.min(from + safeSize, matched.size()));
+            return new PortPage<>(items, safePage, safeSize, matched.size());
+        }
     }
 
     @Override
@@ -76,10 +82,83 @@ public class StubLiExamPort implements LiExamPort {
         if ("999".equals(id)) {
             throw new DomainExceptions.ExternalServiceException("李组检查项目服务暂不可用");
         }
-        return TECHNOLOGIES.stream()
-                .filter(item -> item.medicalTechnologyId().equals(id))
-                .findFirst()
-                .orElseThrow(() -> new DomainExceptions.ResourceNotFoundException("检查项目不存在: " + id));
+        synchronized (lock) {
+            MedicalTechItem raw = allTechnologies().stream()
+                    .filter(item -> item.medicalTechnologyId().equals(id))
+                    .findFirst()
+                    .orElseThrow(() -> new DomainExceptions.ResourceNotFoundException("检查项目不存在: " + id));
+            return applyOverrideAndNormalize(raw);
+        }
+    }
+
+    private List<MedicalTechItem> allTechnologies() {
+        Map<String, MedicalTechItem> merged = new LinkedHashMap<>();
+        for (MedicalTechItem item : TECHNOLOGIES) {
+            merged.put(item.medicalTechnologyId(), item);
+        }
+        for (Map.Entry<String, MedicalTechItem> entry : demoTechnologies.entrySet()) {
+            merged.put(entry.getKey(), entry.getValue());
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    private MedicalTechItem applyOverrideAndNormalize(MedicalTechItem raw) {
+        MedicalTechItem source = raw;
+        OrderableOverride override = orderableOverrides.get(raw.medicalTechnologyId());
+        if (override != null) {
+            source = new MedicalTechItem(
+                    raw.medicalTechnologyId(),
+                    raw.techName(),
+                    raw.techType(),
+                    raw.techPrice(),
+                    raw.requiredEquipType(),
+                    raw.departmentId(),
+                    raw.enabled(),
+                    override.orderable(),
+                    override.unavailableReason()
+            );
+        }
+        if (!source.enabled()) {
+            return new MedicalTechItem(
+                    source.medicalTechnologyId(),
+                    source.techName(),
+                    source.techType(),
+                    source.techPrice(),
+                    source.requiredEquipType(),
+                    source.departmentId(),
+                    false,
+                    false,
+                    "DISABLED"
+            );
+        }
+        if (source.isOrderable()) {
+            return new MedicalTechItem(
+                    source.medicalTechnologyId(),
+                    source.techName(),
+                    source.techType(),
+                    source.techPrice(),
+                    source.requiredEquipType(),
+                    source.departmentId(),
+                    true,
+                    true,
+                    null
+            );
+        }
+        String reason = source.effectiveUnavailableReason();
+        if (reason == null || reason.isBlank()) {
+            reason = "UNAVAILABLE";
+        }
+        return new MedicalTechItem(
+                source.medicalTechnologyId(),
+                source.techName(),
+                source.techType(),
+                source.techPrice(),
+                source.requiredEquipType(),
+                source.departmentId(),
+                true,
+                false,
+                reason.trim().toUpperCase(Locale.ROOT)
+        );
     }
 
     @Override
@@ -149,17 +228,20 @@ public class StubLiExamPort implements LiExamPort {
         }
     }
 
-    private static void validateItemAgainstCatalog(ExamExecutionItem item) {
+    private void validateItemAgainstCatalog(ExamExecutionItem item) {
         String techId = required(item.medicalTechnologyId(), "检查项目编号");
         String examType = required(item.examType(), "检查类型");
         MedicalTechItem tech;
         if ("999".equals(techId)) {
             throw new DomainExceptions.ExternalServiceException("李组检查项目服务暂不可用");
         }
-        tech = TECHNOLOGIES.stream()
-                .filter(candidate -> candidate.medicalTechnologyId().equals(techId))
-                .findFirst()
-                .orElseThrow(() -> new DomainExceptions.ResourceNotFoundException("检查项目不存在: " + techId));
+        synchronized (lock) {
+            tech = allTechnologies().stream()
+                    .filter(candidate -> candidate.medicalTechnologyId().equals(techId))
+                    .findFirst()
+                    .orElseThrow(() -> new DomainExceptions.ResourceNotFoundException("检查项目不存在: " + techId));
+        }
+        // 已建单推送仅校验启用与类型；历史订单不因实时 orderable=false 被阻断。
         if (!tech.enabled()) {
             throw new DomainExceptions.ValidationException("检查项目已停用: " + techId);
         }
@@ -324,6 +406,35 @@ public class StubLiExamPort implements LiExamPort {
             cancelRejectedOrders.clear();
             failedAdviceOrders.clear();
             throwingAdviceOrders.clear();
+            orderableOverrides.clear();
+        }
+    }
+
+    public void setOrderableOverride(String medicalTechnologyId, boolean orderable, String unavailableReason) {
+        String id = required(medicalTechnologyId, "检查项目编号");
+        synchronized (lock) {
+            boolean exists = allTechnologies().stream()
+                    .anyMatch(item -> item.medicalTechnologyId().equals(id));
+            if (!exists) {
+                throw new DomainExceptions.ResourceNotFoundException("检查项目不存在: " + id);
+            }
+            orderableOverrides.put(id, new OrderableOverride(orderable, unavailableReason));
+        }
+    }
+
+    public void registerDemoTechnology(MedicalTechItem item) {
+        if (item == null) {
+            throw new DomainExceptions.ValidationException("演示检查项目不能为空");
+        }
+        String id = required(item.medicalTechnologyId(), "检查项目编号");
+        synchronized (lock) {
+            demoTechnologies.put(id, item);
+        }
+    }
+
+    public void clearDemoTechnologies() {
+        synchronized (lock) {
+            demoTechnologies.clear();
         }
     }
 
@@ -455,6 +566,9 @@ public class StubLiExamPort implements LiExamPort {
     }
 
     private record PushRecord(ExamExecutionPushRequest request, ExamExecutionPushResult result) {
+    }
+
+    private record OrderableOverride(boolean orderable, String unavailableReason) {
     }
 
     private static final class ExamRequestState {

@@ -101,4 +101,28 @@ public final class ExamModels {
             String examState
     ) {
     }
+
+    public record ExamCatalogItemView(
+            String medicalTechnologyId,
+            String techName,
+            String techType,
+            BigDecimal techPrice,
+            String requiredEquipType,
+            String departmentId,
+            boolean enabled,
+            boolean orderable,
+            String unavailableReason
+    ) {
+    }
+
+    public record ExamCatalogPageView(
+            List<ExamCatalogItemView> items,
+            int page,
+            int size,
+            long total
+    ) {
+        public ExamCatalogPageView {
+            items = items == null ? List.of() : List.copyOf(items);
+        }
+    }
 }

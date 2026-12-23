@@ -3,6 +3,8 @@ package com.carelink.inpatient.infrastructure.config;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
+import com.carelink.inpatient.infrastructure.integration.stub.StubLiExamPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AllergyEventEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.AllergyProfileEntity;
@@ -43,6 +45,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -69,6 +72,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
     private final ObjectProvider<DemoMockScenarioRunner> self;
     private final DemoSeedRunner demoSeedRunner;
     private final StubOutpatientPort stubOutpatientPort;
+    private final StubLiExamPort stubLiExamPort;
     private final AllergyProfileMapper allergyProfileMapper;
     private final PatientAllergyMapper patientAllergyMapper;
     private final AllergyEventMapper allergyEventMapper;
@@ -88,6 +92,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             ObjectProvider<DemoMockScenarioRunner> self,
             DemoSeedRunner demoSeedRunner,
             StubOutpatientPort stubOutpatientPort,
+            StubLiExamPort stubLiExamPort,
             AllergyProfileMapper allergyProfileMapper,
             PatientAllergyMapper patientAllergyMapper,
             AllergyEventMapper allergyEventMapper,
@@ -106,6 +111,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         this.self = self;
         this.demoSeedRunner = demoSeedRunner;
         this.stubOutpatientPort = stubOutpatientPort;
+        this.stubLiExamPort = stubLiExamPort;
         this.allergyProfileMapper = allergyProfileMapper;
         this.patientAllergyMapper = patientAllergyMapper;
         this.allergyEventMapper = allergyEventMapper;
@@ -135,6 +141,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
     public void seedDemoScenarios() {
         demoSeedRunner.seed();
         stubOutpatientPort.seedLocalDemoQueue(today());
+        seedDemoExamCatalog();
         seedAllergyProfiles();
         seedDemoInpatient();
         seedDemoHistoricalEmrRecords();
@@ -147,9 +154,39 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
     @Transactional
     public void resetDemoScenarios() {
         stubOutpatientPort.seedLocalDemoQueue(today());
+        seedDemoExamCatalog();
         seedAllergyProfiles();
         seedDemoInpatient();
         seedDemoHistoricalEmrRecords();
+    }
+
+    /**
+     * 本地演示专用检查项目：核磁共振（仪器全部维修）与骨密度测定（无可用仪器）。
+     * 通过 registerDemoTechnology 按 ID 幂等覆盖，不影响 test profile 的基线 4 项目录。
+     */
+    private void seedDemoExamCatalog() {
+        stubLiExamPort.registerDemoTechnology(new LiExamPort.MedicalTechItem(
+                "37",
+                "核磁共振",
+                "CHECK",
+                new BigDecimal("580.00"),
+                "MRI",
+                "1001",
+                true,
+                false,
+                "ALL_EQUIPMENT_MAINTENANCE"
+        ));
+        stubLiExamPort.registerDemoTechnology(new LiExamPort.MedicalTechItem(
+                "38",
+                "骨密度测定",
+                "CHECK",
+                new BigDecimal("120.00"),
+                "BMD",
+                "1001",
+                true,
+                false,
+                "NO_EQUIPMENT"
+        ));
     }
 
     /**

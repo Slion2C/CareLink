@@ -3,6 +3,8 @@ package com.carelink.inpatient.application.exam;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.carelink.inpatient.application.exam.ExamModels.ExamCancelRequest;
+import com.carelink.inpatient.application.exam.ExamModels.ExamCatalogItemView;
+import com.carelink.inpatient.application.exam.ExamModels.ExamCatalogPageView;
 import com.carelink.inpatient.application.exam.ExamModels.ExamCheckInView;
 import com.carelink.inpatient.application.exam.ExamModels.ExamExecutionRequest;
 import com.carelink.inpatient.application.exam.ExamModels.ExamItemCreate;
@@ -137,6 +139,71 @@ public class ExamService {
     }
 
     // ---------------------------------------------------------------------
+    // LI-CAT-01 检查项目目录透传（含 orderable / unavailableReason）
+    // ---------------------------------------------------------------------
+
+    public ExamCatalogPageView listExamCatalog(
+            String techType,
+            String keyword,
+            Boolean enabled,
+            Integer page,
+            Integer size
+    ) {
+        AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
+        requireCurrentDoctorId(actor);
+        String normalizedType = trimToNull(techType);
+        if (normalizedType != null && !EXAM_TYPES.contains(normalizedType)) {
+            throw new DomainExceptions.ValidationException("techType 必须为 CHECK 或 INSPECTION");
+        }
+        Boolean effectiveEnabled = enabled == null ? Boolean.TRUE : enabled;
+        int effectivePage = page == null ? 1 : page;
+        if (effectivePage < 1) {
+            throw new DomainExceptions.ValidationException("page 必须大于等于 1");
+        }
+        int effectiveSize = size == null ? 50 : size;
+        if (effectiveSize < 1 || effectiveSize > 100) {
+            throw new DomainExceptions.ValidationException("size 必须在 1～100 之间");
+        }
+        LiExamPort.PortPage<LiExamPort.MedicalTechItem> portPage;
+        try {
+            portPage = liExamPort.listMedicalTechnologies(
+                    normalizedType,
+                    trimToNull(keyword),
+                    effectiveEnabled,
+                    effectivePage,
+                    effectiveSize
+            );
+        } catch (InpatientException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new DomainExceptions.ExternalServiceException("李组检查项目目录查询失败", ex);
+        }
+        if (portPage == null) {
+            throw new DomainExceptions.ExternalServiceException("李组检查项目目录查询失败");
+        }
+        List<ExamCatalogItemView> items = new ArrayList<>();
+        if (portPage.items() != null) {
+            for (LiExamPort.MedicalTechItem item : portPage.items()) {
+                if (item == null) {
+                    continue;
+                }
+                items.add(new ExamCatalogItemView(
+                        item.medicalTechnologyId(),
+                        item.techName(),
+                        item.techType(),
+                        item.techPrice(),
+                        item.requiredEquipType(),
+                        item.departmentId(),
+                        item.enabled(),
+                        item.isOrderable(),
+                        item.effectiveUnavailableReason()
+                ));
+            }
+        }
+        return new ExamCatalogPageView(items, portPage.page(), portPage.size(), portPage.total());
+    }
+
+    // ---------------------------------------------------------------------
     // SH-EXAM-01 创建检查/检验申请
     // ---------------------------------------------------------------------
 
@@ -203,8 +270,23 @@ public class ExamService {
             if (tech == null) {
                 throw new DomainExceptions.ExternalServiceException("李组检查项目字典返回为空");
             }
-            if (!tech.enabled()) {
-                throw new DomainExceptions.ValidationException("检查项目已停用: " + item.medicalTechnologyId());
+            String techId = item.medicalTechnologyId();
+            if (!tech.enabled() || "DISABLED".equals(tech.effectiveUnavailableReason())) {
+                throw new DomainExceptions.ValidationException("检查项目已停用: " + techId);
+            }
+            if (!tech.isOrderable()) {
+                String reason = tech.effectiveUnavailableReason();
+                String techName = tech.techName() == null ? "" : tech.techName().trim();
+                if ("ALL_EQUIPMENT_MAINTENANCE".equals(reason)) {
+                    throw new DomainExceptions.StateConflictException(
+                            "检查项目当前关联仪器全部在维修，暂不可开: " + techName + "(" + techId + ")");
+                }
+                if ("NO_EQUIPMENT".equals(reason)) {
+                    throw new DomainExceptions.StateConflictException(
+                            "检查项目暂无可用关联仪器，暂不可开: " + techName + "(" + techId + ")");
+                }
+                throw new DomainExceptions.StateConflictException(
+                        "检查项目当前不可开(" + reason + "): " + techName + "(" + techId + ")");
             }
             if (!item.examType().equals(tech.techType())) {
                 throw new DomainExceptions.ValidationException("检查类型与项目字典不一致: " + item.medicalTechnologyId());
@@ -1866,6 +1948,13 @@ public class ExamService {
     }
 
     private static String optionalTrim(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private static String trimToNull(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }

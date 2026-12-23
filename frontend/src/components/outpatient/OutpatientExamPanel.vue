@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { ExamItemCreate } from '@/api/outpatientExam'
+import { ApiError } from '@/api/client'
+import type { ExamCatalogItem, ExamItemCreate } from '@/api/outpatientExam'
 import type { OutpatientExamStation } from '@/composables/useOutpatientExam'
+import { InpatientErrorCode } from '@/types/api'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import {
   createPayerUserIdState,
@@ -43,42 +45,93 @@ watch(() => props.patientId, (next, prev) => {
 
 const createForm = reactive({
   clinicalDiagnosis: '',
-  items: [
-    {
-      medicalTechnologyId: '21',
-      examType: 'INSPECTION',
-      requestInfo: '排查感染',
-      quantity: 1,
-    },
-  ] as ExamItemCreate[],
+  items: [] as ExamItemCreate[],
 })
 
-const QUICK_EXAMS: Array<{ id: string; type: string; name: string; info: string }> = [
-  { id: '21', type: 'INSPECTION', name: '血常规', info: '排查感染' },
-  { id: '35', type: 'CHECK', name: '胸部 CT', info: '排查肺部感染' },
-  { id: '36', type: 'CHECK', name: '心电图', info: '常规心电图' },
-]
+const catalogType = ref('')
+const catalogKeyword = ref('')
+const submitBlockMessage = ref('')
 
-function isQuickSelected(item: { id: string }) {
-  return createForm.items.some((row) => row.medicalTechnologyId === item.id)
+const filteredCatalogItems = computed(() => {
+  const type = catalogType.value
+  const keyword = catalogKeyword.value.trim().toLowerCase()
+  return props.station.catalogItems.value.filter((item) => {
+    if (type && item.techType !== type) {
+      return false
+    }
+    if (!keyword) {
+      return true
+    }
+    return item.techName.toLowerCase().includes(keyword)
+      || item.medicalTechnologyId.toLowerCase().includes(keyword)
+  })
+})
+
+const unavailableCatalogIds = computed(() => new Set(
+  props.station.catalogItems.value
+    .filter((item) => item.orderable === false)
+    .map((item) => item.medicalTechnologyId),
+))
+
+const hasUnavailableDetails = computed(() =>
+  createForm.items.some((row) => unavailableCatalogIds.value.has(row.medicalTechnologyId)),
+)
+
+onMounted(() => {
+  void props.station.loadCatalog({ enabled: true, page: 1, size: 50 })
+})
+
+function unavailableLabel(reason: string | null | undefined) {
+  if (reason === 'ALL_EQUIPMENT_MAINTENANCE') {
+    return '不可开 · 仪器全部维修'
+  }
+  if (reason === 'NO_EQUIPMENT') {
+    return '不可开 · 无可用仪器'
+  }
+  if (reason === 'DISABLED') {
+    return '不可开 · 项目已停用'
+  }
+  return reason ? `不可开 · ${reason}` : '不可开 · 暂不可用'
 }
 
-function toggleQuickExam(item: { id: string; type: string; name: string; info: string }) {
-  const index = createForm.items.findIndex((row) => row.medicalTechnologyId === item.id)
+async function refreshCatalog() {
+  await props.station.loadCatalog({ enabled: true, page: 1, size: 50 })
+}
+
+function isCatalogSelected(item: ExamCatalogItem) {
+  return createForm.items.some((row) => row.medicalTechnologyId === item.medicalTechnologyId)
+}
+
+function toggleCatalogItem(item: ExamCatalogItem) {
+  if (!item.orderable || item.enabled === false) {
+    return
+  }
+  const index = createForm.items.findIndex((row) => row.medicalTechnologyId === item.medicalTechnologyId)
   if (index >= 0) {
     createForm.items.splice(index, 1)
     return
   }
   createForm.items.push({
-    medicalTechnologyId: item.id,
-    examType: item.type,
-    requestInfo: item.info,
+    medicalTechnologyId: item.medicalTechnologyId,
+    examType: item.techType,
+    requestInfo: item.techType === 'CHECK' ? '常规检查' : '常规检验',
     quantity: 1,
   })
 }
 
-function quickName(id: string) {
-  return QUICK_EXAMS.find((item) => item.id === id)?.name ?? '自定义项目'
+function catalogItemName(id: string) {
+  return props.station.catalogItems.value
+    .find((item) => item.medicalTechnologyId === id)?.techName ?? '自定义项目'
+}
+
+function removeUnavailableItems() {
+  const blocked = unavailableCatalogIds.value
+  for (let i = createForm.items.length - 1; i >= 0; i -= 1) {
+    if (blocked.has(createForm.items[i].medicalTechnologyId)) {
+      createForm.items.splice(i, 1)
+    }
+  }
+  submitBlockMessage.value = ''
 }
 
 function removeItem(index: number) {
@@ -95,6 +148,18 @@ async function createOrder() {
   }
   if (createForm.items.length === 0) {
     ElMessage.warning('请至少添加一个检查检验项目')
+    return
+  }
+  submitBlockMessage.value = ''
+  const blockedRows = createForm.items.filter((row) =>
+    unavailableCatalogIds.value.has(row.medicalTechnologyId))
+  if (blockedRows.length > 0) {
+    const blockedNames = blockedRows
+      .map((row) => `${catalogItemName(row.medicalTechnologyId)}(${row.medicalTechnologyId})`)
+      .join('、')
+    const message = `明细包含当前不可开项目：${blockedNames}，请先移除不可开明细`
+    submitBlockMessage.value = message
+    ElMessage.warning(message)
     return
   }
   try {
@@ -114,8 +179,16 @@ async function createOrder() {
       payerUserId: props.patientId.trim(),
     })
     ElMessage.success('检查申请已确认，待患者缴费')
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '检查申请创建失败')
+  } catch (error) {
+    const fallback = props.station.errorMessage.value || '检查申请创建失败'
+    const message = error instanceof ApiError ? (error.message || fallback) : fallback
+    submitBlockMessage.value = message
+    ElMessage.error(message)
+    if (error instanceof ApiError
+      && (error.code === InpatientErrorCode.STATE_CONFLICT
+        || error.code === InpatientErrorCode.INVALID_PARAMETER)) {
+      await props.station.loadCatalog({ enabled: true, page: 1, size: 50 })
+    }
   }
 }
 
@@ -226,25 +299,57 @@ async function doCheckIn(examRequestId: string) {
         <el-form-item label="临床诊断">
           <el-input v-model="createForm.clinicalDiagnosis" placeholder="如：急性支气管炎" />
         </el-form-item>
-        <el-form-item label="常用项目">
-          <div class="quick-list" role="listbox" aria-label="常用检查检验项目">
+        <el-form-item label="检查项目目录">
+          <div class="catalog-toolbar">
+            <el-radio-group v-model="catalogType" size="small">
+              <el-radio-button value="">全部</el-radio-button>
+              <el-radio-button value="CHECK">检查</el-radio-button>
+              <el-radio-button value="INSPECTION">检验</el-radio-button>
+            </el-radio-group>
+            <el-input
+              v-model="catalogKeyword"
+              placeholder="搜索项目名称 / 编号"
+              clearable
+              style="width: 200px"
+            />
+            <el-button
+              size="small"
+              :loading="station.catalogLoading.value"
+              @click="refreshCatalog"
+            >
+              刷新可开状态
+            </el-button>
+          </div>
+          <p v-if="station.catalogError.value" class="catalog-error">
+            {{ station.catalogError.value }}
+          </p>
+          <div class="quick-list" role="listbox" aria-label="检查检验项目目录">
             <button
-              v-for="item in QUICK_EXAMS"
-              :key="item.id"
+              v-for="item in filteredCatalogItems"
+              :key="item.medicalTechnologyId"
               type="button"
               class="quick-row"
-              :class="{ selected: isQuickSelected(item) }"
-              :aria-selected="isQuickSelected(item)"
-              @click="toggleQuickExam(item)"
+              :class="{ selected: isCatalogSelected(item), 'quick-row--disabled': !item.orderable }"
+              :aria-selected="isCatalogSelected(item)"
+              :disabled="!item.orderable"
+              @click="toggleCatalogItem(item)"
             >
-              <span class="quick-check">{{ isQuickSelected(item) ? '✓' : '' }}</span>
-              <span class="quick-name">{{ item.name }}</span>
-              <el-tag size="small" :type="item.type === 'CHECK' ? 'warning' : 'success'">
-                {{ item.type === 'CHECK' ? '检查' : '检验' }}
+              <span class="quick-check">{{ isCatalogSelected(item) ? '✓' : '' }}</span>
+              <span class="quick-name">{{ item.techName }}</span>
+              <el-tag size="small" :type="item.techType === 'CHECK' ? 'warning' : 'success'">
+                {{ item.techType === 'CHECK' ? '检查' : '检验' }}
               </el-tag>
-              <span class="quick-info">{{ item.info }}</span>
-              <span class="quick-id">#{{ item.id }}</span>
+              <span v-if="item.orderable" class="quick-open">可开</span>
+              <span v-else class="quick-unavailable">{{ unavailableLabel(item.unavailableReason) }}</span>
+              <span class="quick-price">¥{{ item.techPrice }}</span>
+              <span class="quick-id">#{{ item.medicalTechnologyId }}</span>
             </button>
+            <p
+              v-if="!station.catalogLoading.value && filteredCatalogItems.length === 0"
+              class="muted"
+            >
+              暂无可展示的检查检验项目
+            </p>
           </div>
         </el-form-item>
         <el-form-item label="项目明细">
@@ -253,7 +358,7 @@ async function doCheckIn(examRequestId: string) {
               <span>项目</span><span>类型</span><span>检查目的</span><span>数量</span><span />
             </div>
             <div v-for="(item, index) in createForm.items" :key="index" class="item-row">
-              <span class="item-name">{{ quickName(item.medicalTechnologyId) }}
+              <span class="item-name">{{ catalogItemName(item.medicalTechnologyId) }}
                 <el-input v-model="item.medicalTechnologyId" placeholder="项目ID" style="width: 76px" />
               </span>
               <el-select v-model="item.examType" style="width: 130px">
@@ -264,11 +369,32 @@ async function doCheckIn(examRequestId: string) {
               <el-input-number v-model="item.quantity" :min="0.001" :step="1" style="width: 120px" />
               <el-button link type="danger" @click="removeItem(index)">移除</el-button>
             </div>
-            <el-button link type="primary" @click="createForm.items.push({ medicalTechnologyId: '', examType: 'CHECK', requestInfo: '', quantity: 1 })">
-              添加明细
-            </el-button>
+            <div class="item-actions">
+              <el-button
+                link
+                type="primary"
+                @click="createForm.items.push({ medicalTechnologyId: '', examType: 'CHECK', requestInfo: '', quantity: 1 })"
+              >
+                添加明细
+              </el-button>
+              <el-button
+                link
+                type="warning"
+                :disabled="!hasUnavailableDetails"
+                @click="removeUnavailableItems"
+              >
+                移除不可开明细
+              </el-button>
+            </div>
           </div>
         </el-form-item>
+        <el-alert
+          v-if="submitBlockMessage"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="submitBlockMessage"
+        />
         <el-form-item>
           <el-button
             type="primary"
@@ -392,6 +518,8 @@ async function doCheckIn(examRequestId: string) {
 .calm-panel :deep(.el-table td .cell) { font-variant-numeric: tabular-nums; }
 .calm-panel :deep(.el-tag) { border-radius: 999px; }
 .calm-panel :deep(.el-button) { border-radius: var(--radius-md); }
+.catalog-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; margin-bottom: 8px; }
+.catalog-error { width: 100%; margin: 0 0 8px; color: var(--danger); font-size: 12px; }
 .quick-list { display: grid; gap: 6px; width: 100%; }
 .quick-row {
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px;
@@ -399,14 +527,22 @@ async function doCheckIn(examRequestId: string) {
   color: var(--fg); cursor: pointer; text-align: left;
 }
 .quick-row.selected { border-color: var(--accent); background: var(--accent-soft); }
+.quick-row--disabled,
+.quick-row:disabled {
+  cursor: not-allowed; opacity: 0.62; background: var(--fg-soft);
+}
 .quick-check {
   display: grid; place-items: center; width: 18px; height: 18px; flex: none;
   border: 1px solid var(--border); border-radius: 5px; color: var(--accent); font-size: 12px;
 }
 .quick-row.selected .quick-check { border-color: var(--accent); background: var(--surface); }
 .quick-name { font-weight: 600; font-size: 13px; }
+.quick-open { color: var(--success, #15803d); font-size: 12px; font-weight: 600; }
+.quick-unavailable { color: var(--warning, #b4690e); font-size: 12px; font-weight: 600; }
+.quick-price { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .quick-info { color: var(--muted); font-size: 12px; }
 .quick-id { margin-left: auto; color: var(--muted); font: 11px var(--font-mono); }
+.item-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .item-head, .item-row {
   display: grid; grid-template-columns: 190px 140px minmax(180px, 1fr) 130px 52px;
   gap: 8px; align-items: center; width: 100%;

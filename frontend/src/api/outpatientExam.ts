@@ -69,6 +69,43 @@ export interface ExamCheckInView {
   examState: string
 }
 
+export type ExamUnavailableReason =
+  | 'ALL_EQUIPMENT_MAINTENANCE'
+  | 'NO_EQUIPMENT'
+  | 'DISABLED'
+  | (string & {})
+
+export interface ExamCatalogItem {
+  medicalTechnologyId: string
+  techName: string
+  techType: string
+  techPrice: number
+  requiredEquipType: string | null
+  departmentId: string | null
+  enabled: boolean
+  orderable: boolean
+  unavailableReason: string | null
+}
+
+export interface ExamCatalogPage {
+  items: ExamCatalogItem[]
+  page: number
+  size: number
+  total: number
+}
+
+export interface ExamCatalogQuery {
+  techType?: string
+  keyword?: string
+  enabled?: boolean
+  page?: number
+  size?: number
+}
+
+export function fetchExamCatalog(query: ExamCatalogQuery = {}): Promise<ExamCatalogPage> {
+  return apiGet<ExamCatalogPage>('/exam-orders/catalog', { params: query })
+}
+
 export function createExamOrder(
   registrationId: string,
   body: ExamOrderCreateRequest,
