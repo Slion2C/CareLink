@@ -45,6 +45,10 @@ const filteredBeds = computed(() => {
   return board.beds.value.filter((bed) => bed.status === statusFilter.value)
 })
 
+const selectedWard = computed(
+  () => board.wards.value.find((ward) => ward.wardId === board.selectedWardId.value) ?? null,
+)
+
 const rooms = computed(() => {
   const groups = new Map<string, BedResource[]>()
   for (const bed of filteredBeds.value) {
@@ -61,7 +65,7 @@ const cadBeds = computed<BedInfo[]>(() =>
     const enc = board.encounters.value.find((e) => e.encounterId === bed.currentEncounterId)
     return {
       id: bed.bedId,
-      wardName: '',
+      wardName: selectedWard.value?.wardName || '',
       roomNo: bed.roomNo || bed.roomId,
       bedCode: bed.bedCode,
       bedType: bed.isAddedBed ? 'EXTRA' : 'FORMAL',
@@ -91,10 +95,6 @@ const selectedBedEncounter = computed(
 const selectedEncounter = computed(
   () => board.encounters.value.find((item) => item.encounterId === selectedEncounterId.value) ?? null,
 )
-const selectedWard = computed(
-  () => board.wards.value.find((ward) => ward.wardId === board.selectedWardId.value) ?? null,
-)
-
 onMounted(async () => {
   try {
     await board.loadWards()
@@ -104,6 +104,12 @@ onMounted(async () => {
       await board.selectWard(board.wards.value[0].wardId)
     }
     await board.loadEncounters()
+    if (selectedEncounterId.value) {
+      const matched = board.beds.value.find((b) => b.currentEncounterId === selectedEncounterId.value)
+      if (matched) {
+        pickBed(matched)
+      }
+    }
   } catch {
     ElMessage.error(board.errorMessage.value || '床位看板加载失败')
   }
@@ -277,17 +283,19 @@ async function createTemp() {
           <span v-if="!canManageBed">（分床/转床由护士长操作，医生可查看与推荐空床）</span>
         </p>
         <p v-if="board.errorMessage.value" class="error">{{ board.errorMessage.value }}</p>
-        <CanvasBedMap
-          
-          floor="3F"
-          :beds="cadBeds"
-          :active-filter="statusFilter || 'ALL'"
-          :selected-bed-id="selectedBed?.bedId"
-          :ai-recommended-map="cadRecommended"
-          :critical-bed-nos="new Set()"
-          :allergy-bed-nos="new Set()"
-          @select-bed="pickCadBed"
-        />
+        <div class="canvas-shell">
+          <CanvasBedMap
+            floor="3F"
+            :ward-name="selectedWard?.wardName || ''"
+            :beds="cadBeds"
+            :active-filter="statusFilter || 'ALL'"
+            :selected-bed-id="selectedBed?.bedId"
+            :ai-recommended-map="cadRecommended"
+            :critical-bed-nos="new Set()"
+            :allergy-bed-nos="new Set()"
+            @select-bed="pickCadBed"
+          />
+        </div>
       </section>
       <aside class="panel">
         <template v-if="selectedBed">
@@ -371,25 +379,49 @@ async function createTemp() {
 .bed-detail { width: 100%; }
 .layout {
   display: grid;
-  grid-template-columns: 1fr 280px;
+  grid-template-columns: minmax(0, 1fr) 280px;
   gap: 16px;
+  align-items: start;
 }
 
-.toolbar,
+.layout > section {
+  min-width: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.canvas-shell {
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
 .panel {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-}
-
-.panel {
   align-content: flex-start;
-  padding: 12px;
+  gap: 8px;
+  padding: 14px;
   background: var(--surface);
   border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
-.summary { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.summary { color: var(--muted); font-size: 13px; margin: 0 0 10px; padding: 0 2px; }
 .bed--available { border-color: #67c23a; background: #f0f9eb; }
 .bed--occupied { border-color: #f56c6c; background: #fef0f0; }
 .bed--reserved { border-color: #e6a23c; background: #fdf6ec; }

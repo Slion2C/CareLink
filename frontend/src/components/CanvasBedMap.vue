@@ -3,7 +3,7 @@
     <div class="canvas-controls">
       <div class="ctrl-left">
         <span class="badge badge-info">2D CAD 建筑平面图（Canvas 矢量）</span>
-        <span class="ctrl-hint">滚轮缩放 · 拖拽平移 · 点击床位查看联动详情</span>
+        <span class="ctrl-hint">Ctrl + 滚轮缩放 · 拖拽平移 · 点击床位查看联动详情</span>
       </div>
       <div class="ctrl-right">
         <el-button size="small" @click="zoomBy(1.15)">放大</el-button>
@@ -13,7 +13,7 @@
       </div>
     </div>
 
-    <div ref="containerRef" class="canvas-stage" @wheel.prevent="onWheel">
+    <div ref="containerRef" class="canvas-stage" @wheel="onWheel">
       <canvas
         ref="canvasRef"
         @pointerdown="onPointerDown"
@@ -55,6 +55,13 @@
 <script setup lang="ts">
 // @ts-nocheck 原型 CAD 病床图移植，类型以 BedInfo 适配层为准
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  computeCadLayoutMetrics,
+  computeFitTransform,
+  formatCanvasBedLabel,
+  resolveCadWardTitle,
+  type CadLayoutMetrics,
+} from './beds/cadLayoutHelpers'
 export type BedStatus = 'AVAILABLE' | 'RESERVED' | 'OCCUPIED' | 'CLEANING' | 'MAINTENANCE' | 'DISABLED'
 export interface BedInfo {
   id: string
@@ -81,6 +88,7 @@ export interface BedCandidate {
 
 const props = defineProps<{
   floor: '3F' | '4F'
+  wardName?: string
   beds: BedInfo[]
   activeFilter: string
   selectedBedId?: string | null
@@ -135,19 +143,11 @@ const hoveredRoomNo = ref<string | null>(null)
 const hoveredBed = ref<BedInfo | null>(null)
 const tooltipPos = ref({ x: 0, y: 0 })
 
-// 图纸世界坐标系（1:100 建筑平面图比例）
-const WORLD_W = 1280
-const WORLD_H = 720
-const SHELL_X = 48
-const SHELL_Y = 48
-const SHELL_W = 1184
-const SHELL_H = 602
-const WALL_OUT = 10
-const WALL_IN = 6
-
 // 标准病床固定比例（禁止随房宽拉伸）
 const BED_W = 68
 const BED_H = 120
+const DEFAULT_WALL_OUT = 10
+const DEFAULT_WALL_IN = 6
 
 const tooltipStyle = computed(() => {
   const cw = containerRef.value?.clientWidth || 900
@@ -276,8 +276,15 @@ function drawWallSegment(ctx: CanvasRenderingContext2D, x: number, y: number, w:
 }
 
 /** 建筑外窗（双线玻璃） */
-function drawExteriorWindow(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, horizontal = true) {
-  const thick = WALL_OUT
+function drawExteriorWindow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  horizontal = true,
+  wallOut = DEFAULT_WALL_OUT,
+) {
+  const thick = wallOut
   ctx.save()
   ctx.fillStyle = '#ffffff'
   if (horizontal) {
@@ -307,7 +314,7 @@ function drawDoor(
   hingeY: number,
   size: number,
   side: 'south-left' | 'north-left' | 'right-in' | 'left-in',
-  wallThickness = WALL_IN,
+  wallThickness = DEFAULT_WALL_IN,
 ) {
   ctx.save()
   // 擦除门洞墙体
@@ -672,10 +679,10 @@ function drawStandardBed(
   ctx.font = '700 10.5px ui-monospace, monospace'
   ctx.fillText(bed.bedCode, cx, codeY)
 
-  const mainLabel = bed.patientName || statusShort(bed.status)
+  const bedLabel = formatCanvasBedLabel(bed.patientName, statusShort(bed.status))
   ctx.fillStyle = CAD.ink
-  ctx.font = '600 11.5px system-ui, -apple-system, sans-serif'
-  ctx.fillText(mainLabel.length > 5 ? mainLabel.slice(0, 5) : mainLabel, cx, codeY + 17)
+  ctx.font = `600 ${bedLabel.fontSize}px system-ui, -apple-system, sans-serif`
+  ctx.fillText(bedLabel.text, cx, codeY + 17)
 
   const subLabel =
     bed.status === 'RESERVED' && bed.reserveExpireMinutes
@@ -783,6 +790,7 @@ function drawRoom(
   h: number,
   isNorth: boolean,
   time: number,
+  metrics: CadLayoutMetrics,
 ) {
   ctx.save()
   const isIso = room.isolation !== '无'
@@ -811,7 +819,10 @@ function drawRoom(
   // 房间外窗（沿大楼外墙）
   const winW = Math.min(110, w * 0.42)
   const winX = x + (w - winW) / 2 - 22
-  drawExteriorWindow(ctx, winX, isNorth ? SHELL_Y : SHELL_Y + SHELL_H - WALL_OUT, winW)
+  const outerWallY = isNorth
+    ? metrics.shellY
+    : metrics.shellY + metrics.shellH - metrics.wallOut
+  drawExteriorWindow(ctx, winX, outerWallY, winW, true, metrics.wallOut)
 
   // 独立卫生间（固定尺寸放在右侧角落）
   const bathW = 68
@@ -882,9 +893,9 @@ function drawRoom(
   const doorSize = 32
   const doorX = x + Math.min(w - bathW - doorSize - 18, w * 0.44)
   if (isNorth) {
-    drawDoor(ctx, doorX, y + h - 1, doorSize, 'south-left', WALL_IN + 1)
+    drawDoor(ctx, doorX, y + h - 1, doorSize, 'south-left', metrics.wallIn + 1)
   } else {
-    drawDoor(ctx, doorX, y - WALL_IN + 1, doorSize, 'north-left', WALL_IN + 1)
+    drawDoor(ctx, doorX, y - metrics.wallIn + 1, doorSize, 'north-left', metrics.wallIn + 1)
   }
 
   // 责任护士管床分区图层（叠加在非配置模式）
@@ -1101,10 +1112,11 @@ function drawNurseStation(ctx: CanvasRenderingContext2D, x: number, y: number, w
   const avail = props.beds.filter((b) => b.status === 'AVAILABLE').length
   const crit = props.beds.filter((b) => hasCritical(b)).length
 
+  const wardTitle = resolveCadWardTitle(props.wardName, props.floor)
   ctx.textAlign = 'center'
   ctx.fillStyle = CAD.accent
   ctx.font = '700 14px system-ui, sans-serif'
-  ctx.fillText(`中央护士站 · ${props.floor === '3F' ? '呼吸三病区' : '呼吸二病区'}`, x + w / 2, y + h / 2 - 2)
+  ctx.fillText(`中央护士站 · ${wardTitle.shortName}`, x + w / 2, y + h / 2 - 2)
 
   ctx.fillStyle = CAD.muted
   ctx.font = '600 10.5px ui-monospace, monospace'
@@ -1205,11 +1217,11 @@ function drawUtilityRooms(ctx: CanvasRenderingContext2D, x: number, y: number, w
 }
 
 /** 指北针 & 比例尺 & 图签 */
-function drawTitleAnnotations(ctx: CanvasRenderingContext2D) {
+function drawTitleAnnotations(ctx: CanvasRenderingContext2D, metrics: CadLayoutMetrics) {
   ctx.save()
 
   // 指北针（右上角）
-  const nx = WORLD_W - 76
+  const nx = metrics.worldW - 76
   const ny = 24
   ctx.strokeStyle = CAD.ink
   ctx.lineWidth = 1.2
@@ -1235,22 +1247,25 @@ function drawTitleAnnotations(ctx: CanvasRenderingContext2D) {
   ctx.textAlign = 'center'
   ctx.fillText('N', nx, ny + 26)
 
-  // 顶部图名
+  // 顶部图名（优先真实病区名）
+  const wardTitle = resolveCadWardTitle(props.wardName, props.floor)
   ctx.textAlign = 'left'
   ctx.fillStyle = CAD.ink
   ctx.font = '700 14px system-ui, sans-serif'
-  ctx.fillText(
-    `${props.floor} ${props.floor === '3F' ? '呼吸与危重症三病区' : '呼吸二病区（负压隔离区）'} · 建筑平面布置图`,
-    SHELL_X,
-    30,
-  )
+  const fullTitle = wardTitle.fullTitle
+  const fullTitleWidth = ctx.measureText(fullTitle).width
+  ctx.fillText(fullTitle, metrics.shellX, 30)
   ctx.fillStyle = CAD.muted
   ctx.font = '500 10.5px ui-monospace, monospace'
-  ctx.fillText('FLOOR PLAN  ·  SCALE 1:100  ·  UNIT: mm', SHELL_X + 330, 30)
+  ctx.fillText(
+    'FLOOR PLAN  ·  SCALE 1:100  ·  UNIT: mm',
+    metrics.shellX + fullTitleWidth + 18,
+    30,
+  )
 
   // 左下角比例尺
-  const sx = SHELL_X
-  const sy = SHELL_Y + SHELL_H + 26
+  const sx = metrics.shellX
+  const sy = metrics.scaleBarY
   const seg = 36
   for (let i = 0; i < 4; i++) {
     ctx.fillStyle = i % 2 === 0 ? CAD.ink : '#ffffff'
@@ -1269,17 +1284,22 @@ function drawTitleAnnotations(ctx: CanvasRenderingContext2D) {
   ctx.fillText('8m', sx + seg * 4, sy + 18)
 
   // 右下角 CAD 图签栏
-  const tbX = SHELL_X + SHELL_W - 350
-  const tbY = SHELL_Y + SHELL_H + 16
+  const tbX = metrics.shellX + metrics.shellW - 350
+  const tbY = metrics.titleBlockY
+  const tbH = metrics.titleBlockH
   ctx.fillStyle = '#ffffff'
-  ctx.fillRect(tbX, tbY, 350, 32)
+  ctx.fillRect(tbX, tbY, 350, tbH)
   ctx.strokeStyle = CAD.border
   ctx.lineWidth = 1.2
-  ctx.strokeRect(tbX, tbY, 350, 32)
+  ctx.strokeRect(tbX, tbY, 350, tbH)
   ctx.fillStyle = CAD.ink
   ctx.font = '600 10px ui-monospace, monospace'
   ctx.textAlign = 'left'
-  ctx.fillText(`图号 A-0${props.floor === '3F' ? '3' : '4'}  |  固定床位比例  |  含独立卫浴/设备带/双通道`, tbX + 12, tbY + 20)
+  ctx.fillText(
+    `图号 A-0${props.floor === '3F' ? '3' : '4'}  |  固定床位比例  |  含独立卫浴/设备带/双通道`,
+    tbX + 12,
+    tbY + 20,
+  )
 
   ctx.restore()
 }
@@ -1304,6 +1324,9 @@ function draw(time: number) {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
 
+  const rooms = groupRooms(props.beds)
+  const metrics = computeCadLayoutMetrics(rooms.length)
+
   ctx.save()
   ctx.scale(dpr, dpr)
 
@@ -1317,18 +1340,18 @@ function draw(time: number) {
 
   // 工程坐标网格
   ctx.lineWidth = 0.6
-  for (let gx = 0; gx <= WORLD_W; gx += 20) {
+  for (let gx = 0; gx <= metrics.worldW; gx += 20) {
     ctx.strokeStyle = gx % 100 === 0 ? CAD.gridMajor : CAD.gridMinor
     ctx.beginPath()
     ctx.moveTo(gx, 0)
-    ctx.lineTo(gx, WORLD_H)
+    ctx.lineTo(gx, metrics.worldH)
     ctx.stroke()
   }
-  for (let gy = 0; gy <= WORLD_H; gy += 20) {
+  for (let gy = 0; gy <= metrics.worldH; gy += 20) {
     ctx.strokeStyle = gy % 100 === 0 ? CAD.gridMajor : CAD.gridMinor
     ctx.beginPath()
     ctx.moveTo(0, gy)
-    ctx.lineTo(WORLD_W, gy)
+    ctx.lineTo(metrics.worldW, gy)
     ctx.stroke()
   }
 
@@ -1337,20 +1360,20 @@ function draw(time: number) {
   roomHitRects = []
   waitingPoolRect = null
 
-  // 主体走廊底面
-  const northH = 222
-  const southH = 222
-  const corY = SHELL_Y + WALL_OUT + northH
-  const corH = SHELL_H - WALL_OUT * 2 - northH - southH
-  const southY = corY + corH
+  // 主体走廊底面（坐标全部来自当前布局 metrics）
+  const northH = metrics.northH
+  const southH = metrics.southH
+  const corY = metrics.corY
+  const corH = metrics.corH
+  const southY = metrics.southY
 
   ctx.fillStyle = CAD.corridorFloor
-  ctx.fillRect(SHELL_X + WALL_OUT, corY, SHELL_W - WALL_OUT * 2, corH)
+  ctx.fillRect(metrics.shellX + metrics.wallOut, corY, metrics.shellW - metrics.wallOut * 2, corH)
 
   // 走廊地砖分格线 & 中轴虚线
   ctx.strokeStyle = CAD.corridorTile
   ctx.lineWidth = 0.8
-  for (let tx = SHELL_X + WALL_OUT; tx < SHELL_X + SHELL_W - WALL_OUT; tx += 46) {
+  for (let tx = metrics.shellX + metrics.wallOut; tx < metrics.shellX + metrics.shellW - metrics.wallOut; tx += 46) {
     ctx.beginPath()
     ctx.moveTo(tx, corY)
     ctx.lineTo(tx, corY + corH)
@@ -1361,59 +1384,64 @@ function draw(time: number) {
   ctx.strokeStyle = 'rgba(15, 118, 110, 0.25)'
   ctx.lineWidth = 1.1
   ctx.beginPath()
-  ctx.moveTo(SHELL_X + 20, corY + corH / 2)
-  ctx.lineTo(SHELL_X + SHELL_W - 20, corY + corH / 2)
+  ctx.moveTo(metrics.shellX + 20, corY + corH / 2)
+  ctx.lineTo(metrics.shellX + metrics.shellW - 20, corY + corH / 2)
   ctx.stroke()
   ctx.restore()
 
   // 分组病房
-  const rooms = groupRooms(props.beds)
   const splitIdx = Math.ceil(rooms.length / 2)
   const northRooms = rooms.slice(0, splitIdx)
   const southRooms = rooms.slice(splitIdx)
 
-  const innerX = SHELL_X + WALL_OUT
-  const innerW = SHELL_W - WALL_OUT * 2
+  const innerX = metrics.shellX + metrics.wallOut
+  const innerW = metrics.shellW - metrics.wallOut * 2
 
   // 渲染北排病房
   if (northRooms.length) {
     const rw = innerW / northRooms.length
     northRooms.forEach((rm, i) => {
       const rx = innerX + i * rw
-      drawRoom(ctx, rm, rx, SHELL_Y + WALL_OUT, rw, northH, true, time)
-      if (i > 0) drawWallSegment(ctx, rx - WALL_IN / 2, SHELL_Y + WALL_OUT, WALL_IN, northH)
+      drawRoom(ctx, rm, rx, metrics.shellY + metrics.wallOut, rw, northH, true, time, metrics)
+      if (i > 0) {
+        drawWallSegment(ctx, rx - metrics.wallIn / 2, metrics.shellY + metrics.wallOut, metrics.wallIn, northH)
+      }
     })
   }
   // 北走廊内墙
-  drawWallSegment(ctx, innerX, corY - WALL_IN / 2, innerW, WALL_IN)
+  drawWallSegment(ctx, innerX, corY - metrics.wallIn / 2, innerW, metrics.wallIn)
   // 因为刚才 drawRoom 已经擦除了门洞，这里把门洞补画在最上方一次以保证清晰
   if (northRooms.length) {
     const rw = innerW / northRooms.length
     northRooms.forEach((rm, i) => {
       const rx = innerX + i * rw
       const doorX = rx + Math.min(rw - 68 - 50, rw * 0.44)
-      drawDoor(ctx, doorX, corY - WALL_IN / 2 - 1, 32, 'south-left', WALL_IN + 2)
+      drawDoor(ctx, doorX, corY - metrics.wallIn / 2 - 1, 32, 'south-left', metrics.wallIn + 2)
     })
   }
 
-  // 渲染南排病房
-  if (southRooms.length) {
+  // 渲染南排病房（仅双翼模式绘制）
+  if (metrics.hasSouthWing && southRooms.length) {
     const rw = innerW / southRooms.length
     southRooms.forEach((rm, i) => {
       const rx = innerX + i * rw
-      drawRoom(ctx, rm, rx, southY, rw, southH, false, time)
-      if (i > 0) drawWallSegment(ctx, rx - WALL_IN / 2, southY, WALL_IN, southH)
+      drawRoom(ctx, rm, rx, southY, rw, southH, false, time, metrics)
+      if (i > 0) {
+        drawWallSegment(ctx, rx - metrics.wallIn / 2, southY, metrics.wallIn, southH)
+      }
     })
   }
-  // 南走廊内墙 + 门洞
-  drawWallSegment(ctx, innerX, southY - WALL_IN / 2, innerW, WALL_IN)
-  if (southRooms.length) {
-    const rw = innerW / southRooms.length
-    southRooms.forEach((rm, i) => {
-      const rx = innerX + i * rw
-      const doorX = rx + Math.min(rw - 68 - 50, rw * 0.44)
-      drawDoor(ctx, doorX, southY - WALL_IN / 2 - 1, 32, 'north-left', WALL_IN + 2)
-    })
+  // 单排模式下不绘制南走廊内墙，由建筑南承重外墙直接承接，避免双墙重叠
+  if (metrics.hasSouthWing) {
+    drawWallSegment(ctx, innerX, southY - metrics.wallIn / 2, innerW, metrics.wallIn)
+    if (southRooms.length) {
+      const rw = innerW / southRooms.length
+      southRooms.forEach((rm, i) => {
+        const rx = innerX + i * rw
+        const doorX = rx + Math.min(rw - 68 - 50, rw * 0.44)
+        drawDoor(ctx, doorX, southY - metrics.wallIn / 2 - 1, 32, 'north-left', metrics.wallIn + 2)
+      })
+    }
   }
 
   // 中央走廊功能核心：双电梯 + 消防楼梯 + 治疗室 + U 型护士站 + 洁/污双通道
@@ -1426,10 +1454,24 @@ function draw(time: number) {
   drawUtilityRooms(ctx, innerX + innerW - 220, fY, 204, fH)
 
   // 四周主体承重外墙（双线实心墙）
-  drawWallSegment(ctx, SHELL_X, SHELL_Y, SHELL_W, WALL_OUT, true)
-  drawWallSegment(ctx, SHELL_X, SHELL_Y + SHELL_H - WALL_OUT, SHELL_W, WALL_OUT, true)
-  drawWallSegment(ctx, SHELL_X, SHELL_Y, WALL_OUT, SHELL_H, true)
-  drawWallSegment(ctx, SHELL_X + SHELL_W - WALL_OUT, SHELL_Y, WALL_OUT, SHELL_H, true)
+  drawWallSegment(ctx, metrics.shellX, metrics.shellY, metrics.shellW, metrics.wallOut, true)
+  drawWallSegment(
+    ctx,
+    metrics.shellX,
+    metrics.shellY + metrics.shellH - metrics.wallOut,
+    metrics.shellW,
+    metrics.wallOut,
+    true,
+  )
+  drawWallSegment(ctx, metrics.shellX, metrics.shellY, metrics.wallOut, metrics.shellH, true)
+  drawWallSegment(
+    ctx,
+    metrics.shellX + metrics.shellW - metrics.wallOut,
+    metrics.shellY,
+    metrics.wallOut,
+    metrics.shellH,
+    true,
+  )
 
   // 重新在承重墙上开出各病房外窗
   if (northRooms.length) {
@@ -1437,20 +1479,27 @@ function draw(time: number) {
     northRooms.forEach((_, i) => {
       const rx = innerX + i * rw
       const winW = Math.min(110, rw * 0.42)
-      drawExteriorWindow(ctx, rx + (rw - winW) / 2 - 22, SHELL_Y, winW)
+      drawExteriorWindow(ctx, rx + (rw - winW) / 2 - 22, metrics.shellY, winW, true, metrics.wallOut)
     })
   }
-  if (southRooms.length) {
+  if (metrics.hasSouthWing && southRooms.length) {
     const rw = innerW / southRooms.length
     southRooms.forEach((_, i) => {
       const rx = innerX + i * rw
       const winW = Math.min(110, rw * 0.42)
-      drawExteriorWindow(ctx, rx + (rw - winW) / 2 - 22, SHELL_Y + SHELL_H - WALL_OUT, winW)
+      drawExteriorWindow(
+        ctx,
+        rx + (rw - winW) / 2 - 22,
+        metrics.shellY + metrics.shellH - metrics.wallOut,
+        winW,
+        true,
+        metrics.wallOut,
+      )
     })
   }
 
-  // 走廊两端安全出口窗
-  drawTitleAnnotations(ctx)
+  // 比例尺、图签与指北针
+  drawTitleAnnotations(ctx, metrics)
 
   ctx.restore()
 
@@ -1470,10 +1519,11 @@ function fitView() {
   if (!container) return
   const cw = container.clientWidth
   const ch = container.clientHeight
-  const s = Math.min((cw - 24) / WORLD_W, (ch - 24) / WORLD_H, 1.1)
-  scale.value = Math.max(0.5, s)
-  offsetX.value = (cw - WORLD_W * scale.value) / 2
-  offsetY.value = (ch - WORLD_H * scale.value) / 2
+  const metrics = computeCadLayoutMetrics(groupRooms(props.beds).length)
+  const fit = computeFitTransform(cw, ch, metrics.worldW, metrics.worldH)
+  scale.value = fit.scale
+  offsetX.value = fit.offsetX
+  offsetY.value = fit.offsetY
   scheduleRender()
 }
 
@@ -1486,7 +1536,7 @@ function zoomBy(factor: number) {
   if (!container) return
   const cx = container.clientWidth / 2
   const cy = container.clientHeight / 2
-  const next = Math.max(0.45, Math.min(2.6, scale.value * factor))
+  const next = Math.max(0.25, Math.min(2.6, scale.value * factor))
   const ratio = next / scale.value
   offsetX.value = cx - (cx - offsetX.value) * ratio
   offsetY.value = cy - (cy - offsetY.value) * ratio
@@ -1517,9 +1567,13 @@ function hitTest(wx: number, wy: number): BedInfo | null {
 }
 
 function onWheel(e: WheelEvent) {
+  if (!(e.ctrlKey || e.metaKey)) {
+    return
+  }
+  e.preventDefault()
   const factor = e.deltaY < 0 ? 1.1 : 0.91
   const pt = screenToWorld(e.clientX, e.clientY)
-  const next = Math.max(0.45, Math.min(2.6, scale.value * factor))
+  const next = Math.max(0.25, Math.min(2.6, scale.value * factor))
   const ratio = next / scale.value
   offsetX.value = pt.lx - (pt.lx - offsetX.value) * ratio
   offsetY.value = pt.ly - (pt.ly - offsetY.value) * ratio
@@ -1621,6 +1675,7 @@ watch(
   () => [
     props.beds,
     props.floor,
+    props.wardName,
     props.activeFilter,
     props.selectedBedId,
     props.aiRecommendedMap.size,
@@ -1635,6 +1690,20 @@ watch(
   ],
   () => scheduleRender(),
   { deep: true },
+)
+
+watch(
+  () => {
+    const metrics = computeCadLayoutMetrics(groupRooms(props.beds).length)
+    const wing = metrics.hasSouthWing ? 'dual' : 'single'
+    const hasBeds = props.beds.length > 0 ? '1' : '0'
+    return `${wing}|${hasBeds}|${props.wardName ?? ''}|${props.floor}`
+  },
+  (next, prev) => {
+    if (prev !== undefined && next !== prev) {
+      fitView()
+    }
+  },
 )
 
 let resizeObserver: ResizeObserver | null = null
@@ -1704,7 +1773,7 @@ onBeforeUnmount(() => {
 .canvas-stage {
   position: relative;
   width: 100%;
-  height: 580px;
+  height: clamp(560px, calc(100vh - 220px), 840px);
   overflow: hidden;
   user-select: none;
   cursor: grab;
