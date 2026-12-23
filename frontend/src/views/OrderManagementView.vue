@@ -1,8 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import {
+  completeOrderItem,
+  suggestOrderItems,
+  type OrderItemCompletion,
+  type OrderItemTemplate,
+} from '@/components/orders/orderItemCatalog'
+import {
+  handleOrderItemKeydown,
+  resolveItemNameChange,
+} from '@/components/orders/orderItemInteraction'
 import { classifyVerifyFailure, useOrders, type Order, type OrderCreateRequest } from '@/composables/useOrders'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { orderActionVisibility } from '@/composables/useOrders'
@@ -39,6 +49,177 @@ const form = reactive<OrderCreateRequest>({
       skinTestRequired: false,
     },
   ],
+})
+
+const ROUTE_OPTIONS = [
+  { value: 'IVGTT', label: '静脉滴注 IVGTT' },
+  { value: 'IVP', label: '静脉推注 IVP' },
+  { value: 'IV', label: '静脉注射 IV' },
+  { value: 'PO', label: '口服 PO' },
+  { value: 'IM', label: '肌内注射 IM' },
+  { value: 'SC', label: '皮下注射 SC' },
+  { value: 'INH', label: '雾化吸入 INH' },
+  { value: 'SL', label: '舌下含服 SL' },
+] as const
+
+const FREQUENCY_OPTIONS = [
+  { value: 'QD', label: '每日一次 QD' },
+  { value: 'BID', label: '每日两次 BID' },
+  { value: 'TID', label: '每日三次 TID' },
+  { value: 'QOD', label: '隔日一次 QOD' },
+] as const
+
+const itemSuggestionsClosed = ref(false)
+const highlightedSuggestionIndex = ref(0)
+const suggestionListRef = ref<HTMLUListElement | null>(null)
+let applyingCompletion = false
+let itemBlurTimer: ReturnType<typeof setTimeout> | null = null
+
+const itemSuggestions = computed<OrderItemTemplate[]>(() => {
+  if (itemSuggestionsClosed.value) {
+    return []
+  }
+  const keyword = (form.items[0]?.itemName ?? '').trim()
+  if (!keyword) {
+    return []
+  }
+  return suggestOrderItems(keyword, 8)
+})
+
+const itemCompletionPreview = computed<OrderItemCompletion | null>(() => {
+  const keyword = (form.items[0]?.itemName ?? '').trim()
+  if (!keyword) {
+    return null
+  }
+  const completion = completeOrderItem(keyword)
+  return completion.source === 'none' ? null : completion
+})
+
+function suggestionOptionId(index: number) {
+  return `order-item-suggestion-${index}`
+}
+
+const highlightedSuggestionId = computed(() =>
+  itemSuggestions.value.length > 0
+    ? suggestionOptionId(highlightedSuggestionIndex.value)
+    : undefined,
+)
+
+watch([highlightedSuggestionIndex, itemSuggestions], async () => {
+  await nextTick()
+  const active = suggestionListRef.value?.querySelector('.suggestion-item.active')
+  active?.scrollIntoView?.({ block: 'nearest' })
+})
+
+function routeLabel(code: string) {
+  return ROUTE_OPTIONS.find((option) => option.value === code)?.label ?? code
+}
+
+function frequencyLabel(code: string) {
+  return FREQUENCY_OPTIONS.find((option) => option.value === code)?.label ?? code
+}
+
+function applyCompletion(completion: OrderItemCompletion) {
+  if (completion.source === 'none') {
+    return
+  }
+  const item = form.items[0]
+  if (!item) {
+    return
+  }
+  applyingCompletion = true
+  try {
+    item.itemName = completion.itemName
+    item.itemCode = completion.itemCode
+    item.routeCode = completion.routeCode
+    item.frequencyCode = completion.frequencyCode
+    item.unit = completion.unit
+    item.unitPrice = completion.unitPrice
+    item.durationDays = completion.durationDays
+    item.highRisk = completion.highRisk
+    item.skinTestRequired = completion.skinTestRequired
+  } finally {
+    applyingCompletion = false
+  }
+}
+
+watch(
+  () => form.items[0]?.itemName ?? '',
+  (value) => {
+    if (applyingCompletion) {
+      return
+    }
+    highlightedSuggestionIndex.value = 0
+    itemSuggestionsClosed.value = false
+    const decision = resolveItemNameChange(value)
+    if (decision.clearItemCode) {
+      if (form.items[0]) {
+        form.items[0].itemCode = ''
+      }
+      itemSuggestionsClosed.value = true
+      return
+    }
+    if (decision.completion) {
+      applyCompletion(decision.completion)
+      itemSuggestionsClosed.value = true
+    }
+  },
+  { flush: 'sync' },
+)
+
+function applySuggestion(item: OrderItemTemplate) {
+  applyCompletion(completeOrderItem(item.itemName))
+  itemSuggestionsClosed.value = true
+}
+
+function onItemNameFocus() {
+  if (itemBlurTimer) {
+    clearTimeout(itemBlurTimer)
+    itemBlurTimer = null
+  }
+  if (itemSuggestionsClosed.value) {
+    const keyword = (form.items[0]?.itemName ?? '').trim()
+    if (keyword && suggestOrderItems(keyword, 1).length) {
+      itemSuggestionsClosed.value = false
+    }
+  }
+}
+
+function onItemNameBlur() {
+  if (itemBlurTimer) {
+    clearTimeout(itemBlurTimer)
+  }
+  itemBlurTimer = setTimeout(() => {
+    itemSuggestionsClosed.value = true
+    itemBlurTimer = null
+  }, 120)
+}
+
+function onItemNameKeydown(event: KeyboardEvent) {
+  // IME 组合态直接返回；非组合态由 handleOrderItemKeydown 统一执行 preventDefault 与补全判定。
+  if (event.isComposing || event.keyCode === 229) {
+    return
+  }
+  const outcome = handleOrderItemKeydown(event, {
+    itemName: form.items[0]?.itemName ?? '',
+    suggestions: itemSuggestions.value,
+    highlightedIndex: highlightedSuggestionIndex.value,
+  })
+  if (outcome.highlightedIndex !== highlightedSuggestionIndex.value) {
+    highlightedSuggestionIndex.value = outcome.highlightedIndex
+  }
+  if (outcome.completion) {
+    applyCompletion(outcome.completion)
+  }
+  if (outcome.closeSuggestions) {
+    itemSuggestionsClosed.value = true
+  }
+}
+
+onBeforeUnmount(() => {
+  if (itemBlurTimer) {
+    clearTimeout(itemBlurTimer)
+  }
 })
 
 const groupedOrders = computed(() =>
@@ -361,29 +542,83 @@ async function confirmReject() {
           <el-input v-model="form.startTime" />
         </el-form-item>
         <el-form-item label="项目名称">
-          <el-input v-model="form.items[0].itemName" />
+          <div class="order-name-field">
+            <div class="order-name-input-wrap">
+              <el-input
+                v-model="form.items[0].itemName"
+                placeholder="输入项目名称 / 别名 / 编码，如：头孢呋辛、阿司匹林"
+                clearable
+                role="combobox"
+                aria-autocomplete="list"
+                aria-label="医嘱项目名称"
+                aria-controls="order-item-suggestion-list"
+                :aria-expanded="itemSuggestions.length > 0"
+                :aria-activedescendant="highlightedSuggestionId"
+                @keydown="onItemNameKeydown"
+                @focus="onItemNameFocus"
+                @blur="onItemNameBlur"
+              />
+              <ul
+                v-if="itemSuggestions.length > 0"
+                id="order-item-suggestion-list"
+                ref="suggestionListRef"
+                class="suggestion-list"
+                role="listbox"
+                aria-label="医嘱项目候选"
+              >
+                <li
+                  v-for="(item, index) in itemSuggestions"
+                  :id="suggestionOptionId(index)"
+                  :key="item.itemCode"
+                  class="suggestion-item"
+                  :class="{ active: index === highlightedSuggestionIndex }"
+                  role="option"
+                  :aria-selected="index === highlightedSuggestionIndex"
+                  @mousedown.prevent="applySuggestion(item)"
+                >
+                  <span class="suggestion-name">{{ item.itemName }}</span>
+                  <span class="suggestion-code">{{ item.itemCode }}</span>
+                  <span class="suggestion-meta">
+                    {{ routeLabel(item.routeCode) }} · {{ frequencyLabel(item.frequencyCode) }}
+                  </span>
+                </li>
+              </ul>
+            </div>
+            <div class="completion-hint">
+              <span>按 <kbd>Tab</kbd> 补全</span>
+              <span v-if="itemCompletionPreview" class="completion-preview">
+                补全预览：{{ itemCompletionPreview.itemName }} ·
+                {{ itemCompletionPreview.itemCode }} ·
+                {{ routeLabel(itemCompletionPreview.routeCode) }} ·
+                {{ frequencyLabel(itemCompletionPreview.frequencyCode) }}
+              </span>
+            </div>
+          </div>
         </el-form-item>
         <el-form-item label="项目编码">
-          <el-input v-model="form.items[0].itemCode" />
+          <el-input
+            v-model="form.items[0].itemCode"
+            placeholder="选择或按 Tab 补全后自动回填，可手工编辑"
+          />
         </el-form-item>
         <el-form-item label="途径">
-          <el-select v-model="form.items[0].routeCode" placeholder="选择途径" style="width: 200px">
-            <el-option label="静脉滴注" value="IV" />
-            <el-option label="静脉注射" value="IVP" />
-            <el-option label="口服" value="PO" />
-            <el-option label="肌内注射" value="IM" />
-            <el-option label="皮下注射" value="SC" />
-            <el-option label="雾化吸入" value="INH" />
+          <el-select v-model="form.items[0].routeCode" placeholder="选择途径" style="width: 220px">
+            <el-option
+              v-for="option in ROUTE_OPTIONS"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="频次">
-          <el-select v-model="form.items[0].frequencyCode" placeholder="选择频次" style="width: 200px">
-            <el-option label="每日一次 QD" value="QD" />
-            <el-option label="每日两次 BID" value="BID" />
-            <el-option label="每日三次 TID" value="TID" />
-            <el-option label="每8小时 Q8H" value="Q8H" />
-            <el-option label="每12小时 Q12H" value="Q12H" />
-            <el-option label="立即一次 ST" value="ST" />
+          <el-select v-model="form.items[0].frequencyCode" placeholder="选择频次" style="width: 220px">
+            <el-option
+              v-for="option in FREQUENCY_OPTIONS"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="疗程天数">
@@ -497,6 +732,92 @@ async function confirmReject() {
 .preview {
   margin-top: 12px;
   font-size: 13px;
+}
+
+.order-name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.order-name-input-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.suggestion-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 3000;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  box-shadow: var(--shadow-md, 0 8px 24px rgba(15, 23, 42, 0.12));
+}
+
+.suggestion-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  line-height: 1.3;
+}
+
+.suggestion-item:hover,
+.suggestion-item.active {
+  background: var(--accent-soft, rgba(13, 122, 95, 0.12));
+  color: var(--accent, #0d7a5f);
+}
+
+.suggestion-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.suggestion-code {
+  color: var(--muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.suggestion-meta {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.completion-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.completion-hint kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.completion-preview {
+  color: var(--accent, #0d7a5f);
 }
 
 @media (max-width: 960px) {
