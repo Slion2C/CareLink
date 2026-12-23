@@ -2,8 +2,10 @@ import { ref } from 'vue'
 import { ApiError } from '../api/client'
 import * as admissionApi from '../api/admissions'
 import * as bedApi from '../api/beds'
+import * as configApi from '../api/config'
 import * as encounterApi from '../api/encounters'
 import type { BedAssignment } from '../api/beds'
+import type { BedResource, Ward } from '../api/config'
 import type {
   AdmitEncounterBody,
   DoctorAssignment,
@@ -28,12 +30,23 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : '请求失败'
 }
 
+function clockText(): string {
+  const now = new Date()
+  const hours = String(now.getHours()).padStart(2, '0')
+  const minutes = String(now.getMinutes()).padStart(2, '0')
+  const seconds = String(now.getSeconds()).padStart(2, '0')
+  return `${hours}:${minutes}:${seconds}`
+}
+
 export function useWorkbench() {
   const inHospitalCount = ref(0)
   const preAdmissionCount = ref(0)
   const pendingAcceptCount = ref(0)
   const emptyBedCount = ref(0)
   const encounters = ref<Encounter[]>([])
+  const wards = ref<Ward[]>([])
+  const wardBeds = ref<BedResource[]>([])
+  const lastLoadedAt = ref<string | null>(null)
   const detail = ref<Encounter | null>(null)
   const summary = ref<InpatientSummary | null>(null)
   const timeline = ref<TimelineEvent[]>([])
@@ -43,6 +56,7 @@ export function useWorkbench() {
   const loading = ref(false)
   const saving = ref(false)
   const errorMessage = ref('')
+  let wardDirectorySeq = 0
 
   async function loadOverview() {
     loading.value = true
@@ -59,11 +73,56 @@ export function useWorkbench() {
       pendingAcceptCount.value = pending.total
       emptyBedCount.value = beds.total
       encounters.value = [...inHospital.items, ...preAdmission.items]
+      lastLoadedAt.value = clockText()
     } catch (error) {
       errorMessage.value = messageOf(error)
       throw error
     } finally {
       loading.value = false
+    }
+  }
+
+  async function loadWardBedDirectory(allowedWardIds?: readonly string[]) {
+    const seq = ++wardDirectorySeq
+    try {
+      const allWards = await configApi.fetchWards()
+      if (seq !== wardDirectorySeq) {
+        return
+      }
+      let visibleWards = Array.isArray(allWards) ? allWards : []
+      if (allowedWardIds && allowedWardIds.length > 0) {
+        const allowed = new Set(
+          allowedWardIds
+            .map((id) => String(id ?? '').trim())
+            .filter((id) => id.length > 0),
+        )
+        if (allowed.size > 0) {
+          const matched = visibleWards.filter((ward) =>
+            allowed.has(String(ward.wardId)) || allowed.has(String(ward.wardCode)))
+          if (matched.length > 0) {
+            visibleWards = matched
+          }
+        }
+      }
+      const settled = await Promise.allSettled(
+        visibleWards.map((ward) => bedApi.fetchWardBeds(ward.wardId)),
+      )
+      if (seq !== wardDirectorySeq) {
+        return
+      }
+      const collected: BedResource[] = []
+      for (const result of settled) {
+        if (result.status === 'fulfilled' && Array.isArray(result.value)) {
+          collected.push(...result.value)
+        }
+      }
+      wards.value = visibleWards
+      wardBeds.value = collected
+    } catch {
+      if (seq === wardDirectorySeq) {
+        wards.value = []
+        wardBeds.value = []
+      }
     }
   }
 
@@ -231,6 +290,9 @@ export function useWorkbench() {
     pendingAcceptCount,
     emptyBedCount,
     encounters,
+    wards,
+    wardBeds,
+    lastLoadedAt,
     detail,
     summary,
     timeline,
@@ -241,6 +303,7 @@ export function useWorkbench() {
     saving,
     errorMessage,
     loadOverview,
+    loadWardBedDirectory,
     openEncounter,
     admit,
     transfer,

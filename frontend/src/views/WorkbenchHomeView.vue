@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchApplications } from '@/api/admissions'
 import { listCriticalValues } from '@/api/clinicalSafety'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
@@ -9,21 +8,48 @@ import WorkbenchDashboard from '@/components/WorkbenchDashboard.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useWorkbench } from '@/composables/useWorkbench'
+import { useInpatientContextStore } from '@/stores/inpatientContext'
+import { useEmrEditorStore } from '@/stores/emrEditor'
+import type { BedResource, Ward } from '@/api/config'
 import type { DoctorCandidate, Encounter } from '@/api/encounters'
+import {
+  computeBedSummary,
+  filterEncounters,
+  formatAdmissionType,
+  formatBedDisplay,
+  formatEncounterStatus,
+  formatRoleLabels,
+  type BedDisplayInfo,
+  type EncounterFilterCriteria,
+} from '@/components/workbench/workbenchHelpers'
 import { emptyWriteKey, resetWriteKey, stableWriteKey } from '@/utils/stableWriteKey'
 
 const auth = useAuthStore()
 const router = useRouter()
-const pendingAdmissions = ref(0)
-const criticalAlerts = ref(0)
 const workbench = useWorkbench()
+const inpatientContext = useInpatientContextStore()
+const emrEditorStore = useEmrEditorStore()
 const {
   canAdmit,
   canTransferOrReissue,
   canRecommendDoctor,
   canAssignDoctor,
   canAcceptDoctor,
+  navAdmissions,
+  navBeds,
+  navOrders,
+  navNursing,
+  navEmr,
+  navQc,
+  navDischarge,
+  navHandover,
 } = useRolePermissions()
+
+const criticalAlerts = ref(0)
+let criticalAlertSeq = 0
+const filterStatus = ref<EncounterFilterCriteria['status']>('ALL')
+const keyword = ref('')
+const detailTab = ref('timeline')
 const drawerOpen = ref(false)
 const attendingDoctorId = ref('')
 const residentDoctorId = ref('')
@@ -42,34 +68,183 @@ const recommendKey = reactive(emptyWriteKey())
 const assignKey = reactive(emptyWriteKey())
 const acceptKey = reactive(emptyWriteKey())
 
+const roleLabels = computed(() => formatRoleLabels(auth.roles))
+const primaryRoleLabel = computed(() => roleLabels.value[0] || '医护')
+const workbenchTitle = computed(() => `${primaryRoleLabel.value}工作台`)
+
+const bedMap = computed(() => new Map<string, BedResource>(
+  (workbench.wardBeds.value ?? []).map((bed) => [String(bed.bedId), bed]),
+))
+const wardMap = computed(() => new Map<string, Ward>(
+  (workbench.wards.value ?? []).map((ward) => [String(ward.wardId), ward]),
+))
+
+const visibleWardBadges = computed(() => {
+  const wards = workbench.wards.value ?? []
+  if (!auth.wardIds || auth.wardIds.length === 0) {
+    return wards.slice(0, 4).map((ward) => `${ward.wardCode} ${ward.wardName}`)
+  }
+  const allowed = new Set(auth.wardIds.map((id) => String(id).trim()).filter(Boolean))
+  const matched = wards.filter((ward) =>
+    allowed.has(String(ward.wardId)) || allowed.has(String(ward.wardCode)))
+  if (matched.length > 0) {
+    return matched.map((ward) => `${ward.wardCode} ${ward.wardName}`)
+  }
+  return auth.wardIds.map((id) => String(id)).filter(Boolean)
+})
+
+const todayText = computed(() => {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+})
+
+const bedSummary = computed(() => computeBedSummary(
+  workbench.inHospitalCount.value,
+  workbench.emptyBedCount.value,
+  workbench.wardBeds.value,
+))
+
+const filteredEncounters = computed(() => filterEncounters(
+  workbench.encounters.value,
+  { status: filterStatus.value, keyword: keyword.value },
+  bedMap.value,
+  wardMap.value,
+))
+
+const hasActiveFilter = computed(() =>
+  filterStatus.value !== 'ALL' || keyword.value.trim().length > 0)
+
 const todos = computed(() => [
-  { label: '待接收的入院申请', count: pendingAdmissions.value, path: '/admissions', level: 'warning' },
-  { label: '未签收危急值', count: criticalAlerts.value, path: '/handover', level: 'danger' },
-  { label: '预住院待正式入院', count: workbench.preAdmissionCount.value, path: '/admissions', level: 'info' },
-  { label: '待接收住院记录', count: workbench.pendingAcceptCount.value, path: '/', level: 'info' },
+  {
+    key: 'critical',
+    label: '未签收危急值',
+    count: criticalAlerts.value,
+    hint: '前往危急值与交接班',
+  },
+  {
+    key: 'pending',
+    label: '待审入院申请',
+    count: workbench.pendingAcceptCount.value,
+    hint: '前往入院申请与接收',
+  },
+  {
+    key: 'pre-admission',
+    label: '预住院待正式入院',
+    count: workbench.preAdmissionCount.value,
+    hint: '筛选预住院患者',
+  },
 ])
 
-async function loadTodos() {
-  try {
-    const submitted = await fetchApplications({ status: 'SUBMITTED', page: 1, size: 1 })
-    pendingAdmissions.value = submitted.total
-  } catch { pendingAdmissions.value = 0 }
-  const wardId = workbench.encounters.value[0]?.wardId
-  if (wardId) {
-    try {
-      const alerts = await listCriticalValues(String(wardId), { status: 'PENDING' })
-      criticalAlerts.value = alerts.length
-    } catch { criticalAlerts.value = 0 }
+const quickModules = computed(() => [
+  { key: 'beds', label: '病区床位', path: '/beds', visible: navBeds.value },
+  { key: 'orders', label: '住院医嘱', path: '/orders', visible: navOrders.value },
+  { key: 'nursing', label: '护理任务', path: '/nursing', visible: navNursing.value },
+  { key: 'emr', label: '电子病历', path: '/emr', visible: navEmr.value },
+  { key: 'qc', label: '质控看板', path: '/qc', visible: navQc.value },
+  { key: 'discharge', label: '出院结算', path: '/discharge', visible: navDischarge.value },
+].filter((item) => item.visible))
+
+const detailBed = computed<BedDisplayInfo | null>(() => {
+  const row = workbench.detail.value
+  return row ? resolveBed(row) : null
+})
+
+function resolveBed(row: Pick<Encounter, 'bedId' | 'wardId'>): BedDisplayInfo {
+  return formatBedDisplay(row.bedId, row.wardId, bedMap.value, wardMap.value)
+}
+
+function tagTypeOf(tone: ReturnType<typeof formatEncounterStatus>['tone']): 'success' | 'warning' | 'info' {
+  return tone === 'neutral' ? 'info' : tone
+}
+
+function clearFilters() {
+  filterStatus.value = 'ALL'
+  keyword.value = ''
+}
+
+function handleTodoClick(key: string) {
+  if (key === 'critical') {
+    void router.push('/handover')
+  } else if (key === 'pending') {
+    void router.push('/admissions')
+  } else {
+    filterStatus.value = 'PRE_ADMISSION'
   }
 }
 
-onMounted(async () => {
+function navigateWithEncounter(row: Encounter, target: 'emr' | 'orders' | 'beds' | 'discharge') {
+  const resolved = resolveBed(row)
+  inpatientContext.setCurrent({
+    encounterId: row.encounterId,
+    patientId: row.patientId,
+    inpatientNo: row.inpatientNo,
+    wardId: row.wardId ?? null,
+    bedCode: resolved.isFallbackId ? null : (resolved.bedLabel === '未分床' ? null : resolved.bedLabel),
+  })
+  if (target === 'emr') {
+    emrEditorStore.adoptTrack('INPATIENT')
+    emrEditorStore.encounterId = row.encounterId
+    void router.push('/emr')
+    return
+  }
+  void router.push({
+    path: `/${target}`,
+    query: { encounterId: row.encounterId },
+  })
+}
+
+async function loadCriticalAlerts() {
+  const seq = ++criticalAlertSeq
+  let wardIds = Array.from(new Set(
+    workbench.encounters.value
+      .map((row) => String(row.wardId ?? '').trim())
+      .filter((id) => id.length > 0),
+  ))
+  if (wardIds.length === 0) {
+    const wards = workbench.wards.value ?? []
+    const allowed = new Set((auth.wardIds ?? []).map((id) => String(id).trim()).filter(Boolean))
+    const matched = allowed.size > 0
+      ? wards.filter((ward) => allowed.has(String(ward.wardId)) || allowed.has(String(ward.wardCode)))
+      : []
+    const targets = matched.length > 0 ? matched : wards.slice(0, 1)
+    wardIds = targets.map((ward) => String(ward.wardId)).filter((id) => id.length > 0)
+  }
+  if (wardIds.length === 0) {
+    if (seq === criticalAlertSeq) {
+      criticalAlerts.value = 0
+    }
+    return
+  }
+  const settled = await Promise.allSettled(
+    wardIds.map((wardId) => listCriticalValues(wardId, { status: 'PENDING' })),
+  )
+  if (seq !== criticalAlertSeq) {
+    return
+  }
+  let total = 0
+  for (const result of settled) {
+    if (result.status === 'fulfilled' && Array.isArray(result.value)) {
+      total += result.value.length
+    }
+  }
+  criticalAlerts.value = total
+}
+
+async function refreshAll() {
   try {
     await workbench.loadOverview()
-    await loadTodos()
   } catch {
     ElMessage.error(workbench.errorMessage.value || '工作台加载失败')
   }
+  await workbench.loadWardBedDirectory(auth.wardIds)
+  await loadCriticalAlerts()
+}
+
+onMounted(() => {
+  void refreshAll()
 })
 
 async function openRow(row: Encounter) {
@@ -78,6 +253,7 @@ async function openRow(row: Encounter) {
     attendingDoctorId.value = row.attendingDoctorId || ''
     residentDoctorId.value = row.residentDoctorId || ''
     careLevelId.value = row.careLevelId || ''
+    detailTab.value = 'timeline'
     drawerOpen.value = true
   } catch {
     ElMessage.error(workbench.errorMessage.value || '详情加载失败')
@@ -234,216 +410,1016 @@ async function acceptDoctor(assignmentId: string, version?: number) {
 
 <template>
   <AppShell title="住院工作台">
-    <p class="who">{{ auth.username || '未登录' }} · {{ auth.roles.join('、') || '无角色' }}</p>
-    <p v-if="workbench.errorMessage.value" class="error">{{ workbench.errorMessage.value }}</p>
-    <div class="kpis" v-loading="workbench.loading.value">
-      <el-card shadow="never"><strong>{{ workbench.inHospitalCount.value }}</strong><span>在院</span></el-card>
-      <el-card shadow="never"><strong>{{ workbench.preAdmissionCount.value }}</strong><span>预住院</span></el-card>
-      <el-card shadow="never"><strong>{{ workbench.pendingAcceptCount.value }}</strong><span>待接收</span></el-card>
-      <el-card shadow="never"><strong>{{ workbench.emptyBedCount.value }}</strong><span>空床</span></el-card>
-    </div>
-    <el-alert
-      v-if="criticalAlerts > 0"
-      type="error"
-      show-icon
-      :closable="false"
-      :title="`有 ${criticalAlerts} 条危急值未签收，请优先处置`"
-      class="alert-banner"
-      @click="router.push('/handover')"
-    />
-    <div class="todos">
-      <button
-        v-for="todo in todos"
-        :key="todo.label"
-        type="button"
-        class="todo"
-        :class="{ active: todo.count > 0 }"
-        @click="router.push(todo.path)"
-      >
-        <el-tag :type="todo.count > 0 ? todo.level : 'info'" size="small">{{ todo.count }}</el-tag>
-        <span>{{ todo.label }}</span>
-        <span class="todo-go">处理 →</span>
-      </button>
-    </div>
-    <WorkbenchDashboard
-      :in-hospital="workbench.inHospitalCount.value"
-      :pre-admission="workbench.preAdmissionCount.value"
-      :pending-accept="workbench.pendingAcceptCount.value"
-      :empty-beds="workbench.emptyBedCount.value"
-      :encounters="workbench.encounters.value"
-    />
-    <el-card shadow="never" header="我的在院患者">
-      <el-table :data="workbench.encounters.value" row-key="encounterId" @row-click="openRow">
-        <el-table-column prop="inpatientNo" label="住院号" min-width="170" />
-        <el-table-column prop="patientId" label="患者编号" width="100" />
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">
-            <el-tag :type="row.status === 'IN_HOSPITAL' ? 'success' : 'warning'" size="small">
-              {{ row.status === 'IN_HOSPITAL' ? '在院' : row.status === 'PRE_ADMISSION' ? '预住院' : row.status }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="admissionDiagnosisName" label="诊断" min-width="150" />
-        <el-table-column label="责任医生" width="110">
-          <template #default="{ row }">{{ row.attendingDoctorId || '未分配' }}</template>
-        </el-table-column>
-        <el-table-column label="住院医师" width="110">
-          <template #default="{ row }">{{ row.residentDoctorId || '未分配' }}</template>
-        </el-table-column>
-        <el-table-column label="床位" width="100">
-          <template #default="{ row }">{{ row.bedId || '未分床' }}</template>
-        </el-table-column>
-        <el-table-column label="入院时间" width="170">
-          <template #default="{ row }">{{ row.admissionTime ? row.admissionTime.replace('T', ' ').slice(0, 16) : '—' }}</template>
-        </el-table-column>
-        <el-table-column label="预计出院" width="120">
-          <template #default="{ row }">{{ row.expectedDischargeDate || '—' }}</template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <el-drawer v-model="drawerOpen" title="住院详情" size="520px">
-      <template v-if="workbench.detail.value">
-        <p>住院号 {{ workbench.detail.value.inpatientNo }} · {{ workbench.detail.value.status }}</p>
-        <p>诊断 {{ workbench.summary.value?.currentDiagnosis?.join('、') || '—' }}</p>
-        <h4>床位历史</h4>
-        <ul>
-          <li v-for="item in workbench.bedHistory.value" :key="item.assignmentId">
-            {{ item.assignmentType }} · {{ item.status }} · 床 {{ item.bedId }}
-          </li>
-        </ul>
-        <h4>时间轴</h4>
-        <ul>
-          <li v-for="item in workbench.timeline.value" :key="item.eventId">{{ item.occurredAt }} {{ item.title }}</li>
-        </ul>
-        <h4>责任医生</h4>
-        <ul>
-          <li v-for="item in workbench.doctorAssignments.value" :key="item.assignmentId">
-            {{ item.role }} {{ item.doctorName || item.doctorId }} {{ item.status }}
-            <el-button
-              v-if="canAcceptDoctor && item.status === 'ACTIVE'"
-              link
-              type="primary"
-              :loading="workbench.saving.value"
-              :disabled="workbench.saving.value"
-              @click="acceptDoctor(item.assignmentId, item.version)"
-            >接诊</el-button>
-          </li>
-        </ul>
-        <div v-if="workbench.recommendation.value" class="candidates">
-          <h4>推荐医生</h4>
-          <button
-            v-for="candidate in workbench.recommendation.value.candidates"
-            :key="candidate.doctorId"
-            type="button"
-            class="candidate"
-            @click="pickCandidate(candidate)"
-          >
-            <strong>#{{ candidate.rank }} {{ candidate.doctorName || candidate.doctorId }}</strong>
-            <span>在管 {{ candidate.activePatientCount ?? '—' }} · 评分 {{ candidate.score }}</span>
-            <small>{{ candidate.reasons.join('；') }}</small>
-          </button>
+    <div class="workbench-page">
+      <section class="summary-bar">
+        <div class="summary-left">
+          <div class="summary-title-row">
+            <div>
+              <span class="eyebrow">INPATIENT WORKBENCH</span>
+              <h1>{{ workbenchTitle }}</h1>
+            </div>
+            <div class="identity-pills">
+              <span class="identity-pill">{{ auth.username || '未登录' }}</span>
+              <span
+                v-for="role in roleLabels"
+                :key="role"
+                class="identity-pill role-pill"
+              >{{ role }}</span>
+            </div>
+          </div>
+          <div class="summary-meta">
+            <span
+              v-for="ward in visibleWardBadges"
+              :key="ward"
+              class="ward-badge"
+            >{{ ward }}</span>
+            <span class="meta-clock calm-mono">今日 {{ todayText }}</span>
+            <span class="meta-clock calm-mono">最近同步 {{ workbench.lastLoadedAt.value || '—' }}</span>
+          </div>
         </div>
-        <div class="actions">
-          <template v-if="canAdmit">
-            <el-input v-model="attendingDoctorId" placeholder="责任医生" />
-            <el-input v-model="residentDoctorId" placeholder="住院医生" />
-            <el-input v-model="careLevelId" placeholder="护理级别" />
-            <el-button
-              type="primary"
-              :loading="workbench.saving.value"
-              :disabled="workbench.saving.value"
-              @click="admit"
-            >正式入院</el-button>
-          </template>
-          <template v-if="canTransferOrReissue">
-            <el-input v-model="transferBedId" placeholder="目标床位" />
-            <el-input v-model="transferReason" placeholder="转床原因" />
-            <el-button
-              :loading="workbench.saving.value"
-              :disabled="workbench.saving.value"
-              @click="transfer"
-            >转床</el-button>
-            <el-input v-model="reissueReason" placeholder="重发住院号原因" />
-            <el-button
-              :loading="workbench.saving.value"
-              :disabled="workbench.saving.value"
-              @click="reissue"
-            >重发住院号</el-button>
-          </template>
-          <template v-if="canRecommendDoctor || canAssignDoctor">
-            <el-input v-model="assignDoctorId" placeholder="医生编号" />
-            <el-select v-model="assignRole">
-              <el-option label="责任医生" value="ATTENDING" />
-              <el-option label="住院医生" value="RESIDENT" />
-            </el-select>
-          </template>
-          <template v-if="canRecommendDoctor">
-            <el-input v-model="specialtyCode" placeholder="专科编码，可空" />
-            <el-switch v-model="includeWorkload" active-text="纳入在管负荷" />
-            <el-button
-              :loading="workbench.saving.value"
-              :disabled="workbench.saving.value"
-              @click="recommend"
-            >推荐医生</el-button>
-          </template>
+        <div class="summary-actions">
           <el-button
-            v-if="canAssignDoctor"
-            type="primary"
-            plain
-            :loading="workbench.saving.value"
-            :disabled="workbench.saving.value"
-            @click="assignDoctor"
-          >分派医生</el-button>
+            size="small"
+            :loading="workbench.loading.value"
+            @click="refreshAll"
+          >
+            刷新
+          </el-button>
+          <el-button
+            v-if="navAdmissions"
+            size="small"
+            @click="router.push('/admissions')"
+          >
+            入院申请
+          </el-button>
+          <el-button
+            v-if="navBeds"
+            size="small"
+            @click="router.push('/beds')"
+          >
+            病区床位图
+          </el-button>
+          <el-button
+            v-if="navHandover"
+            size="small"
+            @click="router.push('/handover')"
+          >
+            危急值交接
+            <span v-if="criticalAlerts > 0" class="critical-badge">{{ criticalAlerts }}</span>
+          </el-button>
         </div>
+      </section>
+
+      <el-alert
+        v-if="criticalAlerts > 0"
+        type="error"
+        show-icon
+        :closable="false"
+        :title="`有 ${criticalAlerts} 条危急值未签收，请优先处置`"
+        class="alert-banner"
+        @click="router.push('/handover')"
+      />
+
+      <p v-if="workbench.errorMessage.value" class="error-line">{{ workbench.errorMessage.value }}</p>
+
+      <section class="kpi-grid" v-loading="workbench.loading.value">
+        <button
+          type="button"
+          class="kpi-card"
+          :class="{ active: filterStatus === 'IN_HOSPITAL' }"
+          @click="filterStatus = 'IN_HOSPITAL'"
+        >
+          <span class="kpi-label">在院患者</span>
+          <strong class="calm-mono">{{ workbench.inHospitalCount.value }}</strong>
+          <small>点击筛选在院患者</small>
+        </button>
+        <button
+          type="button"
+          class="kpi-card"
+          :class="{ active: filterStatus === 'PRE_ADMISSION' }"
+          @click="filterStatus = 'PRE_ADMISSION'"
+        >
+          <span class="kpi-label">预住院待办</span>
+          <strong class="calm-mono warning-text">{{ workbench.preAdmissionCount.value }}</strong>
+          <small>点击筛选预住院患者</small>
+        </button>
+        <button
+          type="button"
+          class="kpi-card"
+          :disabled="!navAdmissions"
+          @click="navAdmissions && router.push('/admissions')"
+        >
+          <span class="kpi-label">待审入院申请</span>
+          <strong class="calm-mono">{{ workbench.pendingAcceptCount.value }}</strong>
+          <small>{{ navAdmissions ? '前往入院申请与接收' : '当前角色仅查看' }}</small>
+        </button>
+        <button
+          type="button"
+          class="kpi-card"
+          :disabled="!navBeds"
+          @click="navBeds && router.push('/beds')"
+        >
+          <span class="kpi-label">可用空床</span>
+          <strong class="calm-mono success-text">{{ workbench.emptyBedCount.value }}</strong>
+          <small>实时占用率 <span class="calm-mono">{{ bedSummary.occupancyRate }}%</span></small>
+        </button>
+      </section>
+
+      <div class="workbench-grid">
+        <div class="main-column">
+          <section class="section-card patient-card">
+            <div class="patient-card-head">
+              <div class="patient-card-title">
+                <span class="eyebrow">MY PATIENTS</span>
+                <h2>我的在管患者</h2>
+                <span class="count-pill calm-mono">
+                  {{ filteredEncounters.length }} / {{ workbench.encounters.value.length }}
+                </span>
+              </div>
+              <div class="patient-card-tools">
+                <div class="status-segment" role="tablist" aria-label="按患者状态筛选">
+                  <button
+                    type="button"
+                    :class="{ active: filterStatus === 'ALL' }"
+                    @click="filterStatus = 'ALL'"
+                  >全部</button>
+                  <button
+                    type="button"
+                    :class="{ active: filterStatus === 'IN_HOSPITAL' }"
+                    @click="filterStatus = 'IN_HOSPITAL'"
+                  >在院</button>
+                  <button
+                    type="button"
+                    :class="{ active: filterStatus === 'PRE_ADMISSION' }"
+                    @click="filterStatus = 'PRE_ADMISSION'"
+                  >预住院</button>
+                </div>
+                <el-input
+                  v-model="keyword"
+                  size="small"
+                  clearable
+                  placeholder="搜索住院号、患者编号、诊断、床号"
+                  class="patient-search"
+                />
+              </div>
+            </div>
+
+            <div v-if="filteredEncounters.length === 0" class="patient-empty">
+              <template v-if="hasActiveFilter">
+                <strong>当前筛选无匹配患者</strong>
+                <span>可调整状态或关键词重新查找</span>
+                <el-button size="small" @click="clearFilters">清空筛选</el-button>
+              </template>
+              <template v-else>
+                <strong>当前暂无在管住院患者</strong>
+                <span>新入院申请审核通过后会出现在这里</span>
+                <el-button
+                  v-if="navAdmissions"
+                  size="small"
+                  type="primary"
+                  @click="router.push('/admissions')"
+                >
+                  前往入院申请
+                </el-button>
+              </template>
+            </div>
+
+            <el-table
+              v-else
+              :data="filteredEncounters"
+              row-key="encounterId"
+              class="patient-table"
+              @row-click="openRow"
+            >
+              <el-table-column label="患者与住院号" min-width="190">
+                <template #default="{ row }">
+                  <div class="cell-stack">
+                    <span class="inpatient-no-line">
+                      <strong class="calm-mono">{{ row.inpatientNo }}</strong>
+                      <span
+                        v-if="formatAdmissionType(row.admissionType)"
+                        class="admission-type-badge"
+                      >{{ formatAdmissionType(row.admissionType) }}</span>
+                    </span>
+                    <span class="cell-sub">患者 {{ row.patientId }}</span>
+                  </div>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="床位" min-width="132">
+                <template #default="{ row }">
+                  <div
+                    class="cell-stack"
+                    :title="resolveBed(row).isFallbackId ? resolveBed(row).rawBedId ?? '' : undefined"
+                  >
+                    <span class="bed-badge calm-mono">{{ resolveBed(row).bedLabel }}</span>
+                    <span class="cell-sub">{{ resolveBed(row).wardLabel || '病区待定' }}</span>
+                  </div>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="状态" width="100">
+                <template #default="{ row }">
+                  <el-tag
+                    size="small"
+                    :type="tagTypeOf(formatEncounterStatus(row.status).tone)"
+                  >
+                    {{ formatEncounterStatus(row.status).label }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="诊断" min-width="170">
+                <template #default="{ row }">
+                  <span class="ellipsis-text" :title="row.admissionDiagnosisName || '未填写诊断'">
+                    {{ row.admissionDiagnosisName || '未填写诊断' }}
+                  </span>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="诊疗团队" width="150">
+                <template #default="{ row }">
+                  <div class="cell-stack">
+                    <span class="cell-sub">责任医生 {{ row.attendingDoctorId || '未分配' }}</span>
+                    <span class="cell-sub">住院医师 {{ row.residentDoctorId || '未分配' }}</span>
+                  </div>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="入院 / 预出院" width="160">
+                <template #default="{ row }">
+                  <div class="cell-stack">
+                    <span class="calm-mono cell-mini">
+                      {{ row.admissionTime ? row.admissionTime.replace('T', ' ').slice(0, 16) : '—' }}
+                    </span>
+                    <span class="cell-sub">预出院 {{ row.expectedDischargeDate || '—' }}</span>
+                  </div>
+                </template>
+              </el-table-column>
+
+              <el-table-column label="操作" width="236" fixed="right">
+                <template #default="{ row }">
+                  <div class="row-actions" @click.stop>
+                    <el-button link type="primary" size="small" @click.stop="openRow(row)">详情</el-button>
+                    <el-button v-if="navEmr" link type="primary" size="small" @click.stop="navigateWithEncounter(row, 'emr')">病历</el-button>
+                    <el-button v-if="navOrders" link size="small" @click.stop="navigateWithEncounter(row, 'orders')">医嘱</el-button>
+                    <el-button v-if="navDischarge" link size="small" @click.stop="navigateWithEncounter(row, 'discharge')">出院</el-button>
+                  </div>
+                </template>
+              </el-table-column>
+            </el-table>
+          </section>
+        </div>
+
+        <aside class="side-column">
+          <section class="section-card todo-card">
+            <div class="side-card-head">
+              <span class="eyebrow">CLINICAL TODOS</span>
+              <h3>临床待办与快捷入口</h3>
+            </div>
+            <div class="todo-list">
+              <button
+                v-for="todo in todos"
+                :key="todo.key"
+                type="button"
+                class="todo-row"
+                :class="{ active: todo.count > 0 }"
+                @click="handleTodoClick(todo.key)"
+              >
+                <span class="todo-main">
+                  <strong>{{ todo.label }}</strong>
+                  <small>{{ todo.hint }}</small>
+                </span>
+                <span class="todo-count calm-mono">{{ todo.count }}</span>
+                <span class="todo-arrow" aria-hidden="true">→</span>
+              </button>
+            </div>
+            <div v-if="quickModules.length" class="quick-chips">
+              <el-button
+                v-for="module in quickModules"
+                :key="module.key"
+                size="small"
+                plain
+                @click="router.push(module.path)"
+              >
+                {{ module.label }}
+              </el-button>
+            </div>
+          </section>
+
+          <WorkbenchDashboard
+            :in-hospital="workbench.inHospitalCount.value"
+            :pre-admission="workbench.preAdmissionCount.value"
+            :pending-accept="workbench.pendingAcceptCount.value"
+            :empty-beds="workbench.emptyBedCount.value"
+            :encounters="workbench.encounters.value"
+            :ward-beds="workbench.wardBeds.value"
+            :can-open-beds="navBeds"
+            @open-beds="router.push('/beds')"
+          />
+        </aside>
+      </div>
+    </div>
+
+    <el-drawer v-model="drawerOpen" title="住院详情" size="620px">
+      <template v-if="workbench.detail.value">
+        <section class="detail-summary-card">
+          <div class="detail-summary-head">
+            <div>
+              <span class="eyebrow">INPATIENT DETAIL</span>
+              <h3 class="calm-mono">{{ workbench.detail.value.inpatientNo }}</h3>
+            </div>
+            <el-tag
+              size="small"
+              :type="tagTypeOf(formatEncounterStatus(workbench.detail.value.status).tone)"
+            >{{ formatEncounterStatus(workbench.detail.value.status).label }}</el-tag>
+          </div>
+          <p class="detail-line">
+            患者 {{ workbench.detail.value.patientId }} ·
+            {{ detailBed?.bedLabel || '未分床' }}
+            <template v-if="detailBed?.wardLabel"> · {{ detailBed.wardLabel }}</template>
+            <template v-if="formatAdmissionType(workbench.detail.value.admissionType)">
+              · {{ formatAdmissionType(workbench.detail.value.admissionType) }}
+            </template>
+          </p>
+          <p class="detail-line">
+            诊断 {{ workbench.summary.value?.currentDiagnosis?.join('、')
+              || workbench.detail.value.admissionDiagnosisName || '—' }}
+          </p>
+          <div class="detail-quick-actions">
+            <el-button v-if="navEmr" size="small" @click="navigateWithEncounter(workbench.detail.value, 'emr')">病历</el-button>
+            <el-button v-if="navOrders" size="small" @click="navigateWithEncounter(workbench.detail.value, 'orders')">医嘱</el-button>
+            <el-button v-if="navBeds" size="small" @click="router.push('/beds')">床位图</el-button>
+          </div>
+        </section>
+
+        <el-tabs v-model="detailTab">
+          <el-tab-pane label="诊疗时间轴" name="timeline">
+            <div v-if="workbench.timeline.value.length" class="timeline-list">
+              <div
+                v-for="item in workbench.timeline.value"
+                :key="item.eventId"
+                class="timeline-row"
+              >
+                <span class="timeline-dot" aria-hidden="true"></span>
+                <div>
+                  <div class="timeline-title">{{ item.title }}</div>
+                  <div class="timeline-meta calm-mono">{{ item.occurredAt?.replace('T', ' ').slice(0, 16) }}</div>
+                  <div v-if="item.summary" class="timeline-summary">{{ item.summary }}</div>
+                </div>
+              </div>
+            </div>
+            <div v-else class="detail-empty">暂无诊疗时间轴记录</div>
+          </el-tab-pane>
+
+          <el-tab-pane label="床位与医生团队" name="team">
+            <div class="detail-section-block">
+              <h4>床位历史</h4>
+              <div v-if="workbench.bedHistory.value.length" class="bed-history-list">
+                <div
+                  v-for="item in workbench.bedHistory.value"
+                  :key="item.assignmentId"
+                  class="bed-history-row"
+                >
+                  <span class="bed-badge calm-mono">
+                    {{ formatBedDisplay(item.bedId, item.wardId, bedMap, wardMap).bedLabel }}
+                  </span>
+                  <span>{{ item.assignmentType }} · {{ item.status }}</span>
+                </div>
+              </div>
+              <div v-else class="detail-empty">暂无床位变更记录</div>
+            </div>
+
+            <div class="detail-section-block">
+              <h4>责任医生与住院医师</h4>
+              <div v-if="workbench.doctorAssignments.value.length" class="doctor-list">
+                <div
+                  v-for="item in workbench.doctorAssignments.value"
+                  :key="item.assignmentId"
+                  class="doctor-row"
+                >
+                  <span>
+                    <strong>{{ item.doctorName || item.doctorId }}</strong>
+                    <small>{{ item.role }} · {{ item.status }}</small>
+                  </span>
+                  <el-button
+                    v-if="canAcceptDoctor && item.status === 'ACTIVE'"
+                    link
+                    type="primary"
+                    size="small"
+                    :loading="workbench.saving.value"
+                    :disabled="workbench.saving.value"
+                    @click="acceptDoctor(item.assignmentId, item.version)"
+                  >接诊</el-button>
+                </div>
+              </div>
+              <div v-else class="detail-empty">暂未分派医生团队</div>
+            </div>
+
+            <div v-if="workbench.recommendation.value" class="detail-section-block candidates">
+              <h4>推荐医生</h4>
+              <button
+                v-for="candidate in workbench.recommendation.value.candidates"
+                :key="candidate.doctorId"
+                type="button"
+                class="candidate"
+                @click="pickCandidate(candidate)"
+              >
+                <strong>#{{ candidate.rank }} {{ candidate.doctorName || candidate.doctorId }}</strong>
+                <span>在管 {{ candidate.activePatientCount ?? '—' }} · 评分 {{ candidate.score }}</span>
+                <small>{{ candidate.reasons.join('；') }}</small>
+              </button>
+            </div>
+          </el-tab-pane>
+
+          <el-tab-pane label="住院流转操作" name="actions">
+            <div class="actions">
+              <template v-if="canAdmit">
+                <h4>正式入院</h4>
+                <el-input v-model="attendingDoctorId" placeholder="责任医生" />
+                <el-input v-model="residentDoctorId" placeholder="住院医生" />
+                <el-input v-model="careLevelId" placeholder="护理级别" />
+                <el-button
+                  type="primary"
+                  :loading="workbench.saving.value"
+                  :disabled="workbench.saving.value"
+                  @click="admit"
+                >正式入院</el-button>
+              </template>
+              <template v-if="canTransferOrReissue">
+                <h4>转床与重发</h4>
+                <el-input v-model="transferBedId" placeholder="目标床位" />
+                <el-input v-model="transferReason" placeholder="转床原因" />
+                <el-button
+                  :loading="workbench.saving.value"
+                  :disabled="workbench.saving.value"
+                  @click="transfer"
+                >转床</el-button>
+                <el-input v-model="reissueReason" placeholder="重发住院号原因" />
+                <el-button
+                  :loading="workbench.saving.value"
+                  :disabled="workbench.saving.value"
+                  @click="reissue"
+                >重发住院号</el-button>
+              </template>
+              <template v-if="canRecommendDoctor || canAssignDoctor">
+                <h4>医生团队</h4>
+                <el-input v-model="assignDoctorId" placeholder="医生编号" />
+                <el-select v-model="assignRole">
+                  <el-option label="责任医生" value="ATTENDING" />
+                  <el-option label="住院医生" value="RESIDENT" />
+                </el-select>
+              </template>
+              <template v-if="canRecommendDoctor">
+                <el-input v-model="specialtyCode" placeholder="专科编码，可空" />
+                <el-switch v-model="includeWorkload" active-text="纳入在管负荷" />
+                <el-button
+                  :loading="workbench.saving.value"
+                  :disabled="workbench.saving.value"
+                  @click="recommend"
+                >推荐医生</el-button>
+              </template>
+              <el-button
+                v-if="canAssignDoctor"
+                type="primary"
+                plain
+                :loading="workbench.saving.value"
+                :disabled="workbench.saving.value"
+                @click="assignDoctor"
+              >分派医生</el-button>
+            </div>
+          </el-tab-pane>
+        </el-tabs>
       </template>
     </el-drawer>
   </AppShell>
 </template>
 
 <style scoped>
-.who,
-.error {
-  margin: 0 0 12px;
+.workbench-page {
+  display: grid;
+  gap: 14px;
 }
 
-.error {
+.summary-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.summary-left {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.summary-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.summary-title-row h1 {
+  margin: 3px 0 0;
+  font: 700 20px/1.2 var(--font-display);
+}
+
+.identity-pills,
+.summary-meta,
+.summary-actions,
+.detail-quick-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.identity-pill,
+.ward-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.role-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ward-badge {
+  background: var(--accent-light);
+  color: var(--accent);
+  border: 1px solid color-mix(in oklch, var(--accent) 26%, var(--border));
+}
+
+.meta-clock {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.critical-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.alert-banner {
+  margin-bottom: 0;
+  cursor: pointer;
+}
+
+.error-line {
+  margin: 0;
   color: var(--danger);
+  font-size: 12px;
 }
 
-.kpis {
+.kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
-  margin-bottom: 16px;
 }
 
-.alert-banner { margin-bottom: 12px; cursor: pointer; }
-.todos {
+.kpi-card {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: 4px;
+  padding: 13px 15px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.todo {
+
+.kpi-card:hover:not(:disabled) {
+  border-color: color-mix(in oklch, var(--accent) 35%, var(--border));
+}
+
+.kpi-card.active {
+  border-color: var(--accent);
+  background: var(--accent-light);
+}
+
+.kpi-card:disabled {
+  cursor: default;
+  opacity: 0.82;
+}
+
+.kpi-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.kpi-card strong {
+  font-size: 26px;
+  line-height: 1.1;
+}
+
+.kpi-card small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.warning-text { color: var(--warning); }
+.success-text { color: var(--success); }
+
+.workbench-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.95fr) minmax(320px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.main-column,
+.side-column {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.patient-card {
+  margin-bottom: 0;
+}
+
+.patient-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.patient-card-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.patient-card-title h2 {
+  margin: 0;
+  font: 600 15px/1.2 var(--font-display);
+}
+
+.count-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.patient-card-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.status-segment {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--fg-soft);
+}
+
+.status-segment button {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.status-segment button.active {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.patient-search {
+  width: 220px;
+}
+
+.patient-table {
+  width: 100%;
+}
+
+.cell-stack {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.inpatient-no-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.inpatient-no-line strong {
+  font-size: 12px;
+}
+
+.admission-type-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+}
+
+.cell-sub {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cell-mini {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.bed-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ellipsis-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+.patient-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 34px 16px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.patient-empty strong {
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.side-card-head {
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.side-card-head h3 {
+  margin: 3px 0 0;
+  font: 600 14px/1.3 var(--font-display);
+}
+
+.todo-card {
+  margin-bottom: 0;
+  padding-bottom: 12px;
+}
+
+.todo-list {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px 8px;
+}
+
+.todo-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 16px;
+  width: 100%;
+  padding: 9px 10px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--surface);
   color: var(--fg);
-  cursor: pointer;
   text-align: left;
-  font-size: 14px;
+  cursor: pointer;
 }
-.todo.active { border-color: var(--accent); }
-.todo-go { margin-left: auto; color: var(--muted); font-size: 12px; }
-@media (max-width: 1100px) { .todos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.kpis strong {
-  display: block;
-  font-size: 28px;
+
+.todo-row:hover {
+  background: var(--accent-light);
+}
+
+.todo-row.active {
+  border-color: color-mix(in oklch, var(--accent) 34%, var(--border));
+}
+
+.todo-main {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.todo-main strong {
+  font-size: 12px;
+}
+
+.todo-main small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.todo-count {
+  min-width: 24px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.todo-row.active .todo-count {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.todo-arrow {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 12px 0;
+}
+
+.detail-summary-card {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--bg) 55%, var(--surface));
+}
+
+.detail-summary-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.detail-summary-head h3 {
+  margin: 3px 0 0;
+  font: 700 17px/1.2 var(--font-display);
+}
+
+.detail-line {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.detail-quick-actions {
+  margin-top: 8px;
+}
+
+.timeline-list,
+.bed-history-list,
+.doctor-list {
+  display: grid;
+  gap: 8px;
+}
+
+.timeline-row {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.timeline-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.timeline-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.timeline-meta {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.timeline-summary {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.detail-section-block {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.detail-section-block h4 {
+  margin: 0;
+  font-size: 12px;
+}
+
+.bed-history-row,
+.doctor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+.doctor-row > span {
+  display: grid;
+  gap: 1px;
+}
+
+.doctor-row small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.detail-empty {
+  padding: 14px 8px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
 }
 
 .actions,
@@ -451,7 +1427,12 @@ async function acceptDoctor(assignmentId: string, version?: number) {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: 12px;
+}
+
+.actions h4 {
+  margin: 10px 0 2px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .candidate {
@@ -462,11 +1443,27 @@ async function acceptDoctor(assignmentId: string, version?: number) {
   text-align: left;
   background: var(--surface);
   border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
 }
 
-@media (max-width: 800px) {
-  .kpis {
+.candidate small {
+  color: var(--muted);
+}
+
+@media (max-width: 1180px) {
+  .workbench-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 860px) {
+  .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .patient-search {
+    width: 100%;
   }
 }
 </style>
