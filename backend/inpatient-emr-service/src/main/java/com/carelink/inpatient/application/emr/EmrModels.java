@@ -191,4 +191,29 @@ public final class EmrModels {
             String contentHash
     ) {
     }
+
+    public record EmrPatientBox(
+            String patientId, String patientName, String encounterId, String inpatientNo,
+            String wardId, String bedId, String admissionDiagnosisName, OffsetDateTime admissionTime,
+            String status, String allergyStatus,
+            int recordCount, LocalDate latestRecordDate, String latestRecordTitle,
+            String latestRecordStatus, String latestRecordEmrCategory
+    ) {
+    }
+
+    public record EmrTimelineItem(
+            EmrRecord record, int latestVersionNo, List<EmrSection> sections
+    ) {
+        public EmrTimelineItem {
+            sections = sections == null ? List.of() : List.copyOf(sections);
+        }
+    }
+
+    public record PatientEmrTimeline(
+            String patientId, String patientName, List<EmrTimelineItem> items
+    ) {
+        public PatientEmrTimeline {
+            items = items == null ? List.of() : List.copyOf(items);
+        }
+    }
 }

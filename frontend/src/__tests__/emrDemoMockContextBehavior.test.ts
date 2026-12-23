@@ -110,16 +110,16 @@ describe('EMR demo mock context behavior', () => {
     expect(editor.store.encounterId).toBe('')
   })
 
-  it('mount order is loadTemplates then ensureEncounterContext then loadRecords and existing EMR capabilities stay intact', () => {
+  it('patient-box view mounts templates then patients and keeps existing EMR capabilities intact', () => {
     const view = readFileSync(resolve(__dirname, '../views/EmrWorkbenchView.vue'), 'utf8')
     const composable = readFileSync(resolve(__dirname, '../composables/useEmrEditor.ts'), 'utf8')
 
     const templatesAt = view.indexOf('await editor.loadTemplates()')
-    const ensureAt = view.indexOf('await editor.ensureEncounterContext()')
-    const recordsAt = view.indexOf('await editor.loadRecords()')
+    const patientsAt = view.indexOf('await timelineStation.loadPatients()')
     expect(templatesAt).toBeGreaterThanOrEqual(0)
-    expect(ensureAt).toBeGreaterThan(templatesAt)
-    expect(recordsAt).toBeGreaterThan(ensureAt)
+    expect(patientsAt).toBeGreaterThan(templatesAt)
+    expect(view).toContain('useEmrPatientTimeline')
+    expect(view).toContain('emr-patient-box')
 
     expect(view).toContain('const { canEditEmr, canUseAiAssistant } = useRolePermissions()')
     expect(view).toContain('v-if="canEditEmr"')

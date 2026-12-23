@@ -6,9 +6,16 @@ import com.carelink.inpatient.application.emr.EmrDocuments.Section;
 import com.carelink.inpatient.application.emr.EmrModels.EmrConflict;
 import com.carelink.inpatient.application.emr.EmrModels.EmrDiff;
 import com.carelink.inpatient.application.emr.EmrModels.EmrEvidence;
+import com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox;
 import com.carelink.inpatient.application.emr.EmrModels.EmrRecord;
+import com.carelink.inpatient.application.emr.EmrModels.EmrSection;
+import com.carelink.inpatient.application.emr.EmrModels.EmrTimelineItem;
 import com.carelink.inpatient.application.emr.EmrModels.EmrVersion;
+import com.carelink.inpatient.application.emr.EmrModels.PatientEmrTimeline;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrEvidenceEntity;
@@ -23,6 +30,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersion
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
 import com.carelink.inpatient.interfaces.rest.PageResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,7 +38,12 @@ import org.apache.ibatis.session.SqlSession;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 @Service
 public class EmrQueryService {
@@ -41,6 +54,8 @@ public class EmrQueryService {
     private final EmrConflictMapper conflictMapper;
     private final EmrArchiveMapper archiveMapper;
     private final InpatientEncounterMapper encounterMapper;
+    private final PatientPort patientPort;
+    private final StaffPort staffPort;
     private final ObjectMapper objectMapper;
     private final SqlSession sqlSession;
 
@@ -51,6 +66,8 @@ public class EmrQueryService {
             EmrConflictMapper conflictMapper,
             EmrArchiveMapper archiveMapper,
             InpatientEncounterMapper encounterMapper,
+            PatientPort patientPort,
+            StaffPort staffPort,
             ObjectMapper objectMapper,
             SqlSession sqlSession
     ) {
@@ -60,6 +77,8 @@ public class EmrQueryService {
         this.conflictMapper = conflictMapper;
         this.archiveMapper = archiveMapper;
         this.encounterMapper = encounterMapper;
+        this.patientPort = patientPort;
+        this.staffPort = staffPort;
         this.objectMapper = objectMapper;
         this.sqlSession = sqlSession;
     }
@@ -105,6 +124,243 @@ public class EmrQueryService {
                 .eq(EmrRecordEntity::getEmrCategory, EmrRules.OUTPATIENT);
         applyFilters(query, recordType, status, null, null);
         return page(query, safePage, safeSize);
+    }
+
+    public List<EmrPatientBox> myPatients() {
+        AuthenticatedActor actor = ActorContext.requireStaff();
+        flush();
+        boolean doctorRole = isDoctorRole(actor);
+        Long doctorId = doctorRole ? resolveDoctorId(actor) : null;
+        if (doctorRole && doctorId == null) {
+            return List.of();
+        }
+        LambdaQueryWrapper<InpatientEncounterEntity> query = new LambdaQueryWrapper<InpatientEncounterEntity>()
+                .in(InpatientEncounterEntity::getStatus, List.of("IN_HOSPITAL", "PENDING_DISCHARGE"));
+        if (doctorRole) {
+            query.and(wrapper -> wrapper
+                    .eq(InpatientEncounterEntity::getAttendingDoctorId, doctorId)
+                    .or()
+                    .eq(InpatientEncounterEntity::getResidentDoctorId, doctorId));
+        }
+        query.orderByDesc(InpatientEncounterEntity::getAdmissionTime)
+                .orderByDesc(InpatientEncounterEntity::getId);
+        List<InpatientEncounterEntity> encounters = encounterMapper.selectList(query);
+        List<EmrPatientBox> boxes = new ArrayList<>();
+        Set<Long> seenPatients = new LinkedHashSet<>();
+        for (InpatientEncounterEntity encounter : encounters) {
+            if (!doctorRole && !canAccessEncounter(actor, encounter)) {
+                continue;
+            }
+            Long patientId = encounter.getPatientId();
+            if (patientId == null || !seenPatients.add(patientId)) {
+                continue;
+            }
+            boxes.add(toPatientBox(encounter));
+        }
+        return List.copyOf(boxes);
+    }
+
+    public PatientEmrTimeline patientTimeline(String patientId) {
+        AuthenticatedActor actor = ActorContext.requireStaff();
+        long pid = EmrRules.parseId(patientId, "患者编号");
+        flush();
+        boolean doctorRole = isDoctorRole(actor);
+        Long doctorId = doctorRole ? resolveDoctorId(actor) : null;
+        if (doctorRole) {
+            if (doctorId == null || !doctorHasPatientRelationship(pid, doctorId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("无权查看该患者病历时间轴");
+            }
+        } else if (!actor.hasRole(RoleCode.ADMIN) && !actor.hasRole(RoleCode.QC_OFFICER)) {
+            List<InpatientEncounterEntity> relatedEncounters = encounterMapper.selectList(
+                    new LambdaQueryWrapper<InpatientEncounterEntity>()
+                            .eq(InpatientEncounterEntity::getPatientId, pid));
+            boolean accessible = relatedEncounters.stream()
+                    .anyMatch(encounter -> canAccessEncounter(actor, encounter));
+            if (!accessible) {
+                throw new DomainExceptions.AccessDeniedForResourceException("无权查看该患者病历时间轴");
+            }
+        }
+
+        List<InpatientEncounterEntity> encounters = encounterMapper.selectList(
+                new LambdaQueryWrapper<InpatientEncounterEntity>()
+                        .eq(InpatientEncounterEntity::getPatientId, pid)
+                        .orderByDesc(InpatientEncounterEntity::getAdmissionTime)
+                        .orderByDesc(InpatientEncounterEntity::getId));
+        List<EmrRecordEntity> records = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getPatientId, pid)
+                .ne(EmrRecordEntity::getStatus, EmrRules.VOID)
+                .orderByDesc(EmrRecordEntity::getRecordDate)
+                .orderByDesc(EmrRecordEntity::getCreatedAt)
+                .orderByDesc(EmrRecordEntity::getId));
+        List<EmrTimelineItem> items = new ArrayList<>();
+        for (EmrRecordEntity record : records) {
+            EmrVersion version = latestVersion(record);
+            List<EmrSection> sections = version == null ? List.of() : version.sections();
+            items.add(new EmrTimelineItem(
+                    EmrViews.record(record, notice(record)),
+                    version == null ? 0 : version.versionNo(),
+                    sections));
+        }
+        return new PatientEmrTimeline(
+                EmrRules.text(pid),
+                resolvePatientName(pid, encounters, records),
+                items);
+    }
+
+    private EmrPatientBox toPatientBox(InpatientEncounterEntity encounter) {
+        String patientId = EmrRules.text(encounter.getPatientId());
+        String encounterId = EmrRules.text(encounter.getId());
+        PatientAccessContext access = new PatientAccessContext(
+                PatientAccessContext.PURPOSE_INPATIENT_RECORD,
+                null,
+                encounterId,
+                null);
+        String patientName = null;
+        try {
+            PatientPort.PatientBasic basic = patientPort.getPatientBasic(patientId, access);
+            patientName = basic == null ? null : basic.patientName();
+        } catch (RuntimeException ignored) {
+            patientName = null;
+        }
+        String allergyStatus = null;
+        try {
+            PatientPort.AllergyProfile profile = patientPort.getAllergies(patientId, access);
+            allergyStatus = profile == null ? null : profile.allergyStatus();
+        } catch (RuntimeException ignored) {
+            allergyStatus = null;
+        }
+        Long count = recordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getPatientId, encounter.getPatientId())
+                .ne(EmrRecordEntity::getStatus, EmrRules.VOID));
+        int recordCount = count == null ? 0 : (int) count.longValue();
+        EmrRecordEntity latest = recordMapper.selectOne(new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getPatientId, encounter.getPatientId())
+                .ne(EmrRecordEntity::getStatus, EmrRules.VOID)
+                .orderByDesc(EmrRecordEntity::getRecordDate)
+                .orderByDesc(EmrRecordEntity::getCreatedAt)
+                .orderByDesc(EmrRecordEntity::getId)
+                .last("LIMIT 1"));
+        return new EmrPatientBox(
+                patientId,
+                patientName,
+                encounterId,
+                encounter.getInpatientNo(),
+                EmrRules.text(encounter.getWardId()),
+                EmrRules.text(encounter.getBedId()),
+                encounter.getAdmissionDiagnosisName(),
+                encounter.getAdmissionTime() == null
+                        ? null : encounter.getAdmissionTime().atOffset(ZoneOffset.UTC),
+                encounter.getStatus(),
+                allergyStatus,
+                recordCount,
+                latest == null ? null : latest.getRecordDate(),
+                latest == null ? null : latest.getTitle(),
+                latest == null ? null : latest.getStatus(),
+                latest == null ? null : latest.getEmrCategory());
+    }
+
+    private EmrVersion latestVersion(EmrRecordEntity record) {
+        EmrRecordVersionEntity entity = null;
+        if (record.getCurrentVersionId() != null) {
+            entity = versionMapper.selectById(record.getCurrentVersionId());
+            if (entity != null && !Objects.equals(entity.getRecordId(), record.getId())) {
+                entity = null;
+            }
+        }
+        if (entity == null) {
+            entity = versionMapper.selectOne(new LambdaQueryWrapper<EmrRecordVersionEntity>()
+                    .eq(EmrRecordVersionEntity::getRecordId, record.getId())
+                    .orderByDesc(EmrRecordVersionEntity::getVersionNo)
+                    .last("LIMIT 1"));
+        }
+        return entity == null ? null : EmrViews.version(objectMapper, entity);
+    }
+
+    private String resolvePatientName(
+            long patientId,
+            List<InpatientEncounterEntity> encounters,
+            List<EmrRecordEntity> records
+    ) {
+        String id = EmrRules.text(patientId);
+        try {
+            if (!encounters.isEmpty()) {
+                String encounterId = EmrRules.text(encounters.get(0).getId());
+                if (encounterId != null) {
+                    PatientPort.PatientBasic basic = patientPort.getPatientBasic(
+                            id,
+                            new PatientAccessContext(
+                                    PatientAccessContext.PURPOSE_INPATIENT_RECORD,
+                                    null,
+                                    encounterId,
+                                    null));
+                    return basic == null ? null : basic.patientName();
+                }
+            }
+            for (EmrRecordEntity record : records) {
+                if (record.getRegistrationId() != null) {
+                    String registrationId = EmrRules.text(record.getRegistrationId());
+                    if (registrationId == null) {
+                        continue;
+                    }
+                    PatientPort.PatientBasic basic = patientPort.getPatientBasic(
+                            id,
+                            new PatientAccessContext(
+                                    PatientAccessContext.PURPOSE_OUTPATIENT,
+                                    null,
+                                    null,
+                                    registrationId));
+                    return basic == null ? null : basic.patientName();
+                }
+            }
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    private boolean doctorHasPatientRelationship(long patientId, long doctorId) {
+        Long encounterCount = encounterMapper.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
+                .eq(InpatientEncounterEntity::getPatientId, patientId)
+                .and(wrapper -> wrapper
+                        .eq(InpatientEncounterEntity::getAttendingDoctorId, doctorId)
+                        .or()
+                        .eq(InpatientEncounterEntity::getResidentDoctorId, doctorId)));
+        if (encounterCount != null && encounterCount > 0) {
+            return true;
+        }
+        Long recordCount = recordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getPatientId, patientId)
+                .and(wrapper -> wrapper
+                        .eq(EmrRecordEntity::getAuthorDoctorId, doctorId)
+                        .or()
+                        .eq(EmrRecordEntity::getSignedBy, doctorId)));
+        return recordCount != null && recordCount > 0;
+    }
+
+    private static boolean isDoctorRole(AuthenticatedActor actor) {
+        return actor.roles().stream().anyMatch(RoleCode::isClinicalDoctor);
+    }
+
+    private Long resolveDoctorId(AuthenticatedActor actor) {
+        try {
+            StaffPort.DoctorIdentity identity = staffPort.getDoctorByUser(actor.userId());
+            if (identity == null || identity.doctorId() == null || identity.doctorId().isBlank()) {
+                return null;
+            }
+            return EmrRules.parseId(identity.doctorId(), "医生编号");
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static boolean canAccessEncounter(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+            return true;
+        }
+        if (encounter == null || encounter.getWardId() == null) {
+            return false;
+        }
+        return actor.canAccessWard(Long.toString(encounter.getWardId()));
     }
 
     public EmrRecord get(String recordId) {

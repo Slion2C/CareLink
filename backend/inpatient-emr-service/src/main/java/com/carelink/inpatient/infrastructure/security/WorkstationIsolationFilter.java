@@ -25,6 +25,8 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
     private static final String OUTPATIENT_BLOCK_MESSAGE = "当前为门诊医生工作站会话，禁止访问住院业务接口";
     private static final String INPATIENT_BLOCK_MESSAGE = "当前为住院工作站会话，禁止访问门诊业务接口";
     private static final String CONFIG_EMR_TEMPLATES = "/api/inpatient/v1/config/emr-templates";
+    private static final String EMR_PATIENTS = "/api/inpatient/v1/emr-patients";
+    private static final String PATIENT_EMR_TIMELINE_PATTERN = "/api/inpatient/v1/patients/*/emr-timeline";
 
     private static final List<String> OUTPATIENT_ALLOWED_PATTERNS = List.of(
             "/api/inpatient/v1/health",
@@ -96,7 +98,10 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
     }
 
     private boolean outpatientAllowed(String method, String path) {
-        if ("GET".equalsIgnoreCase(method) && CONFIG_EMR_TEMPLATES.equals(path)) {
+        if ("GET".equalsIgnoreCase(method)
+                && (CONFIG_EMR_TEMPLATES.equals(path)
+                || EMR_PATIENTS.equals(path)
+                || matcher.match(PATIENT_EMR_TIMELINE_PATTERN, path))) {
             return true;
         }
         return matchesAny(path, OUTPATIENT_ALLOWED_PATTERNS);

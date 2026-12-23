@@ -53,8 +53,8 @@ class ThreeGroupV2ReleaseAuditContractTest {
         }
 
         // v1.4 基线 120 + Wave 5 本地补充只读 H-02b (1) + Wave 7A~7C 增量 30 + PR #17 入院申请按患者反查今日挂号 (1)
-        // + LI-CAT-01 透传只读目录端点 (1) = 精确共 153 个业务端点
-        assertThat(businessRoutes).hasSize(153);
+        // + LI-CAT-01 透传只读目录端点 (1) + 患者病历盒子与个人病历时间轴 (2) = 精确共 155 个业务端点
+        assertThat(businessRoutes).hasSize(155);
 
         // 逐一断言 Wave 7A~7C 全部 30 个三组联合增量接口（6 过敏 + 5 叫号 + 8 检查 + 11 处方与病历共享）
         assertThat(businessRoutes).contains(
@@ -103,7 +103,11 @@ class ThreeGroupV2ReleaseAuditContractTest {
                 "GET /api/inpatient/v1/encounters/{encounterId}/discharge",
 
                 // PR #17 补充入院申请按患者反查今日门诊挂号 (1)
-                "GET /api/inpatient/v1/outpatient-visits/by-patient"
+                "GET /api/inpatient/v1/outpatient-visits/by-patient",
+
+                // 电子病历按当前医生患者盒子与患者个人跨就诊病历时间轴 (2)
+                "GET /api/inpatient/v1/emr-patients",
+                "GET /api/inpatient/v1/patients/{patientId}/emr-timeline"
         );
     }
 }

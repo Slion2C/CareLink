@@ -110,14 +110,11 @@ describe('EMR Demo Mock Context Contract', () => {
     expect(editor.store.encounterId).toBe('')
   })
 
-  it('EmrWorkbenchView ensures encounter context before loading records and keeps existing EMR capabilities', () => {
+  it('EmrWorkbenchView keeps existing EMR capabilities and composable keeps demo encounter helper', () => {
     const view = readFileSync(resolve(__dirname, '../views/EmrWorkbenchView.vue'), 'utf8')
     const composable = readFileSync(resolve(__dirname, '../composables/useEmrEditor.ts'), 'utf8')
 
-    expect(view).toContain('ensureEncounterContext')
-    expect(view.indexOf('ensureEncounterContext')).toBeLessThan(view.indexOf('editor.loadRecords()'))
     expect(view).toContain('editor.loadTemplates()')
-    expect(view).toContain('editor.loadRecords()')
     expect(view).toContain('editor.createRecord')
     expect(view).toContain('editor.saveDraft()')
     expect(view).toContain('editor.sign(attestation)')

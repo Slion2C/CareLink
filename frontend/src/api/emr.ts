@@ -44,6 +44,36 @@ export interface EmrRecord {
   createdAt: string
 }
 
+export interface EmrPatientBox {
+  patientId: string
+  patientName: string | null
+  encounterId: string
+  inpatientNo: string
+  wardId: string | null
+  bedId: string | null
+  admissionDiagnosisName: string | null
+  admissionTime: string | null
+  status: string
+  allergyStatus: string | null
+  recordCount: number
+  latestRecordDate: string | null
+  latestRecordTitle: string | null
+  latestRecordStatus: string | null
+  latestRecordEmrCategory: string | null
+}
+
+export interface EmrTimelineItem {
+  record: EmrRecord
+  latestVersionNo: number
+  sections: EmrSection[]
+}
+
+export interface PatientEmrTimeline {
+  patientId: string
+  patientName: string | null
+  items: EmrTimelineItem[]
+}
+
 export interface EmrVersion {
   versionId: string
   recordId: string
@@ -170,6 +200,14 @@ export interface EmrCreateInpatientBody {
 
 export interface EmrCreateOutpatientBody extends EmrCreateInpatientBody {
   patientId: string
+}
+
+export function fetchEmrPatients(): Promise<EmrPatientBox[]> {
+  return apiGet('/emr-patients')
+}
+
+export function fetchPatientEmrTimeline(patientId: string): Promise<PatientEmrTimeline> {
+  return apiGet(`/patients/${encodeURIComponent(patientId)}/emr-timeline`)
 }
 
 export function fetchInpatientRecords(encounterId: string, page = 1, size = 50): Promise<PageResult<EmrRecord>> {

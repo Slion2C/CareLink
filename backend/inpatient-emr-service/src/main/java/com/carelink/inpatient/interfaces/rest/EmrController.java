@@ -13,10 +13,12 @@ import com.carelink.inpatient.application.emr.EmrModels.DraftSaveRequest;
 import com.carelink.inpatient.application.emr.EmrModels.EmrConflict;
 import com.carelink.inpatient.application.emr.EmrModels.EmrDiff;
 import com.carelink.inpatient.application.emr.EmrModels.EmrEvidence;
+import com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox;
 import com.carelink.inpatient.application.emr.EmrModels.EmrRecord;
 import com.carelink.inpatient.application.emr.EmrModels.EmrRecordCreateRequest;
 import com.carelink.inpatient.application.emr.EmrModels.EmrVersion;
 import com.carelink.inpatient.application.emr.EmrModels.OutpatientEmrCreateRequest;
+import com.carelink.inpatient.application.emr.EmrModels.PatientEmrTimeline;
 import com.carelink.inpatient.application.emr.EmrModels.ReasonRequest;
 import com.carelink.inpatient.application.emr.EmrModels.SignEmrRequest;
 import com.carelink.inpatient.application.emr.EmrModels.SignResult;
@@ -96,6 +98,16 @@ public class EmrController {
             @RequestBody(required = false) OutpatientEmrCreateRequest command
     ) {
         return created(commands.createOutpatient(registrationId, idempotencyKey, command));
+    }
+
+    @GetMapping("/emr-patients")
+    public ApiResponse<List<EmrPatientBox>> myPatients() {
+        return ok(queries.myPatients());
+    }
+
+    @GetMapping("/patients/{patientId}/emr-timeline")
+    public ApiResponse<PatientEmrTimeline> patientTimeline(@PathVariable String patientId) {
+        return ok(queries.patientTimeline(patientId));
     }
 
     @GetMapping("/emr-records/{recordId}")
