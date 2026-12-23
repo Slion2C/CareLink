@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import AppShell from '@/components/AppShell.vue'
 import AiAssistantDrawer from '@/components/AiAssistantDrawer.vue'
+import EmrRecordBook from '@/components/emr/EmrRecordBook.vue'
 import { archiveTokenAligned, evidenceDegraded, templatesForConsultationTrack, useEmrEditor } from '@/composables/useEmrEditor'
 import {
   useEmrPatientTimeline,
@@ -10,6 +11,8 @@ import {
 } from '@/composables/useEmrPatientTimeline'
 import {
   allergyStatusLabel,
+  buildEmrBookPages,
+  clampEmrBookPage,
   emrCategoryLabel,
   recordStatusLabel,
 } from '@/components/emr/emrPatientTimeline'
@@ -49,6 +52,17 @@ const archiveReady = computed(() => archiveTokenAligned(
   editor.archiveType.value,
   editor.confirmationId.value,
 ))
+const bookPageIndex = ref(0)
+const bookPages = computed(() => buildEmrBookPages(
+  timelineStation.selectedPatient.value,
+  timelineStation.timeline.value,
+))
+watch(() => timelineStation.selectedPatientId.value, () => {
+  bookPageIndex.value = 0
+})
+watch(bookPages, (pages) => {
+  bookPageIndex.value = clampEmrBookPage(bookPageIndex.value, pages.length)
+})
 
 onMounted(async () => {
   try {
@@ -71,6 +85,7 @@ onMounted(async () => {
 })
 
 async function selectPatientBox(box: EmrPatientBox) {
+  bookPageIndex.value = 0
   if (lockedTrack.value !== 'OUTPATIENT') {
     const track = lockedTrack.value ?? 'INPATIENT'
     const changed = editor.store.encounterId !== box.encounterId || editor.store.category !== track
@@ -94,6 +109,15 @@ function timelineSameTrack(item: EmrTimelineItem): boolean {
   return timelineRecordTrack(item) === (lockedTrack.value ?? editor.store.category)
 }
 
+function timelineReadonlyHint(item: EmrTimelineItem): string {
+  if (timelineSameTrack(item)) {
+    return ''
+  }
+  return item.record.emrCategory === 'OUTPATIENT'
+    ? '门诊病历请在门诊工作站编辑'
+    : '住院病历请在住院工作站编辑'
+}
+
 function canOpenTimelineRecord(item: EmrTimelineItem): boolean {
   return Boolean(canEditEmr.value) && timelineSameTrack(item)
 }
@@ -102,10 +126,7 @@ async function openTimelineRecord(item: EmrTimelineItem) {
   const recordTrack = timelineRecordTrack(item)
   const workstationTrack = lockedTrack.value ?? editor.store.category
   if (recordTrack !== workstationTrack) {
-    safeMessage(
-      'warning',
-      recordTrack === 'OUTPATIENT' ? '门诊病历请在门诊工作站编辑' : '住院病历请在住院工作站编辑',
-    )
+    safeMessage('warning', timelineReadonlyHint(item))
     return
   }
   if (!canEditEmr.value) {
@@ -269,11 +290,12 @@ async function exportRecord() {
                   size="small"
                   :type="box.allergyStatus === 'HAS_ALLERGY' ? 'danger' : box.allergyStatus === 'UNKNOWN' ? 'warning' : 'info'"
                 >
-                  {{ allergyStatusLabel(box.allergyStatus) }}
+                  过敏史：{{ allergyStatusLabel(box.allergyStatus) }}
                 </el-tag>
                 <el-tag size="small" type="info">病历 {{ box.recordCount }}</el-tag>
               </span>
               <span class="box-latest">
+                <span class="box-latest-label">最近病历</span>
                 <template v-if="box.latestRecordTitle">
                   {{ box.latestRecordDate || '日期未填写' }} · {{ box.latestRecordTitle }}
                   <span class="box-latest-meta">
@@ -287,137 +309,34 @@ async function exportRecord() {
         </template>
       </section>
 
-      <section v-if="timelineStation.selectedPatient.value" class="patient-detail">
-        <div class="patient-detail-grid">
-          <div class="card patient-summary-card">
-            <div class="section-head">
-              <h3>当前患者</h3>
-              <span class="count">{{ timelineStation.selectedPatient.value.patientName || '患者未命名' }}</span>
-            </div>
-            <div class="patient-summary-grid">
-              <span>住院号：{{ timelineStation.selectedPatient.value.inpatientNo }}</span>
-              <span>患者编号：{{ timelineStation.selectedPatient.value.patientId }}</span>
-              <span>诊断：{{ timelineStation.selectedPatient.value.admissionDiagnosisName || '未填写诊断' }}</span>
-              <span>病区：{{ timelineStation.selectedPatient.value.wardId || '未分配' }} · 床位：{{ timelineStation.selectedPatient.value.bedId || '未分床' }}</span>
-              <span>状态：{{ timelineStation.selectedPatient.value.status }}</span>
-              <span>入院时间：{{ timelineStation.selectedPatient.value.admissionTime || '未记录' }}</span>
-            </div>
-          </div>
-
-          <div class="card allergy-panel">
-            <div class="section-head">
-              <h3>过敏史</h3>
-              <el-button size="small" @click="timelineStation.refreshSelected()">刷新</el-button>
-            </div>
-            <div v-if="timelineStation.allergyLoading.value" class="state-text">过敏史加载中…</div>
-            <template v-else>
-              <el-alert
-                v-if="timelineStation.allergyError.value"
-                type="warning"
-                show-icon
-                :title="timelineStation.allergyError.value"
-                :closable="false"
-              />
-              <div v-if="timelineStation.allergyError.value" class="retry-row">
-                <el-button size="small" @click="timelineStation.refreshSelected()">重试</el-button>
-              </div>
-              <template v-if="timelineStation.allergyProfile.value">
-                <div
-                  class="allergy-status"
-                  :class="`is-${(timelineStation.allergyProfile.value.allergyStatus || 'unknown').toLowerCase()}`"
-                >
-                  {{ allergyStatusLabel(timelineStation.allergyProfile.value.allergyStatus) }}
-                </div>
-                <ul v-if="timelineStation.allergyProfile.value.items.length" class="allergy-items">
-                  <li v-for="allergy in timelineStation.allergyProfile.value.items" :key="allergy.allergyId">
-                    <strong>{{ allergy.allergenName }}</strong>
-                    <span>{{ allergy.allergyType }} · {{ allergy.severity }} · {{ allergy.status }}</span>
-                    <span>反应：{{ allergy.reaction || '未记录' }}</span>
-                  </li>
-                </ul>
-                <p
-                  v-else-if="timelineStation.allergyProfile.value.allergyStatus === 'NONE_KNOWN'"
-                  class="empty-hint"
-                >
-                  未记录已知过敏
-                </p>
-                <p
-                  v-else-if="timelineStation.allergyProfile.value.allergyStatus === 'UNKNOWN'"
-                  class="empty-hint warning-text"
-                >
-                  过敏史未核实，禁止默认视为无过敏
-                </p>
-                <p v-else class="empty-hint">暂未记录过敏条目</p>
-              </template>
-              <p v-else class="empty-hint">过敏史未获取</p>
-            </template>
-          </div>
+      <section
+        v-if="timelineStation.selectedPatient.value"
+        class="patient-detail emr-timeline-book"
+      >
+        <div v-if="timelineStation.timelineLoading.value" class="state-text">时间轴加载中…</div>
+        <div v-if="timelineStation.timelineError.value" class="timeline-error">
+          <el-alert
+            type="error"
+            show-icon
+            :title="timelineStation.timelineError.value"
+            :closable="false"
+          />
+          <el-button size="small" @click="timelineStation.refreshSelected()">重试</el-button>
         </div>
-
-        <div class="card timeline-card">
-          <div class="section-head">
-            <h3>病历时间轴 · 最近优先 <span class="count">{{ timelineStation.timeline.value.length }}</span></h3>
-            <el-button size="small" @click="timelineStation.refreshSelected()">刷新时间轴</el-button>
-          </div>
-          <div v-if="timelineStation.timelineLoading.value" class="state-text">时间轴加载中…</div>
-          <template v-else>
-            <div v-if="timelineStation.timelineError.value" class="timeline-error">
-              <el-alert
-                type="error"
-                show-icon
-                :title="timelineStation.timelineError.value"
-                :closable="false"
-              />
-              <el-button size="small" @click="timelineStation.refreshSelected()">重试</el-button>
-            </div>
-            <div v-else-if="timelineStation.timeline.value.length === 0" class="empty-hint">该患者暂无病历记录</div>
-            <div v-else class="emr-timeline">
-              <article
-                v-for="(item, index) in timelineStation.timeline.value"
-                :key="item.record.recordId"
-                class="timeline-item"
-                :class="{ latest: index === 0 }"
-              >
-                <div class="timeline-meta">
-                  <span class="timeline-date">{{ item.record.recordDate || '日期未填写' }}</span>
-                  <el-tag size="small" :type="item.record.emrCategory === 'INPATIENT' ? 'primary' : 'info'">
-                    {{ emrCategoryLabel(item.record.emrCategory) }}
-                  </el-tag>
-                  <el-tag size="small" :type="item.record.status === 'SIGNED' ? 'success' : 'warning'">
-                    {{ recordStatusLabel(item.record.status) }}
-                  </el-tag>
-                  <el-tag v-if="index === 0" size="small" type="success" effect="dark">最近</el-tag>
-                </div>
-                <div class="timeline-head">
-                  <strong class="timeline-title">{{ item.record.title }}</strong>
-                  <div class="timeline-actions">
-                    <el-button
-                      size="small"
-                      :disabled="!canOpenTimelineRecord(item)"
-                      @click="openTimelineRecord(item)"
-                    >
-                      打开病历/编辑
-                    </el-button>
-                    <span v-if="!timelineSameTrack(item)" class="timeline-readonly-hint">
-                      {{ item.record.emrCategory === 'OUTPATIENT' ? '门诊病历请在门诊工作站编辑' : '住院病历请在住院工作站编辑' }}
-                    </span>
-                  </div>
-                </div>
-                <p class="timeline-doc-meta">
-                  文书类型 {{ item.record.recordType || '未填写' }} · 科室 {{ item.record.departmentId || '未填写' }} ·
-                  医生 {{ item.record.authorDoctorId || '未填写' }} · 版本 v{{ item.latestVersionNo }}
-                </p>
-                <div v-if="item.sections.length" class="timeline-sections">
-                  <div v-for="section in item.sections" :key="section.code" class="timeline-section">
-                    <span class="timeline-section-title">{{ section.title }}</span>
-                    <p class="timeline-section-content">{{ section.content }}</p>
-                  </div>
-                </div>
-                <p v-else class="empty-hint">暂无章节内容</p>
-              </article>
-            </div>
-          </template>
-        </div>
+        <EmrRecordBook
+          v-if="timelineStation.selectedPatient.value && bookPages.length"
+          :patient="timelineStation.selectedPatient.value"
+          :pages="bookPages"
+          :page-index="bookPageIndex"
+          :allergy-profile="timelineStation.allergyProfile.value"
+          :allergy-loading="timelineStation.allergyLoading.value"
+          :allergy-error="timelineStation.allergyError.value"
+          :can-open-record="canOpenTimelineRecord"
+          :readonly-hint="timelineReadonlyHint"
+          @update:page-index="bookPageIndex = $event"
+          @open-record="openTimelineRecord"
+          @retry-allergy="timelineStation.refreshSelected()"
+        />
       </section>
 
       <div class="layout">
@@ -617,8 +536,6 @@ async function exportRecord() {
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .section-head h3 { margin: 0; }
 .state-text, .empty-hint { margin: 0; color: var(--muted); font-size: 12px; padding: 12px 0; }
-.warning-text { color: var(--warning); }
-.retry-row { display: flex; justify-content: flex-end; margin: 6px 0; }
 .patient-box-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px;
 }
@@ -638,47 +555,11 @@ async function exportRecord() {
   display: grid; gap: 3px; padding-top: 6px; border-top: 1px dashed var(--border);
   color: var(--fg); font-size: 11px; line-height: 1.5;
 }
+.box-latest-label { color: var(--accent); font-size: 10px; font-weight: 700; }
 .box-latest-meta { color: var(--muted); }
-.patient-detail { display: grid; gap: 14px; }
-.patient-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
-.patient-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; color: var(--fg); font-size: 12px; line-height: 1.6; }
-.allergy-status {
-  display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px;
-  background: var(--fg-soft); color: var(--fg); font-size: 12px; font-weight: 600;
-}
-.allergy-status.is-has_allergy { background: color-mix(in oklch, var(--danger, #dc2626) 12%, transparent); color: var(--danger, #dc2626); }
-.allergy-status.is-unknown { background: var(--warning-soft); color: var(--warning); }
-.allergy-items { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
-.allergy-items li {
-  display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--border);
-  border-radius: 8px; background: var(--bg); font-size: 12px;
-}
-.allergy-items li span { color: var(--muted); font-size: 11px; }
-.timeline-card .section-head { margin-bottom: 8px; }
+.patient-detail { display: grid; gap: 12px; }
 .timeline-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.emr-timeline { display: grid; gap: 12px; margin-top: 10px; }
-.timeline-item {
-  display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border);
-  border-left: 3px solid var(--border); border-radius: 10px; background: var(--bg);
-}
-.timeline-item.latest { border-left-color: var(--accent); background: var(--accent-light); }
-.timeline-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.timeline-date { color: var(--muted); font: 600 11px/1.2 var(--font-mono); }
-.timeline-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.timeline-title { color: var(--fg); font-size: 14px; }
-.timeline-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.timeline-readonly-hint { color: var(--muted); font-size: 11px; }
-.timeline-doc-meta { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
-.timeline-sections { display: grid; gap: 8px; margin-top: 2px; }
-.timeline-section { display: grid; gap: 4px; }
-.timeline-section-title { color: var(--accent); font-size: 12px; font-weight: 700; }
-.timeline-section-content {
-  margin: 0; color: var(--fg); font-size: 12px; line-height: 1.65;
-  white-space: pre-wrap; word-break: break-word;
-}
 @media (max-width: 960px) {
   .layout { grid-template-columns: 1fr; }
-  .patient-detail-grid { grid-template-columns: 1fr; }
-  .patient-summary-grid { grid-template-columns: 1fr; }
 }
 </style>

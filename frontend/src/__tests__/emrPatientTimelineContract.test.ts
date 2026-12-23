@@ -238,7 +238,7 @@ describe('EMR Patient Timeline Contract', () => {
     expect(station.timelineError.value).toBe('')
   })
 
-  it('EmrWorkbenchView renders patient boxes, allergy panel and patient timeline while keeping EMR editing capabilities', () => {
+  it('EmrWorkbenchView renders patient boxes + flip book and keeps EMR editing capabilities', () => {
     const view = readFileSync(resolve(__dirname, '../views/EmrWorkbenchView.vue'), 'utf8')
 
     expect(view).toContain('useEmrPatientTimeline')
@@ -246,15 +246,11 @@ describe('EMR Patient Timeline Contract', () => {
     expect(view).toContain('患者病历')
     expect(view).toContain('selectPatient')
     expect(view).toContain('patients')
-    expect(view).toContain('allergyStatusLabel')
-    expect(view).toContain('过敏史')
-    expect(view).toContain('allergyProfile')
-    expect(view).toContain('allergyError')
-    expect(view).toContain('emr-timeline')
-    expect(view).toContain('emrCategoryLabel')
-    expect(view).toContain('recordStatusLabel')
-    expect(view).toContain('最近')
     expect(view).toContain('timeline')
+    // 病历以可翻页书本组件呈现（档案/过敏页 + 每份病历一页）
+    expect(view).toContain('EmrRecordBook')
+    expect(view).toContain('buildEmrBookPages')
+    expect(view).not.toMatch(/v-for="\(item,\s*index\)\s+in\s+timelineStation\.timeline\.value"/)
 
     // 恢复既有门诊/route query 电子病历加载路径：挂载时必须同时保留 loadRecords 与 loadPatients
     const mountStart = view.indexOf('onMounted(async () => {')

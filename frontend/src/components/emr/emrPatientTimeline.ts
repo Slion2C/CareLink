@@ -1,4 +1,15 @@
-import type { EmrTimelineItem } from '../../api/emr'
+import type { EmrPatientBox, EmrTimelineItem } from '../../api/emr'
+
+export type EmrBookPageKind = 'PROFILE' | 'RECORD'
+
+export interface EmrBookPage {
+  key: string
+  kind: EmrBookPageKind
+  index: number
+  title: string
+  recordId: string | null
+  item: EmrTimelineItem | null
+}
 
 export function allergyStatusLabel(status: string | null | undefined): string {
   const value = (status ?? '').trim().toUpperCase()
@@ -54,4 +65,48 @@ export function sortEmrTimelineItems(items: EmrTimelineItem[]): EmrTimelineItem[
     if (diff !== 0 && !Number.isNaN(diff)) return diff
     return rightCreated.localeCompare(leftCreated)
   })
+}
+
+export function buildEmrBookPages(
+  patient: EmrPatientBox | null | undefined,
+  items: readonly EmrTimelineItem[],
+): EmrBookPage[] {
+  if (!patient) {
+    return []
+  }
+  const sorted = sortEmrTimelineItems([...items])
+  const pages: EmrBookPage[] = [{
+    key: 'profile',
+    kind: 'PROFILE',
+    index: 0,
+    title: '患者档案与过敏史',
+    recordId: null,
+    item: null,
+  }]
+  sorted.forEach((item, position) => {
+    pages.push({
+      key: `record:${item.record.recordId}`,
+      kind: 'RECORD',
+      index: position + 1,
+      title: item.record.title || '未命名病历',
+      recordId: item.record.recordId,
+      item,
+    })
+  })
+  return pages
+}
+
+export function clampEmrBookPage(index: number, total: number): number {
+  if (!Number.isFinite(total) || total <= 0) {
+    return 0
+  }
+  const maxIndex = Math.max(0, Math.floor(total) - 1)
+  if (!Number.isFinite(index)) {
+    return 0
+  }
+  const normalized = Math.trunc(index)
+  if (normalized <= 0) {
+    return 0
+  }
+  return Math.min(normalized, maxIndex)
 }
