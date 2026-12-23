@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import CanvasBedMap, { type BedInfo } from '@/components/CanvasBedMap.vue'
+import { canTransferToTargetBed, resolveBedBoardOperations } from '@/components/beds/bedBoardOperations'
 import { useBedBoard } from '@/composables/useBedBoard'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import type { BedResource } from '@/api/config'
@@ -95,6 +96,30 @@ const selectedBedEncounter = computed(
 const selectedEncounter = computed(
   () => board.encounters.value.find((item) => item.encounterId === selectedEncounterId.value) ?? null,
 )
+const bedOperations = computed(() => resolveBedBoardOperations(selectedBed.value, {
+  canManageBed: canManageBed.value,
+  canRecommendBed: canRecommendBed.value,
+}))
+const transferTargetOptions = computed(() => board.beds.value.filter((bed) =>
+  canTransferToTargetBed(bed, selectedBed.value?.bedId)))
+
+watch(() => board.beds.value, (beds) => {
+  const current = selectedBed.value
+  if (!current) {
+    return
+  }
+  const fresh = beds.find((bed) => bed.bedId === current.bedId) ?? null
+  selectedBed.value = fresh
+  if (fresh?.currentEncounterId) {
+    selectedEncounterId.value = fresh.currentEncounterId
+  } else if (fresh && fresh.status !== 'AVAILABLE') {
+    selectedEncounterId.value = ''
+  }
+  if (!fresh) {
+    targetBedId.value = ''
+  }
+})
+
 onMounted(async () => {
   try {
     await board.loadWards()
@@ -127,6 +152,11 @@ async function changeWard(wardId: string) {
 function pickBed(bed: BedResource) {
   selectedBed.value = bed
   targetBedId.value = bed.bedId
+  if (bed.currentEncounterId) {
+    selectedEncounterId.value = bed.currentEncounterId
+  } else if (bed.status !== 'AVAILABLE') {
+    selectedEncounterId.value = ''
+  }
 }
 
 function requireText(value: string, label: string, max = 500): string | null {
@@ -173,6 +203,10 @@ async function assign() {
     ElMessage.warning('请先选择床位')
     return
   }
+  if (!bedOperations.value.canOccupy) {
+    ElMessage.warning(bedOperations.value.hint)
+    return
+  }
   const payload = {
     encounterId: selectedEncounterId.value,
     bedId: selectedBed.value.bedId,
@@ -193,8 +227,13 @@ async function assign() {
 }
 
 async function release() {
-  if (!selectedEncounterId.value) {
-    ElMessage.warning('请先选择患者')
+  if (!bedOperations.value.canRelease) {
+    ElMessage.warning(bedOperations.value.hint)
+    return
+  }
+  const bedEncounterId = selectedBed.value?.currentEncounterId ?? ''
+  if (!bedEncounterId || selectedEncounterId.value !== bedEncounterId) {
+    ElMessage.warning('当前床位缺少有效的占用患者信息，请重新选择床位')
     return
   }
   const reason = requireText(releaseReason.value, '释放原因')
@@ -202,12 +241,12 @@ async function release() {
     return
   }
   const key = stableWriteKey(releaseKey, {
-    encounterId: selectedEncounterId.value,
+    encounterId: bedEncounterId,
     bedId: selectedBed.value?.bedId ?? '',
     reason,
   })
   try {
-    await board.releaseEncounterBed(selectedEncounterId.value, reason, selectedBed.value?.bedId, key)
+    await board.releaseEncounterBed(bedEncounterId, reason, selectedBed.value?.bedId, key)
     resetWriteKey(releaseKey)
     ElMessage.success('已释放')
   } catch {
@@ -220,15 +259,23 @@ async function transfer() {
     ElMessage.warning('请先选择患者')
     return
   }
-  const bedId = requireText(targetBedId.value, '目标床位', 32)
+  if (!bedOperations.value.canTransfer) {
+    ElMessage.warning(bedOperations.value.hint)
+    return
+  }
+  const targetBed = board.beds.value.find((bed) => bed.bedId === targetBedId.value) ?? null
+  if (!canTransferToTargetBed(targetBed, selectedBed.value?.bedId)) {
+    ElMessage.warning('请选择空床作为转床目标')
+    return
+  }
   const reason = requireText(transferReason.value, '转床原因')
-  if (!bedId || !reason) {
+  if (!reason) {
     return
   }
   const payload = {
     targetDepartmentId: selectedWard.value?.departmentId,
     targetWardId: board.selectedWardId.value || undefined,
-    targetBedId: bedId,
+    targetBedId: targetBedId.value,
     reason,
     version: selectedEncounter.value.version,
   }
@@ -320,39 +367,45 @@ async function createTemp() {
           </el-descriptions>
         </template>
         <h3>操作</h3>
-        <el-select v-model="selectedEncounterId" placeholder="待分床 / 在院患者" filterable>
-          <el-option
-            v-for="item in board.encounters.value"
-            :key="item.encounterId"
-            :label="`${item.inpatientNo} · 患者 ${item.patientId}`"
-            :value="item.encounterId"
-          />
-        </el-select>
+        <p class="state-hint" :class="`phase-${bedOperations.phase.toLowerCase()}`">{{ bedOperations.hint }}</p>
+        <template v-if="!selectedBed || selectedBed.status === 'AVAILABLE'">
+          <el-select v-model="selectedEncounterId" placeholder="待分床 / 在院患者" filterable>
+            <el-option
+              v-for="item in board.encounters.value"
+              :key="item.encounterId"
+              :label="`${item.inpatientNo} · 患者 ${item.patientId}`"
+              :value="item.encounterId"
+            />
+          </el-select>
+          <el-button
+            v-if="bedOperations.canRecommend"
+            :loading="board.saving.value"
+            :disabled="board.saving.value"
+            @click="recommend"
+          >规则推荐空床</el-button>
+        </template>
         <el-button
-          v-if="canRecommendBed"
-          :loading="board.saving.value"
-          :disabled="board.saving.value"
-          @click="recommend"
-        >规则推荐空床</el-button>
-        <el-button
-          v-if="canManageBed"
+          v-if="bedOperations.canOccupy"
           type="primary"
           :loading="board.saving.value"
           :disabled="board.saving.value"
           @click="assign"
         >确认占床</el-button>
-        <template v-if="canManageBed">
-          <el-input v-model="releaseReason" placeholder="释放原因" />
-          <el-button :loading="board.saving.value" :disabled="board.saving.value" @click="release">释放床位</el-button>
-          <el-input v-model="targetBedId" placeholder="目标床位编号" />
+        <template v-if="bedOperations.canRelease">
+          <template v-if="selectedBed?.currentEncounterId">
+            <el-input v-model="releaseReason" placeholder="释放原因" />
+            <el-button :loading="board.saving.value" :disabled="board.saving.value" @click="release">释放床位</el-button>
+          </template>
+          <p v-else class="hint">当前床位缺少占用患者信息，暂不可释放</p>
+        </template>
+        <template v-if="bedOperations.canTransfer">
+          <el-select v-model="targetBedId" filterable placeholder="目标空床（仅空床可转入）">
+            <el-option v-if="targetBedId && !transferTargetOptions.some((bed) => bed.bedId === targetBedId)" :label="'请选择目标空床'" :value="targetBedId" disabled />
+            <el-option v-for="bed in transferTargetOptions" :key="bed.bedId" :label="`${bed.bedCode} · ${STATUS_LABELS[bed.status] || bed.status}`" :value="bed.bedId" />
+          </el-select>
+          <p v-if="transferTargetOptions.length === 0" class="hint">当前病区暂无可转入的空床</p>
           <el-input v-model="transferReason" placeholder="转床原因" />
-          <el-button
-            type="primary"
-            plain
-            :loading="board.saving.value"
-            :disabled="board.saving.value"
-            @click="transfer"
-          >转床</el-button>
+          <el-button type="primary" plain :loading="board.saving.value" :disabled="board.saving.value" @click="transfer">转床</el-button>
         </template>
         <p class="hint">抢床冲突会提示并刷新当前病区。</p>
       </aside>
@@ -422,6 +475,40 @@ async function createTemp() {
 }
 
 .summary { color: var(--muted); font-size: 13px; margin: 0 0 10px; padding: 0 2px; }
+.state-hint {
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.state-hint.phase-empty {
+  border-color: color-mix(in oklch, var(--success) 30%, var(--border));
+  background: var(--success-soft);
+  color: var(--success);
+}
+.state-hint.phase-occupied,
+.state-hint.phase-reserved {
+  border-color: color-mix(in oklch, var(--accent) 30%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.state-hint.phase-cleaning,
+.state-hint.phase-maintenance,
+.state-hint.phase-locked {
+  border-color: color-mix(in oklch, var(--warning) 30%, var(--border));
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.state-hint.phase-unavailable,
+.state-hint.phase-unselected {
+  background: var(--fg-soft);
+  color: var(--muted);
+}
 .bed--available { border-color: #67c23a; background: #f0f9eb; }
 .bed--occupied { border-color: #f56c6c; background: #fef0f0; }
 .bed--reserved { border-color: #e6a23c; background: #fdf6ec; }
