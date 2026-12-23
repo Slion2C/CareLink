@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { labelOf } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
 import PhysicalExamEditor from '@/components/consultation/PhysicalExamEditor.vue'
@@ -98,6 +99,9 @@ onMounted(async () => {
   try {
     await page.loadLookups()
     templateCode.value = visibleTemplates.value[0]?.code ?? ''
+    if (page.encounterId.value) {
+      await reload()
+    }
   } catch (error) {
     safeMessage('error', error instanceof Error ? error.message : '问诊选项加载失败')
   }
@@ -284,7 +288,7 @@ function goOutpatientStation() {
                     {{ selectedHistoryRecord.recordDate || '日期未知' }}
                   </span>
                   <span class="history-title">
-                    {{ selectedHistoryRecord.title || selectedHistoryRecord.recordType || '历史病历' }}
+                    {{ selectedHistoryRecord.title || labelOf(selectedHistoryRecord.recordType) || '历史病历' }}
                   </span>
                   <el-tag v-if="selectedHistoryRecord.status" size="small" type="info">
                     {{ selectedHistoryRecord.status }}
@@ -316,7 +320,7 @@ function goOutpatientStation() {
                   >
                     <span class="history-item-date">{{ record.recordDate || '日期未知' }}</span>
                     <span class="history-item-main">
-                      {{ record.title || record.recordType || '历史病历' }}
+                      {{ record.title || labelOf(record.recordType) || '历史病历' }}
                     </span>
                     <el-tag
                       v-if="record.recordId === latestHistoryRecord?.recordId"
@@ -443,7 +447,7 @@ function goOutpatientStation() {
                       </span>
                       <span class="past-source-main">
                         {{ source.recordDate || '日期未知' }} ·
-                        {{ source.title || source.recordType || '历史病历' }}
+                        {{ source.title || labelOf(source.recordType) || '历史病历' }}
                         <template v-if="source.status">（{{ source.status }}）</template>
                       </span>
                       <el-button

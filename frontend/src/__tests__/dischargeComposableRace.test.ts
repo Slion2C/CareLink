@@ -442,8 +442,8 @@ describe('DischargeSettlementView static boundaries', () => {
       expect(source.includes(banned), `view should not mention ${banned}`).toBe(false)
     }
     expect(source).not.toMatch(/settlementStatus\s*[:=]\s*'SETTLED'/)
-    expect(source).toContain('刷新付款状态（H-08）')
-    expect(source).toContain('OP-06')
+    expect(source).toContain('刷新付款状态')
+    expect(source).toContain('公共收银台')
     expect(source).toContain('/emr')
     expect(source).toContain('/orders')
   })

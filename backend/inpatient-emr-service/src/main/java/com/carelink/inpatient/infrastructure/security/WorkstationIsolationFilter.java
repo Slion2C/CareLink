@@ -32,6 +32,8 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
             "/api/inpatient/v1/health",
             "/api/inpatient/v1/demo-auth/**",
             "/api/inpatient/v1/outpatient-visits/**",
+            "/api/inpatient/v1/admission-applications",
+            "/api/inpatient/v1/admission-applications/*/submit",
             "/api/inpatient/v1/exam-orders/**",
             "/api/inpatient/v1/exam-requests/**",
             "/api/inpatient/v1/prescriptions/**",

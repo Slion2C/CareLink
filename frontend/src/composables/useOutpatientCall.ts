@@ -298,7 +298,21 @@ export function useOutpatientCall() {
     loading.value = true
     errorMessage.value = ''
     try {
-      const view = await callApi.getOutpatientCallQueue(date)
+      let view = await callApi.getOutpatientCallQueue(date)
+      // 演示数据跨日回退：今日队列为空且未指定日期时，回退最近一天有数据的队列
+      if (date === localDateString() && !view.currentCall && view.waiting.length === 0) {
+        for (let back = 1; back <= 3; back++) {
+          const d = new Date(`${date}T00:00:00`)
+          d.setDate(d.getDate() - back)
+          const prev = d.toISOString().slice(0, 10)
+          const prevView = await callApi.getOutpatientCallQueue(prev).catch(() => null)
+          if (prevView && (prevView.currentCall || prevView.waiting.length > 0)) {
+            view = prevView
+            activeVisitDate.value = prev
+            break
+          }
+        }
+      }
       if (!asyncScopeAllows(scope, token, activeVisitDate.value === date)) {
         return null
       }

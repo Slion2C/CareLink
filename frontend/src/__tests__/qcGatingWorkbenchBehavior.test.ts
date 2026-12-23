@@ -283,7 +283,7 @@ describe('QC gating workbench behavior', () => {
     expect(qcView).not.toContain('storageUri')
 
     expect(home).toMatch(/import QcGatingPanel from ['"]@\/components\/qc\/QcGatingPanel\.vue['"]/)
-    expect(home).toMatch(/<QcGatingPanel[^>]*v-if="navQc"/)
+    expect(home).toMatch(/<QcGatingPanel[^>]*v-if="navQc &&/)
     expect(home).toContain(':can-return="canQcReturnEmr"')
     expect(home).toContain('@open="openQcRecord"')
     expect(home).toContain('@open-board=')

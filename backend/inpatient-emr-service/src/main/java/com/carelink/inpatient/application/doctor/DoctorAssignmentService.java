@@ -110,7 +110,7 @@ public class DoctorAssignmentService {
             if (departmentId == null) {
                 throw new DomainExceptions.ValidationException("科室编号不能为空");
             }
-            List<DoctorCandidate> candidates = scoreDoctors(departmentId, optional(safe.specialtyCode()), !Boolean.FALSE.equals(safe.includeWorkload()));
+            List<DoctorCandidate> candidates = scoreDoctors(encounter, departmentId, optional(safe.specialtyCode()), !Boolean.FALSE.equals(safe.includeWorkload()));
             Ranked ranked = rerankDoctors(encounter, candidates);
             String finalDepartment = departmentId;
             return write(() -> storeRecommendation(actor, encounter, safe, finalDepartment, ranked));
@@ -188,7 +188,7 @@ public class DoctorAssignmentService {
         return views;
     }
 
-    private List<DoctorCandidate> scoreDoctors(String departmentId, String specialtyCode, boolean includeWorkload) {
+    private List<DoctorCandidate> scoreDoctors(InpatientEncounterEntity encounter, String departmentId, String specialtyCode, boolean includeWorkload) {
         StaffPort.PortPage<StaffPort.DoctorBrief> page = staffPort.searchDoctors(
                 new StaffPort.DoctorSearchQuery(null, List.of(departmentId), true, "DOCTOR", null, 1, 100));
         List<DraftDoctor> drafts = new ArrayList<>();
@@ -196,7 +196,7 @@ public class DoctorAssignmentService {
             if (doctor == null || doctor.doctorId() == null || !"ACTIVE".equals(doctor.status())) {
                 continue;
             }
-            drafts.add(scoreOne(doctor, departmentId, specialtyCode, includeWorkload));
+            drafts.add(scoreOne(encounter, doctor, departmentId, specialtyCode, includeWorkload));
         }
         drafts.sort(Comparator.comparingInt(DraftDoctor::score).reversed()
                 .thenComparing(draft -> draft.doctor.doctorId(), Comparator.nullsLast(String::compareTo)));
@@ -208,7 +208,7 @@ public class DoctorAssignmentService {
         return List.copyOf(candidates);
     }
 
-    private DraftDoctor scoreOne(StaffPort.DoctorBrief doctor, String departmentId, String specialtyCode, boolean includeWorkload) {
+    private DraftDoctor scoreOne(InpatientEncounterEntity encounter, StaffPort.DoctorBrief doctor, String departmentId, String specialtyCode, boolean includeWorkload) {
         DraftDoctor draft = new DraftDoctor(doctor, departmentId);
         List<String> matches = specialtyMatches(doctor, specialtyCode);
         draft.matches.addAll(matches);
@@ -225,6 +225,20 @@ public class DoctorAssignmentService {
         if (titleScore > 0) {
             draft.score += titleScore;
             draft.reasons.add("职称" + doctor.title());
+        }
+        // 患者情况适配：危重优先高职称；自费/低报销且病情平稳优先低职称控费
+        String severity = encounter.getSeverity() == null ? "" : encounter.getSeverity();
+        String insurance = encounter.getInsuranceType() == null ? "" : encounter.getInsuranceType();
+        boolean critical = severity.contains("危") || severity.contains("重") || "CRITICAL".equalsIgnoreCase(severity) || "SEVERE".equalsIgnoreCase(severity);
+        boolean selfPay = insurance.contains("自费") || "SELF_PAY".equalsIgnoreCase(insurance) || "SELF".equalsIgnoreCase(insurance);
+        String title = doctor.title() == null ? "" : doctor.title();
+        if (critical && ("CHIEF".equals(title) || "ATTENDING".equals(title))) {
+            draft.score += 25;
+            draft.reasons.add("病情危重优先高职称");
+        }
+        if (!critical && selfPay && ("RESIDENT".equals(title) || "ATTENDING".equals(title))) {
+            draft.score += 15;
+            draft.reasons.add("自费患者费用适配");
         }
         if (includeWorkload) {
             draft.activePatients = activePatientCount(doctor.doctorId());
@@ -278,11 +292,26 @@ public class DoctorAssignmentService {
             ObjectNode input = objectMapper.createObjectNode();
             input.put("encounterId", text(encounter.getId()));
             input.put("recommendationType", TYPE_DOCTOR);
+            // 患者画像：诊断、病情严重度、医保/经济情况、入院类型——匹配要综合考虑
+            ObjectNode patient = input.putObject("patient");
+            patient.put("diagnosisName", encounter.getAdmissionDiagnosisName());
+            patient.put("diagnosisCode", encounter.getAdmissionDiagnosisCode());
+            patient.put("severity", encounter.getSeverity());
+            patient.put("insuranceType", encounter.getInsuranceType());
+            patient.put("admissionType", encounter.getAdmissionType());
             var ids = input.putArray("candidateDoctorIds");
+            var profiles = input.putArray("candidates");
             Set<String> allowed = new java.util.HashSet<>();
             for (DoctorCandidate candidate : candidates) {
                 ids.add(candidate.doctorId());
                 allowed.add(candidate.doctorId());
+                ObjectNode profile = profiles.addObject();
+                profile.put("doctorId", candidate.doctorId());
+                profile.put("title", candidate.title());
+                profile.put("activePatientCount", candidate.activePatientCount());
+                profile.put("ruleScore", candidate.score());
+                var matches = profile.putArray("specialtyMatch");
+                candidate.specialtyMatch().forEach(matches::add);
             }
             AiPort.AiStructuredResponse response = aiPort.structured(new AiPort.AiStructuredRequest(
                     "doctor-" + encounter.getId() + "-" + clock.millis(),

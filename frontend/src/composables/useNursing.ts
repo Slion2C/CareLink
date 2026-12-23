@@ -77,8 +77,8 @@ export function workloadChartOption(rows: NurseWorkload[]) {
   }
   return {
     tooltip: { trigger: 'axis' as const },
-    legend: { data: ['已完成', '待执行', '已跳过', '工作量点数'] },
-    grid: { left: 48, right: 48, bottom: 32, top: 40 },
+    legend: { data: ['已完成', '待执行', '已跳过', '工作量点数'], top: 0 },
+    grid: { left: 48, right: 48, bottom: 44, top: 44 },
     xAxis: { type: 'category' as const, data: labels, axisLabel: { interval: 0 } },
     yAxis: [
       { type: 'value' as const, name: '任务数' },
@@ -234,7 +234,16 @@ export function useNursing() {
     }
   }
 
+  async function loadAssignmentRecommendation(taskDescription: string, shiftCode: string) {
+    return nursingApi.fetchNurseAssignmentRecommendation(selectedWardId.value, {
+      date: filters.date || undefined,
+      shiftCode,
+      taskDescription,
+    })
+  }
+
   return {
+    loadAssignmentRecommendation,
     wards,
     selectedWardId,
     tasks,

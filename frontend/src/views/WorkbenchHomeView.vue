@@ -9,7 +9,7 @@ import WorkbenchDashboard from '@/components/WorkbenchDashboard.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useWorkbench } from '@/composables/useWorkbench'
-import type { QcRow } from '@/composables/useQualityControl'
+import { useQualityControl, type QcRow } from '@/composables/useQualityControl'
 import { useInpatientContextStore } from '@/stores/inpatientContext'
 import { useEmrEditorStore } from '@/stores/emrEditor'
 import type { BedResource, Ward } from '@/api/config'
@@ -49,6 +49,9 @@ const {
 } = useRolePermissions()
 
 const criticalAlerts = ref(0)
+const qcForSign = useQualityControl()
+const canSignInpatient = computed(() => auth.roles.includes('ATTENDING') || auth.roles.includes('CHIEF'))
+const pendingSignCount = computed(() => qcForSign.rows.value.filter((r) => r.status === 'DRAFT' || r.status === 'PENDING_SIGN').length)
 let criticalAlertSeq = 0
 const filterStatus = ref<EncounterFilterCriteria['status']>('ALL')
 const keyword = ref('')
@@ -73,8 +76,32 @@ const assignKey = reactive(emptyWriteKey())
 const acceptKey = reactive(emptyWriteKey())
 
 const roleLabels = computed(() => formatRoleLabels(auth.roles))
-const primaryRoleLabel = computed(() => roleLabels.value[0] || '医护')
+const primaryRoleLabel = computed(() => {
+  const order = ['住院医师', '主治医师', '主任医师', '护士长', '护士', '质控员', '管理员']
+  return order.find((x) => roleLabels.value.includes(x)) || roleLabels.value[0] || '医护'
+})
 const workbenchTitle = computed(() => `${primaryRoleLabel.value}工作台`)
+const rolePersona = computed(() => {
+  const r = auth.roles
+  if (r.includes('HEAD_NURSE')) return { mission: '接收新患者、分配床位、统筹护理排班', focus: '先处理待接收申请与空床' }
+  if (r.includes('NURSE')) return { mission: '校对医嘱、执行护理任务、观察病情变化', focus: '先校对新医嘱，再按时间执行护理任务' }
+  if (r.includes('QC_OFFICER')) return { mission: '抽检病历质量、退回缺陷文书、跟踪整改', focus: '先看门控未通过的文书' }
+  if (r.includes('ADMIN')) return { mission: '维护模板、路径、字典与基础配置', focus: '配置变更会影响全院使用，谨慎操作' }
+  if (r.includes('CHIEF')) return { mission: '三级查房终审、疑难病例把关、床位调配裁决', focus: '先终审待签病历与危急值' }
+  if (r.includes('ATTENDING')) return { mission: '审签病历、复核高危医嘱、把关出院', focus: '先审签住院医师提交的病历' }
+  return { mission: '管床查房、开立医嘱、书写病历、发起出院', focus: '先看危急值与我的在管患者' }
+})
+const greeting = computed(() => {
+  const h = new Date().getHours()
+  return h < 6 ? '夜班辛苦了' : h < 12 ? '上午好' : h < 18 ? '下午好' : '晚上好'
+})
+const patientSectionTitle = computed(() => {
+  const r = auth.roles
+  if (r.includes('NURSE') && !r.includes('HEAD_NURSE')) return '我负责的患者'
+  if (r.includes('QC_OFFICER')) return '抽检范围患者'
+  if (r.includes('ADMIN')) return '在院患者概览'
+  return '我的在管患者'
+})
 
 const bedMap = computed(() => new Map<string, BedResource>(
   (workbench.wardBeds.value ?? []).map((bed) => [String(bed.bedId), bed]),
@@ -121,26 +148,21 @@ const filteredEncounters = computed(() => filterEncounters(
 const hasActiveFilter = computed(() =>
   filterStatus.value !== 'ALL' || keyword.value.trim().length > 0)
 
-const todos = computed(() => [
-  {
-    key: 'critical',
-    label: '未签收危急值',
-    count: criticalAlerts.value,
-    hint: '前往危急值与交接班',
-  },
-  {
-    key: 'pending',
-    label: '待审入院申请',
-    count: workbench.pendingAcceptCount.value,
-    hint: '前往入院申请与接收',
-  },
-  {
-    key: 'pre-admission',
-    label: '预住院待正式入院',
-    count: workbench.preAdmissionCount.value,
-    hint: '筛选预住院患者',
-  },
-])
+const todos = computed(() => {
+  const r = auth.roles
+  const all = [
+    ...(canSignInpatient.value ? [{ key: 'sign', label: '待我审签病历', count: pendingSignCount.value, hint: '前往电子病历审签' }] : []),
+    { key: 'critical', label: '未签收危急值', count: criticalAlerts.value, hint: '前往危急值与交接班' },
+    { key: 'pending', label: '待接收院申请', count: workbench.pendingAcceptCount.value, hint: '前往入院申请与接收' },
+    { key: 'pre-admission', label: '预住院待正式入院', count: workbench.preAdmissionCount.value, hint: '筛选预住院患者' },
+  ]
+  // 按岗位只留自己真正要处理的待办，避免无关数字干扰
+  if (r.includes('ADMIN')) return []
+  if (r.includes('QC_OFFICER')) return all.filter((t) => t.key === 'sign' || t.key === 'critical')
+  if (r.includes('NURSE') && !r.includes('HEAD_NURSE')) return all.filter((t) => t.key === 'critical')
+  if (r.includes('RESIDENT') && !canSignInpatient.value) return all.filter((t) => t.key !== 'pending')
+  return all
+})
 
 const quickModules = computed(() => [
   { key: 'beds', label: '病区床位', path: '/beds', visible: navBeds.value },
@@ -182,7 +204,9 @@ function clearFilters() {
 }
 
 function handleTodoClick(key: string) {
-  if (key === 'critical') {
+  if (key === 'sign') {
+    void router.push('/emr')
+  } else if (key === 'critical') {
     void router.push('/handover')
   } else if (key === 'pending') {
     void router.push('/admissions')
@@ -267,7 +291,7 @@ async function loadCriticalAlerts() {
     return
   }
   const settled = await Promise.allSettled(
-    wardIds.map((wardId) => listCriticalValues(wardId, { status: 'PENDING' })),
+    wardIds.map((wardId) => listCriticalValues(wardId, { status: 'UNACKED' })),
   )
   if (seq !== criticalAlertSeq) {
     return
@@ -294,6 +318,7 @@ async function refreshAll() {
   }
 }
 
+onMounted(() => { if (canSignInpatient.value) void qcForSign.reload() })
 onMounted(() => {
   void refreshAll()
 })
@@ -466,8 +491,9 @@ async function acceptDoctor(assignmentId: string, version?: number) {
         <div class="summary-left">
           <div class="summary-title-row">
             <div>
-              <span class="eyebrow">INPATIENT WORKBENCH</span>
+              <span class="eyebrow">{{ greeting }} · {{ rolePersona.mission }}</span>
               <h1>{{ workbenchTitle }}</h1>
+              <p class="persona-focus">{{ rolePersona.focus }}</p>
             </div>
             <div class="identity-pills">
               <span class="identity-pill">{{ auth.username || '未登录' }}</span>
@@ -577,7 +603,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
       </section>
 
       <QcGatingPanel
-        v-if="navQc"
+        v-if="navQc && (auth.roles.includes('QC_OFFICER') || canSignInpatient)"
         ref="qcPanelRef"
         :bed-info="qcBedInfo"
         :can-return="canQcReturnEmr"
@@ -591,8 +617,8 @@ async function acceptDoctor(assignmentId: string, version?: number) {
           <section class="section-card patient-card">
             <div class="patient-card-head">
               <div class="patient-card-title">
-                <span class="eyebrow">MY PATIENTS</span>
-                <h2>我的在管患者</h2>
+                <span class="eyebrow">我的患者</span>
+                <h2>{{ patientSectionTitle }}</h2>
                 <span class="count-pill calm-mono">
                   {{ filteredEncounters.length }} / {{ workbench.encounters.value.length }}
                 </span>
@@ -735,7 +761,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
         <aside class="side-column">
           <section class="section-card todo-card">
             <div class="side-card-head">
-              <span class="eyebrow">CLINICAL TODOS</span>
+              <span class="eyebrow">临床待办</span>
               <h3>临床待办与快捷入口</h3>
             </div>
             <div class="todo-list">
@@ -981,6 +1007,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
   min-width: 0;
 }
 
+.persona-focus { margin: 4px 0 0; color: var(--calm-muted, #6b7280); font-size: 13px; }
 .summary-title-row {
   display: flex;
   align-items: center;

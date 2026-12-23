@@ -101,7 +101,8 @@ public class AdmissionApplicationService {
     }
 
     public AdmissionApplicationView create(String idempotencyKey, CreateApplicationCommand command) {
-        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        // 门诊医生收住院：纯 DOCTOR 可创建入院申请，接收仍由护士长完成
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
         validateCreate(command);
         return idempotencyGuard.execute(actor.userId(), "A-01", idempotencyKey, canonical(command), () -> {
             PreparedCreate prepared = prepareCreate(actor, command);
@@ -157,7 +158,7 @@ public class AdmissionApplicationService {
     }
 
     public AdmissionApplicationView submit(String applicationId, String idempotencyKey, VersionedActionCommand command) {
-        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
         long id = AdmissionRules.requiredId(applicationId, "申请单编号");
         if (command == null) {
             throw new DomainExceptions.ValidationException("version 必填且不能为负");

@@ -113,7 +113,7 @@ onBeforeUnmount(() => {
     <section class="dash-card bed-card">
       <header class="card-head">
         <div>
-          <span class="eyebrow">BED SITUATION</span>
+          <span class="eyebrow">床位态势</span>
           <h3>病区床位态势</h3>
         </div>
         <el-button
@@ -163,7 +163,7 @@ onBeforeUnmount(() => {
     <section class="dash-card diagnosis-card">
       <header class="card-head">
         <div>
-          <span class="eyebrow">DIAGNOSIS OVERVIEW</span>
+          <span class="eyebrow">诊断分布</span>
           <h3>在院患者与诊断概览</h3>
         </div>
         <span class="pending-meta calm-mono">待接收 {{ props.pendingAccept }}</span>

@@ -228,7 +228,7 @@ onMounted(async () => {
   <aside class="queue-panel" aria-label="候诊队列">
     <div class="queue-heading">
       <div>
-        <span class="eyebrow">TODAY · OUTPATIENT</span>
+        <span class="eyebrow">今日候诊</span>
         <h2>候诊队列</h2>
       </div>
       <span class="queue-total" aria-label="候诊总数">{{ totalCount }}</span>

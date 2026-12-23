@@ -298,10 +298,14 @@ public class DoctorIntentService {
         OrderItemEntity item = new OrderItemEntity();
         item.setVersion(0);
         item.setOrderId(order.getId());
-        item.setItemType("DRUG");
+        item.setItemType(String.valueOf(action.parameters().getOrDefault("itemType", "DRUG")));
         item.setItemCode(itemCode(itemName));
         item.setItemName(clip(itemName, 255));
         item.setQuantity(BigDecimal.ONE);
+        String route = String.valueOf(action.parameters().getOrDefault("routeCode", ""));
+        if (!route.isBlank()) item.setRouteCode(route);
+        String freq = String.valueOf(action.parameters().getOrDefault("frequencyCode", ""));
+        if (!freq.isBlank()) item.setFrequencyCode(freq);
         item.setStatus("ACTIVE");
         item.setHighRisk(0);
         item.setSkinTestRequired(0);
@@ -407,7 +411,9 @@ public class DoctorIntentService {
         int index = merged.size() + 1;
         for (JsonNode node : output.path("actions")) {
             String type = node.path("type").asText("");
-            if (!ACTION_TYPES.contains(type) || merged.stream().anyMatch(action -> type.equals(action.type()))) {
+            String aiItem = node.path("parameters").path("itemName").asText("");
+            if (!ACTION_TYPES.contains(type) || merged.stream().anyMatch(action -> type.equals(action.type())
+                    && aiItem.equals(String.valueOf(action.parameters().getOrDefault("itemName", ""))))) {
                 continue;
             }
             String label = EmrRedactor.redact(node.path("label").asText(type), secrets);
@@ -448,13 +454,24 @@ public class DoctorIntentService {
         if (utterance.contains("临床路径") || utterance.contains("路径")) {
             actions.add(action(index++, "APPLY_PATHWAY", "按临床路径收治", utterance, Map.of("keyword", "路径")));
         }
-        if (utterance.contains("医嘱") || utterance.contains("开立")) {
-            String orderType = utterance.contains("长期") ? "LONG" : "STAT";
+        // 一段文字自动分块：按句号/分号/换行/顿号+动词切分，每块一条医嘱任务
+        for (String segment : splitSegments(utterance)) {
+            if (!(segment.contains("医嘱") || segment.contains("开立") || segment.contains("给予")
+                    || segment.contains("口服") || segment.contains("静脉") || segment.contains("肌注")
+                    || segment.contains("雾化") || segment.contains("检查") || segment.contains("复查"))) {
+                continue;
+            }
+            String orderType = segment.contains("长期") ? "LONG" : segment.contains("备用") ? "PRN" : "STAT";
             Map<String, Object> parameters = new LinkedHashMap<>();
-            parameters.put("itemName", drugName(utterance));
+            parameters.put("itemName", segmentItemName(segment));
             parameters.put("orderType", orderType);
-            parameters.put("itemType", "DRUG");
-            actions.add(action(index++, "CREATE_ORDER_DRAFT", "开立临时医嘱草稿", utterance, parameters));
+            parameters.put("itemType", segment.contains("检查") || segment.contains("复查") ? "EXAM" : "DRUG");
+            parameters.put("routeCode", routeOf(segment));
+            parameters.put("frequencyCode", frequencyOf(segment));
+            parameters.put("segment", clip(segment, 120));
+            String typeLabel = "LONG".equals(orderType) ? "长期" : "PRN".equals(orderType) ? "备用" : "临时";
+            actions.add(action(index++, "CREATE_ORDER_DRAFT",
+                    "开立" + typeLabel + "医嘱：" + parameters.get("itemName"), segment, parameters));
         }
         if (utterance.contains("入院记录") || utterance.contains("起草病历") || utterance.contains("病历")) {
             actions.add(action(index++, "GENERATE_EMR", "起草病历", utterance, Map.of("recordType", "ADMISSION")));
@@ -485,12 +502,57 @@ public class DoctorIntentService {
         );
     }
 
+    static List<String> splitSegments(String utterance) {
+        List<String> segments = new ArrayList<>();
+        for (String part : utterance.split("[。；;\\n]+")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                segments.add(trimmed);
+            }
+        }
+        return segments.isEmpty() ? List.of(utterance) : segments;
+    }
+
+    private static String segmentItemName(String segment) {
+        String name = drugName(segment);
+        if (!"未命名医嘱项".equals(name)) {
+            return name;
+        }
+        String cleaned = segment.replaceAll("^(请|麻烦)?(开立|给予|加用|使用)", "")
+                .replaceAll("(静脉滴注|静脉注射|静滴|静推|口服|肌注|皮下注射|雾化吸入).*$", "")
+                .replaceAll("(每日一次|每日两次|每日三次|每8小时|每12小时).*$", "")
+                .replaceAll("(长期|临时|备用)?医嘱.*$", "")
+                .replaceAll("[，,].*$", "")
+                .trim();
+        return cleaned.isEmpty() ? "未命名医嘱项" : clip(cleaned, 60);
+    }
+
+    private static String routeOf(String segment) {
+        if (segment.contains("口服")) return "PO";
+        if (segment.contains("静脉滴注") || segment.contains("静滴")) return "IV";
+        if (segment.contains("静脉注射") || segment.contains("静推")) return "IVP";
+        if (segment.contains("肌注")) return "IM";
+        if (segment.contains("皮下")) return "SC";
+        if (segment.contains("雾化")) return "INH";
+        return "";
+    }
+
+    private static String frequencyOf(String segment) {
+        String upper = segment.toUpperCase(Locale.ROOT);
+        if (upper.contains("BID") || segment.contains("每日两次")) return "BID";
+        if (upper.contains("TID") || segment.contains("每日三次")) return "TID";
+        if (upper.contains("Q8H") || segment.contains("每8小时")) return "Q8H";
+        if (upper.contains("Q12H") || segment.contains("每12小时")) return "Q12H";
+        if (upper.contains("QD") || segment.contains("每日一次")) return "QD";
+        return "";
+    }
+
     private static String drugName(String utterance) {
         Matcher matcher = DRUG.matcher(utterance);
         if (matcher.find()) {
             String name = matcher.group(1).replaceAll("[与和并].*$", "").trim();
             if (!name.isEmpty()) {
-                return clip(name, 255);
+                return clip(name.replaceAll("(静脉滴注|静脉注射|静滴|静推|口服|肌注|皮下注射|雾化吸入).*$", "").replaceAll("(每日一次|每日两次|每日三次|每8小时|每12小时).*$", "").trim(), 255);
             }
         }
         return "未命名医嘱项";

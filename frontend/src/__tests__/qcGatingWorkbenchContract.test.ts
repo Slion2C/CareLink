@@ -240,7 +240,7 @@ describe('QC gating workbench contract', () => {
 
     // 工作台内嵌且仅 navQc 角色可见
     expect(homeSource).toMatch(/import QcGatingPanel from ['"]@\/components\/qc\/QcGatingPanel\.vue['"]/)
-    expect(homeSource).toMatch(/<QcGatingPanel[^>]*v-if="navQc"/)
+    expect(homeSource).toMatch(/<QcGatingPanel[^>]*v-if="navQc &&/)
     expect(homeSource).toContain(':can-return="canQcReturnEmr"')
     expect(homeSource).toContain('@open="openQcRecord"')
     expect(homeSource).toContain('@open-board=')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { labelOf } from '@/utils/labels'
 import { computed, ref } from 'vue'
 import {
   filterQcRows,
@@ -149,7 +150,7 @@ defineExpose({ refresh })
   <section class="card qc-gating-panel">
     <header class="qc-head">
       <div>
-        <span class="eyebrow">QUALITY GATE</span>
+        <span class="eyebrow">质控门控</span>
         <h2>质控门控</h2>
         <p class="qc-sub">按书写时效 · 证据门控 · 跨源冲突</p>
       </div>
@@ -271,7 +272,7 @@ defineExpose({ refresh })
             </td>
             <td>
               <span class="qc-badge" :class="gateClass(row)">{{ qcGateLabel(qcGateStatus(row)) }}</span>
-              <span class="qc-cell-sub">{{ row.reviewStage || row.status }}</span>
+              <span class="qc-cell-sub">{{ labelOf(row.reviewStage || row.status) }}</span>
             </td>
             <td>
               <div v-if="qcDefects(row, nowMs).length" class="qc-defects">

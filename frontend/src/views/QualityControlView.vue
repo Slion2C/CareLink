@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
+import { labelOf } from '@/utils/labels'
 import {
   filterQcRows,
   qcDefects,
@@ -135,7 +136,7 @@ function rowLevel(row: QcRow): QcLevel {
       <section class="card qc-overview">
         <div class="overview-head">
           <div>
-            <span class="eyebrow">QUALITY GATE</span>
+            <span class="eyebrow">质控门控</span>
             <h2>质控门控</h2>
             <p class="overview-sub">按书写时效 · 证据门控 · 跨源冲突统一质控</p>
           </div>
@@ -243,14 +244,14 @@ function rowLevel(row: QcRow): QcLevel {
           <template #default="{ row }">
             <div class="cell-stack">
               <strong>{{ row.title }}</strong>
-              <span class="cell-sub">{{ row.recordNo }} · {{ row.recordType }} · v{{ row.version }}</span>
+              <span class="cell-sub">{{ row.recordNo }} · {{ labelOf(row.recordType) }} · v{{ row.version }}</span>
               <span v-if="row.diagnosis" class="cell-sub">{{ row.diagnosis }}</span>
             </div>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
-            <el-tag size="small" :type="statusTagType(row.status)">{{ row.status }}</el-tag>
+            <el-tag size="small" :type="statusTagType(row.status)">{{ labelOf(row.status) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="未解冲突" width="96">

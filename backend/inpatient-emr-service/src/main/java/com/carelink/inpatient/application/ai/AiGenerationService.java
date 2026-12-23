@@ -393,6 +393,8 @@ public class AiGenerationService {
         input.put("instruction", instruction);
         input.put("allergyStatus", allergies.allergyStatus());
         input.put("ragDegraded", retrieval.degraded());
+        input.put("ragStatus", retrieval.status().name());
+        input.put("hasHistory", retrieval.hasHistory());
         var allergyInput = input.putArray("allergies");
         for (PatientPort.AllergyItem item : allergies.items()) {
             ObjectNode row = allergyInput.addObject();
@@ -447,6 +449,8 @@ public class AiGenerationService {
         List<SectionView> sections = sectionsFrom(template, diagnosis, instruction, EmrRedactor.redact(draftText, secrets));
         ObjectNode manifest = writes.objectMapper.createObjectNode();
         manifest.put("ragDegraded", retrieval.degraded());
+        manifest.put("ragStatus", retrieval.status().name());
+        manifest.put("hasHistory", retrieval.hasHistory());
         manifest.put("degraded", retrieval.degraded());
         if (retrieval.degradeReason() != null) {
             manifest.put("degradeReason", retrieval.degradeReason());
@@ -747,6 +751,8 @@ public class AiGenerationService {
         input.put("instruction", instruction);
         input.put("allergyStatus", allergyStatus);
         input.put("ragDegraded", retrieval.degraded());
+        input.put("ragStatus", retrieval.status().name());
+        input.put("hasHistory", retrieval.hasHistory());
         if (retrieval.degradeReason() != null) {
             input.put("degradeReason", retrieval.degradeReason());
         }
@@ -807,6 +813,8 @@ public class AiGenerationService {
                 template, consultation, secrets, draftText, aiSections, allergyStatus);
         ObjectNode manifest = writes.objectMapper.createObjectNode();
         manifest.put("ragDegraded", retrieval.degraded());
+        manifest.put("ragStatus", retrieval.status().name());
+        manifest.put("hasHistory", retrieval.hasHistory());
         manifest.put("degraded", retrieval.degraded());
         if (retrieval.degradeReason() != null) {
             manifest.put("degradeReason", retrieval.degradeReason());

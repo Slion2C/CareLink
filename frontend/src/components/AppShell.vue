@@ -6,6 +6,7 @@ import { homePathFor, useAuthStore } from '@/stores/auth'
 import { useDemoAuth } from '@/composables/useDemoAuth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import DemoMockSandboxDrawer from '@/components/DemoMockSandboxDrawer.vue'
+import UnifiedAiAssistant from '@/components/UnifiedAiAssistant.vue'
 
 defineProps<{ title: string }>()
 
@@ -178,6 +179,7 @@ function switchWorkstation(path: string) {
     </section>
     <DemoMockSandboxDrawer v-if="showDemoSwitch" v-model="sandboxOpen" />
   </div>
+    <UnifiedAiAssistant />
 </template>
 
 <style scoped>

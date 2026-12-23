@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import NurseWorkloadChart from '@/components/NurseWorkloadChart.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useNursing, type ExecutionTask } from '@/composables/useNursing'
@@ -118,12 +119,36 @@ async function applyFilter() {
   }
 }
 
+const recommendLoading = ref(false)
+const recommendCandidates = ref<Array<{ nurseId: string; nurseName?: string | null; taskPending: number; taskCompleted: number; workloadPoints: number; reasons: string[] }>>([])
+
+async function loadRecommendation() {
+  if (!nursing.selectedWardId.value) return
+  recommendLoading.value = true
+  try {
+    const result = await nursing.loadAssignmentRecommendation(
+      activeTask.value?.title || activeTask.value?.description || '',
+      shiftCode.value,
+    )
+    recommendCandidates.value = result.candidates
+    if (result.candidates.length > 0) {
+      nurseId.value = result.candidates[0].nurseId
+    }
+  } catch {
+    ElMessage.error('派工推荐加载失败')
+  } finally {
+    recommendLoading.value = false
+  }
+}
+
 function openAssign(task: ExecutionTask) {
   activeTask.value = task
   nurseId.value = task.assignedNurseId || ''
   shiftCode.value = task.shiftCode || 'DAY'
   comment.value = ''
+  recommendCandidates.value = []
   assignOpen.value = true
+  void loadRecommendation()
 }
 
 async function confirmAssign() {
@@ -257,7 +282,7 @@ async function confirmSkip() {
     <NurseWorkloadChart :rows="nursing.workloads.value" />
     <el-table v-loading="nursing.loading.value" :data="nursing.workloads.value" :row-key="workloadRowKey" class="nursing__stats">
       <el-table-column prop="nurseName" label="护士" />
-      <el-table-column prop="shiftCode" label="班次" width="100" />
+      <el-table-column label="班次" width="100"><template #default="{ row }">{{ labelOf(row.shiftCode) }}</template></el-table-column>
       <el-table-column prop="taskTotal" label="总数" width="80" />
       <el-table-column prop="taskCompleted" label="已完成" width="90" />
       <el-table-column prop="taskPending" label="待执行" width="90" />
@@ -265,10 +290,10 @@ async function confirmSkip() {
       <el-table-column prop="workloadPoints" label="点数" width="90" />
     </el-table>
     <el-table v-loading="nursing.loading.value" :data="nursing.tasks.value" row-key="taskId">
-      <el-table-column prop="plannedAt" label="计划时间" min-width="180" />
+      <el-table-column label="计划时间" min-width="160"><template #default="{ row }">{{ fmtDateTime(row.plannedAt) }}</template></el-table-column>
       <el-table-column prop="title" label="任务" min-width="180" />
-      <el-table-column prop="status" label="状态" width="130" />
-      <el-table-column prop="shiftCode" label="班次" width="100" />
+      <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag size="small" :type="row.status === 'COMPLETED' ? 'success' : row.status === 'IN_PROGRESS' ? 'warning' : row.status === 'SKIPPED' ? 'info' : 'primary'">{{ labelOf(row.status) }}</el-tag></template></el-table-column>
+      <el-table-column label="班次" width="100"><template #default="{ row }">{{ labelOf(row.shiftCode) }}</template></el-table-column>
       <el-table-column prop="assignedNurseName" label="责任护士" width="120" />
       <el-table-column label="高危" width="80">
         <template #default="{ row }">
@@ -285,8 +310,25 @@ async function confirmSkip() {
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="assignOpen" title="分派护理任务" width="420px">
+    <el-dialog v-model="assignOpen" title="分派护理任务" width="520px">
       <el-form label-width="96px">
+        <el-form-item label="AI 推荐">
+          <div v-loading="recommendLoading" class="assign-recommend">
+            <p v-if="!recommendLoading && recommendCandidates.length === 0" class="assign-recommend__empty">暂无工作量数据，可手动填写护士 ID</p>
+            <button
+              v-for="(candidate, index) in recommendCandidates"
+              :key="candidate.nurseId"
+              type="button"
+              class="assign-recommend__item"
+              :class="{ 'is-active': nurseId === candidate.nurseId }"
+              @click="nurseId = candidate.nurseId"
+            >
+              <strong>{{ index + 1 }}. {{ candidate.nurseName || '护士' }}（{{ candidate.nurseId }}）</strong>
+              <span>待执行 {{ candidate.taskPending }} · 已完成 {{ candidate.taskCompleted }} · 点数 {{ candidate.workloadPoints }}</span>
+              <span>{{ candidate.reasons.join('；') }}</span>
+            </button>
+          </div>
+        </el-form-item>
         <el-form-item label="护士 ID">
           <el-input v-model="nurseId" />
         </el-form-item>
@@ -360,4 +402,12 @@ async function confirmSkip() {
   color: var(--muted);
   font-size: 12px;
 }
+</style>
+
+<style scoped>
+.assign-recommend { display: grid; gap: 8px; width: 100%; min-height: 40px; }
+.assign-recommend__empty { margin: 0; color: #64748b; font-size: 13px; }
+.assign-recommend__item { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border: 1px solid #dbe4ea; border-radius: 10px; background: #fff; cursor: pointer; }
+.assign-recommend__item span { color: #64748b; font-size: 12px; }
+.assign-recommend__item.is-active { border-color: #2e9e5b; background: #f0faf3; }
 </style>

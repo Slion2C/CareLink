@@ -27,6 +27,7 @@ public interface AiPort {
         PATHWAY_RECOMMEND,
         ORDER_REVIEW,
         HANDOVER_SUMMARY,
+        NURSE_TASK_ASSIGN,
         EMR_CHAT
     }
 

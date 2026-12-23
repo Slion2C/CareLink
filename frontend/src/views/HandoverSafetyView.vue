@@ -29,6 +29,9 @@ const ackTarget = ref<CriticalValueAlert | null>(null)
 const actionNote = ref('')
 const lastAcked = ref<CriticalValueAlert | null>(null)
 
+const unackedCount = computed(() => safety.alerts.value.filter((a) => a.status === 'UNACKED').length)
+const escalatedCount = computed(() => safety.alerts.value.filter((a) => a.escalated).length)
+const closedCount = computed(() => safety.alerts.value.filter((a) => a.status === 'CLOSED').length)
 const visibleWards = computed<Ward[]>(() => {
   if (auth.wardIds.length === 0) {
     return safety.wards.value
@@ -220,6 +223,17 @@ function shiftLabel(code: string): string {
       </template>
     </el-alert>
 
+    <div class="safety__banner" :class="{ 'is-alert': unackedCount > 0 }">
+      <div class="safety__banner-main">
+        <strong>{{ unackedCount > 0 ? `有 ${unackedCount} 条危急值未签收` : '当前无未签收危急值' }}</strong>
+        <span>{{ escalatedCount > 0 ? `其中 ${escalatedCount} 条已超时升级，请立即处置` : '危急值上报后需在处置截止前签收并记录处置' }}</span>
+      </div>
+      <div class="safety__banner-stats">
+        <span>未签收 <b>{{ unackedCount }}</b></span>
+        <span>已升级 <b>{{ escalatedCount }}</b></span>
+        <span>已闭环 <b>{{ closedCount }}</b></span>
+      </div>
+    </div>
     <el-tabs v-model="activeTab">
       <el-tab-pane label="危急值队列与处置" name="critical">
         <div class="safety__filters">
@@ -234,7 +248,7 @@ function shiftLabel(code: string): string {
           </el-select>
           <el-button type="primary" @click="reloadAlerts">刷新队列</el-button>
         </div>
-        <el-table v-loading="safety.loadingAlerts.value" :data="safety.alerts.value" row-key="alertId">
+        <el-table v-loading="safety.loadingAlerts.value" :data="safety.alerts.value" row-key="alertId" empty-text="本病区暂无危急值上报">
           <el-table-column prop="bedCode" label="床位" width="90" />
           <el-table-column prop="inpatientNo" label="住院号" width="150" />
           <el-table-column prop="sourceType" label="来源" width="80" />
@@ -477,4 +491,12 @@ function shiftLabel(code: string): string {
   font-weight: 650;
   color: var(--muted);
 }
+
+.safety__banner { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:16px 20px; margin-bottom:16px; border-radius:14px; background:#eef7f0; border:1px solid #cfe6d4; }
+.safety__banner.is-alert { background:#fdf0ef; border-color:#f3c2bd; }
+.safety__banner-main strong { display:block; font-size:17px; }
+.safety__banner.is-alert .safety__banner-main strong { color:#b3261e; }
+.safety__banner-main span { color:#5f6b62; font-size:13px; }
+.safety__banner-stats { display:flex; gap:18px; font-size:13px; color:#5f6b62; }
+.safety__banner-stats b { font-size:20px; color:#1c2b21; }
 </style>

@@ -346,7 +346,7 @@ describe('Bed board CAD layout behavior', () => {
     expect(source).toContain('Ctrl + 滚轮缩放 · 拖拽平移 · 点击床位查看联动详情')
     expect(source).toContain('@wheel="onWheel"')
     expect(source).not.toContain('@wheel.prevent')
-    expect(source).toContain('height: clamp(560px, calc(100vh - 220px), 840px);')
+    expect(source).toContain('height: clamp(600px, calc(100vh - 190px), 920px);')
   })
 
   it('passes selected ward name to CanvasBedMap and auto-selects the encounter bed from query on BedBoardView mount', async () => {

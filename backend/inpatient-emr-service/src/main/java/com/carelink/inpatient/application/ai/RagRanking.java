@@ -40,13 +40,23 @@ public final class RagRanking {
     public record GuidelineHit(String docCode, String version, String title, double score) {
     }
 
+    /** 检索状态：OK 命中规范；NO_MATCH 查过但无达阈值规范；TIMEOUT 超时降级。与“患者无历史病历”是两回事。 */
+    public enum Status { OK, NO_MATCH, TIMEOUT }
+
     public record Retrieval(
             boolean degraded,
             String degradeReason,
             double threshold,
             List<GuidelineHit> guidelines,
-            List<HistoryHit> history
+            List<HistoryHit> history,
+            Status status,
+            boolean hasHistory
     ) {
+        public Retrieval(boolean degraded, String degradeReason, double threshold,
+                         List<GuidelineHit> guidelines, List<HistoryHit> history) {
+            this(degraded, degradeReason, threshold, guidelines, history,
+                    degraded ? Status.NO_MATCH : Status.OK, history != null && !history.isEmpty());
+        }
     }
 
     public static Retrieval rank(String query, List<Doc> docs, List<Skill> skills, List<HistoryHit> history) {
@@ -90,12 +100,13 @@ public final class RagRanking {
         String reason = degraded
                 ? "未检索到达到阈值 " + String.format(Locale.ROOT, "%.3f", threshold) + " 的规范文档"
                 : null;
-        return new Retrieval(degraded, reason, threshold, List.copyOf(hits), List.copyOf(kept));
+        return new Retrieval(degraded, reason, threshold, List.copyOf(hits), List.copyOf(kept),
+                degraded ? Status.NO_MATCH : Status.OK, !kept.isEmpty());
     }
 
     public static Retrieval timeout(List<HistoryHit> history) {
         List<HistoryHit> kept = history == null ? List.of() : List.copyOf(history.size() > 5 ? history.subList(0, 5) : history);
-        return new Retrieval(true, "规范检索超时，已降级且不返回低分指南", DEFAULT_MIN_SCORE, List.of(), kept);
+        return new Retrieval(true, "规范检索超时，已降级且不返回低分指南", DEFAULT_MIN_SCORE, List.of(), kept, Status.TIMEOUT, !kept.isEmpty());
     }
 
     static Skill matchSkill(String query, List<Skill> skills) {
@@ -143,12 +154,20 @@ public final class RagRanking {
             return 0d;
         }
         int matched = 0;
-        for (String token : docTokens) {
-            if (queryTokens.contains(token)) {
+        for (String token : queryTokens) {
+            if (docTokens.contains(token)) {
                 matched++;
             }
         }
-        double overlap = matched / (double) docTokens.size();
+        // 以查询覆盖率计分，长文档不被稀释；标签精确命中（过敏原/药名）加权
+        double overlap = matched / (double) queryTokens.size();
+        if (doc.tags() != null) {
+            for (String tag : doc.tags()) {
+                if (tag != null && tag.length() >= 2 && queryTokens.contains(tag)) {
+                    overlap = Math.min(1d, overlap + 0.25d);
+                }
+            }
+        }
         double authority = doc.authority() <= 0d ? 1d : Math.min(doc.authority(), 1d);
         return overlap * authority;
     }

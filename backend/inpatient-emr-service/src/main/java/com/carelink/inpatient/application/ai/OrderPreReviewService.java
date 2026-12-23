@@ -134,11 +134,18 @@ public class OrderPreReviewService {
             checks.add(new PharmacyPort.DrugCheckItem(item.getItemCode(), item.getItemName()));
         }
         PharmacyPort.InteractionCheckResult interactions = pharmacyPort.checkInteractions(checks);
-        var retrieval = ragKnowledgeService.retrieve(focus == null ? "" : focus, encounter.getPatientId(), encounter.getId());
+        StringBuilder ragQuery = new StringBuilder(focus == null ? "" : focus);
+        if (allergies != null) {
+            allergies.items().forEach(a -> ragQuery.append(' ').append(a.allergenName()).append(" 过敏 交叉"));
+        }
+        items.forEach(i -> ragQuery.append(' ').append(i.getItemName()));
+        var retrieval = ragKnowledgeService.retrieve(ragQuery.toString(), encounter.getPatientId(), encounter.getId());
         ObjectNode input = writes.objectMapper.createObjectNode();
         input.put("encounterId", EmrIds.text(encounter.getId()));
         input.put("allergyUnavailable", allergyUnavailable);
         input.put("ragDegraded", retrieval.degraded());
+        input.put("ragStatus", retrieval.status().name());
+        input.put("hasHistory", retrieval.hasHistory());
         input.put("allergyStatus", allergies == null || allergies.allergyStatus() == null ? "" : allergies.allergyStatus());
         ArrayNode itemNode = input.putArray("items");
         for (OrderItemEntity item : items) {
@@ -179,6 +186,7 @@ public class OrderPreReviewService {
                 interactions,
                 focus,
                 retrieval.degraded(),
+                retrieval.guidelines(),
                 EmrRedactor.redact(modelNote, secrets),
                 engine
         );
@@ -296,6 +304,13 @@ public class OrderPreReviewService {
         if (!facts.interactions().verified()) {
             builder.append("药品相互作用来源 ").append(facts.interactions().sourceLabel()).append("，尚未完成真实校验。");
         }
+        if (facts.guidelineHits() != null) {
+            for (RagRanking.GuidelineHit hit : facts.guidelineHits()) {
+                if (hit.docCode() != null && hit.docCode().startsWith("ALLERGY")) {
+                    builder.append("知识库依据：《").append(hit.title()).append("》。");
+                }
+            }
+        }
         if (builder.isEmpty()) {
             builder.append("未发现需要拦截的过敏交叉，仍须医生确认。");
         }
@@ -354,6 +369,7 @@ public class OrderPreReviewService {
             PharmacyPort.InteractionCheckResult interactions,
             String focus,
             boolean ragDegraded,
+            List<RagRanking.GuidelineHit> guidelineHits,
             String modelNote,
             String engine
     ) {
