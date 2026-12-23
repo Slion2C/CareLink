@@ -272,13 +272,35 @@ async function acceptDoctor(assignmentId: string, version?: number) {
       :empty-beds="workbench.emptyBedCount.value"
       :encounters="workbench.encounters.value"
     />
-    <el-table :data="workbench.encounters.value" row-key="encounterId" @row-click="openRow">
-      <el-table-column prop="inpatientNo" label="住院号" min-width="180" />
-      <el-table-column prop="patientId" label="患者" width="100" />
-      <el-table-column prop="status" label="状态" width="140" />
-      <el-table-column prop="admissionDiagnosisName" label="诊断" min-width="160" />
-      <el-table-column prop="wardId" label="病区" width="120" />
-    </el-table>
+    <el-card shadow="never" header="我的在院患者">
+      <el-table :data="workbench.encounters.value" row-key="encounterId" @row-click="openRow">
+        <el-table-column prop="inpatientNo" label="住院号" min-width="170" />
+        <el-table-column prop="patientId" label="患者编号" width="100" />
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 'IN_HOSPITAL' ? 'success' : 'warning'" size="small">
+              {{ row.status === 'IN_HOSPITAL' ? '在院' : row.status === 'PRE_ADMISSION' ? '预住院' : row.status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="admissionDiagnosisName" label="诊断" min-width="150" />
+        <el-table-column label="责任医生" width="110">
+          <template #default="{ row }">{{ row.attendingDoctorId || '未分配' }}</template>
+        </el-table-column>
+        <el-table-column label="住院医师" width="110">
+          <template #default="{ row }">{{ row.residentDoctorId || '未分配' }}</template>
+        </el-table-column>
+        <el-table-column label="床位" width="100">
+          <template #default="{ row }">{{ row.bedId || '未分床' }}</template>
+        </el-table-column>
+        <el-table-column label="入院时间" width="170">
+          <template #default="{ row }">{{ row.admissionTime ? row.admissionTime.replace('T', ' ').slice(0, 16) : '—' }}</template>
+        </el-table-column>
+        <el-table-column label="预计出院" width="120">
+          <template #default="{ row }">{{ row.expectedDischargeDate || '—' }}</template>
+        </el-table-column>
+      </el-table>
+    </el-card>
 
     <el-drawer v-model="drawerOpen" title="住院详情" size="520px">
       <template v-if="workbench.detail.value">
