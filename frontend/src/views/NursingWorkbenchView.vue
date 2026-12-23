@@ -1,18 +1,28 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import NurseWorkloadChart from '@/components/NurseWorkloadChart.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useNursing, type ExecutionTask } from '@/composables/useNursing'
-import { nursingActionVisibility, visibleWards, workloadRowKey } from '@/composables/useNursing'
+import { isSelfOnlyNursingScope, nursingActionVisibility, visibleWards, workloadRowKey } from '@/composables/useNursing'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 
 const nursing = useNursing()
 const auth = useAuthStore()
 const { canAssignNursingTasks, canExecuteNursingTasks } = useRolePermissions()
 const wardOptions = computed(() => visibleWards(nursing.wards.value, auth.wardIds))
+const selfOnly = computed(() => isSelfOnlyNursingScope({
+  canAssignNursingTasks: canAssignNursingTasks.value,
+  canExecuteNursingTasks: canExecuteNursingTasks.value,
+}))
+
+watch(selfOnly, (value) => {
+  if (value) {
+    nursing.filters.nurseId = ''
+  }
+}, { immediate: true })
 
 const assignOpen = ref(false)
 const completeOpen = ref(false)
@@ -234,7 +244,14 @@ async function confirmSkip() {
         <el-option label="已跳过" value="SKIPPED" />
         <el-option label="已取消" value="CANCELLED" />
       </el-select>
-      <el-input v-model="nursing.filters.nurseId" placeholder="责任护士 ID" style="width: 160px" @change="applyFilter" />
+      <el-input
+        v-if="!selfOnly"
+        v-model="nursing.filters.nurseId"
+        placeholder="责任护士 ID"
+        style="width: 160px"
+        @change="applyFilter"
+      />
+      <span v-if="selfOnly" class="nursing__scope-hint">仅显示本人任务与工作量</span>
     </div>
     <el-alert v-if="nursing.errorMessage.value" :title="nursing.errorMessage.value" type="error" show-icon />
     <NurseWorkloadChart :rows="nursing.workloads.value" />
@@ -259,11 +276,11 @@ async function confirmSkip() {
         </template>
       </el-table-column>
       <el-table-column label="操作" min-width="240">
-        <template #default="{ row }">
-          <el-button v-if="actions(row).canAssign" link @click="openAssign(row)">派工</el-button>
-          <el-button v-if="actions(row).canStart" link :disabled="nursing.saving.value" @click="start(row)">开始</el-button>
-          <el-button v-if="actions(row).canComplete" link type="success" @click="openComplete(row)">登记</el-button>
-          <el-button v-if="actions(row).canSkip" link type="warning" @click="openSkip(row)">跳过</el-button>
+        <template #default="{ row: task }">
+          <el-button v-if="actions(task).canAssign" link @click="openAssign(task)">派工</el-button>
+          <el-button v-if="actions(task).canStart" link :disabled="nursing.saving.value" @click="start(task)">开始</el-button>
+          <el-button v-if="actions(task).canComplete" link type="success" @click="openComplete(task)">登记</el-button>
+          <el-button v-if="actions(task).canSkip" link type="warning" @click="openSkip(task)">跳过</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -336,5 +353,11 @@ async function confirmSkip() {
 
 .nursing__stats {
   margin: 12px 0;
+}
+
+.nursing__scope-hint {
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
 }
 </style>

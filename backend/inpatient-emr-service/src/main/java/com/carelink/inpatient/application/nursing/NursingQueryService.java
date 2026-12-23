@@ -74,13 +74,14 @@ public class NursingQueryService {
         LocalDate day = NursingRules.dateOrToday(date, clock);
         String shift = NursingRules.optionalOneOf(shiftCode, NursingRules.SHIFTS, "班次");
         String taskStatus = NursingRules.optionalOneOf(status, NursingRules.TASK_STATUSES, "任务状态");
-        Long nurse = NursingRules.optionalNurseFilter(nurseId);
         int pageNo = NursingRules.page(page);
         int pageSize = NursingRules.size(size);
         sqlSession.flushStatements();
         sqlSession.clearCache();
         WardEntity ward = requireWard(wardKey);
         assertWard(actor, ward);
+        Long selfNurse = selfOnlyNurseId(actor);
+        Long nurse = selfNurse != null ? selfNurse : NursingRules.optionalNurseFilter(nurseId);
         Page<ExecutionTaskEntity> result = taskMapper.selectPage(new Page<>(pageNo, pageSize), taskQuery(
                 wardKey, day, shift, taskStatus, nurse));
         Map<Long, String> names = new HashMap<>();
@@ -101,12 +102,36 @@ public class NursingQueryService {
         sqlSession.clearCache();
         WardEntity ward = requireWard(wardKey);
         assertWard(actor, ward);
+        Long selfNurse = selfOnlyNurseId(actor);
         Long actorId = NursingRules.actorId(actor);
         List<NurseWorkload> rows = transactionTemplate.execute(status -> workload.recompute(wardKey, day, shift, actorId));
         if (rows == null) {
             throw new IllegalStateException("工作量统计没有返回结果");
         }
-        return workload.withNurseNames(rows);
+        List<NurseWorkload> named = workload.withNurseNames(rows);
+        if (selfNurse == null) {
+            return named;
+        }
+        String selfNurseId = Long.toString(selfNurse);
+        return named.stream()
+                .filter(row -> selfNurseId.equals(row.nurseId()))
+                .toList();
+    }
+
+    private Long selfOnlyNurseId(AuthenticatedActor actor) {
+        if (!actor.hasRole(RoleCode.NURSE) || actor.hasRole(RoleCode.HEAD_NURSE)) {
+            return null;
+        }
+        StaffPort.NurseIdentity identity;
+        try {
+            identity = staffPort.getNurseByUser(actor.userId());
+        } catch (RuntimeException ex) {
+            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的护士档案");
+        }
+        if (identity == null || identity.nurseId() == null || identity.nurseId().isBlank()) {
+            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的护士档案");
+        }
+        return NursingRules.nurseKey(identity.nurseId());
     }
 
     private static LambdaQueryWrapper<ExecutionTaskEntity> taskQuery(

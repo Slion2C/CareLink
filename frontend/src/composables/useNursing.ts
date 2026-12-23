@@ -36,6 +36,12 @@ export function workloadRowKey(row: { nurseId?: string | null; shiftCode?: strin
   return `${row.nurseId ?? ''}-${row.shiftCode ?? ''}`
 }
 
+export function isSelfOnlyNursingScope(
+  flags: Partial<Pick<RolePermissionFlags, 'canAssignNursingTasks' | 'canExecuteNursingTasks'>>,
+): boolean {
+  return Boolean(flags.canExecuteNursingTasks) && !flags.canAssignNursingTasks
+}
+
 export function buildExecutionResult(pdaChecked: boolean, doubleCheckBy: string): Record<string, unknown> {
   const result: Record<string, unknown> = { pdaChecked }
   const checker = doubleCheckBy.trim()
