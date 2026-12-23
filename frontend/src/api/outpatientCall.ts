@@ -74,3 +74,16 @@ export function skipOutpatientPatient(
     idempotencyKey,
   )
 }
+
+export interface RegistrationSummary {
+  registrationId: string
+  patientId: string
+  doctorId: string
+  departmentId: string
+  visitDate: string
+  status: string
+}
+
+export function findTodayRegistrationByPatient(patientId: string): Promise<RegistrationSummary | null> {
+  return apiGet<RegistrationSummary | null>('/outpatient-visits/by-patient', { params: { patientId } })
+}

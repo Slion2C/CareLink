@@ -5,6 +5,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import { useAdmissions } from '@/composables/useAdmissions'
 import { canCancelAdmissionStatus, useRolePermissions } from '@/composables/useRolePermissions'
+import { useAuthStore } from '@/stores/auth'
+import { findTodayRegistrationByPatient } from '@/api/outpatientCall'
 import type { AdmissionApplication, CreateAdmissionBody } from '@/api/admissions'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '@/utils/stableWriteKey'
 
@@ -26,6 +28,7 @@ function fmtTime(v?: string | null) {
 }
 const router = useRouter()
 const admissions = useAdmissions()
+const auth = useAuthStore()
 const { canCreateAdmission, canAcceptAdmission, canCancelAdmission } = useRolePermissions()
 const keyword = ref('')
 const status = ref('')
@@ -55,6 +58,25 @@ const draft = reactive({
   greenChannel: false,
   missingInfoFlag: false,
 })
+
+async function autoFillRegistration() {
+  // 门诊转入：按患者编号从今日门诊队列自动带入挂号单号
+  if (draft.sourceType !== 'OUTPATIENT' || !draft.patientId.trim()) return
+  try {
+    const hit = await findTodayRegistrationByPatient(draft.patientId.trim())
+    if (hit) {
+      draft.sourceRegistrationId = String(hit.registrationId)
+      ElMessage.success(`已自动带入门诊挂号单 ${hit.registrationId}`)
+    }
+  } catch { /* 队列不可用时保留手填 */ }
+}
+
+function openCreate() {
+  // 申请科室 = 当前医生所在科室，自动带入不可改
+  draft.applicantDepartmentId = auth.departmentId || draft.applicantDepartmentId || '1001'
+  if (!draft.targetDepartmentId) draft.targetDepartmentId = draft.applicantDepartmentId
+  drawerOpen.value = true
+}
 
 onMounted(() => {
   void reload()
@@ -241,7 +263,7 @@ async function cancel(row: AdmissionApplication) {
     <div class="toolbar">
       <el-input v-model="keyword" placeholder="申请号 / 诊断 / 理由" clearable @keyup.enter="reload" />
       <el-button @click="reload">搜索</el-button>
-      <el-button v-if="canCreateAdmission" type="primary" @click="drawerOpen = true">新建申请</el-button>
+      <el-button v-if="canCreateAdmission" type="primary" @click="openCreate">新建申请</el-button>
     </div>
     <p class="scope-hint">
       {{ canAcceptAdmission ? '护士长：接收/拒收已提交的申请，分配病区床位。' : '医生：新建并提交入院申请；接收与分床由护士长完成。' }}
@@ -329,22 +351,34 @@ async function cancel(row: AdmissionApplication) {
 
     <el-dialog v-model="drawerOpen" title="新建入院申请" width="720px" align-center>
       <el-form label-position="top" class="create-form">
-        <el-form-item label="患者编号" required><el-input v-model="draft.patientId" /></el-form-item>
+        <el-form-item label="患者编号" required><el-input v-model="draft.patientId" placeholder="如 10002" style="width: 180px" @change="autoFillRegistration" /></el-form-item>
         <el-form-item label="来源">
-            </el-form-item>
-        <el-form-item v-if="draft.sourceType === 'OUTPATIENT'" label="挂号单号">
-          <el-input v-model="draft.sourceRegistrationId" placeholder="门诊转入填写 sourceRegistrationId" />
+          <el-select v-model="draft.sourceType" style="width: 160px">
+            <el-option label="门诊" value="OUTPATIENT" />
+            <el-option label="急诊" value="EMERGENCY" />
+            <el-option label="院内转入" value="INTERNAL" />
+            <el-option label="转院" value="TRANSFER" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="draft.sourceType === 'OUTPATIENT'" label="门诊挂号单号（自动带入）">
+          <el-input v-model="draft.sourceRegistrationId" placeholder="门诊挂号单号" style="width: 220px" />
         </el-form-item>
         <template v-else>
           <el-form-item label="绿通"><el-switch v-model="draft.greenChannel" /></el-form-item>
           <el-form-item label="资料待补"><el-switch v-model="draft.missingInfoFlag" /></el-form-item>
         </template>
-        <el-form-item label="拟收治科室" required><el-input v-model="draft.targetDepartmentId" /></el-form-item>
-        <el-form-item label="申请科室" required><el-input v-model="draft.applicantDepartmentId" /></el-form-item>
-        <el-form-item label="入院理由" required><el-input v-model="draft.admissionReason" type="textarea" /></el-form-item>
-        <el-form-item label="初步诊断"><el-input v-model="draft.preliminaryDiagnosisName" /></el-form-item>
+        <el-form-item label="拟收治科室" required>
+          <el-select v-model="draft.targetDepartmentId" style="width: 200px">
+            <el-option label="心内科" value="1001" />
+            <el-option label="呼吸科" value="1002" />
+            <el-option label="检验科" value="1003" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="申请科室（自动）"><el-input v-model="draft.applicantDepartmentId" disabled style="width: 200px" /></el-form-item>
+        <el-form-item label="入院理由" required class="full"><el-input v-model="draft.admissionReason" type="textarea" :rows="3" placeholder="症状、病程、为什么需要住院治疗" /></el-form-item>
+        <el-form-item label="初步诊断"><el-input v-model="draft.preliminaryDiagnosisName" placeholder="如 社区获得性肺炎" style="width: 260px" /></el-form-item>
         <el-form-item label="医保类型">
-          <el-select v-model="draft.insuranceType" clearable placeholder="未知请留空">
+          <el-select v-model="draft.insuranceType" clearable placeholder="未知请留空" style="width: 180px">
             <el-option label="职工医保" value="EMPLOYEE_MI" />
             <el-option label="居民医保" value="RESIDENT_MI" />
             <el-option label="自费" value="SELF_PAY" />
@@ -386,7 +420,7 @@ async function cancel(row: AdmissionApplication) {
 
 <style scoped>
 .create-form { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; }
-.create-form .el-form-item:last-child { grid-column: 1 / -1; }
+.create-form .full, .create-form .el-button { grid-column: 1 / -1; }
 .detail { display: grid; gap: 14px; padding: 8px 16px; }
 .scope-hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
 .toolbar {

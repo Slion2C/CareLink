@@ -65,6 +65,10 @@ public class OutpatientCallService {
         return outpatientPort.getCallQueue(doctorId, date);
     }
 
+    public OutpatientPort.RegistrationSummary findTodayRegistrationByPatient(String patientId) {
+        return outpatientPort.findTodayRegistrationByPatient(patientId);
+    }
+
     public OutpatientCallView callNext(String visitDate, String idempotencyKey) {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);

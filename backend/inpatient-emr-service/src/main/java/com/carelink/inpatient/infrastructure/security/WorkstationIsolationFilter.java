@@ -85,7 +85,10 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
             writeForbidden(response, OUTPATIENT_BLOCK_MESSAGE);
             return;
         }
-        if (actor.isInpatientWorkstation() && matchesAny(path, INPATIENT_BLOCKED_PATTERNS)) {
+        // 入院申请自动带入门诊挂号单：住院会话允许只读按患者查询今日挂号
+        boolean registrationLookup = "GET".equalsIgnoreCase(request.getMethod())
+                && "/api/inpatient/v1/outpatient-visits/by-patient".equals(path);
+        if (actor.isInpatientWorkstation() && !registrationLookup && matchesAny(path, INPATIENT_BLOCKED_PATTERNS)) {
             writeForbidden(response, INPATIENT_BLOCK_MESSAGE);
             return;
         }

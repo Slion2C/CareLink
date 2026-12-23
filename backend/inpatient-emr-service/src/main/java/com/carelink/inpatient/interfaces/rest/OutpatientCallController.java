@@ -42,6 +42,13 @@ public class OutpatientCallController {
         return ok(calls.getCallQueue(visitDate));
     }
 
+    @GetMapping("/by-patient")
+    public ApiResponse<com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.RegistrationSummary> byPatient(
+            @RequestParam String patientId
+    ) {
+        return ok(calls.findTodayRegistrationByPatient(patientId));
+    }
+
     @PostMapping("/call-next")
     public ApiResponse<OutpatientCallView> callNext(
             @RequestParam(required = false) String visitDate,
