@@ -239,11 +239,6 @@ async function cancel(row: AdmissionApplication) {
 <template>
   <AppShell title="入院申请与接收">
     <div class="toolbar">
-      <el-radio-group v-model="status" @change="reload">
-        <el-radio-button v-for="item in STATUS_OPTIONS" :key="item || 'all'" :value="item">
-          {{ item ? STATUS_LABELS[item] : '全部' }}
-        </el-radio-button>
-      </el-radio-group>
       <el-input v-model="keyword" placeholder="申请号 / 诊断 / 理由" clearable @keyup.enter="reload" />
       <el-button @click="reload">搜索</el-button>
       <el-button v-if="canCreateAdmission" type="primary" @click="drawerOpen = true">新建申请</el-button>
@@ -332,16 +327,11 @@ async function cancel(row: AdmissionApplication) {
       </el-table-column>
     </el-table>
 
-    <el-drawer v-model="drawerOpen" title="新建入院申请" size="420px">
-      <el-form label-position="top">
+    <el-dialog v-model="drawerOpen" title="新建入院申请" width="720px" align-center>
+      <el-form label-position="top" class="create-form">
         <el-form-item label="患者编号" required><el-input v-model="draft.patientId" /></el-form-item>
         <el-form-item label="来源">
-          <el-radio-group v-model="draft.sourceType">
-            <el-radio value="OUTPATIENT">门诊</el-radio>
-            <el-radio value="EMERGENCY">急诊</el-radio>
-            <el-radio value="INTERNAL">院内</el-radio>
-          </el-radio-group>
-        </el-form-item>
+            </el-form-item>
         <el-form-item v-if="draft.sourceType === 'OUTPATIENT'" label="挂号单号">
           <el-input v-model="draft.sourceRegistrationId" placeholder="门诊转入填写 sourceRegistrationId" />
         </el-form-item>
@@ -370,7 +360,7 @@ async function cancel(row: AdmissionApplication) {
           @click="createDraft"
         >保存草稿</el-button>
       </el-form>
-    </el-drawer>
+    </el-dialog>
 
     <el-dialog v-model="acceptOpen" title="护士长接收" width="420px">
       <el-input v-model="targetWardId" placeholder="拟收治病区，可稍后再分床" />
@@ -395,6 +385,8 @@ async function cancel(row: AdmissionApplication) {
 </template>
 
 <style scoped>
+.create-form { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; }
+.create-form .el-form-item:last-child { grid-column: 1 / -1; }
 .detail { display: grid; gap: 14px; padding: 8px 16px; }
 .scope-hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
 .toolbar {
