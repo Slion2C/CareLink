@@ -123,7 +123,7 @@ function requireField(value: string, label: string, max = 500): string | null {
   return text
 }
 
-async function createDraft() {
+async function createDraft(submitAfter = false) {
   const patientId = requireField(draft.patientId, '患者编号', 32)
   const targetDepartmentId = requireField(draft.targetDepartmentId, '拟收治科室', 32)
   const applicantDepartmentId = requireField(draft.applicantDepartmentId, '申请科室', 32)
@@ -150,11 +150,17 @@ async function createDraft() {
   }
   const key = stableWriteKey(draftKey, body)
   try {
-    await admissions.createDraft(body, key)
+    const created = await admissions.createDraft(body, key)
     resetWriteKey(draftKey)
     drawerOpen.value = false
     resetDraft()
-    ElMessage.success('草稿已保存')
+    if (submitAfter) {
+      await admissions.submit(created, stableWriteKey(submitKey, { id: created.applicationId, version: created.version }))
+      resetWriteKey(submitKey)
+      ElMessage.success('申请已提交，等待护士长接收')
+    } else {
+      ElMessage.success('草稿已保存，可在列表点“提交申请”')
+    }
   } catch {
     ElMessage.error(admissions.errorMessage.value || '保存失败')
   }
@@ -165,7 +171,7 @@ async function submit(row: AdmissionApplication) {
   try {
     await admissions.submit(row, key)
     resetWriteKey(submitKey)
-    ElMessage.success('已提交')
+    ElMessage.success('申请已提交，等待护士长接收')
   } catch {
     ElMessage.error(admissions.errorMessage.value || '提交失败')
   }
@@ -322,7 +328,7 @@ async function cancel(row: AdmissionApplication) {
             :loading="admissions.saving.value"
             :disabled="admissions.saving.value"
             @click="submit(row)"
-          >提交</el-button>
+          >提交申请</el-button>
           <el-button
             v-if="row.status === 'SUBMITTED' && canAcceptAdmission"
             link
@@ -387,12 +393,19 @@ async function cancel(row: AdmissionApplication) {
           </el-select>
           <p class="hint">医保未知时留空，不要默认成自费。</p>
         </el-form-item>
-        <el-button
-          type="primary"
-          :loading="admissions.saving.value"
-          :disabled="admissions.saving.value"
-          @click="createDraft"
-        >保存草稿</el-button>
+        <div class="form-actions">
+          <el-button
+            :loading="admissions.saving.value"
+            :disabled="admissions.saving.value"
+            @click="createDraft(false)"
+          >保存草稿</el-button>
+          <el-button
+            type="primary"
+            :loading="admissions.saving.value"
+            :disabled="admissions.saving.value"
+            @click="createDraft(true)"
+          >保存并提交申请</el-button>
+        </div>
       </el-form>
     </el-dialog>
 
@@ -420,7 +433,8 @@ async function cancel(row: AdmissionApplication) {
 
 <style scoped>
 .create-form { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; }
-.create-form .full, .create-form .el-button { grid-column: 1 / -1; }
+.create-form .full, .create-form .form-actions { grid-column: 1 / -1; }
+.form-actions { display: flex; justify-content: flex-end; gap: 12px; }
 .detail { display: grid; gap: 14px; padding: 8px 16px; }
 .scope-hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
 .toolbar {

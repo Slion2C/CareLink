@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import CanvasBedMap, { type BedInfo } from '@/components/CanvasBedMap.vue'
 import { useBedBoard } from '@/composables/useBedBoard'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import type { BedResource } from '@/api/config'
@@ -12,6 +13,7 @@ const route = useRoute()
 const board = useBedBoard()
 const { canRecommendBed, canManageBed, canApproveOverflowBed } = useRolePermissions()
 const statusFilter = ref('')
+const viewMode = ref<'cad' | 'card'>('cad')
 const selectedEncounterId = ref('')
 const selectedBed = ref<BedResource | null>(null)
 const releaseReason = ref('患者离床')
@@ -28,6 +30,14 @@ const transferKey = reactive(emptyWriteKey())
 const tempKey = reactive(emptyWriteKey())
 
 const statusOptions = ['', 'AVAILABLE', 'RESERVED', 'OCCUPIED', 'CLEANING', 'MAINTENANCE']
+const STATUS_LABELS: Record<string, string> = {
+  AVAILABLE: '空床', RESERVED: '已预留', OCCUPIED: '占用中', CLEANING: '清洁中', MAINTENANCE: '维修中',
+}
+function bedPatient(bed: { currentEncounterId?: string | null }) {
+  if (!bed.currentEncounterId) return ''
+  const enc = board.encounters.value.find((e) => e.encounterId === bed.currentEncounterId)
+  return enc ? `患者 ${enc.patientId} · ${enc.admissionDiagnosisName || ''}` : ''
+}
 
 const filteredBeds = computed(() => {
   if (!statusFilter.value) {
@@ -46,6 +56,34 @@ const rooms = computed(() => {
   }
   return [...groups.entries()]
 })
+
+const cadBeds = computed<BedInfo[]>(() =>
+  board.beds.value.map((bed) => {
+    const enc = board.encounters.value.find((e) => e.encounterId === bed.currentEncounterId)
+    return {
+      id: bed.bedId,
+      wardName: '',
+      roomNo: bed.roomNo || bed.roomId,
+      bedCode: bed.bedCode,
+      bedType: bed.isAddedBed ? 'EXTRA' : 'FORMAL',
+      roomType: '双人间',
+      genderLimit: '不限',
+      isolationLevel: '无',
+      dailyFee: bed.dailyFee ?? 0,
+      status: (bed.status as BedInfo['status']) || 'AVAILABLE',
+      lockVersion: 1,
+      patientName: enc ? `患者 ${enc.patientId}` : undefined,
+      admissionNo: enc?.inpatientNo,
+    }
+  }),
+)
+const cadRecommended = computed(
+  () => new Map(board.recommendations.value.map((r) => [r.bedId, { bedId: r.bedId, bedCode: r.bedCode, score: r.score }])),
+)
+function pickCadBed(bed: BedInfo) {
+  const found = board.beds.value.find((b) => b.bedId === bed.id)
+  if (found) pickBed(found)
+}
 
 const highlighted = computed(() => new Set(board.recommendations.value.map((item) => item.bedId)))
 const selectedEncounter = computed(
@@ -226,12 +264,33 @@ async function createTemp() {
             <el-option v-for="ward in board.wards.value" :key="ward.wardId" :label="ward.wardName" :value="ward.wardId" />
           </el-select>
           <el-radio-group v-model="statusFilter">
-            <el-radio-button v-for="item in statusOptions" :key="item || 'all'" :value="item">{{ item || '全部' }}</el-radio-button>
+            <el-radio-button v-for="item in statusOptions" :key="item || 'all'" :value="item">{{ item ? STATUS_LABELS[item] : '全部' }}</el-radio-button>
+          </el-radio-group>
+          <el-radio-group v-model="viewMode">
+            <el-radio-button value="cad">CAD 平面图</el-radio-button>
+            <el-radio-button value="card">卡片</el-radio-button>
           </el-radio-group>
           <el-button v-if="canManageBed" :disabled="board.saving.value" @click="tempOpen = true">临时加床</el-button>
         </div>
+        <p class="summary">
+          共 {{ board.beds.value.length }} 张床 ·
+          空床 {{ board.beds.value.filter(b => b.status === 'AVAILABLE').length }} ·
+          占用 {{ board.beds.value.filter(b => b.status === 'OCCUPIED').length }}
+          <span v-if="!canManageBed">（分床/转床由护士长操作，医生可查看与推荐空床）</span>
+        </p>
         <p v-if="board.errorMessage.value" class="error">{{ board.errorMessage.value }}</p>
-        <div v-loading="board.loading.value" class="rooms">
+        <CanvasBedMap
+          v-if="viewMode === 'cad'"
+          floor="3F"
+          :beds="cadBeds"
+          :active-filter="statusFilter || 'ALL'"
+          :selected-bed-id="selectedBed?.bedId"
+          :ai-recommended-map="cadRecommended"
+          :critical-bed-nos="new Set()"
+          :allergy-bed-nos="new Set()"
+          @select-bed="pickCadBed"
+        />
+        <div v-else v-loading="board.loading.value" class="rooms">
           <article v-for="[roomNo, roomBeds] in rooms" :key="roomNo" class="room">
             <h3>病房 {{ roomNo }}</h3>
             <div class="grid">
@@ -240,11 +299,12 @@ async function createTemp() {
                 :key="bed.bedId"
                 type="button"
                 class="bed"
-                :class="{ 'bed--hot': highlighted.has(bed.bedId), 'bed--on': selectedBed?.bedId === bed.bedId }"
+                :class="[`bed--${bed.status.toLowerCase()}`, { 'bed--hot': highlighted.has(bed.bedId), 'bed--on': selectedBed?.bedId === bed.bedId }]"
                 @click="pickBed(bed)"
               >
                 <strong>{{ bed.bedCode }}</strong>
-                <span>{{ bed.status }}</span>
+                <span>{{ STATUS_LABELS[bed.status] || bed.status }}</span>
+                <small v-if="bedPatient(bed)">{{ bedPatient(bed) }}</small>
                 <small v-if="bed.isAddedBed">临时加床</small>
               </button>
             </div>
@@ -257,7 +317,7 @@ async function createTemp() {
           <el-option
             v-for="item in board.encounters.value"
             :key="item.encounterId"
-            :label="`${item.inpatientNo} · ${item.status}`"
+            :label="`${item.inpatientNo} · 患者 ${item.patientId}`"
             :value="item.encounterId"
           />
         </el-select>
@@ -329,6 +389,11 @@ async function createTemp() {
   border: 1px solid var(--border);
 }
 
+.summary { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.bed--available { border-color: #67c23a; background: #f0f9eb; }
+.bed--occupied { border-color: #f56c6c; background: #fef0f0; }
+.bed--reserved { border-color: #e6a23c; background: #fdf6ec; }
+.bed--cleaning, .bed--maintenance { border-color: #909399; background: #f4f4f5; }
 .rooms {
   display: flex;
   flex-direction: column;
