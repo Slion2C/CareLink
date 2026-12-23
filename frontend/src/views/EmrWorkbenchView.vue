@@ -224,6 +224,18 @@ async function createRecord() {
   }
 }
 
+async function refreshBook() {
+  try {
+    if (timelineStation.selectedPatient.value) {
+      await timelineStation.refreshSelected()
+    } else {
+      await timelineStation.loadPatients()
+    }
+  } catch (error) {
+    safeMessage('error', error instanceof Error ? error.message : '刷新病历书失败')
+  }
+}
+
 async function openArchive() {
   archiveOpen.value = true
   try {
@@ -278,14 +290,7 @@ async function exportRecord() {
             <el-radio-button value="INPATIENT">住院</el-radio-button>
             <el-radio-button value="OUTPATIENT">门诊</el-radio-button>
           </el-radio-group>
-          <el-input
-            v-if="editor.store.category === 'INPATIENT'"
-            v-model="editor.store.encounterId"
-            class="emr-search"
-            placeholder="住院编号"
-          />
-          <el-input v-else v-model="editor.store.registrationId" class="emr-search" placeholder="挂号单号" />
-          <el-button type="primary" plain @click="editor.loadRecords()">加载病历</el-button>
+          <el-button type="primary" plain @click="refreshBook">刷新病历书</el-button>
           <template v-if="!auth.isOutpatientWorkspace">
             <el-button v-if="canUseAiAssistant" @click="assistant.open = true">AI 助手</el-button>
           </template>
@@ -521,7 +526,6 @@ async function exportRecord() {
 .emr-header h2 { margin: 4px 0 2px; font-size: 20px; }
 .emr-header p { margin: 0; color: var(--muted); font-size: 12px; }
 .emr-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.emr-search { width: 180px; }
 .emr-editor { display: grid; gap: 14px; min-width: 0; }
 .card {
   padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md);

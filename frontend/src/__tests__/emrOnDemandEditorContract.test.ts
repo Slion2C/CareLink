@@ -44,6 +44,22 @@ describe('EMR Legacy Sidebar Cleanup Contract', () => {
     expect(view).not.toMatch(/v-else[^>]*class="emr-main"/)
   })
 
+  it('replaces legacy header ID inputs and load button with refresh-book action', () => {
+    const view = readFileSync(resolve(__dirname, '../views/EmrWorkbenchView.vue'), 'utf8')
+
+    expect(view).not.toContain('@click="editor.loadRecords()"')
+    expect(view).not.toContain('v-model="editor.store.encounterId"')
+    expect(view).not.toContain('v-model="editor.store.registrationId"')
+    expect(view).not.toContain('>加载病历<')
+    expect(view).not.toContain('placeholder="住院记录ID"')
+    expect(view).toContain('刷新病历书')
+    expect(view).toContain('refreshBook')
+    expect(view).toMatch(/@click="refreshBook"[\s\S]{0,200}刷新病历书|刷新病历书[\s\S]{0,200}@click="refreshBook"/)
+    expect(view).toContain('timelineStation.refreshSelected')
+    // 门诊 route query 的自动加载路径仍需保留（onMounted 内）
+    expect(view).toContain('editor.loadRecords()')
+  })
+
   it('keeps book, patient boxes, outpatient load path and EMR permission/actions intact', () => {
     const view = readFileSync(resolve(__dirname, '../views/EmrWorkbenchView.vue'), 'utf8')
 
