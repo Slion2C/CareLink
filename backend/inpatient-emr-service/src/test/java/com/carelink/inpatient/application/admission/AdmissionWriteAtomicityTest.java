@@ -149,7 +149,7 @@ class AdmissionWriteAtomicityTest {
                 .andExpect(jsonPath("$.data.rejectedAt").doesNotExist())
                 .andExpect(jsonPath("$.data.rejectReason").doesNotExist())
                 .andExpect(jsonPath("$.data.cancelledAt").doesNotExist())
-                .andExpect(jsonPath("$.data.cancelReason").doesNotExist());
+                .andExpect(jsonPath("$.data.cancelReason", is("患者临时放弃住院")));
         assertThat(statusOf(cancelledId)).isEqualTo("CANCELLED");
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT cancel_reason FROM inpatient_application WHERE id = ?", String.class, cancelledId))

@@ -52,8 +52,8 @@ class ThreeGroupV2ReleaseAuditContractTest {
             }
         }
 
-        // v1.4 基线 120 + Wave 5 本地补充只读 H-02b (1) + Wave 7A~7C 增量 30 = 精确共 151 个业务端点
-        assertThat(businessRoutes).hasSize(151);
+        // v1.4 基线 120 + Wave 5 本地补充只读 H-02b (1) + Wave 7A~7C 增量 30 + PR #17 入院申请按患者反查今日挂号 (1) = 精确共 152 个业务端点
+        assertThat(businessRoutes).hasSize(152);
 
         // 逐一断言 Wave 7A~7C 全部 30 个三组联合增量接口（6 过敏 + 5 叫号 + 8 检查 + 11 处方与病历共享）
         assertThat(businessRoutes).contains(
@@ -98,7 +98,10 @@ class ThreeGroupV2ReleaseAuditContractTest {
                 "GET /internal/shen/v1/prescriptions/{prescriptionNo}/check-in",
 
                 // Wave 5 补充 H-02b (1)
-                "GET /api/inpatient/v1/encounters/{encounterId}/discharge"
+                "GET /api/inpatient/v1/encounters/{encounterId}/discharge",
+
+                // PR #17 补充入院申请按患者反查今日门诊挂号 (1)
+                "GET /api/inpatient/v1/outpatient-visits/by-patient"
         );
     }
 }
