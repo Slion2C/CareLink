@@ -198,10 +198,14 @@ describe('order and nursing composables', () => {
         generatedAt: '2026-12-20T02:00:00Z',
       },
     ])
-    expect(option.series[0]).toMatchObject({ name: '已完成', type: 'bar', stack: 'tasks', data: [1] })
-    expect(option.series[1]).toMatchObject({ name: '待执行', stack: 'tasks', data: [2] })
-    expect(option.series[2]).toMatchObject({ name: '已跳过', stack: 'tasks', data: [3] })
+    expect(option.series[0]).toMatchObject({ name: '已完成', type: 'bar', data: [1] })
+    expect(option.series[0]).not.toHaveProperty('stack')
+    expect(option.series[1]).toMatchObject({ name: '待执行', data: [2] })
+    expect(option.series[1]).not.toHaveProperty('stack')
+    expect(option.series[2]).toMatchObject({ name: '已跳过', data: [3] })
+    expect(option.series[2]).not.toHaveProperty('stack')
     expect(option.series[3]).toMatchObject({ name: '工作量点数', type: 'line', yAxisIndex: 1, data: [1.5] })
+    expect(option.xAxis.data).toEqual(['护士 · 白班'])
     expect(option.yAxis).toHaveLength(2)
 
     const roles: RoleCode[] = ['RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HEAD_NURSE', 'QC_OFFICER', 'ADMIN']

@@ -60,25 +60,39 @@ export function nursingActionVisibility(flags: RolePermissionFlags, status: stri
   }
 }
 
+export function nursingShiftLabel(shiftCode: string | null | undefined): string {
+  if (shiftCode === 'DAY') return '白班'
+  if (shiftCode === 'EVENING') return '小夜班'
+  if (shiftCode === 'NIGHT') return '大夜班'
+  return shiftCode && shiftCode.trim() ? shiftCode : '未分班'
+}
+
 export function workloadChartOption(rows: NurseWorkload[]) {
-  const labels = rows.map((row) => `${row.nurseName || row.nurseId} ${row.shiftCode}`)
+  const labels = rows.map((row) => `${row.nurseName || row.nurseId} · ${nursingShiftLabel(row.shiftCode)}`)
+  const barBase = {
+    type: 'bar' as const,
+    barMaxWidth: 28,
+    barGap: '20%',
+    barCategoryGap: '35%',
+  }
   return {
     tooltip: { trigger: 'axis' as const },
     legend: { data: ['已完成', '待执行', '已跳过', '工作量点数'] },
     grid: { left: 48, right: 48, bottom: 32, top: 40 },
-    xAxis: { type: 'category' as const, data: labels },
+    xAxis: { type: 'category' as const, data: labels, axisLabel: { interval: 0 } },
     yAxis: [
       { type: 'value' as const, name: '任务数' },
       { type: 'value' as const, name: '点数' },
     ],
     series: [
-      { name: '已完成', type: 'bar' as const, stack: 'tasks', data: rows.map((row) => row.taskCompleted) },
-      { name: '待执行', type: 'bar' as const, stack: 'tasks', data: rows.map((row) => row.taskPending) },
-      { name: '已跳过', type: 'bar' as const, stack: 'tasks', data: rows.map((row) => row.taskSkipped) },
+      { ...barBase, name: '已完成', data: rows.map((row) => row.taskCompleted) },
+      { ...barBase, name: '待执行', data: rows.map((row) => row.taskPending) },
+      { ...barBase, name: '已跳过', data: rows.map((row) => row.taskSkipped) },
       {
         name: '工作量点数',
         type: 'line' as const,
         yAxisIndex: 1,
+        symbolSize: 7,
         data: rows.map((row) => Number(row.workloadPoints)),
       },
     ],
