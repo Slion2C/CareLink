@@ -4,10 +4,12 @@ import { useRouter } from 'vue-router'
 import { listCriticalValues } from '@/api/clinicalSafety'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import QcGatingPanel from '@/components/qc/QcGatingPanel.vue'
 import WorkbenchDashboard from '@/components/WorkbenchDashboard.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useWorkbench } from '@/composables/useWorkbench'
+import type { QcRow } from '@/composables/useQualityControl'
 import { useInpatientContextStore } from '@/stores/inpatientContext'
 import { useEmrEditorStore } from '@/stores/emrEditor'
 import type { BedResource, Ward } from '@/api/config'
@@ -35,6 +37,7 @@ const {
   canRecommendDoctor,
   canAssignDoctor,
   canAcceptDoctor,
+  canQcReturnEmr,
   navAdmissions,
   navBeds,
   navOrders,
@@ -51,6 +54,7 @@ const filterStatus = ref<EncounterFilterCriteria['status']>('ALL')
 const keyword = ref('')
 const detailTab = ref('timeline')
 const drawerOpen = ref(false)
+const qcPanelRef = ref<{ refresh: () => Promise<void> | void } | null>(null)
 const attendingDoctorId = ref('')
 const residentDoctorId = ref('')
 const careLevelId = ref('')
@@ -152,6 +156,18 @@ const detailBed = computed<BedDisplayInfo | null>(() => {
   return row ? resolveBed(row) : null
 })
 
+const qcBedInfo = computed<Record<string, { bedLabel: string; wardLabel: string }>>(() => {
+  const info: Record<string, { bedLabel: string; wardLabel: string }> = {}
+  for (const encounter of workbench.encounters.value) {
+    const resolved = resolveBed(encounter)
+    info[encounter.encounterId] = {
+      bedLabel: resolved.isFallbackId ? (resolved.bedLabel || '未分床') : resolved.bedLabel,
+      wardLabel: resolved.wardLabel,
+    }
+  }
+  return info
+})
+
 function resolveBed(row: Pick<Encounter, 'bedId' | 'wardId'>): BedDisplayInfo {
   return formatBedDisplay(row.bedId, row.wardId, bedMap.value, wardMap.value)
 }
@@ -173,6 +189,38 @@ function handleTodoClick(key: string) {
   } else {
     filterStatus.value = 'PRE_ADMISSION'
   }
+}
+
+function openQcRecord(row: QcRow) {
+  const encounter = workbench.encounters.value.find((item) => item.encounterId === row.encounterId)
+  if (encounter) {
+    const resolved = resolveBed(encounter)
+    inpatientContext.setCurrent({
+      encounterId: encounter.encounterId,
+      patientId: encounter.patientId,
+      inpatientNo: encounter.inpatientNo,
+      wardId: encounter.wardId ?? null,
+      bedCode: resolved.isFallbackId ? null : (resolved.bedLabel === '未分床' ? null : resolved.bedLabel),
+    })
+  } else {
+    inpatientContext.setCurrent({
+      encounterId: row.encounterId,
+      patientId: row.patientId,
+      inpatientNo: row.inpatientNo,
+      wardId: row.wardId || null,
+      bedCode: row.bedId ?? null,
+    })
+  }
+  emrEditorStore.adoptTrack('INPATIENT')
+  emrEditorStore.encounterId = row.encounterId
+  void router.push({
+    path: '/emr',
+    query: {
+      category: 'INPATIENT',
+      encounterId: row.encounterId,
+      recordId: row.recordId,
+    },
+  })
 }
 
 function navigateWithEncounter(row: Encounter, target: 'emr' | 'orders' | 'beds' | 'discharge') {
@@ -241,6 +289,9 @@ async function refreshAll() {
   }
   await workbench.loadWardBedDirectory(auth.wardIds)
   await loadCriticalAlerts()
+  if (navQc.value) {
+    await qcPanelRef.value?.refresh()
+  }
 }
 
 onMounted(() => {
@@ -524,6 +575,16 @@ async function acceptDoctor(assignmentId: string, version?: number) {
           <small>实时占用率 <span class="calm-mono">{{ bedSummary.occupancyRate }}%</span></small>
         </button>
       </section>
+
+      <QcGatingPanel
+        v-if="navQc"
+        ref="qcPanelRef"
+        :bed-info="qcBedInfo"
+        :can-return="canQcReturnEmr"
+        :can-open-board="true"
+        @open="openQcRecord"
+        @open-board="router.push('/qc')"
+      />
 
       <div class="workbench-grid">
         <div class="main-column">
