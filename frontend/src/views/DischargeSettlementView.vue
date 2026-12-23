@@ -10,6 +10,7 @@ import {
 } from '@/composables/useDischarge'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useAuthStore } from '@/stores/auth'
+import { filterDischargePatientCards } from '@/components/discharge/dischargePatientCards'
 
 const route = useRoute()
 const router = useRouter()
@@ -68,6 +69,22 @@ const payerError = computed(() => {
 })
 const refundPendingCount = computed(() => charges.value.filter((item) => item.status === 'REFUND_PENDING').length)
 const unbilledCount = computed(() => charges.value.filter((item) => item.status === 'UNBILLED').length)
+const patientKeyword = ref('')
+const wardFilter = ref('')
+const filteredEncounters = computed(() => filterDischargePatientCards(encounters.value, {
+  keyword: patientKeyword.value,
+  wardId: wardFilter.value,
+}))
+const wardOptions = computed(() => {
+  const ids = new Set<string>()
+  for (const encounter of encounters.value) {
+    const wardId = String(encounter.wardId ?? '').trim()
+    if (wardId) {
+      ids.add(wardId)
+    }
+  }
+  return Array.from(ids).sort((left, right) => left.localeCompare(right))
+})
 
 function todayText(): string {
   const now = new Date()
@@ -85,6 +102,10 @@ function moneyText(value: number | null | undefined): string {
 }
 
 const STATUS_LABEL: Record<string, string> = {
+  IN_HOSPITAL: '在院',
+  PENDING_DISCHARGE: '待出院',
+  PRE_ADMISSION: '预住院',
+  DISCHARGED: '已出院',
   PLANNED: '已计划',
   SETTLEMENT_PENDING: '待结算',
   COMPLETED: '已完成',
@@ -112,10 +133,10 @@ function statusTone(status: string | null | undefined): 'success' | 'warning' | 
   if (!status) {
     return undefined
   }
-  if (['COMPLETED', 'SETTLED', 'PAID', 'REFUNDED', 'VOID'].includes(status)) {
+  if (['COMPLETED', 'SETTLED', 'PAID', 'REFUNDED', 'VOID', 'IN_HOSPITAL', 'DISCHARGED'].includes(status)) {
     return 'success'
   }
-  if (['SETTLEMENT_PENDING', 'SETTLING', 'SUBMITTED', 'PLANNED', 'UNSETTLED', 'UNBILLED', 'PENDING_PAYMENT'].includes(status)) {
+  if (['SETTLEMENT_PENDING', 'SETTLING', 'SUBMITTED', 'PLANNED', 'UNSETTLED', 'UNBILLED', 'PENDING_PAYMENT', 'PENDING_DISCHARGE'].includes(status)) {
     return 'warning'
   }
   if (status === 'REFUND_PENDING' || status === 'CANCELLED') {
@@ -125,6 +146,9 @@ function statusTone(status: string | null | undefined): 'success' | 'warning' | 
 }
 
 async function changeEncounter(encounterId: string) {
+  if (saving.value) {
+    return
+  }
   await selectEncounter(encounterId)
 }
 
@@ -301,7 +325,12 @@ onMounted(async () => {
       <el-card shadow="never" class="discharge-card">
         <template #header>
           <div class="card-head">
-            <span>患者选择</span>
+            <div class="patient-cards-head">
+              <span>患者卡片</span>
+              <span class="patient-cards-count">
+                {{ filteredEncounters.length }} / {{ encounters.length }} 位患者
+              </span>
+            </div>
             <el-space>
               <el-button :loading="loading" :disabled="saving" @click="doRefreshCurrent">刷新当前患者</el-button>
               <el-button type="primary" plain :loading="loading" :disabled="!selectedEncounterId" @click="doRefreshAccount">
@@ -310,29 +339,56 @@ onMounted(async () => {
             </el-space>
           </div>
         </template>
-        <div class="selector-row">
-          <el-select
-            v-model="selectedEncounterId"
-            placeholder="选择在院患者"
-            style="width: 320px"
-            :disabled="saving"
-            @change="changeEncounter"
-          >
+        <div class="patient-card-filters">
+          <el-input
+            v-model.trim="patientKeyword"
+            clearable
+            placeholder="筛选患者：住院号 / 患者编号 / 诊断 / 病区 / 床位"
+            style="width: 340px"
+          />
+          <el-select v-model="wardFilter" clearable placeholder="筛选病区" style="width: 180px">
             <el-option
-              v-for="item in encounters"
-              :key="item.encounterId"
-              :label="`${item.inpatientNo} · ${item.encounterId} · ${item.status}`"
-              :value="item.encounterId"
+              v-for="wardId in wardOptions"
+              :key="wardId"
+              :label="`病区 ${wardId}`"
+              :value="wardId"
             />
           </el-select>
-          <template v-if="selectedEncounter">
-            <el-tag>{{ statusLabel(selectedEncounter.status) }}</el-tag>
-            <span class="meta">住院号 {{ selectedEncounter.inpatientNo }}</span>
-            <span class="meta">住院记录 {{ selectedEncounter.encounterId }}</span>
-            <span class="meta">患者 {{ selectedEncounter.patientId }}</span>
-            <span class="meta">病区 {{ selectedEncounter.wardId ?? '—' }}</span>
-            <span class="meta">床位 {{ selectedEncounter.bedId ?? '—' }}</span>
-          </template>
+        </div>
+        <p v-if="encounters.length === 0" class="patient-cards-empty">当前无在院患者</p>
+        <p v-else-if="filteredEncounters.length === 0" class="patient-cards-empty">没有匹配的患者卡片</p>
+        <div v-else class="patient-card-grid">
+          <article
+            v-for="encounter in filteredEncounters"
+            :key="encounter.encounterId"
+            class="patient-card-item"
+            :class="{ 'is-selected': encounter.encounterId === selectedEncounterId, 'is-disabled': saving }"
+            role="button"
+            tabindex="0"
+            :aria-pressed="encounter.encounterId === selectedEncounterId"
+            :aria-disabled="saving"
+            @click="changeEncounter(encounter.encounterId)"
+            @keydown.enter.prevent="changeEncounter(encounter.encounterId)"
+            @keydown.space.prevent="changeEncounter(encounter.encounterId)"
+          >
+            <div class="patient-card-top">
+              <strong class="patient-card-no">{{ encounter.inpatientNo }}</strong>
+              <el-tag :type="statusTone(encounter.status)" size="small">{{ statusLabel(encounter.status) }}</el-tag>
+            </div>
+            <div class="patient-card-meta">
+              患者 {{ encounter.patientId }}
+              <span v-if="encounter.admissionTime"> · 入院 {{ encounter.admissionTime.slice(0, 10) }}</span>
+            </div>
+            <div class="patient-card-diagnosis">{{ encounter.admissionDiagnosisName || '未填写诊断' }}</div>
+            <div class="patient-card-meta">
+              病区 {{ encounter.wardId || '未登记' }} · 床位 {{ encounter.bedId || '未分床' }}
+            </div>
+            <div class="patient-card-foot">
+              <span class="patient-card-meta">
+                {{ encounter.encounterId === selectedEncounterId ? '当前选择' : '点击切换' }}
+              </span>
+            </div>
+          </article>
         </div>
       </el-card>
 
@@ -683,11 +739,112 @@ onMounted(async () => {
   font-weight: 600;
 }
 
-.selector-row {
+.patient-cards-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.patient-cards-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.patient-card-filters {
   display: flex;
   align-items: center;
-  gap: 12px;
   flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.patient-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.patient-card-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.patient-card-item:hover {
+  border-color: var(--accent);
+}
+
+.patient-card-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-light);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.patient-card-item.is-disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.patient-card-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.patient-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.patient-card-no {
+  min-width: 0;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.patient-card-meta {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.patient-card-diagnosis {
+  min-height: 2.9em;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.patient-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+.patient-cards-empty {
+  margin: 0;
+  padding: 18px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
 }
 
 .meta {
@@ -753,6 +910,17 @@ onMounted(async () => {
 @media (max-width: 1080px) {
   .summary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .patient-card-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .patient-card-filters :deep(.el-input),
+  .patient-card-filters :deep(.el-select) {
+    width: 100% !important;
   }
 }
 </style>
