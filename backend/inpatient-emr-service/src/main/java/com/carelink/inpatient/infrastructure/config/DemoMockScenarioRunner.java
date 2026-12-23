@@ -14,6 +14,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrTemplateEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.PatientAllergyEntity;
@@ -27,6 +28,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrTemplateMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PatientAllergyMapper;
@@ -86,6 +88,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
     private final EmrRecordMapper emrRecordMapper;
     private final EmrRecordVersionMapper emrRecordVersionMapper;
     private final EmrTemplateMapper emrTemplateMapper;
+    private final ExecutionTaskMapper executionTaskMapper;
     private final ObjectMapper objectMapper;
 
     public DemoMockScenarioRunner(
@@ -106,6 +109,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             EmrRecordMapper emrRecordMapper,
             EmrRecordVersionMapper emrRecordVersionMapper,
             EmrTemplateMapper emrTemplateMapper,
+            ExecutionTaskMapper executionTaskMapper,
             ObjectMapper objectMapper
     ) {
         this.self = self;
@@ -125,6 +129,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         this.emrRecordMapper = emrRecordMapper;
         this.emrRecordVersionMapper = emrRecordVersionMapper;
         this.emrTemplateMapper = emrTemplateMapper;
+        this.executionTaskMapper = executionTaskMapper;
         this.objectMapper = objectMapper;
     }
 
@@ -144,12 +149,15 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         seedDemoExamCatalog();
         seedAllergyProfiles();
         seedDemoInpatient();
+        seedDemoNursing();
         seedDemoInpatientEmrRecords();
         seedDemoHistoricalEmrRecords();
     }
 
+    @Transactional
     public void resetDemoQueue() {
         stubOutpatientPort.seedLocalDemoQueue(today());
+        seedDemoNursing();
     }
 
     @Transactional
@@ -158,6 +166,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         seedDemoExamCatalog();
         seedAllergyProfiles();
         seedDemoInpatient();
+        seedDemoNursing();
         seedDemoInpatientEmrRecords();
         seedDemoHistoricalEmrRecords();
     }
@@ -602,6 +611,161 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         event.setSnapshot(snapshot.toString());
         event.setCreatedAt(now);
         allergyEventMapper.insert(event);
+    }
+
+    /**
+     * 本地演示护理任务（W01 / IP-DEMO-001 今日 9 条固定 planId）：
+     * 4011 白班 6 条（含已完成/执行中/高危已分派/宣教/雾化/跳过）、4012 小夜 2 条、待分派 1 条。
+     * 启动与重置均按 plan_id 幂等 upsert，重置时覆盖恢复全部基线字段。
+     */
+    public void seedDemoNursing() {
+        WardEntity ward = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
+                .eq(WardEntity::getWardCode, "W01")
+                .last("LIMIT 1"));
+        InpatientEncounterEntity encounter = encounterMapper.selectOne(
+                new LambdaQueryWrapper<InpatientEncounterEntity>()
+                        .eq(InpatientEncounterEntity::getInpatientNo, "IP-DEMO-001")
+                        .last("LIMIT 1"));
+        if (ward == null || ward.getId() == null || encounter == null || encounter.getId() == null) {
+            return;
+        }
+        long wardId = ward.getId();
+        long encounterId = encounter.getId();
+        LocalDate day = today();
+
+        upsertDemoNursingTask(
+                9910001L, encounterId, wardId, "MONITORING", "生命体征监测", null,
+                4011L, "DAY", shanghaiAt(day, 8, 30), "COMPLETED",
+                shanghaiAt(day, 8, 32), shanghaiAt(day, 8, 40),
+                "体温 36.7℃，血压 126/78 mmHg，已记录", null, 0, new BigDecimal("1.00")
+        );
+        upsertDemoNursingTask(
+                9910002L, encounterId, wardId, "MEDICATION", "0.9%氯化钠 250ml 静脉滴注", null,
+                4011L, "DAY", shanghaiAt(day, 9, 0), "IN_PROGRESS",
+                shanghaiAt(day, 9, 2), null, null, null, 0, new BigDecimal("1.50")
+        );
+        upsertDemoNursingTask(
+                9910003L, encounterId, wardId, "MEDICATION", "头孢曲松钠 2g 静脉滴注",
+                "高危药品双人核对后执行",
+                4011L, "DAY", shanghaiAt(day, 10, 0), "ASSIGNED",
+                null, null, null, null, 1, new BigDecimal("2.00")
+        );
+        upsertDemoNursingTask(
+                9910004L, encounterId, wardId, "EDUCATION", "社区获得性肺炎健康宣教",
+                "指导有效咳嗽与深呼吸训练",
+                4011L, "DAY", shanghaiAt(day, 14, 0), "ASSIGNED",
+                null, null, null, null, 0, new BigDecimal("0.80")
+        );
+        upsertDemoNursingTask(
+                9910005L, encounterId, wardId, "NURSING_CARE", "雾化吸入治疗",
+                "雾化后协助拍背排痰",
+                4011L, "DAY", shanghaiAt(day, 16, 30), "ASSIGNED",
+                null, null, null, null, 0, new BigDecimal("1.20")
+        );
+        upsertDemoNursingTask(
+                9910006L, encounterId, wardId, "LAB_COLLECT", "餐前血糖采集", null,
+                4011L, "DAY", shanghaiAt(day, 12, 0), "SKIPPED",
+                null, null, null, "患者外出检查未在床", 0, new BigDecimal("0.50")
+        );
+        upsertDemoNursingTask(
+                9910007L, encounterId, wardId, "MONITORING", "晚间生命体征监测", null,
+                4012L, "EVENING", shanghaiAt(day, 17, 30), "ASSIGNED",
+                null, null, null, null, 0, new BigDecimal("1.00")
+        );
+        upsertDemoNursingTask(
+                9910008L, encounterId, wardId, "MEDICATION", "睡前口服药发放", null,
+                4012L, "EVENING", shanghaiAt(day, 18, 0), "ASSIGNED",
+                null, null, null, null, 0, new BigDecimal("0.80")
+        );
+        upsertDemoNursingTask(
+                9910009L, encounterId, wardId, "NURSING_CARE", "待分派：雾化吸入治疗",
+                "待护士长派工示范",
+                null, "DAY", shanghaiAt(day, 15, 0), "PENDING",
+                null, null, null, null, 0, new BigDecimal("1.20")
+        );
+    }
+
+    private static LocalDateTime shanghaiAt(LocalDate day, int hour, int minute) {
+        return day.atTime(hour, minute)
+                .atZone(SHANGHAI)
+                .withZoneSameInstant(ZoneOffset.UTC)
+                .toLocalDateTime();
+    }
+
+    private void upsertDemoNursingTask(
+            long planId,
+            long encounterId,
+            long wardId,
+            String taskType,
+            String title,
+            String description,
+            Long assignedNurseId,
+            String shiftCode,
+            LocalDateTime plannedAt,
+            String status,
+            LocalDateTime startedAt,
+            LocalDateTime executedAt,
+            String executionNote,
+            String skipReason,
+            int highRisk,
+            BigDecimal points
+    ) {
+        ExecutionTaskEntity existing = executionTaskMapper.selectOne(
+                new LambdaQueryWrapper<ExecutionTaskEntity>()
+                        .eq(ExecutionTaskEntity::getPlanId, planId)
+                        .last("LIMIT 1"));
+        if (existing == null) {
+            ExecutionTaskEntity task = new ExecutionTaskEntity();
+            task.setVersion(0);
+            task.setPlanId(planId);
+            task.setEncounterId(encounterId);
+            task.setWardId(wardId);
+            task.setTaskType(taskType);
+            task.setTitle(title);
+            task.setDescription(description);
+            task.setAssignedNurseId(assignedNurseId);
+            task.setShiftCode(shiftCode);
+            task.setPlannedAt(plannedAt);
+            task.setStatus(status);
+            task.setStartedAt(startedAt);
+            task.setExecutedAt(executedAt);
+            task.setExecutionNote(executionNote);
+            task.setResultJson(null);
+            task.setSkipReason(skipReason);
+            task.setHighRisk(highRisk);
+            task.setDoubleCheckBy(null);
+            task.setDoubleCheckAt(null);
+            task.setPoints(points);
+            task.setCreatedBy(DEMO_NURSE_ID);
+            task.setUpdatedBy(DEMO_NURSE_ID);
+            executionTaskMapper.insert(task);
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        int nextVersion = (existing.getVersion() == null ? 0 : existing.getVersion()) + 1;
+        executionTaskMapper.update(null, new LambdaUpdateWrapper<ExecutionTaskEntity>()
+                .eq(ExecutionTaskEntity::getId, existing.getId())
+                .set(ExecutionTaskEntity::getEncounterId, encounterId)
+                .set(ExecutionTaskEntity::getWardId, wardId)
+                .set(ExecutionTaskEntity::getTaskType, taskType)
+                .set(ExecutionTaskEntity::getTitle, title)
+                .set(ExecutionTaskEntity::getDescription, description)
+                .set(ExecutionTaskEntity::getAssignedNurseId, assignedNurseId)
+                .set(ExecutionTaskEntity::getShiftCode, shiftCode)
+                .set(ExecutionTaskEntity::getPlannedAt, plannedAt)
+                .set(ExecutionTaskEntity::getStatus, status)
+                .set(ExecutionTaskEntity::getStartedAt, startedAt)
+                .set(ExecutionTaskEntity::getExecutedAt, executedAt)
+                .set(ExecutionTaskEntity::getExecutionNote, executionNote)
+                .set(ExecutionTaskEntity::getResultJson, null)
+                .set(ExecutionTaskEntity::getSkipReason, skipReason)
+                .set(ExecutionTaskEntity::getHighRisk, highRisk)
+                .set(ExecutionTaskEntity::getDoubleCheckBy, null)
+                .set(ExecutionTaskEntity::getDoubleCheckAt, null)
+                .set(ExecutionTaskEntity::getPoints, points)
+                .set(ExecutionTaskEntity::getUpdatedBy, DEMO_NURSE_ID)
+                .set(ExecutionTaskEntity::getUpdatedAt, now)
+                .set(ExecutionTaskEntity::getVersion, nextVersion));
     }
 
     private void seedDemoInpatient() {
