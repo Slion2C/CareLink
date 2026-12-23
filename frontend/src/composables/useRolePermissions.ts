@@ -1,11 +1,19 @@
 import { computed } from 'vue'
 import { useAuthStore } from '../stores/auth'
-import type { RoleCode } from '../types/api'
+import { OUTPATIENT_DOCTOR_ROLES, type RoleCode, type WorkstationMode } from '../types/api'
 
 const CLINICAL_NAV: RoleCode[] = ['RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HEAD_NURSE', 'QC_OFFICER']
 
 export interface RolePermissionFlags {
   showClinicalNav: boolean
+  navAdmissions: boolean
+  navBeds: boolean
+  navOrders: boolean
+  navNursing: boolean
+  navEmr: boolean
+  navQc: boolean
+  navDischarge: boolean
+  navHandover: boolean
   showConfig: boolean
   canCreateAdmission: boolean
   canAcceptAdmission: boolean
@@ -41,11 +49,27 @@ export interface RolePermissionFlags {
   canViewAllergy: boolean
 }
 
-export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags {
+export function rolePermissions(
+  roles: readonly RoleCode[],
+  workspace?: WorkstationMode | null,
+): RolePermissionFlags {
   const has = (...wanted: RoleCode[]) => wanted.some((role) => roles.includes(role))
   const clinicalNav = has(...CLINICAL_NAV) && !has('ADMIN')
+  const doctor = has('RESIDENT', 'ATTENDING', 'CHIEF')
+  const nurseLine = has('NURSE', 'HEAD_NURSE')
+  const qc = has('QC_OFFICER')
   return {
     showClinicalNav: clinicalNav,
+    // 导航按住院职责划分：医生线全临床；护理线床位/医嘱校对/护理/交接，
+    // 护士长另加接收与出院结算；质控只留质控看板与病历只读。
+    navAdmissions: doctor || has('HEAD_NURSE'),
+    navBeds: doctor || nurseLine,
+    navOrders: doctor || nurseLine,
+    navNursing: doctor || nurseLine,
+    navEmr: doctor || nurseLine || qc,
+    navQc: doctor || qc,
+    navDischarge: doctor || has('HEAD_NURSE'),
+    navHandover: doctor || nurseLine,
     showConfig: has('ADMIN'),
     canCreateAdmission: has('RESIDENT', 'ATTENDING', 'CHIEF'),
     canAcceptAdmission: has('HEAD_NURSE'),
@@ -62,23 +86,28 @@ export function rolePermissions(roles: readonly RoleCode[]): RolePermissionFlags
     canVerifyOrders: has('NURSE', 'HEAD_NURSE'),
     canAssignNursingTasks: has('HEAD_NURSE'),
     canExecuteNursingTasks: has('NURSE', 'HEAD_NURSE'),
-    canManageConsultations: has('RESIDENT', 'ATTENDING', 'CHIEF'),
-    canEditEmr: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canManageConsultations: has(...OUTPATIENT_DOCTOR_ROLES) && !has('ADMIN'),
+    // DOCTOR 仅在门诊工作站可编辑门诊病历，不放宽住院病历编辑。
+    canEditEmr: has('RESIDENT', 'ATTENDING', 'CHIEF') || (has('DOCTOR') && workspace === 'OUTPATIENT'),
     canSignInpatientEmr: has('ATTENDING', 'CHIEF'),
-    canSignOutpatientEmr: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canSignOutpatientEmr: has(...OUTPATIENT_DOCTOR_ROLES) && !has('ADMIN'),
     canArchiveInpatientEmr: has('ATTENDING', 'CHIEF'),
-    canArchiveOutpatientEmr: has('RESIDENT', 'ATTENDING', 'CHIEF'),
-    canUseAiAssistant: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canArchiveOutpatientEmr: has(...OUTPATIENT_DOCTOR_ROLES) && !has('ADMIN'),
+    canUseAiAssistant: has(...OUTPATIENT_DOCTOR_ROLES) && !has('ADMIN'),
     canQcReturnEmr: has('QC_OFFICER'),
     canInitiateDischarge: has('RESIDENT', 'ATTENDING', 'CHIEF') && !has('ADMIN'),
     canManageCharges: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
     canCompleteDischarge: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
     canCancelDischarge: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE') && !has('ADMIN'),
     canAckCriticalValue: has('RESIDENT', 'ATTENDING', 'CHIEF') && !has('ADMIN'),
-    canAccessOutpatientStation: has('RESIDENT', 'ATTENDING', 'CHIEF') && !has('ADMIN'),
-    canCheckInOutpatientOrder: has('RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HEAD_NURSE') && !has('ADMIN'),
-    canReviewAllergy: has('RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HEAD_NURSE') && !has('ADMIN'),
-    canViewAllergy: clinicalNav,
+    // 门诊准入：DOCTOR 为基础并保留 RESIDENT/ATTENDING/CHIEF 演示兼容；
+    // 纯 EXAM_DOCTOR/PHARMACIST 不放行，叠加 DOCTOR（如 DOCTOR+EXAM_DOCTOR）可进。
+    // 住院临床权限（含签名 ATTENDING/CHIEF）不因新角色放宽，见上方各住院标志。
+    canAccessOutpatientStation: has(...OUTPATIENT_DOCTOR_ROLES) && !has('ADMIN'),
+    canCheckInOutpatientOrder:
+      has(...OUTPATIENT_DOCTOR_ROLES, 'NURSE', 'HEAD_NURSE') && !has('ADMIN'),
+    canReviewAllergy: has(...OUTPATIENT_DOCTOR_ROLES, 'NURSE', 'HEAD_NURSE') && !has('ADMIN'),
+    canViewAllergy: (clinicalNav || has(...OUTPATIENT_DOCTOR_ROLES)) && !has('ADMIN'),
   }
 }
 
@@ -88,9 +117,17 @@ export function canCancelAdmissionStatus(status: string): boolean {
 
 export function useRolePermissions() {
   const auth = useAuthStore()
-  const flags = computed(() => rolePermissions(auth.roles))
+  const flags = computed(() => rolePermissions(auth.roles, auth.workspace))
   return {
     showClinicalNav: computed(() => flags.value.showClinicalNav),
+    navAdmissions: computed(() => flags.value.navAdmissions),
+    navBeds: computed(() => flags.value.navBeds),
+    navOrders: computed(() => flags.value.navOrders),
+    navNursing: computed(() => flags.value.navNursing),
+    navEmr: computed(() => flags.value.navEmr),
+    navQc: computed(() => flags.value.navQc),
+    navDischarge: computed(() => flags.value.navDischarge),
+    navHandover: computed(() => flags.value.navHandover),
     showConfig: computed(() => flags.value.showConfig),
     canCreateAdmission: computed(() => flags.value.canCreateAdmission),
     canAcceptAdmission: computed(() => flags.value.canAcceptAdmission),

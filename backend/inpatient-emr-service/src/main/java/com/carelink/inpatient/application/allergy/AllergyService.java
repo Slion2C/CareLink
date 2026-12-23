@@ -595,7 +595,8 @@ public class AllergyService {
     }
 
     private static boolean isClinical(AuthenticatedActor actor) {
-        return actor.hasRole(RoleCode.RESIDENT)
+        return actor.hasRole(RoleCode.DOCTOR)
+                || actor.hasRole(RoleCode.RESIDENT)
                 || actor.hasRole(RoleCode.ATTENDING)
                 || actor.hasRole(RoleCode.CHIEF)
                 || actor.hasRole(RoleCode.NURSE)
@@ -604,9 +605,7 @@ public class AllergyService {
     }
 
     private static boolean isDoctor(AuthenticatedActor actor) {
-        return actor.hasRole(RoleCode.RESIDENT)
-                || actor.hasRole(RoleCode.ATTENDING)
-                || actor.hasRole(RoleCode.CHIEF);
+        return actor.roles().stream().anyMatch(RoleCode::isClinicalDoctor);
     }
 
     private void requireSelf(AuthenticatedActor actor, String patientId) {

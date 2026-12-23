@@ -700,8 +700,16 @@ onMounted(async () => {
 
 .pinned-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
+}
+
+.pinned-actions :deep(.el-button) {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 0;
+  padding: 5px 8px;
 }
 
 .queue-list {

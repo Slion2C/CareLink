@@ -10,6 +10,7 @@ import com.carelink.inpatient.application.exam.ExamModels.ExamOrderCreateRequest
 import com.carelink.inpatient.application.exam.ExamModels.ExamOrderView;
 import com.carelink.inpatient.application.exam.ExamModels.ExamRequestView;
 import com.carelink.inpatient.application.exam.ExamModels.ExamSubmitRequest;
+import com.carelink.inpatient.application.emr.TreatmentPlanSyncService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
@@ -63,8 +64,9 @@ public class ExamService {
 
     private static final Logger log = LoggerFactory.getLogger(ExamService.class);
 
+    // DOCTOR 为基础临床角色；职级角色保留既有演示兼容，实际门诊资格由 COM-07 outpatientOnly 严格校验。
     private static final RoleCode[] DOCTOR_ROLES = {
-            RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF
+            RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF
     };
     private static final Set<String> EXAM_TYPES = Set.of("CHECK", "INSPECTION");
     private static final Set<String> REGISTRATION_VALID_STATUSES = Set.of(
@@ -95,6 +97,7 @@ public class ExamService {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private final TreatmentPlanSyncService treatmentPlanSync;
 
     public ExamService(
             ExamOrderMapper orderMapper,
@@ -108,7 +111,8 @@ public class ExamService {
             IdempotencyGuard idempotencyGuard,
             ObjectMapper objectMapper,
             Clock clock,
-            PlatformTransactionManager transactionManager
+            PlatformTransactionManager transactionManager,
+            TreatmentPlanSyncService treatmentPlanSync
     ) {
         this.orderMapper = orderMapper;
         this.requestMapper = requestMapper;
@@ -122,6 +126,7 @@ public class ExamService {
         this.objectMapper = objectMapper;
         this.clock = clock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.treatmentPlanSync = treatmentPlanSync;
         for (int i = 0; i < ORDER_LOCK_STRIPES; i++) {
             this.orderLocks[i] = new ReentrantLock();
         }
@@ -159,13 +164,14 @@ public class ExamService {
             }
             long patientId = parseId(summary.patientId(), "患者编号");
             long departmentId = parseId(summary.departmentId(), "科室编号");
+            staffPort.requireOutpatientDoctor(doctorId, summary.departmentId());
             List<PricedItem> priced = priceItems(valid.items());
             BigDecimal totalAmount = BigDecimal.ZERO.setScale(2);
             for (PricedItem item : priced) {
                 totalAmount = totalAmount.add(item.amount());
             }
             BigDecimal finalTotal = totalAmount;
-            return transactionTemplate.execute(status -> createOrderInTx(
+            ExamOrderView created = transactionTemplate.execute(status -> createOrderInTx(
                     regId,
                     patientId,
                     Long.parseLong(doctorId),
@@ -174,6 +180,12 @@ public class ExamService {
                     priced,
                     finalTotal
             ));
+            StringBuilder line = new StringBuilder("检查检验：");
+            for (PricedItem item : priced) {
+                line.append(item.itemName()).append("（").append(item.requestInfo()).append("）；");
+            }
+            treatmentPlanSync.appendToDraft(regId, line.toString(), Long.parseLong(actor.userId()));
+            return created;
         });
     }
 
@@ -278,6 +290,7 @@ public class ExamService {
                 throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
             }
             assertOrderDoctor(snapshot, doctorId);
+            staffPort.requireOutpatientDoctor(doctorId, Long.toString(snapshot.getDepartmentId()));
             ReentrantLock lock = orderLock(orderId);
             lock.lock();
             try {
@@ -1702,9 +1715,7 @@ public class ExamService {
     }
 
     private static boolean isDoctor(AuthenticatedActor actor) {
-        return actor.hasRole(RoleCode.RESIDENT)
-                || actor.hasRole(RoleCode.ATTENDING)
-                || actor.hasRole(RoleCode.CHIEF);
+        return actor.roles().stream().anyMatch(RoleCode::isClinicalDoctor);
     }
 
     // ---------------------------------------------------------------------

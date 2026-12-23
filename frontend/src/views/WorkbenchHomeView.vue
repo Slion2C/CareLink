@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { fetchApplications } from '@/api/admissions'
+import { listCriticalValues } from '@/api/clinicalSafety'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import WorkbenchDashboard from '@/components/WorkbenchDashboard.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useWorkbench } from '@/composables/useWorkbench'
@@ -9,6 +13,9 @@ import type { DoctorCandidate, Encounter } from '@/api/encounters'
 import { emptyWriteKey, resetWriteKey, stableWriteKey } from '@/utils/stableWriteKey'
 
 const auth = useAuthStore()
+const router = useRouter()
+const pendingAdmissions = ref(0)
+const criticalAlerts = ref(0)
 const workbench = useWorkbench()
 const {
   canAdmit,
@@ -35,10 +42,34 @@ const recommendKey = reactive(emptyWriteKey())
 const assignKey = reactive(emptyWriteKey())
 const acceptKey = reactive(emptyWriteKey())
 
-onMounted(() => {
-  void workbench.loadOverview().catch(() => {
+const todos = computed(() => [
+  { label: '待接收的入院申请', count: pendingAdmissions.value, path: '/admissions', level: 'warning' },
+  { label: '未签收危急值', count: criticalAlerts.value, path: '/handover', level: 'danger' },
+  { label: '预住院待正式入院', count: workbench.preAdmissionCount.value, path: '/admissions', level: 'info' },
+  { label: '待接收住院记录', count: workbench.pendingAcceptCount.value, path: '/', level: 'info' },
+])
+
+async function loadTodos() {
+  try {
+    const submitted = await fetchApplications({ status: 'SUBMITTED', page: 1, size: 1 })
+    pendingAdmissions.value = submitted.total
+  } catch { pendingAdmissions.value = 0 }
+  const wardId = workbench.encounters.value[0]?.wardId
+  if (wardId) {
+    try {
+      const alerts = await listCriticalValues(String(wardId), { status: 'PENDING' })
+      criticalAlerts.value = alerts.length
+    } catch { criticalAlerts.value = 0 }
+  }
+}
+
+onMounted(async () => {
+  try {
+    await workbench.loadOverview()
+    await loadTodos()
+  } catch {
     ElMessage.error(workbench.errorMessage.value || '工作台加载失败')
-  })
+  }
 })
 
 async function openRow(row: Encounter) {
@@ -211,13 +242,65 @@ async function acceptDoctor(assignmentId: string, version?: number) {
       <el-card shadow="never"><strong>{{ workbench.pendingAcceptCount.value }}</strong><span>待接收</span></el-card>
       <el-card shadow="never"><strong>{{ workbench.emptyBedCount.value }}</strong><span>空床</span></el-card>
     </div>
-    <el-table :data="workbench.encounters.value" row-key="encounterId" @row-click="openRow">
-      <el-table-column prop="inpatientNo" label="住院号" min-width="180" />
-      <el-table-column prop="patientId" label="患者" width="100" />
-      <el-table-column prop="status" label="状态" width="140" />
-      <el-table-column prop="admissionDiagnosisName" label="诊断" min-width="160" />
-      <el-table-column prop="wardId" label="病区" width="120" />
-    </el-table>
+    <el-alert
+      v-if="criticalAlerts > 0"
+      type="error"
+      show-icon
+      :closable="false"
+      :title="`有 ${criticalAlerts} 条危急值未签收，请优先处置`"
+      class="alert-banner"
+      @click="router.push('/handover')"
+    />
+    <div class="todos">
+      <button
+        v-for="todo in todos"
+        :key="todo.label"
+        type="button"
+        class="todo"
+        :class="{ active: todo.count > 0 }"
+        @click="router.push(todo.path)"
+      >
+        <el-tag :type="todo.count > 0 ? todo.level : 'info'" size="small">{{ todo.count }}</el-tag>
+        <span>{{ todo.label }}</span>
+        <span class="todo-go">处理 →</span>
+      </button>
+    </div>
+    <WorkbenchDashboard
+      :in-hospital="workbench.inHospitalCount.value"
+      :pre-admission="workbench.preAdmissionCount.value"
+      :pending-accept="workbench.pendingAcceptCount.value"
+      :empty-beds="workbench.emptyBedCount.value"
+      :encounters="workbench.encounters.value"
+    />
+    <el-card shadow="never" header="我的在院患者">
+      <el-table :data="workbench.encounters.value" row-key="encounterId" @row-click="openRow">
+        <el-table-column prop="inpatientNo" label="住院号" min-width="170" />
+        <el-table-column prop="patientId" label="患者编号" width="100" />
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 'IN_HOSPITAL' ? 'success' : 'warning'" size="small">
+              {{ row.status === 'IN_HOSPITAL' ? '在院' : row.status === 'PRE_ADMISSION' ? '预住院' : row.status }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="admissionDiagnosisName" label="诊断" min-width="150" />
+        <el-table-column label="责任医生" width="110">
+          <template #default="{ row }">{{ row.attendingDoctorId || '未分配' }}</template>
+        </el-table-column>
+        <el-table-column label="住院医师" width="110">
+          <template #default="{ row }">{{ row.residentDoctorId || '未分配' }}</template>
+        </el-table-column>
+        <el-table-column label="床位" width="100">
+          <template #default="{ row }">{{ row.bedId || '未分床' }}</template>
+        </el-table-column>
+        <el-table-column label="入院时间" width="170">
+          <template #default="{ row }">{{ row.admissionTime ? row.admissionTime.replace('T', ' ').slice(0, 16) : '—' }}</template>
+        </el-table-column>
+        <el-table-column label="预计出院" width="120">
+          <template #default="{ row }">{{ row.expectedDischargeDate || '—' }}</template>
+        </el-table-column>
+      </el-table>
+    </el-card>
 
     <el-drawer v-model="drawerOpen" title="住院详情" size="520px">
       <template v-if="workbench.detail.value">
@@ -335,6 +418,29 @@ async function acceptDoctor(assignmentId: string, version?: number) {
   margin-bottom: 16px;
 }
 
+.alert-banner { margin-bottom: 12px; cursor: pointer; }
+.todos {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.todo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  text-align: left;
+  font-size: 14px;
+}
+.todo.active { border-color: var(--accent); }
+.todo-go { margin-left: auto; color: var(--muted); font-size: 12px; }
+@media (max-width: 1100px) { .todos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .kpis strong {
   display: block;
   font-size: 28px;

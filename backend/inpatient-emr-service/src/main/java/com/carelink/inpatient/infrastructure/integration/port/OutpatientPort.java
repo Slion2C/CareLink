@@ -14,6 +14,11 @@ public interface OutpatientPort {
 
     RegistrationSummary getRegistrationSummary(String registrationId, String patientId);
 
+    /** 按患者查今日门诊挂号（入院申请自动带入）；无则返回 null。 */
+    default RegistrationSummary findTodayRegistrationByPatient(String patientId) {
+        return null;
+    }
+
     /** N-01 门诊签到（医生代办） */
     OutpatientCheckInView checkIn(String registrationId, String doctorId, String idempotencyKey);
 

@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { OUTPATIENT_DOCTOR_ROLES, type RoleCode, type WorkstationMode } from '@/types/api'
+import { OUTPATIENT_LOGIN_ROLES, type RoleCode, type WorkstationMode } from '@/types/api'
 import { homePathFor, useAuthStore } from '@/stores/auth'
 import { useDemoAuth } from '@/composables/useDemoAuth'
 import { JwtRejected, parseAccessToken } from '@/utils/jwt'
@@ -12,6 +12,9 @@ const ROLE_LABEL: Record<RoleCode, string> = {
   RESIDENT: '住院医师 · 门诊坐诊',
   ATTENDING: '主治医师 · 门诊坐诊',
   CHIEF: '主任医师 · 门诊坐诊',
+  DOCTOR: '门诊医生',
+  EXAM_DOCTOR: '检查医生',
+  PHARMACIST: '药师',
   NURSE: '护士',
   HEAD_NURSE: '护士长',
   QC_OFFICER: '质控员',
@@ -22,6 +25,9 @@ const ROLE_HINT: Record<RoleCode, string> = {
   RESIDENT: '门诊接诊、过敏史、检查检验、处方与门诊病历',
   ATTENDING: '门诊接诊、过敏史、检查检验、处方与门诊病历',
   CHIEF: '门诊接诊、过敏史、检查检验、处方与门诊病历',
+  DOCTOR: '门诊接诊、过敏史、检查检验、处方与门诊病历',
+  EXAM_DOCTOR: '',
+  PHARMACIST: '',
   NURSE: '',
   HEAD_NURSE: '',
   QC_OFFICER: '',
@@ -154,12 +160,12 @@ function goInpatientLogin() {
                 <span>门诊医生站</span>
               </div>
               <h2>门诊医生站 · 门诊接诊与病历助手</h2>
-              <p>选择门诊坐诊医生角色，进入候诊队列、结构化问病与临床安全副驾。</p>
+              <p>以门诊医生身份进入候诊队列、结构化问病与临床安全副驾。住院职级不作为门诊登录类型。</p>
             </div>
 
             <div class="role-grid">
               <button
-                v-for="role in OUTPATIENT_DOCTOR_ROLES"
+                v-for="role in OUTPATIENT_LOGIN_ROLES"
                 :key="role"
                 type="button"
                 class="role-card"

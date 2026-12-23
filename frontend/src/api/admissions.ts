@@ -31,6 +31,8 @@ export interface AdmissionApplication {
   submittedAt?: string | null
   acceptedAt?: string | null
   acceptedBy?: string | null
+  rejectReason?: string | null
+  cancelReason?: string | null
   sourceRegistrationId?: string | null
 }
 

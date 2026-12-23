@@ -613,6 +613,8 @@ public class AdmissionApplicationService {
                 AdmissionRules.utc(entity.getSubmittedAt()),
                 AdmissionRules.utc(entity.getAcceptedAt()),
                 AdmissionRules.text(entity.getAcceptedBy()),
+                entity.getRejectReason(),
+                entity.getCancelReason(),
                 AdmissionRules.text(entity.getSourceRegistrationId()),
                 entity.getVersion() == null ? 0 : entity.getVersion(),
                 AdmissionRules.utc(entity.getCreatedAt()),

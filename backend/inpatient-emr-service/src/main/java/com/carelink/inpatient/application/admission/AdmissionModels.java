@@ -69,6 +69,8 @@ public final class AdmissionModels {
             OffsetDateTime submittedAt,
             OffsetDateTime acceptedAt,
             String acceptedBy,
+            String rejectReason,
+            String cancelReason,
             String sourceRegistrationId,
             int version,
             OffsetDateTime createdAt,

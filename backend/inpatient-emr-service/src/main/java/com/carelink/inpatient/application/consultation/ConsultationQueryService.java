@@ -26,7 +26,7 @@ public class ConsultationQueryService {
 
     public ConsultationView getOutpatient(String registrationId) {
         AuthenticatedActor actor = ActorContext.requireRole(
-                RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.ADMIN, RoleCode.QC_OFFICER);
+                RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.ADMIN, RoleCode.QC_OFFICER);
         long registrationKey = EmrIds.parse(registrationId, "挂号单编号");
         RegistrationSummary summary = access.requireRegistration(Long.toString(registrationKey));
         access.assertOutpatientReader(actor, summary);

@@ -83,7 +83,7 @@ describe('Outpatient & Consultation UI Redesign Contract', () => {
     const loginView = readFileSync(resolve(srcRoot, 'views/OutpatientLoginView.vue'), 'utf8')
     expect(loginView).toContain('login-split')
     expect(loginView).toContain('brand-side')
-    expect(loginView).toContain('OUTPATIENT_DOCTOR_ROLES')
+    expect(loginView).toContain('OUTPATIENT_LOGIN_ROLES')
     expect(loginView).toContain('前往住院工作站登录')
 
     const stationView = readFileSync(resolve(srcRoot, 'views/OutpatientStationView.vue'), 'utf8')

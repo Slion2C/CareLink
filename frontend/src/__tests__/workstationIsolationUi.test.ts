@@ -72,7 +72,7 @@ describe('Workstation isolation UI & session guards', () => {
   it('renders isolated outpatient and inpatient shell menus, brand and workstation switch entries', () => {
     const shell = readFileSync(new URL('../components/AppShell.vue', import.meta.url), 'utf8')
     expect(shell).toContain("auth.isOutpatientWorkspace ? '门诊医生站' : '住院病历助手'")
-    expect(shell).toContain('OUTPATIENT_DOCTOR_ROLES')
+    expect(shell).toContain('OUTPATIENT_LOGIN_ROLES')
     expect(shell).toContain('门诊医生站')
     expect(shell).toContain('门诊问病')
     expect(shell).toContain('门诊电子病历')
@@ -113,6 +113,21 @@ describe('Workstation isolation UI & session guards', () => {
       roles: ['NURSE'],
       workstation: 'OUTPATIENT',
     })).toBeTruthy()
+    // DOCTOR 为门诊准入基础角色；纯 EXAM_DOCTOR/PHARMACIST 被拒，组合叠加 DOCTOR 可进
+    expect(outpatientManualTokenError({
+      roles: ['DOCTOR'],
+      workstation: 'OUTPATIENT',
+    })).toBeNull()
+    expect(outpatientManualTokenError({
+      roles: ['DOCTOR', 'EXAM_DOCTOR'],
+      workstation: 'OUTPATIENT',
+    })).toBeNull()
+    for (const role of ['EXAM_DOCTOR', 'PHARMACIST'] as const) {
+      expect(outpatientManualTokenError({
+        roles: [role],
+        workstation: 'OUTPATIENT',
+      })).toBeTruthy()
+    }
     expect(() => parseAccessToken(tokenFor({ ...base, workstation: 'UNKNOWN' }), now))
       .toThrow(JwtRejected)
 
@@ -121,12 +136,12 @@ describe('Workstation isolation UI & session guards', () => {
     expect(outpatientLogin).toContain("demo.loginAs(role, 'OUTPATIENT')")
     expect(outpatientLogin).toContain("workspace: 'OUTPATIENT'")
     expect(outpatientLogin).toContain('前往住院工作站登录')
-    expect(outpatientLogin).toContain('OUTPATIENT_DOCTOR_ROLES')
+    expect(outpatientLogin).toContain('OUTPATIENT_LOGIN_ROLES')
     expect(inpatientLogin).toContain("demo.loginAs(role, 'INPATIENT')")
     expect(inpatientLogin).toContain("workspace: 'INPATIENT'")
     expect(inpatientLogin).toContain('前往门诊医生站登录')
     expect(inpatientLogin).toContain('住院工作站 · 住院病历助手')
-    expect(OUTPATIENT_DOCTOR_ROLES).toEqual(['RESIDENT', 'ATTENDING', 'CHIEF'])
+    expect(OUTPATIENT_DOCTOR_ROLES).toEqual(['DOCTOR', 'RESIDENT', 'ATTENDING', 'CHIEF'])
   })
 
   it('persists and restores workspace in sessionStorage', () => {

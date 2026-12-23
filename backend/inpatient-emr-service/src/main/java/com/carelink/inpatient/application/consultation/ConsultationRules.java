@@ -49,6 +49,7 @@ public final class ConsultationRules {
             throw new DomainExceptions.ValidationException("请求体不能为空");
         }
         String chief = required(command.chiefComplaint(), 1000, "主诉");
+        VitalSignsRules.requirePlausible(command.physicalExam());
         return new Fields(
                 chief,
                 optional(command.presentIllness(), 2000, "现病史"),

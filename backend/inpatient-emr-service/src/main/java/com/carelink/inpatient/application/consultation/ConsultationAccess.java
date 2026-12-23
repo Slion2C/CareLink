@@ -81,16 +81,16 @@ public class ConsultationAccess {
     public StaffPort.DoctorBrief assertOutpatientDoctor(AuthenticatedActor actor, RegistrationSummary summary) {
         requireStaffActor(actor);
         WorkstationGuard.assertEmrCategoryAllowed(actor, ConsultationRules.OUTPATIENT);
-        StaffPort.DoctorBrief doctor = requireDoctor(actor, summary.departmentId());
+        if (!actor.roles().stream().anyMatch(RoleCode::isOutpatientClinicalRole)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("当前角色不能接诊门诊患者");
+        }
+        StaffPort.DoctorIdentity identity = requireIdentity(actor);
         if (summary.doctorId() == null || summary.doctorId().isBlank()
-                || !summary.doctorId().equals(doctor.doctorId())) {
+                || !summary.doctorId().equals(identity.doctorId())) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前医生不是该挂号单的接诊医生");
         }
-        long departmentId = EmrIds.parse(summary.departmentId(), "挂号科室");
-        if (!serves(doctor, departmentId)) {
-            throw new DomainExceptions.AccessDeniedForResourceException("当前医生与挂号科室不一致");
-        }
-        return doctor;
+        EmrIds.parse(summary.departmentId(), "挂号科室");
+        return staffPort.requireOutpatientDoctor(identity.doctorId(), summary.departmentId());
     }
 
     public InpatientEncounterEntity requireInpatient(AuthenticatedActor actor, long encounterId) {
@@ -164,7 +164,7 @@ public class ConsultationAccess {
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return;
         }
-        if (!actor.hasRole(RoleCode.RESIDENT) && !actor.hasRole(RoleCode.ATTENDING) && !actor.hasRole(RoleCode.CHIEF)) {
+        if (!actor.roles().stream().anyMatch(RoleCode::isOutpatientClinicalRole)) {
             throw new DomainExceptions.AccessDeniedForResourceException("无权查看该门诊生成任务");
         }
         StaffPort.DoctorBrief doctor = requireDoctor(actor, null);
@@ -181,6 +181,15 @@ public class ConsultationAccess {
     }
 
     public StaffPort.DoctorBrief requireDoctor(AuthenticatedActor actor, String departmentId) {
+        StaffPort.DoctorIdentity identity = requireIdentity(actor);
+        try {
+            return staffPort.getDoctor(identity.doctorId(), departmentId);
+        } catch (DomainExceptions.ResourceNotFoundException ex) {
+            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
+        }
+    }
+
+    private StaffPort.DoctorIdentity requireIdentity(AuthenticatedActor actor) {
         requireStaffActor(actor);
         StaffPort.DoctorIdentity identity;
         try {
@@ -191,11 +200,7 @@ public class ConsultationAccess {
         if (identity == null || identity.doctorId() == null || !"ACTIVE".equals(identity.status())) {
             throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
         }
-        try {
-            return staffPort.getDoctor(identity.doctorId(), departmentId);
-        } catch (DomainExceptions.ResourceNotFoundException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
-        }
+        return identity;
     }
 
     private static void requireStaffActor(AuthenticatedActor actor) {
@@ -204,16 +209,4 @@ public class ConsultationAccess {
         }
     }
 
-    private static boolean serves(StaffPort.DoctorBrief doctor, long departmentId) {
-        if (doctor.departments() == null) {
-            return false;
-        }
-        String expected = Long.toString(departmentId);
-        for (StaffPort.DoctorDepartment department : doctor.departments()) {
-            if (department != null && expected.equals(department.departmentId())) {
-                return true;
-            }
-        }
-        return false;
-    }
 }

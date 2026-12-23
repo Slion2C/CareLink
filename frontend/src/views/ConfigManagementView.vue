@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import CanvasBedMap, { type BedInfo } from '@/components/CanvasBedMap.vue'
 import AdvancedConfigPanels from '@/components/AdvancedConfigPanels.vue'
 import { useConfig } from '@/composables/useConfig'
 import type { BedResource, PathwayItem, RoomLayout, WardLayout } from '@/api/config'
@@ -47,6 +48,23 @@ const templateKey = keyBag()
 const pathwayKey = keyBag()
 const layoutKey = keyBag()
 
+const layoutCadBeds = computed<BedInfo[]>(() =>
+  layoutForm.rooms.flatMap((room) =>
+    room.beds.map((bed) => ({
+      id: bed.bedCode,
+      wardName: '',
+      roomNo: room.roomNo,
+      bedCode: bed.bedCode,
+      bedType: 'FORMAL' as const,
+      roomType: '双人间' as const,
+      genderLimit: '不限' as const,
+      isolationLevel: '无' as const,
+      dailyFee: 0,
+      status: (bed.status as BedInfo['status']) || 'AVAILABLE',
+      lockVersion: 1,
+    })),
+  ),
+)
 const layoutTitle = computed(() => {
   const ward = cfg.wards.value.find((item) => item.wardId === layoutForm.wardId)
   return ward ? `${ward.wardName} 床位布局` : '床位布局'
@@ -799,6 +817,15 @@ interface LayoutRoom {
         show-icon
         :closable="false"
         style="margin-bottom: 12px"
+      />
+      <CanvasBedMap
+        floor="3F"
+        :beds="layoutCadBeds"
+        active-filter="ALL"
+        :ai-recommended-map="new Map()"
+        :critical-bed-nos="new Set()"
+        :allergy-bed-nos="new Set()"
+        config-mode
       />
       <p class="hint">在院和预留床位不能删除，也不能改成停用或维修。未再提交的空闲床会逻辑停用。</p>
       <div v-for="(room, roomIndex) in layoutForm.rooms" :key="roomIndex" class="room">

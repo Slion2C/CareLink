@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { ExamItemCreate } from '@/api/outpatientExam'
 import type { OutpatientExamStation } from '@/composables/useOutpatientExam'
 import { useRolePermissions } from '@/composables/useRolePermissions'
@@ -59,13 +59,26 @@ const QUICK_EXAMS: Array<{ id: string; type: string; name: string; info: string 
   { id: '36', type: 'CHECK', name: '心电图', info: '常规心电图' },
 ]
 
-function addQuickExam(item: { id: string; type: string; name: string; info: string }) {
+function isQuickSelected(item: { id: string }) {
+  return createForm.items.some((row) => row.medicalTechnologyId === item.id)
+}
+
+function toggleQuickExam(item: { id: string; type: string; name: string; info: string }) {
+  const index = createForm.items.findIndex((row) => row.medicalTechnologyId === item.id)
+  if (index >= 0) {
+    createForm.items.splice(index, 1)
+    return
+  }
   createForm.items.push({
     medicalTechnologyId: item.id,
     examType: item.type,
     requestInfo: item.info,
     quantity: 1,
   })
+}
+
+function quickName(id: string) {
+  return QUICK_EXAMS.find((item) => item.id === id)?.name ?? '自定义项目'
 }
 
 function removeItem(index: number) {
@@ -95,7 +108,12 @@ async function createOrder() {
       })),
     })
     loadOrderId.value = created.examOrderId
-    ElMessage.success('检查申请已创建')
+    // 医生确认开单后系统自动生成待缴费单，缴费由患者完成，医生不参与缴费动作。
+    await props.station.submitOrder(created.examOrderId, {
+      version: created.version,
+      payerUserId: props.patientId.trim(),
+    })
+    ElMessage.success('检查申请已确认，待患者缴费')
   } catch {
     ElMessage.error(props.station.errorMessage.value || '检查申请创建失败')
   }
@@ -125,7 +143,7 @@ async function submitPayment() {
       version,
       payerUserId: payerState.payerUserId.trim(),
     })
-    ElMessage.success('已提交余组缴费单')
+    ElMessage.success('已提交缴费单')
   } catch {
     ElMessage.error(props.station.errorMessage.value || '提交缴费失败')
   }
@@ -145,6 +163,20 @@ async function syncPayment() {
 
 async function cancelOrder() {
   if (!canAccessOutpatientStation.value || !activeOrderId.value) {
+    return
+  }
+  if (!cancelReason.value.trim()) {
+    ElMessage.warning('请填写撤销原因，如项目开错')
+    return
+  }
+  const paid = currentOrder.value?.payStatus === 'PAID'
+  try {
+    await ElMessageBox.confirm(
+      paid ? '患者已缴费，撤单将同步发起退费，确认撤销？' : '确认撤销这张检查申请？撤销后需重新开单。',
+      '撤单确认',
+      { confirmButtonText: '确认撤单', cancelButtonText: '返回', type: 'warning' },
+    )
+  } catch {
     return
   }
   const version = currentOrder.value?.version ?? 0
@@ -195,20 +227,35 @@ async function doCheckIn(examRequestId: string) {
           <el-input v-model="createForm.clinicalDiagnosis" placeholder="如：急性支气管炎" />
         </el-form-item>
         <el-form-item label="常用项目">
-          <el-button
-            v-for="item in QUICK_EXAMS"
-            :key="item.id"
-            size="small"
-            style="margin: 0 6px 6px 0"
-            @click="addQuickExam(item)"
-          >
-            {{ item.id }} {{ item.name }}
-          </el-button>
+          <div class="quick-list" role="listbox" aria-label="常用检查检验项目">
+            <button
+              v-for="item in QUICK_EXAMS"
+              :key="item.id"
+              type="button"
+              class="quick-row"
+              :class="{ selected: isQuickSelected(item) }"
+              :aria-selected="isQuickSelected(item)"
+              @click="toggleQuickExam(item)"
+            >
+              <span class="quick-check">{{ isQuickSelected(item) ? '✓' : '' }}</span>
+              <span class="quick-name">{{ item.name }}</span>
+              <el-tag size="small" :type="item.type === 'CHECK' ? 'warning' : 'success'">
+                {{ item.type === 'CHECK' ? '检查' : '检验' }}
+              </el-tag>
+              <span class="quick-info">{{ item.info }}</span>
+              <span class="quick-id">#{{ item.id }}</span>
+            </button>
+          </div>
         </el-form-item>
         <el-form-item label="项目明细">
           <div class="item-list">
+            <div class="item-head" aria-hidden="true">
+              <span>项目</span><span>类型</span><span>检查目的</span><span>数量</span><span />
+            </div>
             <div v-for="(item, index) in createForm.items" :key="index" class="item-row">
-              <el-input v-model="item.medicalTechnologyId" placeholder="项目ID" style="width: 100px" />
+              <span class="item-name">{{ quickName(item.medicalTechnologyId) }}
+                <el-input v-model="item.medicalTechnologyId" placeholder="项目ID" style="width: 76px" />
+              </span>
               <el-select v-model="item.examType" style="width: 130px">
                 <el-option label="检查 CHECK" value="CHECK" />
                 <el-option label="检验 INSPECTION" value="INSPECTION" />
@@ -229,38 +276,23 @@ async function doCheckIn(examRequestId: string) {
             :disabled="!canAccessOutpatientStation || station.submitting.value"
             @click="createOrder"
           >
-            创建检查申请
+            确认开单
           </el-button>
         </el-form-item>
       </el-form>
     </el-card>
 
-    <el-card shadow="never" header="提交缴费 / 同步实付 / 撤销">
+    <el-card shadow="never" header="缴费状态">
       <div class="panel-toolbar">
-        <el-input
-          :model-value="payerState.payerUserId"
-          placeholder="付款人账号 payerUserId"
-          style="width: 200px"
-          @update:model-value="onPayerInput"
-        />
-        <el-button
-          type="primary"
-          :disabled="!canAccessOutpatientStation || !activeOrderId || station.submitting.value"
-          @click="submitPayment"
-        >
-          提交余组缴费单
-        </el-button>
-        <el-button
-          type="success"
-          :disabled="!canAccessOutpatientStation || !activeOrderId || station.submitting.value"
-          @click="syncPayment"
-        >
-          同步缴费并推送李组
-        </el-button>
+        <el-tag v-if="currentOrder" :type="currentOrder.payStatus === 'PAID' ? 'success' : 'warning'">
+          {{ currentOrder.payStatus === 'PAID' ? '已缴费' : '待患者缴费' }}
+        </el-tag>
+        <span v-else class="muted">确认开单后系统自动生成待缴费单</span>
+        <el-button :disabled="!activeOrderId" @click="doLoadOrder()">刷新状态</el-button>
         <el-input v-model="cancelReason" placeholder="撤销原因" style="width: 180px" />
         <el-button
           type="danger"
-          :disabled="!canAccessOutpatientStation || !activeOrderId || station.submitting.value"
+          :disabled="!canAccessOutpatientStation || !activeOrderId || station.submitting.value || currentOrder?.cancelState === 'CANCELLED' || currentOrder?.allDone"
           @click="cancelOrder"
         >
           撤单 / 退费
@@ -360,4 +392,29 @@ async function doCheckIn(examRequestId: string) {
 .calm-panel :deep(.el-table td .cell) { font-variant-numeric: tabular-nums; }
 .calm-panel :deep(.el-tag) { border-radius: 999px; }
 .calm-panel :deep(.el-button) { border-radius: var(--radius-md); }
+.quick-list { display: grid; gap: 6px; width: 100%; }
+.quick-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+  color: var(--fg); cursor: pointer; text-align: left;
+}
+.quick-row.selected { border-color: var(--accent); background: var(--accent-soft); }
+.quick-check {
+  display: grid; place-items: center; width: 18px; height: 18px; flex: none;
+  border: 1px solid var(--border); border-radius: 5px; color: var(--accent); font-size: 12px;
+}
+.quick-row.selected .quick-check { border-color: var(--accent); background: var(--surface); }
+.quick-name { font-weight: 600; font-size: 13px; }
+.quick-info { color: var(--muted); font-size: 12px; }
+.quick-id { margin-left: auto; color: var(--muted); font: 11px var(--font-mono); }
+.item-head, .item-row {
+  display: grid; grid-template-columns: 190px 140px minmax(180px, 1fr) 130px 52px;
+  gap: 8px; align-items: center; width: 100%;
+}
+.item-head { color: var(--muted); font-size: 11px; font-weight: 600; padding: 0 2px; }
+.item-name { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; min-width: 0; }
+@media (max-width: 900px) {
+  .item-head { display: none; }
+  .item-row { grid-template-columns: 1fr; }
+}
 </style>

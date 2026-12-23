@@ -75,6 +75,21 @@ public class StubOutpatientPort implements OutpatientPort {
     /**
      * 本地测试辅助：模拟余组患者端新挂号并可选自动签到。
      */
+    @Override
+    public RegistrationSummary findTodayRegistrationByPatient(String patientId) {
+        if (patientId == null || patientId.isBlank()) return null;
+        LocalDate today = LocalDate.now(SHANGHAI);
+        synchronized (lock) {
+            return queue.values().stream()
+                    .filter(e -> today.equals(e.visitDate) && patientId.trim().equals(e.patientId))
+                    .sorted(Comparator.comparing(e -> e.queueNo == null ? Integer.MAX_VALUE : e.queueNo))
+                    .findFirst()
+                    .map(e -> new RegistrationSummary(e.registrationId, e.patientId, e.doctorId,
+                            e.departmentId, e.visitDate, null, null, e.status))
+                    .orElse(null);
+        }
+    }
+
     public OutpatientCheckInView simulatePatientArrival(
             String doctorId,
             String departmentId,

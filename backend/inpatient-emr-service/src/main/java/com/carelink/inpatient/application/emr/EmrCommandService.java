@@ -876,7 +876,7 @@ public class EmrCommandService {
     }
 
     private static AuthenticatedActor requireWriter() {
-        return ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        return ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
     }
 
     private static AuthenticatedActor requirePotentialSigner() {
@@ -885,7 +885,7 @@ public class EmrCommandService {
                 || actor.hasRole(RoleCode.HEAD_NURSE) || actor.hasRole(RoleCode.QC_OFFICER)) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前角色不能签名");
         }
-        if (!(actor.hasRole(RoleCode.RESIDENT) || actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF))) {
+        if (!(actor.hasRole(RoleCode.DOCTOR) || actor.hasRole(RoleCode.RESIDENT) || actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF))) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前角色不能签名");
         }
         return actor;
@@ -904,7 +904,10 @@ public class EmrCommandService {
         if (actor.hasRole(RoleCode.ATTENDING)) {
             return "ATTENDING";
         }
-        return "RESIDENT";
+        if (actor.hasRole(RoleCode.RESIDENT)) {
+            return "RESIDENT";
+        }
+        return "DOCTOR";
     }
 
     private static String signerName(StaffPort.DoctorBrief doctor) {

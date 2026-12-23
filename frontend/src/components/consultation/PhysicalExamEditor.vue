@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   emptyPhysicalExam,
   parsePhysicalExam,
   serializePhysicalExam,
+  validatePhysicalExam,
   type PhysicalExamForm,
+  type VitalField,
 } from '@/utils/physicalExam'
 
 const props = withDefaults(defineProps<{
@@ -37,6 +39,12 @@ function emitChange() {
   emit('update:modelValue', serializePhysicalExam(form))
 }
 
+const issues = computed(() => validatePhysicalExam(form))
+function issueLevel(field: VitalField): string {
+  const issue = issues.value.find((item) => item.field === field)
+  return issue ? `is-${issue.level}` : ''
+}
+
 function clearAll() {
   Object.assign(form, emptyPhysicalExam())
   emitChange()
@@ -56,7 +64,7 @@ function clearAll() {
     <div class="vitals-grid" aria-label="生命体征">
       <label class="vital-field">
         <span>体温</span>
-        <div class="unit-input">
+        <div class="unit-input" :class="issueLevel('temperature')">
           <input
             v-model="form.temperature"
             :disabled="disabled"
@@ -70,7 +78,7 @@ function clearAll() {
       </label>
       <label class="vital-field">
         <span>脉搏</span>
-        <div class="unit-input">
+        <div class="unit-input" :class="issueLevel('pulse')">
           <input
             v-model="form.pulse"
             :disabled="disabled"
@@ -84,7 +92,7 @@ function clearAll() {
       </label>
       <label class="vital-field">
         <span>呼吸</span>
-        <div class="unit-input">
+        <div class="unit-input" :class="issueLevel('respiration')">
           <input
             v-model="form.respiration"
             :disabled="disabled"
@@ -98,7 +106,7 @@ function clearAll() {
       </label>
       <label class="vital-field">
         <span>血压</span>
-        <div class="blood-pressure-input">
+        <div class="blood-pressure-input" :class="issueLevel('systolic') || issueLevel('diastolic')">
           <input
             v-model="form.systolic"
             :disabled="disabled"
@@ -121,7 +129,7 @@ function clearAll() {
       </label>
       <label class="vital-field">
         <span>SpO₂</span>
-        <div class="unit-input">
+        <div class="unit-input" :class="issueLevel('spo2')">
           <input
             v-model="form.spo2"
             :disabled="disabled"
@@ -135,7 +143,7 @@ function clearAll() {
       </label>
       <label class="vital-field">
         <span>疼痛评分</span>
-        <div class="unit-input">
+        <div class="unit-input" :class="issueLevel('pain')">
           <input
             v-model="form.pain"
             :disabled="disabled"
@@ -148,6 +156,12 @@ function clearAll() {
         </div>
       </label>
     </div>
+
+    <ul v-if="issues.length" class="vital-issues" aria-label="生命体征校验提示">
+      <li v-for="issue in issues" :key="issue.field + issue.message" :class="`is-${issue.level}`">
+        {{ issue.message }}
+      </li>
+    </ul>
 
     <div class="exam-note-grid">
       <label>
@@ -346,4 +360,25 @@ function clearAll() {
     grid-template-columns: 1fr;
   }
 }
+.unit-input.is-abnormal,
+.blood-pressure-input.is-abnormal {
+  border-color: #d97706;
+  box-shadow: 0 0 0 3px rgb(217 119 6 / 0.15);
+}
+
+.unit-input.is-invalid,
+.blood-pressure-input.is-invalid {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 3px rgb(220 38 38 / 0.15);
+}
+
+.vital-issues {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+}
+
+.vital-issues .is-abnormal { color: #b45309; }
+.vital-issues .is-invalid { color: #dc2626; font-weight: 600; }
 </style>

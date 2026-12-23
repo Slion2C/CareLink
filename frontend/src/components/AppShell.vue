@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { OUTPATIENT_DOCTOR_ROLES, ROLE_CODES, type RoleCode, type WorkstationMode } from '@/types/api'
+import { INPATIENT_LOGIN_ROLES, OUTPATIENT_LOGIN_ROLES, type RoleCode, type WorkstationMode } from '@/types/api'
 import { homePathFor, useAuthStore } from '@/stores/auth'
 import { useDemoAuth } from '@/composables/useDemoAuth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
@@ -13,6 +13,9 @@ const ROLE_LABEL: Record<RoleCode, string> = {
   RESIDENT: '住院医师',
   ATTENDING: '主治医师',
   CHIEF: '主任医师',
+  DOCTOR: '医生',
+  EXAM_DOCTOR: '检查医生',
+  PHARMACIST: '药师',
   NURSE: '护士',
   HEAD_NURSE: '护士长',
   QC_OFFICER: '质控员',
@@ -20,7 +23,7 @@ const ROLE_LABEL: Record<RoleCode, string> = {
 }
 
 const auth = useAuthStore()
-const { showClinicalNav, canManageConsultations } = useRolePermissions()
+const { showClinicalNav, canManageConsultations, navAdmissions, navBeds, navOrders, navNursing, navEmr, navQc, navDischarge, navHandover } = useRolePermissions()
 const route = useRoute()
 const router = useRouter()
 const demo = useDemoAuth()
@@ -30,7 +33,7 @@ const sandboxOpen = ref(false)
 const roleText = computed(() => auth.roles.map((role) => ROLE_LABEL[role]).join('、') || '未登录')
 const doctorAvatar = computed(() => (auth.username || '医').slice(0, 1))
 const demoRoles = computed<readonly RoleCode[]>(() =>
-  auth.isOutpatientWorkspace ? OUTPATIENT_DOCTOR_ROLES : ROLE_CODES)
+  auth.isOutpatientWorkspace ? OUTPATIENT_LOGIN_ROLES : INPATIENT_LOGIN_ROLES)
 
 async function switchRole(role: RoleCode) {
   try {
@@ -94,16 +97,16 @@ function switchWorkstation(path: string) {
           <div class="shell__nav-label">{{ auth.isInpatientWorkspace ? '住院工作' : '临床工作' }}</div>
           <el-menu :default-active="route.path" router class="shell__menu">
             <el-menu-item index="/">住院工作台</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/admissions">入院申请与接收</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/beds">病区床位看板</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/orders">住院医嘱</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/nursing">护理任务与工作量</el-menu-item>
+            <el-menu-item v-if="navAdmissions" index="/admissions">入院申请与接收</el-menu-item>
+            <el-menu-item v-if="navBeds" index="/beds">病区床位看板</el-menu-item>
+            <el-menu-item v-if="navOrders" index="/orders">住院医嘱</el-menu-item>
+            <el-menu-item v-if="navNursing" index="/nursing">护理任务与工作量</el-menu-item>
             <el-menu-item v-if="canManageConsultations" index="/consultations">医生问病</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/emr">电子病历</el-menu-item>
+            <el-menu-item v-if="navEmr" index="/emr">电子病历</el-menu-item>
             <el-menu-item v-if="showClinicalNav && !auth.isInpatientWorkspace" index="/outpatient">门诊医生站</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/qc">质控看板</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/discharge">出院准备与结算</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/handover">危急值与交接班</el-menu-item>
+            <el-menu-item v-if="navQc" index="/qc">质控看板</el-menu-item>
+            <el-menu-item v-if="navDischarge" index="/discharge">出院准备与结算</el-menu-item>
+            <el-menu-item v-if="navHandover" index="/handover">危急值与交接班</el-menu-item>
             <el-menu-item v-if="auth.canManageConfig" index="/config">基础配置管理</el-menu-item>
           </el-menu>
         </template>

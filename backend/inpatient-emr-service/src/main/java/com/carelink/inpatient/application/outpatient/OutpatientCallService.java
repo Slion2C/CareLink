@@ -24,8 +24,9 @@ import java.time.format.DateTimeParseException;
 public class OutpatientCallService {
 
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
+    // DOCTOR 为基础临床角色；职级角色保留既有演示兼容，实际门诊资格由 COM-07 outpatientOnly 严格校验。
     private static final RoleCode[] DOCTOR_ROLES = {
-            RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF
+            RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF
     };
 
     private final OutpatientPort outpatientPort;
@@ -51,6 +52,7 @@ public class OutpatientCallService {
         String body = canonical("N-01", doctorId, registrationId == null ? "" : registrationId.trim());
         return idempotencyGuard.execute(actor.userId(), "N-01", idempotencyKey, body, () -> {
             String regId = required(registrationId, "挂号单编号");
+            requireRegistrationEligibility(regId, doctorId);
             return outpatientPort.checkIn(regId, doctorId, idempotencyKey);
         });
     }
@@ -59,7 +61,12 @@ public class OutpatientCallService {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
         LocalDate date = parseVisitDate(visitDate);
+        staffPort.requireAnyOutpatientDoctor(doctorId);
         return outpatientPort.getCallQueue(doctorId, date);
+    }
+
+    public OutpatientPort.RegistrationSummary findTodayRegistrationByPatient(String patientId) {
+        return outpatientPort.findTodayRegistrationByPatient(patientId);
     }
 
     public OutpatientCallView callNext(String visitDate, String idempotencyKey) {
@@ -69,6 +76,7 @@ public class OutpatientCallService {
         String body = canonical("N-03", doctorId, rawDate);
         return idempotencyGuard.execute(actor.userId(), "N-03", idempotencyKey, body, () -> {
             LocalDate date = parseVisitDate(visitDate);
+            staffPort.requireAnyOutpatientDoctor(doctorId);
             return outpatientPort.callNext(doctorId, date, idempotencyKey);
         });
     }
@@ -79,6 +87,7 @@ public class OutpatientCallService {
         String body = canonical("N-04", doctorId, registrationId == null ? "" : registrationId.trim());
         return idempotencyGuard.execute(actor.userId(), "N-04", idempotencyKey, body, () -> {
             String regId = required(registrationId, "挂号单编号");
+            requireRegistrationEligibility(regId, doctorId);
             return outpatientPort.callPatient(regId, doctorId, idempotencyKey);
         });
     }
@@ -91,8 +100,20 @@ public class OutpatientCallService {
                 registrationId == null ? "" : registrationId.trim(), rawReason);
         return idempotencyGuard.execute(actor.userId(), "N-05", idempotencyKey, body, () -> {
             String regId = required(registrationId, "挂号单编号");
+            requireRegistrationEligibility(regId, doctorId);
             return outpatientPort.skipPatient(regId, doctorId, rawReason.isEmpty() ? null : rawReason, idempotencyKey);
         });
+    }
+
+    private void requireRegistrationEligibility(String registrationId, String doctorId) {
+        OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(registrationId, null);
+        if (summary == null || summary.registrationId() == null || summary.registrationId().isBlank()) {
+            throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
+        }
+        if (summary.doctorId() == null || !summary.doctorId().trim().equals(doctorId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
+        }
+        staffPort.requireOutpatientDoctor(doctorId, summary.departmentId());
     }
 
     private String requireDoctorId(AuthenticatedActor actor) {

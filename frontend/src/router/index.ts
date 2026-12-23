@@ -143,6 +143,22 @@ function workspaceDeniedTarget(
   return null
 }
 
+function clinicalRouteAllowed(
+  meta: GuardMeta,
+  flags: ReturnType<typeof rolePermissions>,
+): boolean {
+  if (!meta.requiresDoctor && !meta.requiresClinical) {
+    return true
+  }
+  if (flags.showClinicalNav) {
+    return true
+  }
+  // DOCTOR 的门诊准入不等于住院临床导航权限：仅放行门诊工作站路由；
+  // 纯 EXAM_DOCTOR / PHARMACIST 无 canAccessOutpatientStation，仍被拒绝。
+  return (meta.workstation === 'OUTPATIENT' || meta.workstation === 'SHARED')
+    && flags.canAccessOutpatientStation
+}
+
 function deniedTargetFor(meta: GuardMeta, auth: ReturnType<typeof useAuthStore>): string | null {
   if (meta.public) {
     return null
@@ -157,8 +173,8 @@ function deniedTargetFor(meta: GuardMeta, auth: ReturnType<typeof useAuthStore>)
   if (meta.requiresAdmin && !auth.canManageConfig) {
     return '/'
   }
-  const flags = rolePermissions(auth.roles)
-  if ((meta.requiresDoctor || meta.requiresClinical) && !flags.showClinicalNav) {
+  const flags = rolePermissions(auth.roles, auth.workspace)
+  if (!clinicalRouteAllowed(meta, flags)) {
     return auth.roles.includes('ADMIN') ? '/config' : '/'
   }
   if (meta.requiresDoctor && !flags.canManageConsultations) {
@@ -201,8 +217,8 @@ export function applyAuthGuards(router: Router): void {
       }
       return '/'
     }
-    const flags = rolePermissions(auth.roles)
-    if ((to.meta.requiresDoctor || to.meta.requiresClinical) && !flags.showClinicalNav) {
+    const flags = rolePermissions(auth.roles, auth.workspace)
+    if (!clinicalRouteAllowed(to.meta, flags)) {
       return auth.roles.includes('ADMIN') ? '/config' : '/'
     }
     if (to.meta.requiresDoctor && !flags.canManageConsultations) {

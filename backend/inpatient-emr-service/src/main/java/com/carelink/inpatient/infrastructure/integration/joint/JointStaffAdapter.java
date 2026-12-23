@@ -37,8 +37,8 @@ public class JointStaffAdapter implements StaffPort {
     }
 
     @Override
-    public DoctorBrief getDoctor(String doctorId, String departmentId) {
-        RemoteEnvelope<DoctorBrief> envelope = common.getDoctor(doctorId, departmentId);
+    public DoctorBrief getDoctor(String doctorId, String departmentId, String roleCode, Boolean outpatientOnly) {
+        RemoteEnvelope<DoctorBrief> envelope = common.getDoctor(doctorId, departmentId, roleCode, outpatientOnly);
         return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
     }
 
