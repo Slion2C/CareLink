@@ -41,6 +41,7 @@ const title = ref('')
 const recordDate = ref(new Date().toISOString().slice(0, 10))
 const patientId = ref('')
 const archiveOpen = ref(false)
+const createDialogOpen = ref(false)
 const exportFormat = ref<'PDF' | 'JSON'>('PDF')
 const attestation = ref('已阅读并确认病历内容')
 const fromVersion = ref(1)
@@ -59,7 +60,8 @@ const bookPages = computed(() => buildEmrBookPages(
 ))
 watch(() => timelineStation.selectedPatientId.value, () => {
   bookPageIndex.value = 0
-})
+  syncSelectedPatientContext()
+}, { flush: 'sync' })
 watch(bookPages, (pages) => {
   bookPageIndex.value = clampEmrBookPage(bookPageIndex.value, pages.length)
 })
@@ -83,6 +85,23 @@ onMounted(async () => {
     // 患者盒子加载失败仅记录 timelineStation.patientsError，不阻断既有病历加载
   }
 })
+
+function syncSelectedPatientContext() {
+  const box = timelineStation.selectedPatient.value
+  if (!box || lockedTrack.value === 'OUTPATIENT') {
+    return
+  }
+  const track = lockedTrack.value ?? 'INPATIENT'
+  const changed = editor.store.encounterId !== box.encounterId || editor.store.category !== track
+  if (changed) {
+    editor.invalidateLoads()
+  }
+  editor.store.adoptTrack(lockedTrack.value ?? 'INPATIENT')
+  if (changed) {
+    editor.store.resetDetail()
+  }
+  editor.store.encounterId = box.encounterId
+}
 
 async function selectPatientBox(box: EmrPatientBox) {
   bookPageIndex.value = 0
@@ -157,6 +176,26 @@ function switchCategory(value: string | number | boolean | undefined) {
   }
 }
 
+function openCreateDialog() {
+  if (editor.store.category === 'INPATIENT' && !editor.store.encounterId.trim()) {
+    safeMessage('warning', '请先选择患者')
+    return
+  }
+  if (editor.store.category === 'OUTPATIENT' && !editor.store.registrationId.trim()) {
+    safeMessage('warning', '请先填写挂号单号')
+    return
+  }
+  if (!templateId.value) {
+    templateId.value = visibleTemplates.value[0]?.templateId ?? ''
+  }
+  title.value = ''
+  recordDate.value = new Date().toISOString().slice(0, 10)
+  if (editor.store.category === 'OUTPATIENT') {
+    patientId.value = timelineStation.selectedPatient.value?.patientId ?? patientId.value
+  }
+  createDialogOpen.value = true
+}
+
 async function createRecord() {
   const template = visibleTemplates.value.find((item) => item.templateId === templateId.value)
   if (!template || !title.value.trim()) {
@@ -167,6 +206,7 @@ async function createRecord() {
     safeMessage('warning', '门诊病历需要患者编号')
     return
   }
+  const previousRecordId = editor.store.current?.recordId ?? ''
   try {
     await editor.createRecord({
       templateId: template.templateId,
@@ -176,6 +216,9 @@ async function createRecord() {
       creationSource: 'MANUAL',
       patientId: patientId.value.trim(),
     })
+    if (editor.store.current && editor.store.current.recordId !== previousRecordId) {
+      createDialogOpen.value = false
+    }
   } catch (error) {
     safeMessage('error', error instanceof Error ? error.message : '新建病历失败')
   }
@@ -228,7 +271,7 @@ async function exportRecord() {
           <p v-if="editor.store.current">
             {{ editor.store.current.title }} · {{ editor.store.current.recordNo }}
           </p>
-          <p v-else>从左侧选择一份病历，或新建病历开始书写。</p>
+          <p v-else>点击患者盒子查看病历书，或新建病历开始书写。</p>
         </div>
         <div class="emr-header-actions">
           <el-radio-group v-if="!lockedTrack" :model-value="editor.store.category" @change="switchCategory">
@@ -254,7 +297,10 @@ async function exportRecord() {
       <section class="card patient-boxes">
         <div class="section-head">
           <h3>患者病历 <span class="count">{{ timelineStation.patients.value.length }}</span></h3>
-          <el-button size="small" @click="timelineStation.loadPatients()">刷新患者</el-button>
+          <div class="section-head-actions">
+            <el-button v-if="canEditEmr" type="primary" size="small" @click="openCreateDialog">新建病历</el-button>
+            <el-button size="small" @click="timelineStation.loadPatients()">刷新患者</el-button>
+          </div>
         </div>
         <div v-if="timelineStation.loadingPatients.value" class="state-text">患者列表加载中…</div>
         <template v-else>
@@ -302,7 +348,7 @@ async function exportRecord() {
                     {{ recordStatusLabel(box.latestRecordStatus) }} · {{ emrCategoryLabel(box.latestRecordEmrCategory) }}
                   </span>
                 </template>
-                <template v-else>暂无病历</template>
+                <template v-else>暂未记录病历</template>
               </span>
             </button>
           </div>
@@ -339,43 +385,7 @@ async function exportRecord() {
         />
       </section>
 
-      <div class="layout">
-        <aside class="emr-side">
-          <section class="card">
-            <h3>新建病历</h3>
-            <el-form label-position="top">
-              <el-form-item label="模板">
-                <el-select v-model="templateId" placeholder="请选择模板">
-                  <el-option v-for="item in visibleTemplates" :key="item.templateId" :label="item.name" :value="item.templateId" />
-                </el-select>
-              </el-form-item>
-              <el-form-item label="标题"><el-input v-model="title" placeholder="病历标题" /></el-form-item>
-              <el-form-item label="日期"><el-input v-model="recordDate" /></el-form-item>
-              <el-form-item v-if="editor.store.category === 'OUTPATIENT'" label="患者">
-                <el-input v-model="patientId" placeholder="患者编号" />
-              </el-form-item>
-              <el-button v-if="canEditEmr" type="primary" class="full-btn" @click="createRecord">新建病历</el-button>
-            </el-form>
-          </section>
-
-          <section class="card">
-            <h3>病历列表 <span class="count">{{ editor.store.records.length }}</span></h3>
-            <el-empty v-if="!editor.store.records.length" description="暂无病历" :image-size="56" />
-            <button
-              v-for="item in editor.store.records"
-              :key="item.recordId"
-              type="button"
-              class="record-item"
-              :class="{ active: editor.store.current?.recordId === item.recordId }"
-              @click="editor.openRecord(item.recordId)"
-            >
-              <span class="record-title">{{ item.title }}</span>
-              <el-tag size="small" :type="item.status === 'SIGNED' ? 'success' : 'info'">{{ item.status }}</el-tag>
-            </button>
-          </section>
-        </aside>
-
-        <section v-if="editor.store.current" class="emr-main">
+      <section v-if="editor.store.current" class="emr-editor">
           <div class="card record-card">
             <div class="record-meta">
               <div>
@@ -462,15 +472,27 @@ async function exportRecord() {
               </el-tab-pane>
             </el-tabs>
           </div>
-        </section>
-
-        <section v-else class="emr-main">
-          <div class="card empty-card">
-            <el-empty description="尚未打开病历" :image-size="72" />
-          </div>
-        </section>
-      </div>
+      </section>
     </div>
+
+    <el-dialog v-model="createDialogOpen" title="新建病历" width="460px">
+      <el-form label-position="top">
+        <el-form-item label="模板">
+          <el-select v-model="templateId" placeholder="请选择模板">
+            <el-option v-for="item in visibleTemplates" :key="item.templateId" :label="item.name" :value="item.templateId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="标题"><el-input v-model="title" placeholder="病历标题" /></el-form-item>
+        <el-form-item label="日期"><el-input v-model="recordDate" /></el-form-item>
+        <el-form-item v-if="editor.store.category === 'OUTPATIENT'" label="患者">
+          <el-input v-model="patientId" placeholder="患者编号" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createDialogOpen = false">取消</el-button>
+        <el-button type="primary" @click="createRecord">创建病历</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="archiveOpen" title="确认归档">
       <p>确认令牌 {{ editor.confirmationId.value || '尚未获取' }}</p>
@@ -500,22 +522,13 @@ async function exportRecord() {
 .emr-header p { margin: 0; color: var(--muted); font-size: 12px; }
 .emr-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .emr-search { width: 180px; }
-.layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
-.emr-side, .emr-main { display: grid; gap: 14px; min-width: 0; }
+.emr-editor { display: grid; gap: 14px; min-width: 0; }
 .card {
   padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--surface); box-shadow: var(--shadow-sm);
 }
 .card h3 { margin: 0 0 12px; font-size: 13px; }
 .card h3 .count { color: var(--muted); font-weight: 400; }
-.full-btn { width: 100%; }
-.record-item {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
-  padding: 10px 12px; margin-bottom: 8px; text-align: left; cursor: pointer;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg);
-}
-.record-item.active { border-color: var(--accent); background: var(--accent-soft); }
-.record-title { font-size: 13px; font-weight: 600; }
 .record-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .record-meta strong { display: block; font-size: 16px; }
 .record-meta small { color: var(--muted); font-size: 11px; }
@@ -532,9 +545,9 @@ async function exportRecord() {
 .action-spacer { flex: 1; }
 .diff-row { display: flex; gap: 8px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
 .conflict { margin-bottom: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
-.empty-card { min-height: 320px; display: grid; place-items: center; }
-.section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .section-head h3 { margin: 0; }
+.section-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .state-text, .empty-hint { margin: 0; color: var(--muted); font-size: 12px; padding: 12px 0; }
 .patient-box-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px;
@@ -559,7 +572,4 @@ async function exportRecord() {
 .box-latest-meta { color: var(--muted); }
 .patient-detail { display: grid; gap: 12px; }
 .timeline-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-@media (max-width: 960px) {
-  .layout { grid-template-columns: 1fr; }
-}
 </style>
