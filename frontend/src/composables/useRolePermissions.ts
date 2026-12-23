@@ -6,6 +6,14 @@ const CLINICAL_NAV: RoleCode[] = ['RESIDENT', 'ATTENDING', 'CHIEF', 'NURSE', 'HE
 
 export interface RolePermissionFlags {
   showClinicalNav: boolean
+  navAdmissions: boolean
+  navBeds: boolean
+  navOrders: boolean
+  navNursing: boolean
+  navEmr: boolean
+  navQc: boolean
+  navDischarge: boolean
+  navHandover: boolean
   showConfig: boolean
   canCreateAdmission: boolean
   canAcceptAdmission: boolean
@@ -47,8 +55,21 @@ export function rolePermissions(
 ): RolePermissionFlags {
   const has = (...wanted: RoleCode[]) => wanted.some((role) => roles.includes(role))
   const clinicalNav = has(...CLINICAL_NAV) && !has('ADMIN')
+  const doctor = has('RESIDENT', 'ATTENDING', 'CHIEF')
+  const nurseLine = has('NURSE', 'HEAD_NURSE')
+  const qc = has('QC_OFFICER')
   return {
     showClinicalNav: clinicalNav,
+    // 导航按住院职责划分：医生线全临床；护理线床位/医嘱校对/护理/交接，
+    // 护士长另加接收与出院结算；质控只留质控看板与病历只读。
+    navAdmissions: doctor || has('HEAD_NURSE'),
+    navBeds: doctor || nurseLine,
+    navOrders: doctor || nurseLine,
+    navNursing: doctor || nurseLine,
+    navEmr: doctor || nurseLine || qc,
+    navQc: doctor || qc,
+    navDischarge: doctor || has('HEAD_NURSE'),
+    navHandover: doctor || nurseLine,
     showConfig: has('ADMIN'),
     canCreateAdmission: has('RESIDENT', 'ATTENDING', 'CHIEF'),
     canAcceptAdmission: has('HEAD_NURSE'),
@@ -99,6 +120,14 @@ export function useRolePermissions() {
   const flags = computed(() => rolePermissions(auth.roles, auth.workspace))
   return {
     showClinicalNav: computed(() => flags.value.showClinicalNav),
+    navAdmissions: computed(() => flags.value.navAdmissions),
+    navBeds: computed(() => flags.value.navBeds),
+    navOrders: computed(() => flags.value.navOrders),
+    navNursing: computed(() => flags.value.navNursing),
+    navEmr: computed(() => flags.value.navEmr),
+    navQc: computed(() => flags.value.navQc),
+    navDischarge: computed(() => flags.value.navDischarge),
+    navHandover: computed(() => flags.value.navHandover),
     showConfig: computed(() => flags.value.showConfig),
     canCreateAdmission: computed(() => flags.value.canCreateAdmission),
     canAcceptAdmission: computed(() => flags.value.canAcceptAdmission),

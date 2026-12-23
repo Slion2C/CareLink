@@ -23,7 +23,7 @@ const ROLE_LABEL: Record<RoleCode, string> = {
 }
 
 const auth = useAuthStore()
-const { showClinicalNav, canManageConsultations } = useRolePermissions()
+const { showClinicalNav, canManageConsultations, navAdmissions, navBeds, navOrders, navNursing, navEmr, navQc, navDischarge, navHandover } = useRolePermissions()
 const route = useRoute()
 const router = useRouter()
 const demo = useDemoAuth()
@@ -97,16 +97,16 @@ function switchWorkstation(path: string) {
           <div class="shell__nav-label">{{ auth.isInpatientWorkspace ? '住院工作' : '临床工作' }}</div>
           <el-menu :default-active="route.path" router class="shell__menu">
             <el-menu-item index="/">住院工作台</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/admissions">入院申请与接收</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/beds">病区床位看板</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/orders">住院医嘱</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/nursing">护理任务与工作量</el-menu-item>
+            <el-menu-item v-if="navAdmissions" index="/admissions">入院申请与接收</el-menu-item>
+            <el-menu-item v-if="navBeds" index="/beds">病区床位看板</el-menu-item>
+            <el-menu-item v-if="navOrders" index="/orders">住院医嘱</el-menu-item>
+            <el-menu-item v-if="navNursing" index="/nursing">护理任务与工作量</el-menu-item>
             <el-menu-item v-if="canManageConsultations" index="/consultations">医生问病</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/emr">电子病历</el-menu-item>
+            <el-menu-item v-if="navEmr" index="/emr">电子病历</el-menu-item>
             <el-menu-item v-if="showClinicalNav && !auth.isInpatientWorkspace" index="/outpatient">门诊医生站</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/qc">质控看板</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/discharge">出院准备与结算</el-menu-item>
-            <el-menu-item v-if="showClinicalNav" index="/handover">危急值与交接班</el-menu-item>
+            <el-menu-item v-if="navQc" index="/qc">质控看板</el-menu-item>
+            <el-menu-item v-if="navDischarge" index="/discharge">出院准备与结算</el-menu-item>
+            <el-menu-item v-if="navHandover" index="/handover">危急值与交接班</el-menu-item>
             <el-menu-item v-if="auth.canManageConfig" index="/config">基础配置管理</el-menu-item>
           </el-menu>
         </template>

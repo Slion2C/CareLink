@@ -31,6 +31,8 @@ function actions(task: ExecutionTask) {
   return nursingActionVisibility(
     {
       showClinicalNav: false,
+      navAdmissions: false, navBeds: false, navOrders: false, navNursing: false,
+      navEmr: false, navQc: false, navDischarge: false, navHandover: false,
       showConfig: false,
       canCreateAdmission: false,
       canAcceptAdmission: false,
