@@ -14,6 +14,7 @@ import {
   buildEmrBookPages,
   clampEmrBookPage,
   emrCategoryLabel,
+  filterEmrPatientBoxes,
   recordStatusLabel,
 } from '@/components/emr/emrPatientTimeline'
 import { safeMessage } from '@/composables/clinicalAsync'
@@ -57,6 +58,11 @@ const bookPageIndex = ref(0)
 const bookPages = computed(() => buildEmrBookPages(
   timelineStation.selectedPatient.value,
   timelineStation.timeline.value,
+))
+const patientKeyword = ref('')
+const filteredPatients = computed(() => filterEmrPatientBoxes(
+  timelineStation.patients.value,
+  patientKeyword.value,
 ))
 watch(() => timelineStation.selectedPatientId.value, () => {
   bookPageIndex.value = 0
@@ -302,9 +308,18 @@ async function exportRecord() {
       <section class="card patient-boxes">
         <div class="section-head">
           <h3>患者病历 <span class="count">{{ timelineStation.patients.value.length }}</span></h3>
-          <div class="section-head-actions">
-            <el-button v-if="canEditEmr" type="primary" size="small" @click="openCreateDialog">新建病历</el-button>
-            <el-button size="small" @click="timelineStation.loadPatients()">刷新患者</el-button>
+          <div class="section-head-tools">
+            <el-input
+              v-model.trim="patientKeyword"
+              clearable
+              class="patient-search-input"
+              placeholder="搜索患者姓名 / 患者编号 / 住院号 / 诊断"
+            />
+            <span class="patient-search-count">{{ filteredPatients.length }} / {{ timelineStation.patients.value.length }}</span>
+            <div class="section-head-actions">
+              <el-button v-if="canEditEmr" type="primary" size="small" @click="openCreateDialog">新建病历</el-button>
+              <el-button size="small" @click="timelineStation.loadPatients()">刷新患者</el-button>
+            </div>
           </div>
         </div>
         <div v-if="timelineStation.loadingPatients.value" class="state-text">患者列表加载中…</div>
@@ -317,9 +332,16 @@ async function exportRecord() {
             :closable="false"
           />
           <div v-else-if="!timelineStation.patients.value.length" class="empty-hint">当前暂无在管患者</div>
+          <div
+            v-else-if="patientKeyword.trim() && filteredPatients.length === 0"
+            class="empty-hint patient-search-empty"
+          >
+            <span>未找到匹配的患者</span>
+            <el-button size="small" @click="patientKeyword = ''">清空搜索</el-button>
+          </div>
           <div v-else class="patient-box-grid">
             <button
-              v-for="box in timelineStation.patients.value"
+              v-for="box in filteredPatients"
               :key="box.patientId"
               type="button"
               class="emr-patient-box"
@@ -551,7 +573,11 @@ async function exportRecord() {
 .conflict { margin-bottom: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .section-head h3 { margin: 0; }
+.section-head-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 1; flex-wrap: wrap; }
 .section-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.patient-search-input { width: min(280px, 100%); }
+.patient-search-count { color: var(--muted); font: 600 11px/1.2 var(--font-mono); white-space: nowrap; }
+.patient-search-empty { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .state-text, .empty-hint { margin: 0; color: var(--muted); font-size: 12px; padding: 12px 0; }
 .patient-box-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px;
@@ -576,4 +602,8 @@ async function exportRecord() {
 .box-latest-meta { color: var(--muted); }
 .patient-detail { display: grid; gap: 12px; }
 .timeline-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 720px) {
+  .section-head-tools { width: 100%; justify-content: flex-start; }
+  .patient-search-input { width: 100%; }
+}
 </style>

@@ -110,3 +110,22 @@ export function clampEmrBookPage(index: number, total: number): number {
   }
   return Math.min(normalized, maxIndex)
 }
+
+export function filterEmrPatientBoxes(
+  patients: readonly EmrPatientBox[],
+  keyword: string | null | undefined,
+): EmrPatientBox[] {
+  const normalized = (keyword ?? '').trim().toLowerCase()
+  if (!normalized) {
+    return [...patients]
+  }
+  return patients.filter((patient) => {
+    const fields = [
+      patient.patientName,
+      patient.patientId,
+      patient.inpatientNo,
+      patient.admissionDiagnosisName,
+    ]
+    return fields.some((field) => (field ?? '').toLowerCase().includes(normalized))
+  })
+}
