@@ -9,6 +9,21 @@ import type { AdmissionApplication, CreateAdmissionBody } from '@/api/admissions
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '@/utils/stableWriteKey'
 
 const STATUS_OPTIONS = ['', 'DRAFT', 'SUBMITTED', 'ACCEPTED', 'WAIT_BED', 'ADMITTED', 'REJECTED', 'CANCELLED']
+const STATUS_LABELS: Record<string, string> = {
+  DRAFT: '草稿', SUBMITTED: '已提交待接收', ACCEPTED: '已接收', WAIT_BED: '待床位',
+  ADMITTED: '已入院', REJECTED: '已拒收', CANCELLED: '已取消',
+}
+const SOURCE_LABELS: Record<string, string> = {
+  OUTPATIENT: '门诊', EMERGENCY: '急诊', INTERNAL: '院内转入', TRANSFER: '转院',
+}
+const FLOW_STEPS = ['DRAFT', 'SUBMITTED', 'ACCEPTED', 'WAIT_BED', 'ADMITTED']
+function flowStep(status: string) {
+  const idx = FLOW_STEPS.indexOf(status)
+  return idx >= 0 ? idx : FLOW_STEPS.length
+}
+function fmtTime(v?: string | null) {
+  return v ? v.replace('T', ' ').slice(0, 16) : '—'
+}
 const router = useRouter()
 const admissions = useAdmissions()
 const { canCreateAdmission, canAcceptAdmission, canCancelAdmission } = useRolePermissions()
@@ -226,21 +241,58 @@ async function cancel(row: AdmissionApplication) {
     <div class="toolbar">
       <el-radio-group v-model="status" @change="reload">
         <el-radio-button v-for="item in STATUS_OPTIONS" :key="item || 'all'" :value="item">
-          {{ item || '全部' }}
+          {{ item ? STATUS_LABELS[item] : '全部' }}
         </el-radio-button>
       </el-radio-group>
       <el-input v-model="keyword" placeholder="申请号 / 诊断 / 理由" clearable @keyup.enter="reload" />
       <el-button @click="reload">搜索</el-button>
       <el-button v-if="canCreateAdmission" type="primary" @click="drawerOpen = true">新建申请</el-button>
     </div>
+    <p class="scope-hint">
+      {{ canAcceptAdmission ? '护士长：接收/拒收已提交的申请，分配病区床位。' : '医生：新建并提交入院申请；接收与分床由护士长完成。' }}
+    </p>
     <p v-if="admissions.errorMessage.value" class="error">{{ admissions.errorMessage.value }}</p>
     <el-table v-loading="admissions.loading.value" :data="admissions.applications.value" row-key="applicationId">
+      <el-table-column type="expand">
+        <template #default="{ row }">
+          <div class="detail">
+            <el-steps :active="flowStep(row.status)" finish-status="success" align-center>
+              <el-step title="草稿" :description="fmtTime(row.createdAt)" />
+              <el-step title="已提交" :description="fmtTime(row.submittedAt)" />
+              <el-step title="护士长接收" :description="fmtTime(row.acceptedAt)" />
+              <el-step title="待床位" />
+              <el-step title="已入院" />
+            </el-steps>
+            <el-alert
+              v-if="row.status === 'REJECTED'"
+              type="error" show-icon :closable="false"
+              :title="`已被拒收：${row.rejectReason || '未填写原因'}`"
+            />
+            <el-alert
+              v-else-if="row.status === 'CANCELLED'"
+              type="info" show-icon :closable="false"
+              :title="`已取消：${row.cancelReason || '未填写原因'}`"
+            />
+            <el-descriptions :column="3" border size="small">
+              <el-descriptions-item label="申请号">{{ row.applyNo }}</el-descriptions-item>
+              <el-descriptions-item label="初步诊断">{{ row.preliminaryDiagnosisName || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="申请医生">{{ row.applicantDoctorId }}</el-descriptions-item>
+              <el-descriptions-item label="入院理由" :span="3">{{ row.admissionReason }}</el-descriptions-item>
+              <el-descriptions-item label="隔离">{{ row.isolationRequired ? (row.isolationType || '需要') : '不需要' }}</el-descriptions-item>
+              <el-descriptions-item label="绿色通道">{{ row.greenChannel ? '是' : '否' }}</el-descriptions-item>
+              <el-descriptions-item label="更新时间">{{ fmtTime(row.updatedAt) }}</el-descriptions-item>
+            </el-descriptions>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column prop="patientId" label="患者" width="110" />
       <el-table-column prop="applyNo" label="申请号" min-width="160" />
-      <el-table-column prop="patientId" label="患者" width="100" />
-      <el-table-column prop="sourceType" label="来源" width="120" />
+      <el-table-column label="来源" width="120">
+        <template #default="{ row }">{{ SOURCE_LABELS[row.sourceType] || row.sourceType }}</template>
+      </el-table-column>
       <el-table-column prop="status" label="状态" width="120">
         <template #default="{ row }">
-          <el-tag>{{ row.status }}</el-tag>
+          <el-tag :type="row.status === 'ADMITTED' ? 'success' : row.status === 'SUBMITTED' ? 'warning' : row.status === 'REJECTED' || row.status === 'CANCELLED' ? 'danger' : 'info'">{{ STATUS_LABELS[row.status] || row.status }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="admissionReason" label="入院理由" min-width="180" />
@@ -343,6 +395,8 @@ async function cancel(row: AdmissionApplication) {
 </template>
 
 <style scoped>
+.detail { display: grid; gap: 14px; padding: 8px 16px; }
+.scope-hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
 .toolbar {
   display: flex;
   flex-wrap: wrap;
