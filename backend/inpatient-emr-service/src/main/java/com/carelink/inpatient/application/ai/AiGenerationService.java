@@ -1091,6 +1091,10 @@ public class AiGenerationService {
             case "presentIllness" -> firstNonBlank(
                     aiSectionText(aiSections, secrets, "presentIllness"), aiDraft, rowPresent);
             case "pastHistory" -> {
+                if (ConsultationRules.INPATIENT.equals(row.getEmrCategory())
+                        && ConsultationRules.blank(row.getPastHistory())) {
+                    yield "";
+                }
                 String aiPast = aiSectionText(aiSections, secrets, "pastHistory");
                 if (aiPast.isBlank() || unsafePastHistoryClaim(aiPast, allergyStatus)) {
                     yield rowPast;
@@ -1144,7 +1148,8 @@ public class AiGenerationService {
             return false;
         }
         for (String forbidden : List.of(
-                "无过敏", "无已知", "否认过敏", "否认药物过敏", "无药物过敏", "无食物过敏", "平素体健")) {
+                "无过敏", "无已知", "否认过敏", "否认药物过敏", "无药物过敏", "无食物过敏", "平素体健",
+                "无既往史", "既往体健", "否认既往史", "无特殊病史", "未见特殊病史", "无其他病史")) {
             if (text.contains(forbidden)) {
                 return true;
             }
