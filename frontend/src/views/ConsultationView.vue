@@ -30,6 +30,15 @@ const readonly = computed(() => isConsultationReadonly(page.current.value?.statu
 const visibleTemplates = computed(() => templatesForConsultationTrack(page.templates.value, page.category.value))
 const linkedRecordId = computed(() =>
   page.generation.value?.recordId || page.current.value?.emrRecordId || null)
+const latestHistoryRecord = computed(() => page.historyRecords.value[0] ?? null)
+const selectedHistoryRecord = computed(() => {
+  const records = page.historyRecords.value
+  if (records.length === 0) {
+    return null
+  }
+  return records.find((record) => record.recordId === page.selectedHistoryRecordId.value)
+    ?? records[0]
+})
 
 function pastHistoryModeLabel(mode: string | null | undefined): string {
   return mode === 'AI_FUNCTION_CALLING' ? 'AI Function Calling 总结' : '规则提取（本地降级）'
@@ -101,6 +110,7 @@ onUnmounted(() => {
 async function reload() {
   try {
     await page.load()
+    await page.loadHistoryTimeline()
     if (!readonly.value && page.form.pastHistory.trim() === '') {
       await page.extractPastHistory({ silent: true })
     }
@@ -236,10 +246,99 @@ function goOutpatientStation() {
         </div>
       </section>
 
-      <div class="status-banner" :class="statusTone" role="status" aria-live="polite">
-        <span class="status-dot"></span>
-        <span>{{ statusText }}</span>
-      </div>
+      <div class="consultation-split">
+        <aside class="history-pane section-card">
+          <div class="section-title">
+            既往记录 · 病情变化对照
+            <span class="section-subtitle">左：上一次及历史 · 右：本次问诊</span>
+          </div>
+          <div class="section-body history-body">
+            <p class="history-compare-tip">
+              左栏用于对比上一次及历史记录，右栏填写本次问诊，关注主诉、现病史、初步诊断等病情变化。
+            </p>
+            <div v-if="page.historyLoading.value" class="history-state">
+              正在加载既往记录…
+            </div>
+            <div v-else-if="page.historyError.value" class="history-error">
+              <span>{{ page.historyError.value }}</span>
+              <el-button size="small" link type="primary" @click="page.loadHistoryTimeline()">
+                重试
+              </el-button>
+            </div>
+            <div v-else-if="!page.historyRecords.value.length" class="history-empty">
+              暂未获取到既往记录
+            </div>
+            <template v-else>
+              <article v-if="selectedHistoryRecord" class="history-selected-card">
+                <div class="history-selected-head">
+                  <el-tag
+                    size="small"
+                    :type="selectedHistoryRecord.recordId === latestHistoryRecord?.recordId ? 'success' : 'info'"
+                  >
+                    {{ selectedHistoryRecord.recordId === latestHistoryRecord?.recordId ? '上一次' : '历史记录' }}
+                  </el-tag>
+                  <span class="history-date">
+                    {{ selectedHistoryRecord.recordDate || '日期未知' }}
+                  </span>
+                  <span class="history-title">
+                    {{ selectedHistoryRecord.title || selectedHistoryRecord.recordType || '历史病历' }}
+                  </span>
+                  <el-tag v-if="selectedHistoryRecord.status" size="small" type="info">
+                    {{ selectedHistoryRecord.status }}
+                  </el-tag>
+                </div>
+                <p class="history-summary">
+                  {{ selectedHistoryRecord.summary || '暂无摘要内容' }}
+                </p>
+                <div class="history-selected-actions">
+                  <el-button
+                    size="small"
+                    type="primary"
+                    plain
+                    :disabled="!selectedHistoryRecord.recordId"
+                    @click="openFullRecord(selectedHistoryRecord.recordId)"
+                  >
+                    查看完整病历
+                  </el-button>
+                </div>
+              </article>
+              <div class="history-list-head">更早记录 / 历史记录</div>
+              <ul class="history-list">
+                <li v-for="record in page.historyRecords.value" :key="record.recordId">
+                  <button
+                    type="button"
+                    class="history-item"
+                    :class="{ 'is-selected': record.recordId === page.selectedHistoryRecordId.value }"
+                    @click="page.selectHistoryRecord(record.recordId)"
+                  >
+                    <span class="history-item-date">{{ record.recordDate || '日期未知' }}</span>
+                    <span class="history-item-main">
+                      {{ record.title || record.recordType || '历史病历' }}
+                    </span>
+                    <el-tag
+                      v-if="record.recordId === latestHistoryRecord?.recordId"
+                      size="small"
+                      type="success"
+                    >
+                      上一次
+                    </el-tag>
+                  </button>
+                </li>
+              </ul>
+              <div class="history-compare-note">
+                对比提示：左栏用于对比上一次/历史记录，右栏填写本次问诊，关注主诉、现病史、初步诊断等病情变化。
+              </div>
+            </template>
+          </div>
+        </aside>
+
+        <section class="current-pane">
+          <div class="current-pane-title">本次问诊</div>
+
+          <div class="status-banner" :class="statusTone" role="status" aria-live="polite">
+            <span class="status-dot"></span>
+            <span>{{ statusText }}</span>
+          </div>
 
       <el-alert
         v-if="page.errorMessage.value"
@@ -494,6 +593,8 @@ function goOutpatientStation() {
           </div>
         </div>
       </section>
+        </section>
+      </div>
       <EmrFullRecordDrawer :viewer="fullViewer" @edit="editFullRecord" />
     </div>
   </AppShell>
@@ -508,6 +609,192 @@ function goOutpatientStation() {
 
 .context-card {
   margin-bottom: 0;
+}
+
+.consultation-split {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.35fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.history-pane {
+  position: sticky;
+  top: 16px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.history-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.history-compare-tip {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.history-state,
+.history-empty {
+  padding: 18px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.history-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklch, var(--warning) 35%, var(--border));
+  border-radius: 10px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
+}
+
+.history-selected-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid color-mix(in oklch, var(--accent) 28%, var(--border));
+  border-radius: 10px;
+  background: var(--accent-light);
+}
+
+.history-selected-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.history-date {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.history-title {
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-summary {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.history-selected-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.history-list-head {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.history-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.history-item:hover {
+  border-color: var(--accent);
+}
+
+.history-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.history-item-date {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.history-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-compare-note {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.current-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.current-pane-title {
+  color: var(--fg);
+  font: 600 13px/1.2 var(--font-display);
+}
+
+@media (max-width: 960px) {
+  .consultation-split {
+    grid-template-columns: 1fr;
+  }
+
+  .history-pane {
+    position: static;
+  }
 }
 
 .patient-context-bar {

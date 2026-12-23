@@ -27,6 +27,10 @@ import {
 } from './clinicalAsync'
 import { invalidVitalMessages } from '../utils/physicalExam'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
+import {
+  normalizeConsultationHistory,
+  type ConsultationHistoryRecord,
+} from '../components/consultation/consultationHistory'
 
 const AI_FIELDS: Array<[keyof ConsultationForm, string]> = [
   ['chiefComplaint', '主诉'],
@@ -99,6 +103,10 @@ export function useConsultations() {
   const extractingPastHistory = ref(false)
   const pastHistoryTrace = ref<PastHistoryTrace | null>(null)
   const pastHistoryError = ref('')
+  const historyRecords = ref<ConsultationHistoryRecord[]>([])
+  const historyLoading = ref(false)
+  const historyError = ref('')
+  const selectedHistoryRecordId = ref('')
   const errorMessage = ref('')
   const form = reactive<ConsultationForm>({
     chiefComplaint: '',
@@ -112,14 +120,25 @@ export function useConsultations() {
   const generateBag: WriteKeyBag = emptyWriteKey()
   const cancelBag: WriteKeyBag = emptyWriteKey()
   const pastHistoryWriteBag: WriteKeyBag = emptyWriteKey()
+  const historyWriteBag: WriteKeyBag = emptyWriteKey()
   const requests = createAsyncScope()
   const polls = createAsyncScope()
   const lookups = createAsyncScope()
   const pastHistoryScope = createAsyncScope()
+  const historyScope = createAsyncScope()
   let pollTimer: ReturnType<typeof setTimeout> | null = null
 
   function scopeId(): string {
     return category.value === 'INPATIENT' ? encounterId.value.trim() : registrationId.value.trim()
+  }
+
+  function clearHistoryState() {
+    nextAsyncToken(historyScope)
+    resetWriteKey(historyWriteBag)
+    historyRecords.value = []
+    selectedHistoryRecordId.value = ''
+    historyError.value = ''
+    historyLoading.value = false
   }
 
   function clearTimer() {
@@ -162,6 +181,7 @@ export function useConsultations() {
   watch([category, encounterId, registrationId], () => {
     invalidateRequests()
     nextAsyncToken(polls)
+    clearHistoryState()
     clearTimer()
   }, { flush: 'sync' })
 
@@ -170,9 +190,11 @@ export function useConsultations() {
     disposeAsyncScope(polls)
     disposeAsyncScope(lookups)
     disposeAsyncScope(pastHistoryScope)
+    disposeAsyncScope(historyScope)
     loading.value = false
     saving.value = false
     extractingPastHistory.value = false
+    historyLoading.value = false
     pastHistoryTrace.value = null
     pastHistoryError.value = ''
     clearTimer()
@@ -528,6 +550,72 @@ export function useConsultations() {
     }
   }
 
+  async function loadHistoryTimeline(): Promise<void> {
+    const track = category.value
+    const id = scopeId()
+    if (!id) {
+      clearHistoryState()
+      return
+    }
+    const token = nextAsyncToken(historyScope)
+    const alive = () => asyncScopeAllows(
+      historyScope,
+      token,
+      category.value === track && scopeId() === id,
+    )
+    historyLoading.value = true
+    historyError.value = ''
+    const key = stableWriteKey(historyWriteBag, {
+      action: 'loadHistoryTimeline',
+      track,
+      id,
+    })
+    const body: EmrHistoryToolRequestBody = track === 'INPATIENT'
+      ? {
+          encounterId: id,
+          args: {
+            encounterId: id,
+            synthesizePastHistory: 'false',
+          },
+        }
+      : {
+          args: {
+            registrationId: id,
+            synthesizePastHistory: 'false',
+          },
+        }
+    try {
+      const execution = await aiApi.executeEmrHistoryTool(body, key)
+      if (!alive()) {
+        return
+      }
+      resetWriteKey(historyWriteBag)
+      const records = normalizeConsultationHistory(execution.result ?? {})
+      historyRecords.value = records
+      const selectedExists = records.some(
+        (record) => record.recordId === selectedHistoryRecordId.value,
+      )
+      if (!selectedExists) {
+        selectedHistoryRecordId.value = records[0]?.recordId ?? ''
+      }
+    } catch (error) {
+      if (alive()) {
+        historyError.value = toErrorMessage(error, '既往记录加载失败')
+      }
+    } finally {
+      if (asyncScopeAllows(historyScope, token, true)) {
+        historyLoading.value = false
+      }
+    }
+  }
+
+  function selectHistoryRecord(recordId: string): void {
+    const id = String(recordId ?? '').trim()
+    if (historyRecords.value.some((record) => record.recordId === id)) {
+      selectedHistoryRecordId.value = id
+    }
+  }
+
   function applyPastHistoryDraft(mode: 'append' | 'replace') {
     const trace = pastHistoryTrace.value
     if (!trace) {
@@ -565,6 +653,7 @@ export function useConsultations() {
   function resetDraft() {
     invalidateRequests()
     nextAsyncToken(polls)
+    clearHistoryState()
     clearTimer()
     resetWriteKey(pastHistoryWriteBag)
     extractingPastHistory.value = false
@@ -594,11 +683,17 @@ export function useConsultations() {
     extractingPastHistory,
     pastHistoryTrace,
     pastHistoryError,
+    historyRecords,
+    historyLoading,
+    historyError,
+    selectedHistoryRecordId,
     errorMessage,
     form,
     lockedTrack,
     loadLookups,
     load,
+    loadHistoryTimeline,
+    selectHistoryRecord,
     saveDraft,
     saveAndGenerate,
     cancelGeneration,
