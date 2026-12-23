@@ -12,6 +12,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMap
 import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.interfaces.rest.PageResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.session.SqlSession;
@@ -67,7 +68,8 @@ public class NursingQueryService {
             int page,
             int size
     ) {
-        AuthenticatedActor actor = ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireRole(
+                RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER);
         long wardKey = NursingRules.parseId(wardId, "病区编号");
         LocalDate day = NursingRules.dateOrToday(date, clock);
         String shift = NursingRules.optionalOneOf(shiftCode, NursingRules.SHIFTS, "班次");
@@ -90,7 +92,8 @@ public class NursingQueryService {
     }
 
     public List<NurseWorkload> workload(String wardId, String date, String shiftCode) {
-        AuthenticatedActor actor = ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireRole(
+                RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER);
         long wardKey = NursingRules.parseId(wardId, "病区编号");
         LocalDate day = NursingRules.dateOrToday(date, clock);
         String shift = NursingRules.optionalOneOf(shiftCode, NursingRules.SHIFTS, "班次");

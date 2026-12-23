@@ -60,12 +60,13 @@ export function rolePermissions(
   const qc = has('QC_OFFICER')
   return {
     showClinicalNav: clinicalNav,
-    // 导航按住院职责划分：医生线全临床；护理线床位/医嘱校对/护理/交接，
-    // 护士长另加接收与出院结算；质控只留质控看板与病历只读。
+    // 导航按住院职责划分：医生线全临床但不下发护理任务；护理线床位/医嘱校对/
+    // 护理任务与工作量/交接，护士长另加接收与出院结算；质控只留质控看板、护理
+    // 任务只读与病历只读。
     navAdmissions: doctor || has('HEAD_NURSE'),
     navBeds: doctor || nurseLine,
     navOrders: doctor || nurseLine,
-    navNursing: doctor || nurseLine,
+    navNursing: nurseLine || qc,
     navEmr: doctor || nurseLine || qc,
     navQc: doctor || qc,
     navDischarge: doctor || has('HEAD_NURSE'),

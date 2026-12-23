@@ -30,6 +30,7 @@ declare module 'vue-router' {
     requiresAdmin?: boolean
     requiresDoctor?: boolean
     requiresClinical?: boolean
+    requiresNursing?: boolean
     workstation?: WorkstationMode | 'SHARED'
     title?: string
   }
@@ -76,7 +77,7 @@ export const routes: RouteRecordRaw[] = [
     path: '/nursing',
     name: 'nursing',
     component: NursingWorkbenchView,
-    meta: { workstation: 'INPATIENT', title: '护理任务与工作量' },
+    meta: { requiresNursing: true, workstation: 'INPATIENT', title: '护理任务与工作量' },
   },
   {
     path: '/config',
@@ -127,6 +128,7 @@ interface GuardMeta {
   requiresAdmin?: boolean
   requiresDoctor?: boolean
   requiresClinical?: boolean
+  requiresNursing?: boolean
   workstation?: WorkstationMode | 'SHARED'
 }
 
@@ -177,6 +179,9 @@ function deniedTargetFor(meta: GuardMeta, auth: ReturnType<typeof useAuthStore>)
   if (!clinicalRouteAllowed(meta, flags)) {
     return auth.roles.includes('ADMIN') ? '/config' : '/'
   }
+  if (meta.requiresNursing && !flags.navNursing) {
+    return auth.roles.includes('ADMIN') ? '/config' : '/'
+  }
   if (meta.requiresDoctor && !flags.canManageConsultations) {
     return '/'
   }
@@ -219,6 +224,9 @@ export function applyAuthGuards(router: Router): void {
     }
     const flags = rolePermissions(auth.roles, auth.workspace)
     if (!clinicalRouteAllowed(to.meta, flags)) {
+      return auth.roles.includes('ADMIN') ? '/config' : '/'
+    }
+    if (to.meta.requiresNursing && !flags.navNursing) {
       return auth.roles.includes('ADMIN') ? '/config' : '/'
     }
     if (to.meta.requiresDoctor && !flags.canManageConsultations) {
