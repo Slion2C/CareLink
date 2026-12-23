@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import WorkbenchDashboard from '@/components/WorkbenchDashboard.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useWorkbench } from '@/composables/useWorkbench'
@@ -211,6 +212,13 @@ async function acceptDoctor(assignmentId: string, version?: number) {
       <el-card shadow="never"><strong>{{ workbench.pendingAcceptCount.value }}</strong><span>待接收</span></el-card>
       <el-card shadow="never"><strong>{{ workbench.emptyBedCount.value }}</strong><span>空床</span></el-card>
     </div>
+    <WorkbenchDashboard
+      :in-hospital="workbench.inHospitalCount.value"
+      :pre-admission="workbench.preAdmissionCount.value"
+      :pending-accept="workbench.pendingAcceptCount.value"
+      :empty-beds="workbench.emptyBedCount.value"
+      :encounters="workbench.encounters.value"
+    />
     <el-table :data="workbench.encounters.value" row-key="encounterId" @row-click="openRow">
       <el-table-column prop="inpatientNo" label="住院号" min-width="180" />
       <el-table-column prop="patientId" label="患者" width="100" />
