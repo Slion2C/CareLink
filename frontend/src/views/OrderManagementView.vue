@@ -18,6 +18,11 @@ import {
   handleOrderItemKeydown,
   resolveItemNameChange,
 } from '@/components/orders/orderItemInteraction'
+import {
+  createOrderCreateCoordinator,
+  filterOrderPatientCards,
+} from '@/components/orders/orderPatientCards'
+import type { Encounter } from '@/api/encounters'
 import { classifyVerifyFailure, useOrders, type Order, type OrderCreateRequest } from '@/composables/useOrders'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { orderActionVisibility } from '@/composables/useOrders'
@@ -33,28 +38,36 @@ const cancelOpen = ref(false)
 const rejectOpen = ref(false)
 const activeOrder = ref<Order | null>(null)
 const reason = ref('')
-const form = reactive<OrderCreateRequest>({
-  orderType: 'LONG',
-  startTime: new Date().toISOString(),
-  source: 'MANUAL',
-  debtBypassFlag: false,
-  isVerbal: false,
-  items: [
-    {
-      itemType: 'DRUG',
-      itemCode: '',
-      itemName: '',
-      quantity: 1,
-      unit: '瓶',
-      unitPrice: 0,
-      frequencyCode: 'BID',
-      routeCode: 'IVGTT',
-      durationDays: 1,
-      highRisk: false,
-      skinTestRequired: false,
-    },
-  ],
-})
+const patientKeyword = ref('')
+const wardFilter = ref('')
+const openingEncounterId = ref<string | null>(null)
+
+function createDefaultOrderForm(): OrderCreateRequest {
+  return {
+    orderType: 'LONG',
+    startTime: new Date().toISOString(),
+    source: 'MANUAL',
+    debtBypassFlag: false,
+    isVerbal: false,
+    items: [
+      {
+        itemType: 'DRUG',
+        itemCode: '',
+        itemName: '',
+        quantity: 1,
+        unit: '瓶',
+        unitPrice: 0,
+        frequencyCode: 'BID',
+        routeCode: 'IVGTT',
+        durationDays: 1,
+        highRisk: false,
+        skinTestRequired: false,
+      },
+    ],
+  }
+}
+
+const form = reactive<OrderCreateRequest>(createDefaultOrderForm())
 
 const ROUTE_OPTIONS = [
   { value: 'IVGTT', label: '静脉滴注 IVGTT' },
@@ -294,9 +307,66 @@ const orderSummary = computed(() => ({
   pending: orders.orders.value.filter((o) => o.status === 'PENDING_VERIFY').length,
   returned: orders.orders.value.filter((o) => o.status === 'RETURNED').length,
 }))
+const filteredPatientEncounters = computed(() => filterOrderPatientCards(
+  orders.encounters.value,
+  { keyword: patientKeyword.value, wardId: wardFilter.value },
+))
+const wardOptions = computed(() => {
+  const wardIds = new Set<string>()
+  for (const encounter of orders.encounters.value) {
+    const id = String(encounter.wardId ?? '').trim()
+    if (id) {
+      wardIds.add(id)
+    }
+  }
+  return [...wardIds].sort((left, right) => left.localeCompare(right))
+})
 const selectedEncounter = computed(
   () => orders.encounters.value.find((item) => item.encounterId === orders.selectedEncounterId.value) ?? null,
 )
+const createDialogTitle = computed(() => (
+  selectedEncounter.value
+    ? `开立医嘱 · ${selectedEncounter.value.inpatientNo} ${selectedEncounter.value.patientId}`
+    : '开立医嘱'
+))
+
+function resetCreateForm() {
+  if (itemBlurTimer) {
+    clearTimeout(itemBlurTimer)
+    itemBlurTimer = null
+  }
+  applyingCompletion = true
+  try {
+    Object.assign(form, createDefaultOrderForm())
+  } finally {
+    applyingCompletion = false
+  }
+  highlightedSuggestionIndex.value = 0
+  itemSuggestionsClosed.value = true
+}
+
+const createOpenCoordinator = createOrderCreateCoordinator({
+  getSelectedEncounterId: () => orders.selectedEncounterId.value,
+  setSelectedEncounterId: (encounterId) => {
+    orders.selectedEncounterId.value = encounterId
+  },
+  getOpeningEncounterId: () => openingEncounterId.value,
+  setOpeningEncounterId: (encounterId) => {
+    openingEncounterId.value = encounterId
+  },
+  loadOrders: () => orders.loadOrders(),
+  getErrorMessage: () => orders.errorMessage.value,
+  onError: (message) => {
+    ElMessage.error(message)
+  },
+  resetCreateForm: () => resetCreateForm(),
+  clearPreviewPlans: () => {
+    orders.previewPlans.value = []
+  },
+  openCreateDialog: () => {
+    createOpen.value = true
+  },
+})
 
 const TYPE_LABELS: Record<string, string> = { LONG: '长期', STAT: '临时', PRN: '备用' }
 const STATUS_LABELS: Record<string, string> = {
@@ -370,12 +440,26 @@ onMounted(async () => {
 })
 
 async function changeEncounter(encounterId: string) {
+  createOpenCoordinator.invalidatePending()
   orders.selectedEncounterId.value = encounterId
   try {
     await orders.loadOrders()
   } catch {
     ElMessage.error(orders.errorMessage.value || '医嘱列表加载失败')
   }
+}
+
+async function openCreateFor(encounter: Encounter) {
+  orders.selectedEncounterId.value = encounter.encounterId
+  await createOpenCoordinator.openCreateFor(encounter.encounterId)
+}
+
+async function openCreateForSelected() {
+  const encounterId = orders.selectedEncounterId.value
+  if (!encounterId) {
+    return
+  }
+  await createOpenCoordinator.openCreateFor(encounterId)
 }
 
 async function applyFilter() {
@@ -498,26 +582,101 @@ async function confirmReject() {
   <AppShell title="住院医嘱">
     <div class="orders">
       <section class="orders__main">
-        <div class="orders__toolbar">
-          <el-select
-            :model-value="orders.selectedEncounterId.value"
-            placeholder="选择在院患者"
-            filterable
-            style="width: 280px"
-            @change="changeEncounter"
+        <section v-loading="orders.loading.value" class="patient-cards" aria-label="患者卡片">
+          <div class="patient-cards-head">
+            <h2>患者卡片</h2>
+            <span class="patient-cards-count">
+              {{ filteredPatientEncounters.length }} / {{ orders.encounters.value.length }} 位患者
+            </span>
+          </div>
+          <div class="patient-card-filters">
+            <el-input
+              v-model.trim="patientKeyword"
+              clearable
+              placeholder="筛选患者：住院号 / 患者编号 / 诊断 / 病区 / 床位 / 医生"
+              style="width: 340px"
+            />
+            <el-select v-model="wardFilter" clearable placeholder="筛选病区" style="width: 180px">
+              <el-option
+                v-for="wardId in wardOptions"
+                :key="wardId"
+                :label="`病区 ${wardId}`"
+                :value="wardId"
+              />
+            </el-select>
+          </div>
+          <article
+            v-if="orders.selectedEncounterId.value && !selectedEncounter"
+            class="patient-card-item patient-card-item--preset is-selected"
           >
-            <el-option
-              v-for="item in orders.encounters.value"
-              :key="item.encounterId"
-              :label="`${item.inpatientNo} ${item.admissionDiagnosisName || item.patientId}`"
-              :value="item.encounterId"
-            />
-            <el-option
-              v-if="orders.selectedEncounterId.value && !selectedEncounter"
-              :label="`指定住院 ${orders.selectedEncounterId.value}`"
-              :value="orders.selectedEncounterId.value"
-            />
-          </el-select>
+            <div class="patient-card-top">
+              <strong class="patient-card-no">当前指定住院 {{ orders.selectedEncounterId.value }}</strong>
+              <el-tag type="warning" size="small">未在当前患者列表</el-tag>
+            </div>
+            <div class="patient-card-meta">
+              该住院记录不在当前已加载的在院患者列表中，仍可直接为其开立医嘱。
+            </div>
+            <div class="patient-card-foot">
+              <span />
+              <el-button
+                v-if="canManageOrders"
+                type="primary"
+                size="small"
+                :loading="openingEncounterId === orders.selectedEncounterId.value"
+                :disabled="openingEncounterId === orders.selectedEncounterId.value"
+                @click.stop="openCreateForSelected"
+              >开立医嘱</el-button>
+            </div>
+          </article>
+          <p v-if="orders.encounters.value.length === 0" class="patient-cards-empty">
+            暂无在院患者
+          </p>
+          <p v-else-if="filteredPatientEncounters.length === 0" class="patient-cards-empty">
+            没有匹配的患者卡片
+          </p>
+          <div v-else class="patient-card-grid">
+            <article
+              v-for="encounter in filteredPatientEncounters"
+              :key="encounter.encounterId"
+              class="patient-card-item"
+              :class="{ 'is-selected': encounter.encounterId === orders.selectedEncounterId.value }"
+              @click="changeEncounter(encounter.encounterId)"
+            >
+              <div class="patient-card-top">
+                <strong class="patient-card-no">{{ encounter.inpatientNo }}</strong>
+                <el-tag
+                  v-if="encounter.status === 'IN_HOSPITAL'"
+                  type="success"
+                  size="small"
+                >在院</el-tag>
+              </div>
+              <div class="patient-card-meta">
+                患者 {{ encounter.patientId }}
+                <span v-if="encounter.admissionTime">
+                  · 入院 {{ encounter.admissionTime.slice(0, 10) }}
+                </span>
+              </div>
+              <div class="patient-card-diagnosis">
+                {{ encounter.admissionDiagnosisName || '未填写诊断' }}
+              </div>
+              <div class="patient-card-meta">
+                病区 {{ encounter.wardId || '未分配' }} · 床位 {{ encounter.bedId || '未分床' }}
+              </div>
+              <div class="patient-card-foot">
+                <span />
+                <el-button
+                  v-if="canManageOrders"
+                  type="primary"
+                  size="small"
+                  :loading="openingEncounterId === encounter.encounterId"
+                  :disabled="openingEncounterId === encounter.encounterId"
+                  @click.stop="openCreateFor(encounter)"
+                >开立医嘱</el-button>
+              </div>
+            </article>
+          </div>
+        </section>
+        <div class="orders__toolbar">
           <el-select v-model="orders.statusFilter.value" clearable placeholder="状态" style="width: 140px" @change="applyFilter">
             <el-option label="草稿" value="DRAFT" />
             <el-option label="待校对" value="PENDING_VERIFY" />
@@ -532,7 +691,6 @@ async function confirmReject() {
             <el-option label="临时" value="STAT" />
             <el-option label="备用" value="PRN" />
           </el-select>
-          <el-button v-if="canManageOrders" type="primary" @click="createOpen = true">开立医嘱</el-button>
         </div>
         <el-alert v-if="orders.errorMessage.value" :title="orders.errorMessage.value" type="error" show-icon />
         <div v-if="selectedEncounter" class="patient-banner">
@@ -544,7 +702,7 @@ async function confirmReject() {
           <el-tag v-if="orderSummary.returned" type="danger" size="small">已驳回 {{ orderSummary.returned }}</el-tag>
         </div>
         <div v-loading="orders.loading.value" class="groups">
-          <p v-if="!orders.orders.value.length" class="empty">暂无医嘱，点击右上角开立医嘱</p>
+          <p v-if="!orders.orders.value.length" class="empty">暂无医嘱，可在患者卡片中点击开立医嘱</p>
           <section v-for="group in groupedOrders" :key="group.type" class="group">
             <h3>{{ group.label }} <small>{{ group.items.length }} 条</small></h3>
             <article
@@ -587,7 +745,7 @@ async function confirmReject() {
       </aside>
     </div>
 
-    <el-dialog v-model="createOpen" title="开立医嘱" width="640px" align-center>
+    <el-dialog v-model="createOpen" :title="createDialogTitle" width="640px" align-center>
       <el-form label-width="96px">
         <el-form-item label="类型">
           <el-select v-model="form.orderType">
@@ -777,6 +935,123 @@ async function confirmReject() {
   margin-bottom: 12px;
 }
 
+.patient-cards {
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.patient-cards-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.patient-cards-head h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--fg);
+}
+
+.patient-cards-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.patient-card-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.patient-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.patient-card-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.patient-card-item:hover {
+  border-color: var(--accent);
+}
+
+.patient-card-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-light);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.patient-card-item--preset {
+  max-width: 340px;
+  margin-bottom: 10px;
+  border-style: dashed;
+}
+
+.patient-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.patient-card-no {
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.patient-card-meta {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.patient-card-diagnosis {
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.patient-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.patient-cards-empty {
+  margin: 0;
+  padding: 22px 8px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
 .muted { color: var(--muted); font-size: 13px; }
 .patient-banner {
   display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
@@ -917,6 +1192,12 @@ async function confirmReject() {
 
 @media (max-width: 960px) {
   .orders {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .patient-card-grid {
     grid-template-columns: 1fr;
   }
 }
