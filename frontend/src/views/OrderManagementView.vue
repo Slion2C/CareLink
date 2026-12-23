@@ -4,10 +4,15 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import {
+  ORDER_ITEM_CATALOG,
+  ORDER_ITEM_TYPES,
+  ORDER_ITEM_TYPE_LABELS,
   completeOrderItem,
+  orderItemTypeLabel,
   suggestOrderItems,
   type OrderItemCompletion,
   type OrderItemTemplate,
+  type OrderItemType,
 } from '@/components/orders/orderItemCatalog'
 import {
   handleOrderItemKeydown,
@@ -69,6 +74,15 @@ const FREQUENCY_OPTIONS = [
   { value: 'QOD', label: '隔日一次 QOD' },
 ] as const
 
+const NON_DRUG_ITEM_TYPES: readonly OrderItemType[] = [
+  'LAB', 'EXAM', 'TREATMENT', 'NURSING', 'BED', 'CONSULT',
+]
+
+function currentItemType(): OrderItemType {
+  const raw = form.items[0]?.itemType
+  return ORDER_ITEM_TYPES.includes(raw as OrderItemType) ? raw as OrderItemType : 'DRUG'
+}
+
 const itemSuggestionsClosed = ref(false)
 const highlightedSuggestionIndex = ref(0)
 const suggestionListRef = ref<HTMLUListElement | null>(null)
@@ -83,7 +97,8 @@ const itemSuggestions = computed<OrderItemTemplate[]>(() => {
   if (!keyword) {
     return []
   }
-  return suggestOrderItems(keyword, 8)
+  const itemType = currentItemType()
+  return suggestOrderItems(keyword, 8, itemType)
 })
 
 const itemCompletionPreview = computed<OrderItemCompletion | null>(() => {
@@ -91,7 +106,8 @@ const itemCompletionPreview = computed<OrderItemCompletion | null>(() => {
   if (!keyword) {
     return null
   }
-  const completion = completeOrderItem(keyword)
+  const itemType = currentItemType()
+  const completion = completeOrderItem(keyword, 8, itemType)
   return completion.source === 'none' ? null : completion
 })
 
@@ -115,6 +131,10 @@ function routeLabel(code: string) {
   return ROUTE_OPTIONS.find((option) => option.value === code)?.label ?? code
 }
 
+function routePreviewLabel(code: string) {
+  return code ? routeLabel(code) : '不适用（非药品项目）'
+}
+
 function frequencyLabel(code: string) {
   return FREQUENCY_OPTIONS.find((option) => option.value === code)?.label ?? code
 }
@@ -129,6 +149,7 @@ function applyCompletion(completion: OrderItemCompletion) {
   }
   applyingCompletion = true
   try {
+    item.itemType = completion.itemType
     item.itemName = completion.itemName
     item.itemCode = completion.itemCode
     item.routeCode = completion.routeCode
@@ -151,7 +172,8 @@ watch(
     }
     highlightedSuggestionIndex.value = 0
     itemSuggestionsClosed.value = false
-    const decision = resolveItemNameChange(value)
+    const itemType = currentItemType()
+    const decision = resolveItemNameChange(value, itemType)
     if (decision.clearItemCode) {
       if (form.items[0]) {
         form.items[0].itemCode = ''
@@ -167,8 +189,42 @@ watch(
   { flush: 'sync' },
 )
 
+watch(
+  () => form.items[0]?.itemType ?? 'DRUG',
+  (value) => {
+    if (applyingCompletion) {
+      return
+    }
+    highlightedSuggestionIndex.value = 0
+    itemSuggestionsClosed.value = false
+    const item = form.items[0]
+    if (!item) {
+      return
+    }
+    const nextType = ORDER_ITEM_TYPES.includes(value as OrderItemType)
+      ? value as OrderItemType
+      : 'DRUG'
+    if (NON_DRUG_ITEM_TYPES.includes(nextType)) {
+      item.routeCode = ''
+    } else if (!item.routeCode) {
+      item.routeCode = 'IVGTT'
+    }
+    const currentCode = (item.itemCode ?? '').trim().toLowerCase()
+    if (!currentCode) {
+      return
+    }
+    const template = ORDER_ITEM_CATALOG.find(
+      (row) => row.itemCode.trim().toLowerCase() === currentCode,
+    )
+    if (template && template.itemType !== nextType) {
+      item.itemCode = ''
+    }
+  },
+  { flush: 'sync' },
+)
+
 function applySuggestion(item: OrderItemTemplate) {
-  applyCompletion(completeOrderItem(item.itemName))
+  applyCompletion(completeOrderItem(item.itemName, 8, item.itemType))
   itemSuggestionsClosed.value = true
 }
 
@@ -179,7 +235,8 @@ function onItemNameFocus() {
   }
   if (itemSuggestionsClosed.value) {
     const keyword = (form.items[0]?.itemName ?? '').trim()
-    if (keyword && suggestOrderItems(keyword, 1).length) {
+    const itemType = currentItemType()
+    if (keyword && suggestOrderItems(keyword, 1, itemType).length) {
       itemSuggestionsClosed.value = false
     }
   }
@@ -204,6 +261,7 @@ function onItemNameKeydown(event: KeyboardEvent) {
     itemName: form.items[0]?.itemName ?? '',
     suggestions: itemSuggestions.value,
     highlightedIndex: highlightedSuggestionIndex.value,
+    itemType: currentItemType(),
   })
   if (outcome.highlightedIndex !== highlightedSuggestionIndex.value) {
     highlightedSuggestionIndex.value = outcome.highlightedIndex
@@ -541,6 +599,16 @@ async function confirmReject() {
         <el-form-item label="开始时间">
           <el-input v-model="form.startTime" />
         </el-form-item>
+        <el-form-item label="项目类别">
+          <el-select v-model="form.items[0].itemType" style="width: 220px">
+            <el-option
+              v-for="type in ORDER_ITEM_TYPES"
+              :key="type"
+              :label="ORDER_ITEM_TYPE_LABELS[type]"
+              :value="type"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="项目名称">
           <div class="order-name-field">
             <div class="order-name-input-wrap">
@@ -576,10 +644,12 @@ async function confirmReject() {
                   :aria-selected="index === highlightedSuggestionIndex"
                   @mousedown.prevent="applySuggestion(item)"
                 >
+                  <span class="suggestion-type">[{{ orderItemTypeLabel(item.itemType) }}]</span>
                   <span class="suggestion-name">{{ item.itemName }}</span>
                   <span class="suggestion-code">{{ item.itemCode }}</span>
                   <span class="suggestion-meta">
-                    {{ routeLabel(item.routeCode) }} · {{ frequencyLabel(item.frequencyCode) }}
+                    {{ item.itemType === 'DRUG' ? routeLabel(item.routeCode) : '途径不适用' }} ·
+                    {{ frequencyLabel(item.frequencyCode) }}
                   </span>
                 </li>
               </ul>
@@ -587,9 +657,10 @@ async function confirmReject() {
             <div class="completion-hint">
               <span>按 <kbd>Tab</kbd> 补全</span>
               <span v-if="itemCompletionPreview" class="completion-preview">
-                补全预览：{{ itemCompletionPreview.itemName }} ·
+                补全预览：[{{ orderItemTypeLabel(itemCompletionPreview.itemType) }}]
+                {{ itemCompletionPreview.itemName }} ·
                 {{ itemCompletionPreview.itemCode }} ·
-                {{ routeLabel(itemCompletionPreview.routeCode) }} ·
+                {{ routePreviewLabel(itemCompletionPreview.routeCode) }} ·
                 {{ frequencyLabel(itemCompletionPreview.frequencyCode) }}
               </span>
             </div>
@@ -602,14 +673,24 @@ async function confirmReject() {
           />
         </el-form-item>
         <el-form-item label="途径">
-          <el-select v-model="form.items[0].routeCode" placeholder="选择途径" style="width: 220px">
-            <el-option
-              v-for="option in ROUTE_OPTIONS"
-              :key="option.value"
-              :label="option.label"
-              :value="option.value"
-            />
-          </el-select>
+          <div class="route-field">
+            <el-select
+              v-model="form.items[0].routeCode"
+              :disabled="form.items[0].itemType !== 'DRUG'"
+              :placeholder="form.items[0].itemType === 'DRUG' ? '选择途径' : '非药品项目不适用'"
+              style="width: 220px"
+            >
+              <el-option
+                v-for="option in ROUTE_OPTIONS"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
+            <span v-if="form.items[0].itemType !== 'DRUG'" class="muted">
+              非药品项目不适用给药途径
+            </span>
+          </div>
         </el-form-item>
         <el-form-item label="频次">
           <el-select v-model="form.items[0].frequencyCode" placeholder="选择频次" style="width: 220px">
@@ -779,6 +860,13 @@ async function confirmReject() {
   color: var(--accent, #0d7a5f);
 }
 
+.suggestion-type {
+  color: var(--accent, #0d7a5f);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .suggestion-name {
   font-size: 13px;
   font-weight: 600;
@@ -818,6 +906,13 @@ async function confirmReject() {
 
 .completion-preview {
   color: var(--accent, #0d7a5f);
+}
+
+.route-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 @media (max-width: 960px) {

@@ -32,7 +32,11 @@ describe('Order Item Completion Contract', () => {
     for (const item of ORDER_ITEM_CATALOG) {
       expect(item.itemCode.trim()).not.toBe('')
       expect(item.itemName.trim()).not.toBe('')
-      expect(ROUTE_CODES).toContain(item.routeCode)
+      if (item.itemType === 'DRUG') {
+        expect(ROUTE_CODES).toContain(item.routeCode)
+      } else {
+        expect(item.routeCode).toBe('')
+      }
       expect(LONG_FREQUENCY_CODES).toContain(item.frequencyCode)
       expect(item.unit.trim()).not.toBe('')
       expect(item.unitPrice).toBeGreaterThanOrEqual(0)

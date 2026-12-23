@@ -3,6 +3,7 @@ import {
   completeOrderItem,
   type OrderItemCompletion,
   type OrderItemTemplate,
+  type OrderItemType,
 } from './orderItemCatalog'
 
 export interface OrderItemKeyEventLike {
@@ -16,6 +17,7 @@ export interface OrderItemKeyContext {
   itemName: string
   suggestions: readonly OrderItemTemplate[]
   highlightedIndex: number
+  itemType?: OrderItemType
 }
 
 export type OrderItemKeyAction =
@@ -41,18 +43,24 @@ export function isImeComposing(event: Pick<OrderItemKeyEventLike, 'isComposing' 
  * 同步自动补全仅允许命中完整药品全名或唯一项目编码；
  * 别名/简称只进入候选列表，必须由 Tab/Enter/点击显式确认，避免连续输入被中途改写。
  */
-export function isSyncAutoCompletionKeyword(keyword: string): boolean {
+export function isSyncAutoCompletionKeyword(
+  keyword: string,
+  itemType?: OrderItemType,
+): boolean {
   const normalized = (keyword ?? '').trim().toLowerCase()
   if (!normalized) {
     return false
   }
-  const exactNames = ORDER_ITEM_CATALOG.filter(
+  const catalog = itemType
+    ? ORDER_ITEM_CATALOG.filter((template) => template.itemType === itemType)
+    : ORDER_ITEM_CATALOG
+  const exactNames = catalog.filter(
     (template) => template.itemName.trim().toLowerCase() === normalized,
   )
   if (exactNames.length === 1) {
     return true
   }
-  const exactCodes = ORDER_ITEM_CATALOG.filter(
+  const exactCodes = catalog.filter(
     (template) => template.itemCode.trim().toLowerCase() === normalized,
   )
   return exactCodes.length === 1
@@ -63,15 +71,18 @@ export interface OrderItemNameChangeDecision {
   clearItemCode: boolean
 }
 
-export function resolveItemNameChange(keyword: string): OrderItemNameChangeDecision {
+export function resolveItemNameChange(
+  keyword: string,
+  itemType?: OrderItemType,
+): OrderItemNameChangeDecision {
   const trimmed = (keyword ?? '').trim()
   if (!trimmed) {
     return { completion: null, clearItemCode: true }
   }
-  if (!isSyncAutoCompletionKeyword(trimmed)) {
+  if (!isSyncAutoCompletionKeyword(trimmed, itemType)) {
     return { completion: null, clearItemCode: false }
   }
-  const completion = completeOrderItem(trimmed)
+  const completion = completeOrderItem(trimmed, 8, itemType)
   return {
     completion: completion.source === 'none' ? null : completion,
     clearItemCode: false,
@@ -107,7 +118,7 @@ export function handleOrderItemKeydown(
     if (!keyword.trim()) {
       return base
     }
-    const completion = completeOrderItem(keyword)
+    const completion = completeOrderItem(keyword, 8, context.itemType)
     if (completion.source === 'none') {
       return base
     }
@@ -123,7 +134,7 @@ export function handleOrderItemKeydown(
   if (event.key === 'Enter') {
     if (suggestions.length > 0) {
       const selected = suggestions[safeIndex] ?? suggestions[0]
-      const completion = completeOrderItem(selected.itemName)
+      const completion = completeOrderItem(selected.itemName, 8, context.itemType)
       if (completion.source === 'none') {
         return base
       }
@@ -140,7 +151,7 @@ export function handleOrderItemKeydown(
     if (!keyword.trim()) {
       return base
     }
-    const completion = completeOrderItem(keyword)
+    const completion = completeOrderItem(keyword, 8, context.itemType)
     if (completion.source === 'none') {
       return base
     }

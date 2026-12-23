@@ -125,6 +125,7 @@ describe('Order item completion behavior', () => {
 
     const empty = completeOrderItem('   ')
     expect(empty).toEqual({
+      itemType: 'DRUG',
       itemName: '',
       itemCode: '',
       routeCode: '',
@@ -141,11 +142,20 @@ describe('Order item completion behavior', () => {
   it('keeps all catalog and inferred items on supported long-order routes/frequencies and preserves UI completion wiring', () => {
     expect(ORDER_ITEM_CATALOG.length).toBeGreaterThanOrEqual(12)
     for (const template of ORDER_ITEM_CATALOG) {
-      expect(VALID_ROUTES).toContain(template.routeCode)
+      if (template.itemType === 'DRUG') {
+        expect(VALID_ROUTES).toContain(template.routeCode)
+      } else {
+        expect(template.routeCode).toBe('')
+      }
       expect(VALID_FREQUENCIES).toContain(template.frequencyCode)
       const completed = completeOrderItem(template.itemName)
       expect(completed.source).toBe('catalog')
-      expect(VALID_ROUTES).toContain(completed.routeCode)
+      expect(completed.itemType).toBe(template.itemType)
+      if (template.itemType === 'DRUG') {
+        expect(VALID_ROUTES).toContain(completed.routeCode)
+      } else {
+        expect(completed.routeCode).toBe('')
+      }
       expect(VALID_FREQUENCIES).toContain(completed.frequencyCode)
     }
 
@@ -164,6 +174,7 @@ describe('Order item completion behavior', () => {
     for (const name of customNames) {
       const completed = completeOrderItem(name)
       expect(completed.source).toBe('heuristic')
+      expect(completed.itemType).toBe('DRUG')
       expect(VALID_ROUTES).toContain(completed.routeCode)
       expect(VALID_FREQUENCIES).toContain(completed.frequencyCode)
       expect(completed.itemCode).toMatch(/^ORD-[A-Z0-9]+$/)
