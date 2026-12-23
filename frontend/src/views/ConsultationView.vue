@@ -25,7 +25,7 @@ const pageTitle = computed(() => {
 })
 const templateCode = ref('')
 const recordDate = ref(new Date().toISOString().slice(0, 10))
-const missing = computed(() => validateConsultationForAi(page.form))
+const missing = computed(() => validateConsultationForAi(page.form, page.category.value))
 const readonly = computed(() => isConsultationReadonly(page.current.value?.status))
 const visibleTemplates = computed(() => templatesForConsultationTrack(page.templates.value, page.category.value))
 const linkedRecordId = computed(() =>
@@ -111,7 +111,9 @@ async function reload() {
   try {
     await page.load()
     await page.loadHistoryTimeline()
-    if (!readonly.value && page.form.pastHistory.trim() === '') {
+    if (page.category.value !== 'INPATIENT'
+        && !readonly.value
+        && page.form.pastHistory.trim() === '') {
       await page.extractPastHistory({ silent: true })
     }
   } catch (error) {
@@ -200,7 +202,8 @@ function goOutpatientStation() {
               <span class="patient-context-meta">{{ contextSummary }}</span>
             </div>
             <div class="patient-context-complaint">
-              主诉：{{ page.form.chiefComplaint.trim() || '待填写' }}
+              {{ page.category.value === 'INPATIENT' ? '病情变化' : '主诉' }}：
+              {{ page.form.chiefComplaint.trim() || '待填写' }}
             </div>
           </div>
           <div class="patient-context-actions">
@@ -356,31 +359,38 @@ function goOutpatientStation() {
       <section class="section-card">
         <div class="section-title">
           结构化问诊记录
-          <span class="section-subtitle">{{ readonly ? '已锁定 · 只读' : '门诊 / 住院双轨锁定' }}</span>
+          <span class="section-subtitle">
+            <template v-if="page.category.value === 'INPATIENT'">住院病程 · 病情变化记录 · </template>
+            {{ readonly ? '已锁定 · 只读' : '门诊 / 住院双轨锁定' }}
+          </span>
         </div>
         <div class="section-body">
           <div class="consult-form-grid" :class="{ 'is-readonly': readonly }">
             <label class="form-field form-field--full">
-              <span class="required">主诉</span>
+              <span class="required">{{ page.category.value === 'INPATIENT' ? '病情变化' : '主诉' }}</span>
               <textarea
                 v-model="page.form.chiefComplaint"
                 :disabled="readonly"
                 rows="2"
                 maxlength="1000"
-                placeholder="患者主要症状、持续时间…"
+                :placeholder="page.category.value === 'INPATIENT'
+                  ? '本次病情变化、出现或加重时间…'
+                  : '患者主要症状、持续时间…'"
               ></textarea>
             </label>
             <label class="form-field form-field--full">
-              <span>现病史</span>
+              <span>{{ page.category.value === 'INPATIENT' ? '病情变化经过' : '现病史' }}</span>
               <textarea
                 v-model="page.form.presentIllness"
                 :disabled="readonly"
                 rows="3"
                 maxlength="2000"
-                placeholder="起病情况、症状演变、诊疗经过…"
+                :placeholder="page.category.value === 'INPATIENT'
+                  ? '起病/变化时间、诱因、演变过程、目前病情及诊疗经过…'
+                  : '起病情况、症状演变、诊疗经过…'"
               ></textarea>
             </label>
-            <div class="form-field form-field--full">
+            <div v-if="page.category.value !== 'INPATIENT'" class="form-field form-field--full">
               <div class="past-history-box" :class="{ 'is-readonly': readonly }">
                 <div class="past-history-head">
                   <span class="past-history-label">既往史</span>
@@ -497,30 +507,34 @@ function goOutpatientStation() {
               </div>
             </div>
             <div class="form-field form-field--full">
-              <span>体格检查</span>
+              <span>{{ page.category.value === 'INPATIENT' ? '生命体征与体格检查' : '体格检查' }}</span>
               <PhysicalExamEditor
                 v-model="page.form.physicalExam"
                 :disabled="readonly"
               />
             </div>
             <label class="form-field">
-              <span>初步诊断</span>
+              <span>{{ page.category.value === 'INPATIENT' ? '目前诊断' : '初步诊断' }}</span>
               <textarea
                 v-model="page.form.initialDiagnosis"
                 :disabled="readonly"
                 rows="2"
                 maxlength="1000"
-                placeholder="初步诊断意见…"
+                :placeholder="page.category.value === 'INPATIENT'
+                  ? '目前诊断意见…'
+                  : '初步诊断意见…'"
               ></textarea>
             </label>
             <label class="form-field">
-              <span>问诊备注</span>
+              <span>{{ page.category.value === 'INPATIENT' ? '处理计划与查房意见' : '问诊备注' }}</span>
               <textarea
                 v-model="page.form.note"
                 :disabled="readonly"
                 rows="2"
                 maxlength="2000"
-                placeholder="其他需要记录的信息…"
+                :placeholder="page.category.value === 'INPATIENT'
+                  ? '处理计划、医嘱调整及上级医师查房意见…'
+                  : '其他需要记录的信息…'"
               ></textarea>
             </label>
           </div>

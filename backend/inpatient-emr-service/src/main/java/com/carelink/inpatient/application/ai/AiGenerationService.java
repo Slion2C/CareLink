@@ -1222,6 +1222,15 @@ public class AiGenerationService {
     }
 
     private static void requireComplete(ConsultationRecordEntity row) {
+        if (ConsultationRules.INPATIENT.equals(row.getEmrCategory())) {
+            if (ConsultationRules.blank(row.getChiefComplaint())
+                    || ConsultationRules.blank(row.getPresentIllness())
+                    || ConsultationRules.blank(row.getInitialDiagnosis())) {
+                throw new DomainExceptions.AiOutputValidationException(
+                        "住院问诊需填写病情变化、病情变化经过和目前诊断后方可发起 AI 生成");
+            }
+            return;
+        }
         if (ConsultationRules.blank(row.getChiefComplaint())
                 || ConsultationRules.blank(row.getPresentIllness())
                 || ConsultationRules.blank(row.getPastHistory())

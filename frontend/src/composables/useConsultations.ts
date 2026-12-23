@@ -39,8 +39,20 @@ const AI_FIELDS: Array<[keyof ConsultationForm, string]> = [
   ['initialDiagnosis', '初步诊断'],
 ]
 
-export function validateConsultationForAi(form: ConsultationForm): string[] {
-  return AI_FIELDS.filter(([key]) => form[key].trim().length === 0).map(([, label]) => label)
+const INPATIENT_AI_FIELDS: Array<[keyof ConsultationForm, string]> = [
+  ['chiefComplaint', '病情变化'],
+  ['presentIllness', '病情变化经过'],
+  ['initialDiagnosis', '目前诊断'],
+]
+
+export type ConsultationTrack = 'INPATIENT' | 'OUTPATIENT'
+
+export function validateConsultationForAi(
+  form: ConsultationForm,
+  category: ConsultationTrack = 'OUTPATIENT',
+): string[] {
+  const fields = category === 'INPATIENT' ? INPATIENT_AI_FIELDS : AI_FIELDS
+  return fields.filter(([key]) => form[key].trim().length === 0).map(([, label]) => label)
 }
 
 export function isConsultationReadonly(status: string | null | undefined): boolean {
@@ -338,7 +350,7 @@ export function useConsultations() {
   }
 
   async function saveAndGenerate(templateCode: string, recordType: string, recordDate: string) {
-    const missing = validateConsultationForAi(form)
+    const missing = validateConsultationForAi(form, category.value)
     if (missing.length > 0) {
       safeMessage('warning', `生成前请补全：${missing.join('、')}`)
       return
