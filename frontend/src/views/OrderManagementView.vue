@@ -41,10 +41,34 @@ const form = reactive<OrderCreateRequest>({
   ],
 })
 
+const groupedOrders = computed(() =>
+  ['LONG', 'STAT', 'PRN']
+    .map((type) => ({
+      type,
+      label: { LONG: '长期医嘱', STAT: '临时医嘱', PRN: '备用医嘱' }[type],
+      items: orders.orders.value.filter((o) => o.orderType === type),
+    }))
+    .filter((g) => g.items.length),
+)
+const orderSummary = computed(() => ({
+  active: orders.orders.value.filter((o) => o.status === 'ACTIVE').length,
+  pending: orders.orders.value.filter((o) => o.status === 'PENDING_VERIFY').length,
+  returned: orders.orders.value.filter((o) => o.status === 'RETURNED').length,
+}))
 const selectedEncounter = computed(
   () => orders.encounters.value.find((item) => item.encounterId === orders.selectedEncounterId.value) ?? null,
 )
 
+const TYPE_LABELS: Record<string, string> = { LONG: '长期', STAT: '临时', PRN: '备用' }
+const STATUS_LABELS: Record<string, string> = {
+  DRAFT: '草稿', PENDING_VERIFY: '待护士校对', ACTIVE: '执行中', COMPLETED: '已完成',
+  STOPPED: '已停止', RETURNED: '已驳回', CANCELLED: '已取消',
+}
+function orderContent(order: Order) {
+  return (order.items ?? [])
+    .map((i) => [i.itemName, i.dosage, i.routeCode, i.frequencyCode].filter(Boolean).join(' '))
+    .join('；') || '—'
+}
 function hasItemFlag(order: Order, flag: 'highRisk' | 'skinTestRequired') {
   return (order.items ?? []).some((item) => Boolean(item[flag]))
 }
@@ -272,37 +296,59 @@ async function confirmReject() {
           <el-button v-if="canManageOrders" type="primary" @click="createOpen = true">开立医嘱</el-button>
         </div>
         <el-alert v-if="orders.errorMessage.value" :title="orders.errorMessage.value" type="error" show-icon />
-        <el-table v-loading="orders.loading.value" :data="orders.orders.value" row-key="orderId">
-          <el-table-column prop="orderNo" label="医嘱号" min-width="160" />
-          <el-table-column prop="orderType" label="类型" width="90" />
-          <el-table-column prop="status" label="状态" width="130" />
-          <el-table-column label="标记" min-width="180">
-            <template #default="{ row }">
-              <el-tag v-if="hasItemFlag(row, 'highRisk')" type="danger" size="small">高危</el-tag>
-              <el-tag v-if="hasItemFlag(row, 'skinTestRequired')" type="warning" size="small">皮试</el-tag>
-              <el-tag v-if="row.isVerbal" size="small">口头</el-tag>
-              <el-tag v-if="row.debtBypassFlag" type="info" size="small">免欠费</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" min-width="280">
-            <template #default="{ row }">
-              <el-button link @click="showPlans(row)">执行计划</el-button>
-              <el-button v-if="actions(row).canSubmit" link :disabled="orders.saving.value" @click="submit(row)">提交</el-button>
-              <el-button v-if="actions(row).canVerify" link type="success" :disabled="orders.saving.value" @click="verify(row)">校对通过</el-button>
-              <el-button v-if="actions(row).canReject" link type="warning" @click="openReason(row, 'reject')">驳回</el-button>
-              <el-button v-if="actions(row).canStop" link type="danger" @click="openReason(row, 'stop')">停嘱</el-button>
-              <el-button v-if="actions(row).canCancel" link @click="openReason(row, 'cancel')">取消</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+        <div v-if="selectedEncounter" class="patient-banner">
+          <strong>{{ selectedEncounter.inpatientNo }}</strong>
+          <span>患者 {{ selectedEncounter.patientId }}</span>
+          <span>{{ selectedEncounter.admissionDiagnosisName || '未填写诊断' }}</span>
+          <el-tag type="success" size="small">执行中 {{ orderSummary.active }}</el-tag>
+          <el-tag type="warning" size="small">待校对 {{ orderSummary.pending }}</el-tag>
+          <el-tag v-if="orderSummary.returned" type="danger" size="small">已驳回 {{ orderSummary.returned }}</el-tag>
+        </div>
+        <div v-loading="orders.loading.value" class="groups">
+          <p v-if="!orders.orders.value.length" class="empty">暂无医嘱，点击右上角开立医嘱</p>
+          <section v-for="group in groupedOrders" :key="group.type" class="group">
+            <h3>{{ group.label }} <small>{{ group.items.length }} 条</small></h3>
+            <article
+              v-for="row in group.items"
+              :key="row.orderId"
+              class="order-card"
+              :class="`is-${row.status.toLowerCase()}`"
+            >
+              <div class="order-main">
+                <strong>{{ orderContent(row) }}</strong>
+                <el-tag v-if="hasItemFlag(row, 'highRisk')" type="danger" size="small">高危</el-tag>
+                <el-tag v-if="hasItemFlag(row, 'skinTestRequired')" type="warning" size="small">皮试</el-tag>
+                <el-tag v-if="row.isVerbal" size="small">口头</el-tag>
+                <div class="muted">
+                  {{ row.orderNo }} · 开立医生 {{ row.doctorId || '—' }} ·
+                  {{ row.startTime?.replace('T', ' ').slice(0, 16) || '' }}
+                  <span v-if="row.verifiedBy"> · 校对 {{ row.verifiedBy }}</span>
+                </div>
+                <div v-if="row.status === 'RETURNED' && row.rejectReason" class="reject">驳回原因：{{ row.rejectReason }}</div>
+                <div v-if="row.status === 'STOPPED' && row.stopReason" class="muted">停嘱原因：{{ row.stopReason }}</div>
+              </div>
+              <el-tag
+                :type="row.status === 'ACTIVE' ? 'success' : row.status === 'PENDING_VERIFY' ? 'warning' : row.status === 'RETURNED' ? 'danger' : 'info'"
+              >{{ STATUS_LABELS[row.status] || row.status }}</el-tag>
+              <div class="order-actions">
+                <el-button link @click="showPlans(row)">执行计划</el-button>
+                <el-button v-if="actions(row).canSubmit" link :disabled="orders.saving.value" @click="submit(row)">提交</el-button>
+                <el-button v-if="actions(row).canVerify" link type="success" :disabled="orders.saving.value" @click="verify(row)">校对通过</el-button>
+                <el-button v-if="actions(row).canReject" link type="warning" @click="openReason(row, 'reject')">驳回</el-button>
+                <el-button v-if="actions(row).canStop" link type="danger" @click="openReason(row, 'stop')">停嘱</el-button>
+                <el-button v-if="actions(row).canCancel" link @click="openReason(row, 'cancel')">取消</el-button>
+              </div>
+            </article>
+          </section>
+        </div>
       </section>
       <aside class="orders__ai">
         <h2>AI 意图解析与医嘱安全预审</h2>
-        <p>该槽位待 Wave 4 #10 接入真实 G-04 / G-08 后启用。当前不提供模拟预审结果。</p>
+        <p>开立时自动核查过敏史与高危标记；AI 预审结果将在此展示，未接入前不提供模拟结论。</p>
       </aside>
     </div>
 
-    <el-drawer v-model="createOpen" title="开立医嘱" size="480px">
+    <el-dialog v-model="createOpen" title="开立医嘱" width="640px" align-center>
       <el-form label-width="96px">
         <el-form-item label="类型">
           <el-select v-model="form.orderType">
@@ -321,10 +367,24 @@ async function confirmReject() {
           <el-input v-model="form.items[0].itemCode" />
         </el-form-item>
         <el-form-item label="途径">
-          <el-input v-model="form.items[0].routeCode" />
+          <el-select v-model="form.items[0].routeCode" placeholder="选择途径" style="width: 200px">
+            <el-option label="静脉滴注" value="IV" />
+            <el-option label="静脉注射" value="IVP" />
+            <el-option label="口服" value="PO" />
+            <el-option label="肌内注射" value="IM" />
+            <el-option label="皮下注射" value="SC" />
+            <el-option label="雾化吸入" value="INH" />
+          </el-select>
         </el-form-item>
         <el-form-item label="频次">
-          <el-input v-model="form.items[0].frequencyCode" />
+          <el-select v-model="form.items[0].frequencyCode" placeholder="选择频次" style="width: 200px">
+            <el-option label="每日一次 QD" value="QD" />
+            <el-option label="每日两次 BID" value="BID" />
+            <el-option label="每日三次 TID" value="TID" />
+            <el-option label="每8小时 Q8H" value="Q8H" />
+            <el-option label="每12小时 Q12H" value="Q12H" />
+            <el-option label="立即一次 ST" value="ST" />
+          </el-select>
         </el-form-item>
         <el-form-item label="疗程天数">
           <el-input-number v-model="form.items[0].durationDays" :min="1" :max="30" />
@@ -351,7 +411,7 @@ async function confirmReject() {
         <el-button :loading="orders.saving.value" @click="preview">拆分预览</el-button>
         <el-button type="primary" :loading="orders.saving.value" @click="createFormal">正式开立并提交</el-button>
       </template>
-    </el-drawer>
+    </el-dialog>
 
     <el-drawer v-model="planOpen" title="执行计划" size="520px">
       <el-table :data="orders.detail.value?.executionPlans ?? []" row-key="planId">
@@ -401,6 +461,28 @@ async function confirmReject() {
   margin-bottom: 12px;
 }
 
+.muted { color: var(--muted); font-size: 13px; }
+.patient-banner {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 14px 18px; margin-bottom: 16px; border-radius: 12px;
+  background: linear-gradient(90deg, #ecf5ff, #f0f9eb); border: 1px solid var(--border);
+}
+.groups { display: grid; gap: 20px; }
+.group h3 { margin: 0 0 10px; }
+.group h3 small { color: var(--muted); font-weight: 400; }
+.order-card {
+  display: flex; align-items: center; gap: 16px;
+  padding: 14px 18px; margin-bottom: 10px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--border); border-left: 5px solid #909399;
+}
+.order-card.is-active { border-left-color: #67c23a; }
+.order-card.is-pending_verify { border-left-color: #e6a23c; }
+.order-card.is-returned { border-left-color: #f56c6c; }
+.order-card.is-stopped, .order-card.is-cancelled, .order-card.is-completed { opacity: .65; }
+.order-main { flex: 1; display: grid; gap: 4px; }
+.order-actions { display: flex; gap: 4px; }
+.empty { color: var(--muted); text-align: center; padding: 40px 0; }
+.reject { color: #f56c6c; font-size: 13px; }
 .orders__ai {
   padding: 16px;
   border: 1px dashed var(--border);
