@@ -1,4 +1,4 @@
-export type OrderItemType = 'DRUG' | 'LAB' | 'EXAM' | 'TREATMENT' | 'NURSING' | 'BED' | 'CONSULT'
+export type OrderItemType = 'DRUG' | 'LAB' | 'EXAM' | 'TREATMENT' | 'NURSING' | 'CONSULT'
 
 export const ORDER_ITEM_TYPES: readonly OrderItemType[] = [
   'DRUG',
@@ -6,7 +6,6 @@ export const ORDER_ITEM_TYPES: readonly OrderItemType[] = [
   'EXAM',
   'TREATMENT',
   'NURSING',
-  'BED',
   'CONSULT',
 ]
 
@@ -16,7 +15,6 @@ export const ORDER_ITEM_TYPE_LABELS: Record<OrderItemType, string> = {
   EXAM: '检查',
   TREATMENT: '治疗',
   NURSING: '护理',
-  BED: '床位',
   CONSULT: '会诊',
 }
 
@@ -642,46 +640,6 @@ export const ORDER_ITEM_CATALOG: readonly OrderItemTemplate[] = [
     highRisk: false,
     skinTestRequired: false,
   },
-  // ---- 床位 BED ----
-  {
-    itemCode: 'BED-STD',
-    itemName: '普通床位费',
-    aliases: ['床位费', '普通床位'],
-    itemType: 'BED',
-    routeCode: '',
-    frequencyCode: 'QD',
-    unit: '床日',
-    unitPrice: 60,
-    durationDays: 3,
-    highRisk: false,
-    skinTestRequired: false,
-  },
-  {
-    itemCode: 'BED-ICU',
-    itemName: '重症监护床位费',
-    aliases: ['ICU床位费', '重症床位'],
-    itemType: 'BED',
-    routeCode: '',
-    frequencyCode: 'QD',
-    unit: '床日',
-    unitPrice: 180,
-    durationDays: 3,
-    highRisk: false,
-    skinTestRequired: false,
-  },
-  {
-    itemCode: 'BED-EXTRA',
-    itemName: '加床床位费',
-    aliases: ['加床费', '加床'],
-    itemType: 'BED',
-    routeCode: '',
-    frequencyCode: 'QD',
-    unit: '床日',
-    unitPrice: 40,
-    durationDays: 3,
-    highRisk: false,
-    skinTestRequired: false,
-  },
   // ---- 会诊 CONSULT ----
   {
     itemCode: 'CONSULT-CARD',
@@ -856,7 +814,6 @@ function inferFrequencyCode(name: string): 'QD' | 'BID' | 'TID' | 'QOD' {
 function inferItemType(name: string): OrderItemType {
   const upper = name.toUpperCase()
   if (name.includes('会诊')) return 'CONSULT'
-  if (name.includes('床位')) return 'BED'
   if (includesAny(name, ['护理', '巡视', '翻身', '拍背', '压疮', '导管维护'])) return 'NURSING'
   if (includesAny(name, ['吸氧', '雾化治疗', '换药', '清创', '导尿', '灌肠', '穿刺', '理疗', '心电监护', '治疗'])) {
     return 'TREATMENT'
@@ -876,7 +833,6 @@ function inferItemType(name: string): OrderItemType {
 function inferUnit(name: string, itemType: OrderItemType): string {
   if (itemType === 'LAB' || itemType === 'EXAM') return '项'
   if (itemType === 'TREATMENT' || itemType === 'NURSING') return '次'
-  if (itemType === 'BED') return '床日'
   if (itemType === 'CONSULT') return '科'
   if (includesAny(name, ['注射液', '注射用', '雾化'])) return '支'
   if (name.includes('片')) return '片'
@@ -892,6 +848,9 @@ export function completeOrderItem(
 ): OrderItemCompletion {
   const trimmed = (keyword ?? '').trim()
   if (!trimmed) {
+    return emptyCompletion(itemType)
+  }
+  if (trimmed.includes('床位')) {
     return emptyCompletion(itemType)
   }
   const normalized = trimmed.toLowerCase()

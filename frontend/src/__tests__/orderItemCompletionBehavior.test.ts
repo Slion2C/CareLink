@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   ORDER_ITEM_CATALOG,
+  ORDER_ITEM_TYPES,
+  ORDER_ITEM_TYPE_LABELS,
   completeOrderItem,
   suggestOrderItems,
 } from '../components/orders/orderItemCatalog'
@@ -140,7 +142,12 @@ describe('Order item completion behavior', () => {
   })
 
   it('keeps all catalog and inferred items on supported long-order routes/frequencies and preserves UI completion wiring', () => {
-    expect(ORDER_ITEM_CATALOG.length).toBeGreaterThanOrEqual(12)
+    expect(ORDER_ITEM_CATALOG).toHaveLength(50)
+    expect([...ORDER_ITEM_TYPES]).toEqual(['DRUG', 'LAB', 'EXAM', 'TREATMENT', 'NURSING', 'CONSULT'])
+    expect((ORDER_ITEM_TYPES as readonly string[])).not.toContain('BED')
+    expect(Object.keys(ORDER_ITEM_TYPE_LABELS)).not.toContain('BED')
+    expect(ORDER_ITEM_CATALOG.some((item) => (item.itemType as string) === 'BED' || item.itemName.includes('床位')))
+      .toBe(false)
     for (const template of ORDER_ITEM_CATALOG) {
       if (template.itemType === 'DRUG') {
         expect(VALID_ROUTES).toContain(template.routeCode)
@@ -315,5 +322,35 @@ describe('Order item completion behavior', () => {
     expect(escape.action).toBe('close')
     expect(escape.closeSuggestions).toBe(true)
     expect(preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('removes BED templates and never suggests or auto-completes bed items', () => {
+    expect((ORDER_ITEM_TYPES as readonly string[])).not.toContain('BED')
+    expect(ORDER_ITEM_CATALOG.some((item) => (item.itemType as string) === 'BED')).toBe(false)
+    expect(ORDER_ITEM_CATALOG.some((item) => /床位/.test(item.itemName))).toBe(false)
+
+    expect(suggestOrderItems('床位')).toEqual([])
+    expect(suggestOrderItems('床位费')).toEqual([])
+    expect(suggestOrderItems('普通床位费')).toEqual([])
+    expect(suggestOrderItems('重症监护床位费')).toEqual([])
+
+    for (const keyword of ['床位', '床位费', '普通床位费', '重症监护床位费']) {
+      const completed = completeOrderItem(keyword)
+      expect(completed.source).toBe('none')
+      expect(completed.itemCode).toBe('')
+      expect(completed.itemName).toBe('')
+      expect(completed.routeCode).toBe('')
+      expect(completed.frequencyCode).toBe('')
+      expect(completed.unitPrice).toBe(0)
+      expect(completed.durationDays).toBe(1)
+      expect(completed.highRisk).toBe(false)
+      expect(completed.skinTestRequired).toBe(false)
+      expect(completed.itemType).not.toBe('BED')
+    }
+    expect(completeOrderItem('床位', 8, 'NURSING')).toMatchObject({
+      source: 'none',
+      itemCode: '',
+      itemType: 'NURSING',
+    })
   })
 })

@@ -75,7 +75,7 @@ const FREQUENCY_OPTIONS = [
 ] as const
 
 const NON_DRUG_ITEM_TYPES: readonly OrderItemType[] = [
-  'LAB', 'EXAM', 'TREATMENT', 'NURSING', 'BED', 'CONSULT',
+  'LAB', 'EXAM', 'TREATMENT', 'NURSING', 'CONSULT',
 ]
 
 function currentItemType(): OrderItemType {

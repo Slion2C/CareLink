@@ -17,7 +17,7 @@ import {
 
 const VALID_FREQUENCIES = ['QD', 'BID', 'TID', 'QOD']
 const EXPECTED_TYPES: OrderItemType[] = [
-  'DRUG', 'LAB', 'EXAM', 'TREATMENT', 'NURSING', 'BED', 'CONSULT',
+  'DRUG', 'LAB', 'EXAM', 'TREATMENT', 'NURSING', 'CONSULT',
 ]
 const EXPECTED_LABELS: Record<OrderItemType, string> = {
   DRUG: '药品',
@@ -25,14 +25,20 @@ const EXPECTED_LABELS: Record<OrderItemType, string> = {
   EXAM: '检查',
   TREATMENT: '治疗',
   NURSING: '护理',
-  BED: '床位',
   CONSULT: '会诊',
 }
 
 describe('Order item category coverage behavior', () => {
-  it('covers all 7 categories with >=2 unique templates, Chinese labels and unknown type passthrough', () => {
+  it('covers 6 doctor-orderable categories with >=2 unique templates and no BED category/templates', () => {
     expect([...ORDER_ITEM_TYPES]).toEqual(EXPECTED_TYPES)
+    expect(ORDER_ITEM_TYPES).not.toContain('BED')
+    expect(Object.keys(ORDER_ITEM_TYPE_LABELS)).toEqual(EXPECTED_TYPES)
     expect(ORDER_ITEM_TYPE_LABELS).toEqual(EXPECTED_LABELS)
+    expect(ORDER_ITEM_TYPE_LABELS).not.toHaveProperty('BED')
+    expect(ORDER_ITEM_CATALOG).toHaveLength(50)
+    expect(ORDER_ITEM_CATALOG.some((item) => (item.itemType as string) === 'BED')).toBe(false)
+    expect(ORDER_ITEM_CATALOG.some((item) => /床位/.test(item.itemName))).toBe(false)
+
     for (const type of EXPECTED_TYPES) {
       expect(orderItemTypeLabel(type)).toBe(EXPECTED_LABELS[type])
       const rows = ORDER_ITEM_CATALOG.filter((item) => item.itemType === type)
@@ -54,7 +60,7 @@ describe('Order item category coverage behavior', () => {
     expect(orderItemTypeLabel('')).toBe('')
   })
 
-  it('suggestOrderItems filters categories and finds key non-drug templates by name, alias and code', () => {
+  it('suggestOrderItems filters categories, finds key non-drug items and never suggests BED items', () => {
     expect(suggestOrderItems('血常规')[0]).toMatchObject({ itemName: '血常规', itemType: 'LAB', itemCode: 'LAB-CBC' })
     expect(suggestOrderItems('血象')[0]).toMatchObject({ itemName: '血常规', itemType: 'LAB' })
     expect(suggestOrderItems('LAB-CBC')[0]).toMatchObject({ itemName: '血常规', itemType: 'LAB' })
@@ -62,8 +68,13 @@ describe('Order item category coverage behavior', () => {
     expect(suggestOrderItems('心电图')[0]).toMatchObject({ itemName: '心电图', itemType: 'EXAM' })
     expect(suggestOrderItems('低流量吸氧')[0]).toMatchObject({ itemName: '低流量吸氧', itemType: 'TREATMENT' })
     expect(suggestOrderItems('一级护理')[0]).toMatchObject({ itemName: '一级护理', itemType: 'NURSING' })
-    expect(suggestOrderItems('普通床位费')[0]).toMatchObject({ itemName: '普通床位费', itemType: 'BED' })
     expect(suggestOrderItems('心内科会诊')[0]).toMatchObject({ itemName: '心内科会诊', itemType: 'CONSULT' })
+
+    // 床位不在医生开立医嘱候选中
+    expect(suggestOrderItems('床位')).toEqual([])
+    expect(suggestOrderItems('床位费')).toEqual([])
+    expect(suggestOrderItems('普通床位费')).toEqual([])
+    expect(suggestOrderItems('重症监护床位费')).toEqual([])
 
     const nursingOnly = suggestOrderItems('护理', 10, 'NURSING')
     expect(nursingOnly.length).toBeGreaterThanOrEqual(2)
@@ -76,14 +87,13 @@ describe('Order item category coverage behavior', () => {
     expect(suggestOrderItems('血常规', 0, 'LAB')).toEqual([])
   })
 
-  it('completeOrderItem returns the right category and defaults for all 7 categories and custom heuristics', () => {
+  it('completeOrderItem returns the right 6 categories and none fallback for bed items', () => {
     const cases: Array<[string, OrderItemType, string]> = [
       ['注射用头孢呋辛钠', 'DRUG', 'IVGTT'],
       ['血常规', 'LAB', ''],
       ['胸部CT', 'EXAM', ''],
       ['低流量吸氧', 'TREATMENT', ''],
       ['一级护理', 'NURSING', ''],
-      ['普通床位费', 'BED', ''],
       ['心内科会诊', 'CONSULT', ''],
     ]
     for (const [keyword, type, route] of cases) {
@@ -96,6 +106,25 @@ describe('Order item category coverage behavior', () => {
         expect(completion.highRisk).toBe(false)
         expect(completion.skinTestRequired).toBe(false)
       }
+    }
+
+    for (const keyword of ['床位', '床位费', '普通床位费', '重症监护床位费']) {
+      const bed = completeOrderItem(keyword)
+      expect(bed.source).toBe('none')
+      expect(bed.itemCode).toBe('')
+      expect(bed.itemName).toBe('')
+      expect(bed.routeCode).toBe('')
+      expect(bed.frequencyCode).toBe('')
+      expect(bed.unitPrice).toBe(0)
+      expect(bed.durationDays).toBe(1)
+      expect(bed.highRisk).toBe(false)
+      expect(bed.skinTestRequired).toBe(false)
+      expect(bed.itemType).not.toBe('BED')
+      expect(completeOrderItem(keyword, 8, 'NURSING')).toMatchObject({
+        source: 'none',
+        itemCode: '',
+        itemType: 'NURSING',
+      })
     }
 
     const customLab = completeOrderItem('测试化验')
@@ -120,20 +149,18 @@ describe('Order item category coverage behavior', () => {
     expect(forced.highRisk).toBe(false)
     expect(forced.skinTestRequired).toBe(false)
 
-    // 类别限定模板匹配：不会把药品/其他类别模板带入当前类别
     expect(completeOrderItem('心电图', 8, 'EXAM')).toMatchObject({ itemType: 'EXAM', routeCode: '', source: 'catalog' })
     expect(completeOrderItem('测试口服片', 8, 'DRUG')).toMatchObject({ itemType: 'DRUG', routeCode: 'PO' })
-
-    // 既有药物自定义项仍推导为 DRUG
     expect(completeOrderItem('测试雾化吸入液')).toMatchObject({ itemType: 'DRUG', routeCode: 'INH' })
     expect(completeOrderItem('测试皮下注射用液')).toMatchObject({ itemType: 'DRUG', routeCode: 'SC' })
   })
 
-  it('passes itemType through interaction helpers and keeps UI category wiring intact', () => {
+  it('passes itemType through interaction helpers and keeps 6-category UI wiring without BED', () => {
     const labCompletion = resolveItemNameChange('血常规', 'LAB')
     expect(labCompletion.completion).toMatchObject({ itemType: 'LAB', itemCode: 'LAB-CBC' })
     expect(resolveItemNameChange('血常规', 'DRUG').completion).toBeNull()
     expect(resolveItemNameChange('血象', 'LAB').completion).toBeNull()
+    expect(resolveItemNameChange('床位', 'DRUG').completion).toBeNull()
 
     const preventDefault = vi.fn()
     const tab = handleOrderItemKeydown(
@@ -149,10 +176,24 @@ describe('Order item category coverage behavior', () => {
     expect(tab.completion).toMatchObject({ itemType: 'LAB', routeCode: '', source: 'heuristic' })
     expect(preventDefault).toHaveBeenCalledTimes(1)
 
+    const bedPrevent = vi.fn()
+    const bedTab = handleOrderItemKeydown(
+      { key: 'Tab', preventDefault: bedPrevent },
+      {
+        itemName: '普通床位费',
+        suggestions: [],
+        highlightedIndex: 0,
+        itemType: 'DRUG',
+      },
+    )
+    expect(bedTab.action).toBe('none')
+    expect(bedPrevent).not.toHaveBeenCalled()
+
     const view = readFileSync(resolve(__dirname, '../views/OrderManagementView.vue'), 'utf8')
     expect(view).toContain('项目类别')
     expect(view).toContain('ORDER_ITEM_TYPES')
     expect(view).toContain('ORDER_ITEM_TYPE_LABELS')
+    expect(view).not.toContain("'BED'")
     expect(view).toContain("itemType !== 'DRUG'")
     expect(view).toContain('非药品项目不适用')
     expect(view).toMatch(/suggestOrderItems\([^)]*itemType/)
