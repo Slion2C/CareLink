@@ -13,7 +13,6 @@ const route = useRoute()
 const board = useBedBoard()
 const { canRecommendBed, canManageBed, canApproveOverflowBed } = useRolePermissions()
 const statusFilter = ref('')
-const viewMode = ref<'cad' | 'card'>('cad')
 const selectedEncounterId = ref('')
 const selectedBed = ref<BedResource | null>(null)
 const releaseReason = ref('患者离床')
@@ -86,6 +85,9 @@ function pickCadBed(bed: BedInfo) {
 }
 
 const highlighted = computed(() => new Set(board.recommendations.value.map((item) => item.bedId)))
+const selectedBedEncounter = computed(
+  () => board.encounters.value.find((e) => e.encounterId === selectedBed.value?.currentEncounterId) ?? null,
+)
 const selectedEncounter = computed(
   () => board.encounters.value.find((item) => item.encounterId === selectedEncounterId.value) ?? null,
 )
@@ -266,10 +268,6 @@ async function createTemp() {
           <el-radio-group v-model="statusFilter">
             <el-radio-button v-for="item in statusOptions" :key="item || 'all'" :value="item">{{ item ? STATUS_LABELS[item] : '全部' }}</el-radio-button>
           </el-radio-group>
-          <el-radio-group v-model="viewMode">
-            <el-radio-button value="cad">CAD 平面图</el-radio-button>
-            <el-radio-button value="card">卡片</el-radio-button>
-          </el-radio-group>
           <el-button v-if="canManageBed" :disabled="board.saving.value" @click="tempOpen = true">临时加床</el-button>
         </div>
         <p class="summary">
@@ -280,7 +278,7 @@ async function createTemp() {
         </p>
         <p v-if="board.errorMessage.value" class="error">{{ board.errorMessage.value }}</p>
         <CanvasBedMap
-          v-if="viewMode === 'cad'"
+          
           floor="3F"
           :beds="cadBeds"
           :active-filter="statusFilter || 'ALL'"
@@ -290,28 +288,29 @@ async function createTemp() {
           :allergy-bed-nos="new Set()"
           @select-bed="pickCadBed"
         />
-        <div v-else v-loading="board.loading.value" class="rooms">
-          <article v-for="[roomNo, roomBeds] in rooms" :key="roomNo" class="room">
-            <h3>病房 {{ roomNo }}</h3>
-            <div class="grid">
-              <button
-                v-for="bed in roomBeds"
-                :key="bed.bedId"
-                type="button"
-                class="bed"
-                :class="[`bed--${bed.status.toLowerCase()}`, { 'bed--hot': highlighted.has(bed.bedId), 'bed--on': selectedBed?.bedId === bed.bedId }]"
-                @click="pickBed(bed)"
-              >
-                <strong>{{ bed.bedCode }}</strong>
-                <span>{{ STATUS_LABELS[bed.status] || bed.status }}</span>
-                <small v-if="bedPatient(bed)">{{ bedPatient(bed) }}</small>
-                <small v-if="bed.isAddedBed">临时加床</small>
-              </button>
-            </div>
-          </article>
-        </div>
       </section>
       <aside class="panel">
+        <template v-if="selectedBed">
+          <h3>{{ selectedBed.bedCode }} 床</h3>
+          <el-descriptions :column="1" border size="small" class="bed-detail">
+            <el-descriptions-item label="状态">{{ STATUS_LABELS[selectedBed.status] || selectedBed.status }}</el-descriptions-item>
+            <el-descriptions-item label="病房">{{ selectedBed.roomNo || selectedBed.roomId }}</el-descriptions-item>
+            <el-descriptions-item label="床型">{{ selectedBed.isAddedBed ? '临时加床' : '正式床' }}</el-descriptions-item>
+            <el-descriptions-item v-if="selectedBed.dailyFee" label="日费用">¥{{ selectedBed.dailyFee }}</el-descriptions-item>
+            <el-descriptions-item v-if="selectedBed.isLocked" label="锁床">{{ selectedBed.lockReason || '已锁定' }}</el-descriptions-item>
+            <template v-if="selectedBedEncounter">
+              <el-descriptions-item label="患者">{{ selectedBedEncounter.patientId }}</el-descriptions-item>
+              <el-descriptions-item label="住院号">{{ selectedBedEncounter.inpatientNo }}</el-descriptions-item>
+              <el-descriptions-item label="诊断">{{ selectedBedEncounter.admissionDiagnosisName || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="责任医生">{{ selectedBedEncounter.attendingDoctorId || '未分配' }}</el-descriptions-item>
+              <el-descriptions-item label="住院医师">{{ selectedBedEncounter.residentDoctorId || '未分配' }}</el-descriptions-item>
+              <el-descriptions-item label="责任护士">{{ selectedBedEncounter.primaryNurseId || '未分配' }}</el-descriptions-item>
+              <el-descriptions-item label="入院时间">{{ selectedBedEncounter.admissionTime?.replace('T', ' ').slice(0, 16) || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="预计出院">{{ selectedBedEncounter.expectedDischargeDate || '—' }}</el-descriptions-item>
+            </template>
+            <el-descriptions-item v-else label="占用">无患者</el-descriptions-item>
+          </el-descriptions>
+        </template>
         <h3>操作</h3>
         <el-select v-model="selectedEncounterId" placeholder="待分床 / 在院患者" filterable>
           <el-option
@@ -369,6 +368,7 @@ async function createTemp() {
 </template>
 
 <style scoped>
+.bed-detail { width: 100%; }
 .layout {
   display: grid;
   grid-template-columns: 1fr 280px;
@@ -435,7 +435,8 @@ async function createTemp() {
 }
 
 @media (max-width: 900px) {
-  .layout {
+  .bed-detail { width: 100%; }
+.layout {
     grid-template-columns: 1fr;
   }
 }
