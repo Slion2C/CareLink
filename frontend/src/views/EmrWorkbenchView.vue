@@ -42,6 +42,7 @@ const archiveReady = computed(() => archiveTokenAligned(
 onMounted(async () => {
   try {
     await editor.loadTemplates()
+    await editor.ensureEncounterContext()
     if (editor.store.encounterId || editor.store.registrationId) {
       await editor.loadRecords()
     }

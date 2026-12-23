@@ -2,6 +2,7 @@ import { computed, getCurrentInstance, onMounted, onUnmounted, ref, watch } from
 import { useRoute } from 'vue-router'
 import * as emrApi from '../api/emr'
 import type { EmrRecord, EmrSection } from '../api/emr'
+import { fetchEncounters } from '../api/encounters'
 import { proposeEmrArchiveTool } from '../api/ai'
 import { ApiError } from '../api/client'
 import {
@@ -246,6 +247,28 @@ export function useEmrEditor() {
       templates.value = await emrApi.fetchEmrTemplates(recordType)
     } catch (error) {
       report(error, '病历模板加载失败')
+    }
+  }
+
+  function needsEncounterContext(): boolean {
+    return store.category === 'INPATIENT'
+      && store.encounterId.trim() === ''
+      && lockedTrack.value !== 'OUTPATIENT'
+  }
+
+  async function ensureEncounterContext(): Promise<void> {
+    if (!needsEncounterContext()) {
+      return
+    }
+    try {
+      const page = await fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 50 })
+      const items = page?.items ?? []
+      const chosen = items.find((item) => item.inpatientNo === 'IP-DEMO-001') ?? items[0]
+      if (chosen && needsEncounterContext()) {
+        store.encounterId = chosen.encounterId
+      }
+    } catch {
+      // 自动选中演示患者失败不阻断病历页加载，保持原有上下文不变
     }
   }
 
@@ -698,6 +721,7 @@ export function useEmrEditor() {
     toolCallId,
     boundArchiveType,
     loadTemplates,
+    ensureEncounterContext,
     invalidateLoads,
     loadRecords,
     openRecord,

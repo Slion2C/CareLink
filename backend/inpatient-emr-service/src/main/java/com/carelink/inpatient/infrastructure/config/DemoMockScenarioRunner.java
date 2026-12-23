@@ -144,6 +144,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         seedDemoExamCatalog();
         seedAllergyProfiles();
         seedDemoInpatient();
+        seedDemoInpatientEmrRecords();
         seedDemoHistoricalEmrRecords();
     }
 
@@ -157,6 +158,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         seedDemoExamCatalog();
         seedAllergyProfiles();
         seedDemoInpatient();
+        seedDemoInpatientEmrRecords();
         seedDemoHistoricalEmrRecords();
     }
 
@@ -271,6 +273,174 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
                         new DemoSection("diagnosis", "初步诊断", "支气管哮喘")
                 )
         );
+    }
+
+    /**
+     * 本地演示在院患者 IP-DEMO-001 的 mock 住院电子病历：
+     * 1 份已签名入院记录 + 2 份草稿病程记录（幂等，按 record_no 查重存在即跳过）。
+     */
+    public void seedDemoInpatientEmrRecords() {
+        InpatientEncounterEntity encounter = encounterMapper.selectOne(
+                new LambdaQueryWrapper<InpatientEncounterEntity>()
+                        .eq(InpatientEncounterEntity::getInpatientNo, "IP-DEMO-001")
+                        .last("LIMIT 1"));
+        if (encounter == null || encounter.getId() == null) {
+            return;
+        }
+        LocalDate today = today();
+        seedInpatientRecord(
+                encounter.getId(),
+                "EMR-DEMO-INP-10001-ADM",
+                "ADMISSION",
+                "TPL_ADMISSION",
+                "入院记录（社区获得性肺炎）",
+                today.minusDays(2),
+                1,
+                "SIGNED",
+                "SIGNED",
+                "ON_TIME",
+                true,
+                List.of(
+                        new DemoSection("chiefComplaint", "主诉", "咳嗽、咳痰伴发热 3 天。"),
+                        new DemoSection("presentIllness", "现病史",
+                                "患者 3 天前受凉后出现咳嗽、咳黄痰，伴发热，最高体温 38.6℃，无胸痛及呼吸困难。"),
+                        new DemoSection("pastHistory", "既往史",
+                                "既往体健，否认高血压、糖尿病及药物过敏史。"),
+                        new DemoSection("physicalExam", "体格检查",
+                                "体温 38.2℃，脉搏 92 次/分，血压 126/78 mmHg，右下肺可闻及湿啰音。"),
+                        new DemoSection("diagnosis", "初步诊断", "社区获得性肺炎（右下肺）"),
+                        new DemoSection("treatmentPlan", "诊疗计划",
+                                "完善血常规、CRP、胸部 CT 检查；予抗感染、止咳化痰对症治疗。")
+                )
+        );
+        seedInpatientRecord(
+                encounter.getId(),
+                "EMR-DEMO-INP-10001-FIRST",
+                "FIRST_COURSE",
+                "TPL_FIRST_COURSE",
+                "首次病程记录",
+                today.minusDays(1),
+                1,
+                "DRAFT",
+                "RESIDENT_DRAFT",
+                null,
+                false,
+                List.of(
+                        new DemoSection("chiefComplaint", "病例特点",
+                                "中年男性，急性起病，咳嗽咳痰伴发热 3 天，右下肺湿啰音。"),
+                        new DemoSection("diagnosis", "初步诊断", "社区获得性肺炎（右下肺）"),
+                        new DemoSection("treatmentPlan", "诊疗计划",
+                                "完善感染指标及影像学检查，经验性抗感染治疗，观察体温及呼吸情况。")
+                )
+        );
+        seedInpatientRecord(
+                encounter.getId(),
+                "EMR-DEMO-INP-10001-ROUND",
+                "DAILY_COURSE",
+                "TPL_FIRST_COURSE",
+                "日常病程记录（入院第2天）",
+                today,
+                2,
+                "DRAFT",
+                "RESIDENT_DRAFT",
+                null,
+                false,
+                List.of(
+                        new DemoSection("chiefComplaint", "病情变化",
+                                "入院第 2 天，患者咳嗽较前减轻，体温降至 37.4℃，精神食欲改善。"),
+                        new DemoSection("physicalExam", "体格检查",
+                                "体温 37.4℃，脉搏 84 次/分，血压 122/76 mmHg，右下肺湿啰音较前减少。"),
+                        new DemoSection("diagnosis", "目前诊断", "社区获得性肺炎（右下肺）"),
+                        new DemoSection("treatmentPlan", "处理计划",
+                                "继续当前抗感染方案，明日复查血常规及 CRP。")
+                )
+        );
+    }
+
+    private void seedInpatientRecord(
+            long encounterId,
+            String recordNo,
+            String recordType,
+            String templateCode,
+            String title,
+            LocalDate recordDate,
+            int recordSeq,
+            String status,
+            String reviewStage,
+            String qcStatus,
+            boolean signed,
+            List<DemoSection> contentSections
+    ) {
+        Long existing = emrRecordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getRecordNo, recordNo));
+        if (existing != null && existing > 0) {
+            return;
+        }
+        EmrTemplateEntity template = emrTemplateMapper.selectOne(new LambdaQueryWrapper<EmrTemplateEntity>()
+                .eq(EmrTemplateEntity::getCode, templateCode)
+                .orderByDesc(EmrTemplateEntity::getId)
+                .last("LIMIT 1"));
+        long templateId = template == null || template.getId() == null ? 0L : template.getId();
+        String templateVersion = template == null || template.getTemplateVersion() == null
+                ? "1.0" : template.getTemplateVersion();
+
+        ObjectNode content = objectMapper.createObjectNode();
+        ArrayNode sections = content.putArray("sections");
+        StringBuilder plainBuilder = new StringBuilder();
+        for (DemoSection section : contentSections) {
+            sections.addObject()
+                    .put("code", section.code())
+                    .put("title", section.title())
+                    .put("content", section.content());
+            if (!plainBuilder.isEmpty()) {
+                plainBuilder.append('\n');
+            }
+            plainBuilder.append(section.title()).append("：").append(section.content());
+        }
+        String contentJson = ConfigJson.write(objectMapper, content);
+        String plainText = plainBuilder.toString();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+
+        EmrRecordEntity record = new EmrRecordEntity();
+        record.setVersion(0);
+        record.setRecordNo(recordNo);
+        record.setEncounterId(encounterId);
+        record.setPatientId(10001L);
+        record.setEmrCategory("INPATIENT");
+        record.setRegistrationId(null);
+        record.setRecordType(recordType);
+        record.setTitle(title);
+        record.setRecordDate(recordDate);
+        record.setRecordSeq(recordSeq);
+        record.setTemplateId(templateId);
+        record.setTemplateVersion(templateVersion);
+        record.setAuthorDoctorId(DEMO_ACTOR_ID);
+        record.setDepartmentId(1001L);
+        record.setStatus(status);
+        record.setCreationSource("MANUAL");
+        record.setSignedAt(signed ? now : null);
+        record.setSignedBy(signed ? DEMO_ACTOR_ID : null);
+        record.setReviewStage(reviewStage);
+        record.setQcStatus(qcStatus);
+        record.setCreatedBy(90003L);
+        record.setUpdatedBy(90003L);
+        emrRecordMapper.insert(record);
+
+        EmrRecordVersionEntity version = new EmrRecordVersionEntity();
+        version.setRecordId(record.getId());
+        version.setVersionNo(1);
+        version.setContentJson(contentJson);
+        version.setPlainText(plainText);
+        version.setContentHash(sha256Hex(contentJson));
+        version.setSource("MANUAL");
+        version.setVersionStatus(status);
+        version.setCreatedBy(90003L);
+        emrRecordVersionMapper.insert(version);
+
+        emrRecordMapper.update(null, new LambdaUpdateWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getId, record.getId())
+                .set(EmrRecordEntity::getCurrentVersionId, version.getId())
+                .set(EmrRecordEntity::getUpdatedAt, now));
     }
 
     private void seedHistoricalRecord(
