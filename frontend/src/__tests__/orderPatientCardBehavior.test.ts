@@ -5,6 +5,7 @@ import type { Encounter } from '../api/encounters'
 import {
   createOrderCreateCoordinator,
   filterOrderPatientCards,
+  resolveOrderEncounterId,
 } from '../components/orders/orderPatientCards'
 
 function deferred<T = void>() {
@@ -104,6 +105,30 @@ describe('Order patient cards behavior', () => {
     // 不修改原数组/对象
     expect(encounters).toHaveLength(3)
     expect(JSON.stringify(encounters)).toBe(snapshot)
+  })
+
+  it('resolves order page encounter by query, falls back to current/first and validates invalid preset', () => {
+    const encounters = [encounterOf({ encounterId: 'enc-1' }), encounterOf({ encounterId: 'enc-2' })]
+    // 同页 AI navigate query 变化：命中 query 指定患者
+    expect(resolveOrderEncounterId(encounters, 'enc-2', 'enc-1')).toBe('enc-2')
+    // query 无效（无权限/失效）时保留当前有效患者，不切到空患者/白屏
+    expect(resolveOrderEncounterId(encounters, 'enc-not-accessible', 'enc-1')).toBe('enc-1')
+    // query 被清空时保留当前有效患者；当前为空时回退首个患者
+    expect(resolveOrderEncounterId(encounters, '', 'enc-2')).toBe('enc-2')
+    expect(resolveOrderEncounterId(encounters, '', '')).toBe('enc-1')
+    // 初始 onMounted：有效 preset 选中对应患者；无效 preset 经存在性校验后回退首个，而非保留无效 ID
+    expect(resolveOrderEncounterId(encounters, 'enc-2')).toBe('enc-2')
+    expect(resolveOrderEncounterId(encounters, 'enc-invalid')).toBe('enc-1')
+    expect(resolveOrderEncounterId([], 'enc-1', 'enc-2')).toBe('')
+  })
+
+  it('OrderManagementView watches route.query.encounterId for same-page patient switching and validates preset', () => {
+    const view = readFileSync(resolve(__dirname, '../views/OrderManagementView.vue'), 'utf8')
+    expect(view).toContain('resolveOrderEncounterId')
+    expect(view).toContain('resolveOrderEncounterId(orders.encounters.value, preset)')
+    expect(view).toMatch(/watch\(\(\) => route\.query\.encounterId/)
+    expect(view).toContain('resolveOrderEncounterId(orders.encounters.value, preferred, orders.selectedEncounterId.value)')
+    expect(view).toContain('await changeEncounter(target)')
   })
 
   it('combines ward filter with keyword, treats blank ward as no filter and keeps original order', () => {

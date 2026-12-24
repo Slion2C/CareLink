@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { apiGet, apiPost, apiStream } from '@/api/client'
 import { fetchEmrPatients, type EmrPatientBox } from '@/api/emr'
 import { useAuthStore } from '@/stores/auth'
@@ -81,6 +81,22 @@ function argsLabel(summary: string) {
     const value = rest.join('=')
     return `${ARG_LABELS[key] || key}=${ARG_VALUE_LABELS[value] || value}`
   }).join('，')
+}
+const PATIENT_CONTEXT_ROUTES = new Set(['/emr', '/orders', '/beds', '/discharge'])
+function withPatientContextQuery(target: string, encounterId: string) {
+  if (!target || !encounterId) return target
+  const hashIndex = target.indexOf('#')
+  const hash = hashIndex >= 0 ? target.slice(hashIndex) : ''
+  const withoutHash = hashIndex >= 0 ? target.slice(0, hashIndex) : target
+  const queryIndex = withoutHash.indexOf('?')
+  const pathname = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash
+  const existingQuery = queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : ''
+  const normalizedPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  if (!PATIENT_CONTEXT_ROUTES.has(normalizedPath)) return target
+  const hasEncounterQuery = existingQuery.split('&').some((pair) => pair.split('=')[0] === 'encounterId')
+  if (hasEncounterQuery) return target
+  const separator = queryIndex < 0 ? '?' : (existingQuery ? '&' : '')
+  return `${withoutHash}${separator}encounterId=${encodeURIComponent(encounterId)}${hash}`
 }
 function cotSeconds(turn: Turn) {
   return ((turn.steps || []).reduce((sum, s) => sum + s.durationMs, 0) / 1000).toFixed(1)
@@ -397,8 +413,8 @@ async function send() {
     const rawWard = auth.wardIds?.[0] || ''
     const wardId = /^\d+$/.test(rawWard) ? rawWard : undefined
     if (contextSeq !== chatSeq) return
-    // 流式：先放一个进行中的助手气泡，步骤与回答增量实时填充
-    const liveTurn: Turn = { role: 'assistant', text: '', steps: [], cotOpen: true }
+    // 流式：先放一个进行中的助手气泡，步骤与回答增量实时填充（必须为响应式对象，直接改属性才能触发视图更新）
+    const liveTurn = reactive<Turn>({ role: 'assistant', text: '', steps: [], cotOpen: true })
     turns.value.push(liveTurn)
     let result: ChatReply | null = null
     await apiStream('/ai/assistant/chat/stream', {
@@ -434,7 +450,8 @@ async function send() {
       sessionStorage.setItem('ai-assistant-patient', finalResult.encounterId)
     }
     if (finalResult.navigateTo) {
-      await router.push(finalResult.navigateTo)
+      const target = withPatientContextQuery(finalResult.navigateTo, selectedEncounterId.value)
+      await router.push(target)
     }
     turns.value = finalResult.history.length ? finalResult.history : [...turns.value.slice(0, -1), { role: 'assistant', text: finalResult.reply }]
     if (finalResult.steps?.length) {

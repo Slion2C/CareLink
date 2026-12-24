@@ -35,10 +35,14 @@ const routerMock = vi.hoisted(() => ({
   replace: vi.fn(),
 }))
 
-vi.mock('vue-router', () => ({
-  useRoute: () => routeState,
-  useRouter: () => routerMock,
-}))
+vi.mock('vue-router', async () => {
+  const { reactive } = await import('vue')
+  const state = reactive(routeState)
+  return {
+    useRoute: () => state,
+    useRouter: () => routerMock,
+  }
+})
 
 interface HostNode {
   kind: string
@@ -468,6 +472,98 @@ describe('Bed board CAD layout behavior', () => {
     expect(html).toContain('data-ward-name="内科一病区"')
     expect(html).toContain('data-selected-bed-id="bed-501-01"')
     expect(html).toContain('data-bed-count="2"')
+    mounted.unmount()
+  })
+
+  it('BedBoardView switches occupied bed/patient on same-page query.encounterId change and falls back on invalid/cleared query', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    auth.setSession({
+      userId: '90004',
+      username: 'demo_head_nurse',
+      roles: ['HEAD_NURSE'],
+      token: 'tok-bed',
+      wardIds: ['2001'],
+      departmentId: '1001',
+      workspace: 'INPATIENT',
+    })
+    routeState.query = { encounterId: '9001' }
+    const liveRoute = reactive(routeState) as { query: Record<string, string> }
+
+    const ward: Ward = {
+      wardId: '2001',
+      wardCode: 'W01',
+      wardName: '内科一病区',
+      departmentId: '1001',
+      genderPolicy: 'MIXED',
+      isolationSupported: false,
+      status: 'ACTIVE',
+    }
+    const beds: BedResource[] = [
+      {
+        bedId: 'bed-501-01', wardId: '2001', roomId: '3001', roomNo: '501', bedCode: '501-01',
+        bedType: 'STANDARD', status: 'OCCUPIED', isAddedBed: false, currentEncounterId: '9001',
+      },
+      {
+        bedId: 'bed-502-01', wardId: '2001', roomId: '3002', roomNo: '502', bedCode: '502-01',
+        bedType: 'STANDARD', status: 'OCCUPIED', isAddedBed: false, currentEncounterId: '9002',
+      },
+    ]
+    const encounters: Encounter[] = [
+      {
+        encounterId: '9001', inpatientNo: 'IP-DEMO-001', applicationId: '101', patientId: '10001',
+        status: 'IN_HOSPITAL', admittingDepartmentId: '1001', wardId: '2001', bedId: 'bed-501-01',
+        admissionType: 'ELECTIVE', admissionDiagnosisName: '社区获得性肺炎', version: 1,
+        createdAt: '2026-12-22T00:00:00Z',
+      },
+      {
+        encounterId: '9002', inpatientNo: 'IP-DEMO-002', applicationId: '102', patientId: '10005',
+        status: 'IN_HOSPITAL', admittingDepartmentId: '1001', wardId: '2001', bedId: 'bed-502-01',
+        admissionType: 'ELECTIVE', admissionDiagnosisName: '慢阻肺急性加重', version: 1,
+        createdAt: '2026-12-22T00:00:00Z',
+      },
+    ]
+    vi.spyOn(configApi, 'fetchWards').mockResolvedValue([ward])
+    vi.spyOn(bedApi, 'fetchWardBeds').mockResolvedValue(beds)
+    vi.spyOn(encounterApi, 'fetchEncounters').mockResolvedValue({
+      items: encounters, page: 1, size: 20, total: encounters.length, pages: 1,
+    })
+
+    const mounted = captureComponent(BedBoardView)
+    const bindings = mounted.bindings
+    await vi.waitFor(() => {
+      expect(bindings.selectedEncounterId.value).toBe('9001')
+      expect(bindings.selectedBed.value?.bedId).toBe('bed-501-01')
+    })
+
+    // 同页 query 切到患者 9002：不重新挂载也能切换占用床位与待分床患者
+    liveRoute.query = { encounterId: '9002' }
+    await nextTick()
+    await vi.waitFor(() => {
+      expect(bindings.selectedEncounterId.value).toBe('9002')
+      expect(bindings.selectedBed.value?.bedId).toBe('bed-502-01')
+      expect(bindings.targetBedId.value).toBe('bed-502-01')
+    })
+
+    // 无效 query：回退当前有效患者 9002，不白屏/不清空
+    liveRoute.query = { encounterId: 'enc-not-accessible' }
+    await nextTick()
+    expect(bindings.selectedEncounterId.value).toBe('9002')
+    expect(bindings.selectedBed.value?.bedId).toBe('bed-502-01')
+
+    // 当前选择已失效时 query 仍无效：回退首个占用床位患者 9001
+    bindings.selectedEncounterId.value = 'stale-encounter'
+    liveRoute.query = { encounterId: 'another-invalid' }
+    await nextTick()
+    expect(bindings.selectedEncounterId.value).toBe('9001')
+    expect(bindings.selectedBed.value?.bedId).toBe('bed-501-01')
+
+    // query 被清空：保留当前有效患者 9001
+    liveRoute.query = {}
+    await nextTick()
+    expect(bindings.selectedEncounterId.value).toBe('9001')
+    expect(bindings.selectedBed.value?.bedId).toBe('bed-501-01')
     mounted.unmount()
   })
 

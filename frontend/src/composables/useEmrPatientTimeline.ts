@@ -14,7 +14,9 @@ import { sortEmrTimelineItems } from '../components/emr/emrPatientTimeline'
 
 export type { EmrPatientBox, EmrTimelineItem, PatientEmrTimeline } from '../api/emr'
 
-export function useEmrPatientTimeline() {
+export type PreferredEncounterIdSource = () => string | null | undefined
+
+export function useEmrPatientTimeline(preferredEncounterIdSource?: PreferredEncounterIdSource) {
   const patients = ref<EmrPatientBox[]>([])
   const loadingPatients = ref(false)
   const patientsError = ref('')
@@ -94,7 +96,34 @@ export function useEmrPatientTimeline() {
     }
   }
 
-  async function loadPatients(): Promise<void> {
+  function resolvePreferredEncounterId(preferredEncounterId?: string | null): string {
+    const raw = preferredEncounterId !== undefined && preferredEncounterId !== null
+      ? preferredEncounterId
+      : preferredEncounterIdSource?.()
+    return typeof raw === 'string' ? raw.trim() : ''
+  }
+
+  function findPreferredPatientBox(preferredEncounterId?: string | null): EmrPatientBox | null {
+    const preferred = resolvePreferredEncounterId(preferredEncounterId)
+    if (!preferred) {
+      return null
+    }
+    return patients.value.find((item) => item.encounterId === preferred) ?? null
+  }
+
+  /** 按 encounterId 切换患者盒子（AI navigate 带 query 跳转 /emr 时使用）；匹配不到返回 false。 */
+  async function selectEncounter(encounterId?: string | null): Promise<boolean> {
+    const box = findPreferredPatientBox(encounterId)
+    if (!box) {
+      return false
+    }
+    if (selectedPatientId.value !== box.patientId) {
+      await selectPatient(box)
+    }
+    return true
+  }
+
+  async function loadPatients(preferredEncounterId?: string): Promise<void> {
     const token = nextAsyncToken(patientsScope)
     loadingPatients.value = true
     patientsError.value = ''
@@ -108,8 +137,10 @@ export function useEmrPatientTimeline() {
         clearSelection()
         return
       }
+      // 优先匹配 route.query.encounterId / 传入的 preferred encounterId；匹配不到再保留现有选择或回退首个患者
+      const preferred = findPreferredPatientBox(preferredEncounterId)
       const existing = patients.value.find((item) => item.patientId === selectedPatientId.value)
-      await selectPatient(existing ?? patients.value[0])
+      await selectPatient(preferred ?? existing ?? patients.value[0])
     } catch (error) {
       if (asyncScopeAllows(patientsScope, token, true)) {
         patientsError.value = toErrorMessage(error, '患者列表加载失败')
@@ -155,6 +186,7 @@ export function useEmrPatientTimeline() {
     allergyError,
     loadPatients,
     selectPatient,
+    selectEncounter,
     refreshSelected,
     dispose,
   }

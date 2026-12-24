@@ -7,6 +7,7 @@ import { ElMessage } from 'element-plus'
 import type { BedResource } from '../api/config'
 import {
   canTransferToTargetBed,
+  resolveBedBoardEncounterId,
   resolveBedBoardOperations,
 } from '../components/beds/bedBoardOperations'
 import BedBoardView from '../views/BedBoardView.vue'
@@ -111,6 +112,22 @@ describe('Bed board operation state machine behavior', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     routeState.query = {}
+  })
+
+  it('resolves bed board encounter by query/bed/encounter existence with current/first fallback', () => {
+    const beds = [
+      bedOf({ bedId: 'bed-1', status: 'OCCUPIED', currentEncounterId: 'E1' }),
+      bedOf({ bedId: 'bed-2', status: 'OCCUPIED', currentEncounterId: 'E2' }),
+    ]
+    const encounters = [{ encounterId: 'E1' }, { encounterId: 'E2' }, { encounterId: 'E3' }]
+    expect(resolveBedBoardEncounterId(beds, encounters, 'E2', 'E1')).toBe('E2')
+    expect(resolveBedBoardEncounterId(beds, encounters, 'E3', 'E1')).toBe('E3')
+    expect(resolveBedBoardEncounterId(beds, encounters, 'invalid', 'E1')).toBe('E1')
+    expect(resolveBedBoardEncounterId(beds, encounters, '', 'E2')).toBe('E2')
+    expect(resolveBedBoardEncounterId(beds, encounters, '', '')).toBe('E1')
+    expect(resolveBedBoardEncounterId(beds, encounters, 'invalid', 'stale')).toBe('E1')
+    expect(resolveBedBoardEncounterId([], [{ encounterId: 'E9' }], 'bad', 'stale')).toBe('E9')
+    expect(resolveBedBoardEncounterId([], [], 'E1', 'E2')).toBe('')
   })
 
   it('resolves every bed state with mutually exclusive operations and role flags', () => {

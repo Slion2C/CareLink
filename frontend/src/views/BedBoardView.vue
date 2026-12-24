@@ -4,7 +4,11 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import CanvasBedMap, { type BedInfo } from '@/components/CanvasBedMap.vue'
-import { canTransferToTargetBed, resolveBedBoardOperations } from '@/components/beds/bedBoardOperations'
+import {
+  canTransferToTargetBed,
+  resolveBedBoardEncounterId,
+  resolveBedBoardOperations,
+} from '@/components/beds/bedBoardOperations'
 import { useBedBoard } from '@/composables/useBedBoard'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import type { BedResource } from '@/api/config'
@@ -129,14 +133,51 @@ onMounted(async () => {
       await board.selectWard(board.wards.value[0].wardId)
     }
     await board.loadEncounters()
-    if (selectedEncounterId.value) {
-      const matched = board.beds.value.find((b) => b.currentEncounterId === selectedEncounterId.value)
-      if (matched) {
-        pickBed(matched)
+    if (preset) {
+      selectedEncounterId.value = resolveBedBoardEncounterId(board.beds.value, board.encounters.value, preset)
+      if (selectedEncounterId.value) {
+        const matched = board.beds.value.find((b) => b.currentEncounterId === selectedEncounterId.value)
+        if (matched) {
+          pickBed(matched)
+        }
       }
     }
   } catch {
     ElMessage.error(board.errorMessage.value || '床位看板加载失败')
+  }
+})
+
+// 已在 /beds 时 AI navigate 仅改变 query 不会重挂载：监听 encounterId 变化切换占用床位/待分床患者，无效/清空时回退当前/首个患者
+watch(() => route.query.encounterId, (value) => {
+  if (!board.beds.value.length && !board.encounters.value.length) {
+    return
+  }
+  const preferred = typeof value === 'string' ? value : ''
+  const target = resolveBedBoardEncounterId(
+    board.beds.value,
+    board.encounters.value,
+    preferred,
+    selectedEncounterId.value,
+  )
+  if (!target) {
+    selectedEncounterId.value = ''
+    selectedBed.value = null
+    targetBedId.value = ''
+    return
+  }
+  const matched = board.beds.value.find((b) => b.currentEncounterId === target)
+  if (target === selectedEncounterId.value) {
+    if (matched && selectedBed.value?.bedId !== matched.bedId) {
+      pickBed(matched)
+    }
+    return
+  }
+  if (matched) {
+    pickBed(matched)
+  } else {
+    selectedEncounterId.value = target
+    selectedBed.value = null
+    targetBedId.value = ''
   }
 })
 

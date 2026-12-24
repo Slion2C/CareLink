@@ -235,6 +235,79 @@ describe('EMR patient timeline behavior', () => {
     expect(station.loadingPatients.value).toBe(false)
   })
 
+  it('loadPatients prefers route/preferred encounterId (周过敏) over first patient and falls back safely when unmatched', async () => {
+    const box10004 = boxOf({
+      patientId: '10004',
+      patientName: '孙降级',
+      inpatientNo: 'IP-DEMO-003',
+      encounterId: 'enc-3',
+    })
+    const box10005 = boxOf({
+      patientId: '10005',
+      patientName: '周过敏',
+      inpatientNo: 'IP-DEMO-002',
+      encounterId: 'enc-2',
+      allergyStatus: 'HAS_ALLERGY',
+    })
+    vi.spyOn(emrApi, 'fetchEmrPatients').mockResolvedValue([box10004, box10005])
+    const timelineSpy = vi.spyOn(emrApi, 'fetchPatientEmrTimeline')
+      .mockImplementation(async (patientId) => timelineOf(patientId, [
+        itemOf(recordOf({
+          recordId: patientId === '10005' ? 'r-10005' : 'r-10004',
+          patientId,
+          encounterId: patientId === '10005' ? 'enc-2' : 'enc-3',
+        })),
+      ]))
+    const allergySpy = vi.spyOn(allergyApi, 'getAllergyProfile')
+      .mockImplementation(async (patientId) => (
+        allergyOf(patientId, patientId === '10005' ? 'HAS_ALLERGY' : 'UNKNOWN')
+      ))
+
+    // 传入 preferred encounterId 参数：选中周过敏而不是列表首个孙降级
+    const station = useEmrPatientTimeline()
+    await station.loadPatients('enc-2')
+    expect(station.selectedPatientId.value).toBe('10005')
+    expect(station.selectedPatient.value?.patientName).toBe('周过敏')
+    expect(station.selectedPatient.value?.encounterId).toBe('enc-2')
+    expect(station.timeline.value.map((row) => row.record.recordId)).toEqual(['r-10005'])
+    expect(allergySpy).toHaveBeenLastCalledWith('10005', { purpose: 'INPATIENT_RECORD', encounterId: 'enc-2' })
+    expect(timelineSpy).toHaveBeenLastCalledWith('10005')
+
+    // 匹配不到 preferred encounterId：回退现有选择/首个患者，不抛错不白屏
+    await station.loadPatients('enc-not-accessible')
+    expect(station.selectedPatientId.value).toBe('10005')
+    expect(station.patients.value.map((row) => row.patientId)).toEqual(['10004', '10005'])
+
+    // 通过 route.query 来源注入 encounterId 时 loadPatients() 自动按它选中
+    const routed = useEmrPatientTimeline(() => 'enc-2')
+    await routed.loadPatients()
+    expect(routed.selectedPatientId.value).toBe('10005')
+    expect(routed.selectedPatient.value?.patientName).toBe('周过敏')
+
+    // 已在页面时按 query encounterId 切换患者盒子；匹配不到返回 false 保留当前患者
+    await routed.selectEncounter('enc-3')
+    expect(routed.selectedPatientId.value).toBe('10004')
+    expect(routed.selectedPatient.value?.patientName).toBe('孙降级')
+    expect(await routed.selectEncounter('enc-not-accessible')).toBe(false)
+    expect(routed.selectedPatientId.value).toBe('10004')
+  })
+
+  it('EmrWorkbenchView reads route.query.encounterId, passes it to patient loading and watches query changes with fallback', () => {
+    const view = readFileSync(resolve(__dirname, '../views/EmrWorkbenchView.vue'), 'utf8')
+    expect(view).toContain("typeof route.query.encounterId === 'string'")
+    expect(view).toContain('useEmrPatientTimeline(routeEncounterId)')
+    expect(view).toMatch(/watch\(\(\) => route\.query\.encounterId/)
+    expect(view).toContain('timelineStation.selectEncounter(encounterId)')
+    expect(view).toContain('timelineStation.loadPatients(encounterId)')
+    expect(view).toContain('timelineStation.selectedPatient.value ?? timelineStation.patients.value[0]')
+    expect(view).toContain('await timelineStation.loadPatients()')
+    // MINOR：手动点击患者盒子同步 URL query（router.replace），无效 query 回退时补载回退患者记录
+    expect(view).toContain('syncRouteEncounterId(box.encounterId)')
+    expect(view).toContain('query: { ...route.query, encounterId }')
+    expect(view).toContain('if (syncSelectedPatientContext())')
+    expect(view).toContain('void editor.loadRecords()')
+  })
+
   it('drops stale timeline/allergy responses on rapid switching and keeps allergy failures unknown', async () => {
     const firstTimeline = deferred<PatientEmrTimeline>()
     const secondTimeline = deferred<PatientEmrTimeline>()

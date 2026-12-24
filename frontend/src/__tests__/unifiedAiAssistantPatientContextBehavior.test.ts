@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRenderer, defineComponent, h, ssrContextKey, type App } from 'vue'
+import { createRenderer, defineComponent, h, nextTick, ssrContextKey, watch, type App } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import * as clientApi from '../api/client'
 import * as emrApi from '../api/emr'
@@ -7,8 +7,10 @@ import type { EmrPatientBox } from '../api/emr'
 import { useAuthStore } from '../stores/auth'
 import UnifiedAiAssistant from '../components/UnifiedAiAssistant.vue'
 
+const routerMock = vi.hoisted(() => ({ push: vi.fn() }))
+
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => routerMock,
 }))
 
 function memoryStorage() {
@@ -121,6 +123,7 @@ describe('Unified AI Assistant patient context behavior', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.restoreAllMocks()
+    routerMock.push.mockClear()
     storage = memoryStorage()
     vi.stubGlobal('sessionStorage', storage)
     const auth = useAuthStore()
@@ -196,6 +199,78 @@ describe('Unified AI Assistant patient context behavior', () => {
     const call = postSpy.mock.calls.find(([url]) => url === '/ai/assistant/chat/stream')
     expect(call).toBeTruthy()
     expect(call?.[1]).toMatchObject({ message: '查看患者信息', encounterId: 'E1' })
+    unmount()
+  })
+
+  it('navigates to patient context pages with selected encounterId query for AI navigate', async () => {
+    const navigateFor = (message: string, target: string, extra: Record<string, any> = {}) => {
+      vi.spyOn(clientApi, 'apiStream').mockImplementation(async (_url, _body, onEvent) => {
+        onEvent('done', {
+          reply: 'ok',
+          history: [
+            { role: 'user', text: message },
+            { role: 'assistant', text: 'ok' },
+          ],
+          sessionId: 'SESSION-NAV',
+          navigateTo: target,
+          ...extra,
+        })
+      })
+    }
+    const { bindings, unmount } = captureAssistant()
+    bindings.selectedEncounterId.value = 'E1'
+
+    navigateFor('帮我跳转到他的过往史', '/emr')
+    bindings.input.value = '帮我跳转到他的过往史'
+    await bindings.send()
+    expect(routerMock.push).toHaveBeenLastCalledWith('/emr?encounterId=E1')
+
+    for (const target of ['/orders', '/beds', '/discharge']) {
+      navigateFor(`跳转 ${target}`, target)
+      bindings.input.value = `跳转 ${target}`
+      await bindings.send()
+      expect(routerMock.push).toHaveBeenLastCalledWith(`${target}?encounterId=E1`)
+    }
+
+    // 非患者上下文页面不带 encounterId
+    navigateFor('回首页', '/')
+    bindings.input.value = '回首页'
+    await bindings.send()
+    expect(routerMock.push).toHaveBeenLastCalledWith('/')
+
+    // 未选中患者时不带 encounterId
+    bindings.onPatientChange('')
+    navigateFor('打开病历', '/emr')
+    bindings.input.value = '打开病历'
+    await bindings.send()
+    expect(routerMock.push).toHaveBeenLastCalledWith('/emr')
+    unmount()
+  })
+
+  it('updates selected encounter from done reply before building navigate query', async () => {
+    vi.spyOn(emrApi, 'fetchEmrPatients').mockResolvedValue([
+      patientOf(),
+      patientOf({ patientId: '10005', patientName: '周过敏', encounterId: 'E2', inpatientNo: 'IP-DEMO-002' }),
+    ])
+    vi.spyOn(clientApi, 'apiStream').mockImplementation(async (_url, _body, onEvent) => {
+      onEvent('done', {
+        reply: 'ok',
+        history: [
+          { role: 'user', text: '患者10005的过往史' },
+          { role: 'assistant', text: 'ok' },
+        ],
+        sessionId: 'SESSION-NAV-E2',
+        navigateTo: '/emr',
+        encounterId: 'E2',
+      })
+    })
+    const { bindings, unmount } = captureAssistant()
+    await bindings.loadPatients()
+    expect(bindings.selectedEncounterId.value).toBe('')
+    bindings.input.value = '患者10005的过往史'
+    await bindings.send()
+    expect(bindings.selectedEncounterId.value).toBe('E2')
+    expect(routerMock.push).toHaveBeenLastCalledWith('/emr?encounterId=E2')
     unmount()
   })
 
@@ -344,6 +419,64 @@ describe('Unified AI Assistant patient context behavior', () => {
     expect(bindings.sessionId.value).toBe('')
     expect(bindings.loading.value).toBe(false)
     expect(storage.getItem('ai-assistant-session')).toBeNull()
+    unmount()
+  })
+
+  it('updates the live assistant turn reactively on step/token events before done, then replaces with final history', async () => {
+    const gate = deferred<void>()
+    const firstEventsApplied = deferred<void>()
+    const streamedStep = {
+      tool: 'patient_info', argsSummary: '', resultSummary: '患者 10001 信息', durationMs: 1200,
+    }
+    const finalData = {
+      reply: '第一段第二段',
+      toolUsed: 'patient_info',
+      history: [
+        { role: 'user', text: '查看患者信息' },
+        { role: 'assistant', text: '第一段第二段' },
+      ],
+      sessionId: 'SESSION-STREAM',
+      steps: [streamedStep],
+    }
+    vi.spyOn(clientApi, 'apiStream').mockImplementation(async (_url, _body, onEvent) => {
+      onEvent('step', { step: streamedStep })
+      onEvent('token', { delta: '第一段' })
+      firstEventsApplied.resolve()
+      await gate.promise
+      onEvent('token', { delta: '第二段' })
+      onEvent('done', finalData)
+    })
+    const { bindings, unmount } = captureAssistant()
+    const observed: Array<{ text: string; steps: number }> = []
+    watch(
+      () => {
+        const list = bindings.turns.value
+        const last = list[list.length - 1]
+        return last ? `${last.role}|${last.text}|${(last.steps || []).length}` : ''
+      },
+      (value: string) => {
+        const [role, text, steps] = String(value).split('|')
+        if (role === 'assistant') observed.push({ text, steps: Number(steps) })
+      },
+      { flush: 'sync' },
+    )
+    bindings.input.value = '查看患者信息'
+    const pending = bindings.send()
+    await firstEventsApplied.promise
+    await nextTick()
+    // done 之前：step 与 token 事件必须已经触发响应式更新
+    expect(bindings.loading.value).toBe(true)
+    expect(observed).toContainEqual({ text: '', steps: 1 })
+    expect(observed).toContainEqual({ text: '第一段', steps: 1 })
+    gate.resolve()
+    await pending
+    await nextTick()
+    expect(observed).toContainEqual({ text: '第一段第二段', steps: 1 })
+    expect(bindings.turns.value).toEqual([
+      { role: 'user', text: '查看患者信息' },
+      { role: 'assistant', text: '第一段第二段', steps: [streamedStep] },
+    ])
+    expect(bindings.loading.value).toBe(false)
     unmount()
   })
 })

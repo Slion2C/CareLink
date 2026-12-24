@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { labelOf } from '@/utils/labels'
 import AppShell from '@/components/AppShell.vue'
 import AiAssistantDrawer from '@/components/AiAssistantDrawer.vue'
@@ -35,8 +36,11 @@ const pageTitle = computed(() => {
   if (auth.isInpatientWorkspace) return '住院电子病历'
   return '电子病历'
 })
+const route = useRoute()
+const router = useRouter()
+const routeEncounterId = () => (typeof route.query.encounterId === 'string' ? route.query.encounterId : '')
 const editor = useEmrEditor()
-const timelineStation = useEmrPatientTimeline()
+const timelineStation = useEmrPatientTimeline(routeEncounterId)
 const assistant = useAiAssistantStore()
 const templateId = ref('')
 const title = ref('')
@@ -72,6 +76,28 @@ watch(() => timelineStation.selectedPatientId.value, () => {
 watch(bookPages, (pages) => {
   bookPageIndex.value = clampEmrBookPage(bookPageIndex.value, pages.length)
 })
+// 已在 /emr 时 AI navigate 带 query 跳转不会重新挂载，须监听 encounterId 变化并切换患者盒子；
+// query 缺失/匹配不到（无权限或失效）时回退当前患者/首个患者，避免白屏。
+watch(() => route.query.encounterId, async (value) => {
+  const encounterId = typeof value === 'string' ? value.trim() : ''
+  if (encounterId && await timelineStation.selectEncounter(encounterId)) {
+    syncSelectedPatientContext()
+    return
+  }
+  if (encounterId && !timelineStation.patients.value.length) {
+    await timelineStation.loadPatients(encounterId)
+    return
+  }
+  const fallback = timelineStation.selectedPatient.value ?? timelineStation.patients.value[0]
+  if (fallback) {
+    if (timelineStation.selectedPatientId.value !== fallback.patientId) {
+      await selectPatientBox(fallback)
+    } else if (syncSelectedPatientContext()) {
+      // 无效/清空 query 回退当前患者时编辑详情被 reset，补一次加载恢复回退患者记录
+      void editor.loadRecords()
+    }
+  }
+})
 
 onMounted(async () => {
   try {
@@ -93,10 +119,10 @@ onMounted(async () => {
   }
 })
 
-function syncSelectedPatientContext() {
+function syncSelectedPatientContext(): boolean {
   const box = timelineStation.selectedPatient.value
   if (!box || lockedTrack.value === 'OUTPATIENT') {
-    return
+    return false
   }
   const track = lockedTrack.value ?? 'INPATIENT'
   const changed = editor.store.encounterId !== box.encounterId || editor.store.category !== track
@@ -108,6 +134,17 @@ function syncSelectedPatientContext() {
     editor.store.resetDetail()
   }
   editor.store.encounterId = box.encounterId
+  return changed
+}
+
+function syncRouteEncounterId(encounterId: string) {
+  if (!encounterId || routeEncounterId() === encounterId) {
+    return
+  }
+  if (typeof router.replace !== 'function') {
+    return
+  }
+  void router.replace({ path: route.path, query: { ...route.query, encounterId } })
 }
 
 async function selectPatientBox(box: EmrPatientBox) {
@@ -125,6 +162,8 @@ async function selectPatientBox(box: EmrPatientBox) {
     editor.store.encounterId = box.encounterId
   }
   await timelineStation.selectPatient(box)
+  // 手动点击患者盒子后同步 URL query，避免“刷新患者”或重复导航按旧 query 重置回旧患者
+  syncRouteEncounterId(box.encounterId)
 }
 
 function timelineRecordTrack(item: EmrTimelineItem): 'INPATIENT' | 'OUTPATIENT' {

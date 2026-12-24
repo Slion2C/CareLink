@@ -21,6 +21,7 @@ import {
 import {
   createOrderCreateCoordinator,
   filterOrderPatientCards,
+  resolveOrderEncounterId,
 } from '@/components/orders/orderPatientCards'
 import type { Encounter } from '@/api/encounters'
 import { classifyVerifyFailure, useOrders, type Order, type OrderCreateRequest } from '@/composables/useOrders'
@@ -471,13 +472,23 @@ onMounted(async () => {
   try {
     await orders.loadEncounters()
     const preset = typeof route.query.encounterId === 'string' ? route.query.encounterId : ''
-    orders.selectedEncounterId.value = preset || orders.encounters.value[0]?.encounterId || ''
+    orders.selectedEncounterId.value = resolveOrderEncounterId(orders.encounters.value, preset)
     if (orders.selectedEncounterId.value) {
       await orders.loadOrders()
     }
   } catch {
     ElMessage.error(orders.errorMessage.value || '医嘱页加载失败')
   }
+})
+
+// 已在 /orders 时 AI navigate 仅改变 query 不会重挂载：监听 encounterId 变化切换患者，无效/清空时回退当前/首个患者
+watch(() => route.query.encounterId, async (value) => {
+  const preferred = typeof value === 'string' ? value : ''
+  const target = resolveOrderEncounterId(orders.encounters.value, preferred, orders.selectedEncounterId.value)
+  if (!target || target === orders.selectedEncounterId.value) {
+    return
+  }
+  await changeEncounter(target)
 })
 
 async function changeEncounter(encounterId: string) {

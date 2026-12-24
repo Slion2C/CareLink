@@ -237,6 +237,38 @@ public class AssistantChatService {
     private record SelectedTool(String name, JsonNode args, String content, String callId) {
     }
 
+    private record ExecutedToolCall(String name, JsonNode args) {
+    }
+
+    private static final Set<String> PATIENT_READ_TOOLS = Set.of(
+            "patient_info", "patient_emr", "patient_orders", "patient_diagnostics", "list_my_patients");
+    /** 仅表达“查看”的软查询词：命中患者只读专有短语时让位给患者工具，避免抢走“查看当前有效医嘱”。 */
+    private static final List<String> SOFT_VIEW_NAV_KEYWORDS = List.of("查看", "查一下", "看看", "看一下");
+
+    /**
+     * 关键词降级时区分“查看+页面词”的通用导航与患者只读查询：
+     * “查看病历/查看医嘱/查看床位”没有患者只读限定词仍走导航；
+     * “查看当前有效医嘱/查看病历摘要/查看检验检查结果/查看患者信息”等含专有短语或限定词时让位给 patient_* 工具。
+     */
+    private boolean hasPatientReadSpecificIntent(String message) {
+        if (message == null) return false;
+        boolean matchesPatientTool = false;
+        boolean matchesSpecificPhrase = false;
+        for (ToolDef tool : toolRegistry.values()) {
+            if (!PATIENT_READ_TOOLS.contains(tool.name())) continue;
+            for (String keyword : tool.keywords()) {
+                if (!message.contains(keyword)) continue;
+                matchesPatientTool = true;
+                if (keyword.length() >= 3) {
+                    matchesSpecificPhrase = true;
+                }
+            }
+        }
+        if (!matchesPatientTool) return false;
+        return matchesSpecificPhrase
+                || containsAny(message, "患者", "病人", "过敏", "当前", "有效", "摘要", "结果", "信息");
+    }
+
     private static String argText(JsonNode args, String key) {
         if (args == null) return null;
         JsonNode node = args.path(key);
@@ -264,7 +296,7 @@ public class AssistantChatService {
     }
 
     private JsonNode patientSchema(String... extra) {
-        String[] base = {"patientName|用户提到的患者姓名/患者编号/住院号，未提到则省略"};
+        String[] base = {"patientName|用户提到的患者姓名/患者编号/住院号；未选患者时用户直接提到患者也必须填入以便自动解析，不要要求用户先选患者；未提到则省略"};
         String[] all = new String[base.length + extra.length];
         System.arraycopy(base, 0, all, 0, base.length);
         System.arraycopy(extra, 0, all, base.length, extra.length);
@@ -288,10 +320,31 @@ public class AssistantChatService {
         return null;
     }
 
-    private ChatRequest withResolvedPatient(ChatRequest request, JsonNode args) {
-        String resolved = resolveEncounterByName(argText(args, "patientName"));
-        if (resolved == null || resolved.equals(request.encounterId())) return request;
-        return new ChatRequest(request.message(), request.wardId(), request.sessionId(), resolved);
+    private record PatientTarget(ChatRequest request, String errorReply) {
+    }
+
+    private static String patientNotFoundReply(String patientName) {
+        return "未找到你有权访问的患者「" + patientName + "」，请确认姓名/患者编号/住院号，或询问“我有哪些患者”。";
+    }
+
+    /**
+     * 患者只读工具统一按 patientName 解析当前有权访问的患者：未选患者时可直接按姓名/患者编号/住院号定位；
+     * 提供了 patientName 但解析不到（含已选患者与姓名不一致）返回明确未找到提示，绝不回退读取其他患者；
+     * 未提供 patientName 时保持原 request（未选患者由各工具继续返回 NO_PATIENT_SELECTED）。
+     */
+    private PatientTarget resolvePatientTarget(ChatRequest request, JsonNode args) {
+        String patientName = argText(args, "patientName");
+        if (patientName == null) {
+            return new PatientTarget(request, null);
+        }
+        String resolved = resolveEncounterByName(patientName);
+        if (resolved == null) {
+            return new PatientTarget(request, patientNotFoundReply(patientName));
+        }
+        if (resolved.equals(request.encounterId())) {
+            return new PatientTarget(request, null);
+        }
+        return new PatientTarget(new ChatRequest(request.message(), request.wardId(), request.sessionId(), resolved), null);
     }
 
     private final Map<String, ToolDef> toolRegistry = new LinkedHashMap<>();
@@ -430,32 +483,54 @@ public class AssistantChatService {
                     confirmToken != null ? null : "/qc");
         }));
         register(new ToolDef("patient_info",
-                "读取当前选中患者的基本信息、住院号/在院状态、入院诊断、病区/房间/床位位置、主管医护编号、过敏状态与过敏项，并提供临床概览：最新生命体征（来源病历体格检查文本，非实时监护）、近期病情变化/病历摘要、当前执行中有效医嘱与用药、检验检查条目（含来源与是否核实）及危急值；仅返回已授权脱敏数据，未记录项明确提示，不替代床旁评估与医生判断",
+                "读取指定患者（当前选中患者，或按 patientName 姓名/患者编号/住院号在本人有权访问患者中解析，未选患者也可直接查询）的基本信息、住院号/在院状态、入院诊断、病区/房间/床位位置、主管医护编号、过敏状态与过敏项，并提供临床概览：最新生命体征（来源病历体格检查文本，非实时监护）、近期病情变化/病历摘要、当前执行中有效医嘱与用药、检验检查条目（含来源与是否核实）及危急值；仅返回已授权脱敏数据，未记录项明确提示，不替代床旁评估与医生判断",
                 PATIENT_READ_ROLES,
                 List.of("患者信息", "基本信息", "过敏信息", "过敏状态", "过敏史", "床位", "病区", "病房",
                         "住在哪", "住哪", "哪个床", "床号", "住院号", "住院位置", "主管医生", "管床医生",
                         "生命体征", "体征", "体温", "血压", "心率", "脉搏", "呼吸", "血氧", "病情",
                         "严重程度", "病情变化", "临床概览", "危急值"),
                 patientSchema("aspect|用户问的方面，未明确或问概览则省略|location,allergy,vitals,diagnosis,staff,medications,diagnostics,critical,progress"),
-                (actor, message, request, args) -> patientInfo(actor, message, withResolvedPatient(request, args), args)));
+                (actor, message, request, args) -> {
+            PatientTarget target = resolvePatientTarget(request, args);
+            if (target.errorReply() != null) return new ToolResult(target.errorReply(), null, null);
+            return patientInfo(actor, message, target.request(), args);
+        }));
         register(new ToolDef("patient_emr",
-                "读取当前选中患者最近 5 份非 VOID 电子病历（含住院与门诊，草稿/待签/已签名/已归档状态）的日期、类型、状态和脱敏摘要（每条最多 220 字）；完整病历需到电子病历页查看，不返回完整原文",
+                "读取指定患者（当前选中患者，或按 patientName 姓名/患者编号/住院号在本人有权访问患者中解析，未选患者也可直接查询）最近 5 份非 VOID 电子病历（含住院与门诊，草稿/待签/已签名/已归档状态）的日期、类型、状态和脱敏摘要（每条最多 220 字）；完整病历需到电子病历页查看，不返回完整原文",
                 PATIENT_READ_ROLES,
                 List.of("病历摘要", "病历", "病史", "病程", "入院记录", "既往史"),
                 patientSchema(),
-                (actor, message, request, args) -> patientEmrSummary(actor, message, withResolvedPatient(request, args))));
+                (actor, message, request, args) -> {
+            PatientTarget target = resolvePatientTarget(request, args);
+            if (target.errorReply() != null) return new ToolResult(target.errorReply(), null, null);
+            return patientEmrSummary(actor, message, target.request());
+        }));
         register(new ToolDef("patient_orders",
-                "读取当前选中患者执行中的医嘱：医嘱类型、项目名称、执行计划总数与各状态计数；不包含草稿、待校对、已驳回、已停止、已完成、已取消医嘱",
+                "读取指定患者（当前选中患者，或按 patientName 姓名/患者编号/住院号在本人有权访问患者中解析，未选患者也可直接查询）执行中的医嘱：医嘱类型、项目名称、执行计划总数与各状态计数；不包含草稿、待校对、已驳回、已停止、已完成、已取消医嘱",
                 PATIENT_READ_ROLES,
                 List.of("有效医嘱", "当前医嘱", "医嘱", "用药", "执行单"),
                 patientSchema(),
-                (actor, message, request, args) -> patientActiveOrders(actor, message, withResolvedPatient(request, args))));
+                (actor, message, request, args) -> {
+            PatientTarget target = resolvePatientTarget(request, args);
+            if (target.errorReply() != null) return new ToolResult(target.errorReply(), null, null);
+            return patientActiveOrders(actor, message, target.request());
+        }));
         register(new ToolDef("patient_diagnostics",
-                "读取当前选中患者的检验/检查结果条目：项目名称、来源标签 sourceLabel、是否已核实 verified，并附未核实风险提示；同时返回当前住院记录最近危急值记录（项目/结果/参考范围/来源/状态），不返回报告原文与数值计算结论（危急值原文除外）",
+                "读取指定患者（当前选中患者，或按 patientName 姓名/患者编号/住院号在本人有权访问患者中解析，未选患者也可直接查询）的检验/检查结果条目：项目名称、来源标签 sourceLabel、是否已核实 verified，并附未核实风险提示；同时返回当前住院记录最近危急值记录（项目/结果/参考范围/来源/状态），不返回报告原文与数值计算结论（危急值原文除外）",
                 PATIENT_READ_ROLES,
                 List.of("检验检查", "检查结果", "检验结果", "检验", "检查", "化验"),
                 patientSchema(),
-                (actor, message, request, args) -> patientDiagnostics(actor, message, withResolvedPatient(request, args))));
+                (actor, message, request, args) -> {
+            PatientTarget target = resolvePatientTarget(request, args);
+            if (target.errorReply() != null) return new ToolResult(target.errorReply(), null, null);
+            return patientDiagnostics(actor, message, target.request());
+        }));
+        register(new ToolDef("list_my_patients",
+                "查询当前登录人有权访问的在院患者列表（患者姓名、患者编号、住院号、病区/床位、入院诊断、在院状态），用于回答“我有哪些患者/我的患者/患者列表/管床患者/我管的病人”等列表问题；不用于查询某个患者详情（详情用 patient_info/patient_emr/patient_orders/patient_diagnostics）；无患者时明确说明，最多返回 20 条并标注总数与截断",
+                PATIENT_READ_ROLES,
+                List.of("我的患者", "我有哪些患者", "患者列表", "管床患者", "我管的病人", "住院患者", "我的病人"),
+                schema(),
+                (actor, message, request, args) -> listMyPatients()));
         register(new ToolDef("nurse_assignment_recommendation",
                 "仅护士长可用；根据当前病区候选护士待执行任务数、已完成数与工作量点数推荐承接新派工的护士及理由，返回跳转护理工作台并预填派工的动作（form=nurse-assign、nurseId、nurseName、comment）；需护士长在弹窗确认后才生效；无候选时明确提示暂无数据",
                 Set.of(RoleCode.HEAD_NURSE), List.of("派工", "分配", "派给谁", "排班"),
@@ -562,6 +637,7 @@ public class AssistantChatService {
         List<Step> steps = new ArrayList<>();
         // Agent 循环（LangChain tool-calling 模式）：模型选工具 -> 执行 -> 结果回传 -> 再决策，最多 6 步
         List<AiPort.AiToolMessage> toolHistory = new ArrayList<>();
+        List<ExecutedToolCall> executedToolCalls = new ArrayList<>();
         String userMessage = encounterId == null
                 ? message : "当前已选择住院患者 encounterId=" + encounterId + "。\n" + message;
         toolHistory.add(AiPort.AiToolMessage.user(userMessage));
@@ -574,8 +650,8 @@ public class AssistantChatService {
                 break;
             }
             if ("none".equals(aiTool.name())) {
-                if (listener != null && !steps.isEmpty()) {
-                    // 流式模式下已有工具结果时，改走流式综合，回答逐字输出
+                if (listener != null) {
+                    // 流式模式（含无工具的普通问答）：toolCall 仅用于选工具/判定，最终回答改走 chatStream 逐 token 输出
                     reply = null;
                     modelFinal = false;
                 } else {
@@ -593,6 +669,15 @@ public class AssistantChatService {
                 modelFinal = true;
                 break;
             }
+            JsonNode normalizedArgs = aiTool.args() == null || aiTool.args().isNull()
+                    ? objectMapper.createObjectNode() : aiTool.args();
+            boolean duplicatedCall = executedToolCalls.stream()
+                    .anyMatch(call -> call.name().equals(candidate.name()) && call.args().equals(normalizedArgs));
+            if (duplicatedCall) {
+                // 模型重复调用同一工具同一参数时停止循环，保留已有工具结果（已由模型/模板组织回答）
+                break;
+            }
+            executedToolCalls.add(new ExecutedToolCall(candidate.name(), normalizedArgs));
             toolUsed = candidate.name();
             toolArgs = aiTool.args();
             long stepStarted = System.currentTimeMillis();
@@ -628,16 +713,31 @@ public class AssistantChatService {
         if (!modelAvailable && steps.isEmpty()) {
             // 模型不可用：关键词规则降级单工具
             for (ToolDef candidate : toolRegistry.values()) {
-                if (toolAllowed(candidate, actor)
-                        && candidate.keywords().stream().anyMatch(message::contains)
-                        && (!"navigate".equals(candidate.name()) || resolveNavigation(message) != null)) {
-                    toolUsed = candidate.name();
-                    ToolResult result = candidate.handler().handle(actor, message, effectiveRequest, null);
-                    reply = result.reply();
-                    action = result.action();
-                    navigateTo = result.navigateTo();
-                    break;
+                if (!toolAllowed(candidate, actor)
+                        || !candidate.keywords().stream().anyMatch(message::contains)) {
+                    continue;
                 }
+                if ("navigate".equals(candidate.name())) {
+                    if (resolveNavigation(message) == null) {
+                        continue;
+                    }
+                    // 通用“查看+页面词”仍优先导航；仅当软查询词命中患者只读专有查询（如“查看当前有效医嘱”）
+                    // 时让位给 patient_* 工具，显式导航动词（打开/跳转/进入等）不受影响。
+                    boolean hasSoftViewKeyword = SOFT_VIEW_NAV_KEYWORDS.stream().anyMatch(message::contains);
+                    boolean hasHardNavKeyword = candidate.keywords().stream()
+                            .filter(keyword -> !SOFT_VIEW_NAV_KEYWORDS.contains(keyword))
+                            .anyMatch(message::contains);
+                    boolean softViewOnly = hasSoftViewKeyword && !hasHardNavKeyword;
+                    if (softViewOnly && hasPatientReadSpecificIntent(message)) {
+                        continue;
+                    }
+                }
+                toolUsed = candidate.name();
+                ToolResult result = candidate.handler().handle(actor, message, effectiveRequest, null);
+                reply = result.reply();
+                action = result.action();
+                navigateTo = result.navigateTo();
+                break;
             }
         }
         if (!modelFinal && (steps.size() > 1 || (listener != null && !steps.isEmpty()))
@@ -1287,6 +1387,46 @@ public class AssistantChatService {
     // 患者上下文只读工具（复用 AiToolService，统一审计/脱敏/权限校验）
     // ---------------------------------------------------------------------
 
+    /** 当前登录人有权访问的在院患者列表：直接复用 EmrQueryService.myPatients() 的权限过滤，不绕过、不泄露无权限患者。 */
+    private ToolResult listMyPatients() {
+        try {
+            var boxes = emrQueries.myPatients();
+            if (boxes == null || boxes.isEmpty()) {
+                return new ToolResult("当前没有可访问的在院患者。", null, null);
+            }
+            int total = boxes.size();
+            int limit = Math.min(total, 20);
+            StringBuilder reply = new StringBuilder("【我的患者】\n");
+            reply.append("共 ").append(total).append(" 位可访问的在院患者");
+            if (total > limit) {
+                reply.append("（仅显示前 ").append(limit).append(" 位）");
+            }
+            reply.append("：\n");
+            for (int i = 0; i < limit; i++) {
+                var box = boxes.get(i);
+                String name = firstNonBlank(textOf(box.patientName()), "姓名未记录");
+                String patientId = firstNonBlank(textOf(box.patientId()), "未知");
+                String inpatientNo = firstNonBlank(textOf(box.inpatientNo()), "未记录");
+                String diagnosis = firstNonBlank(textOf(box.admissionDiagnosisName()), "未记录");
+                String ward = firstNonBlank(textOf(box.wardId()), "未分配");
+                String bed = firstNonBlank(textOf(box.bedId()), "未分配");
+                reply.append(i + 1).append(". ").append(name)
+                        .append("（患者编号：").append(patientId)
+                        .append("，住院号：").append(inpatientNo).append("）\n");
+                reply.append("   - 入院诊断：").append(diagnosis).append('\n');
+                reply.append("   - 病区/床位：病区 ").append(ward).append(" / 床位 ").append(bed).append('\n');
+                reply.append("   - 在院状态：").append(inpatientStatusText(textOf(box.status()))).append('\n');
+            }
+            if (total > limit) {
+                reply.append("其余 ").append(total - limit).append(" 位未显示，请到患者列表查看或进一步筛选。\n");
+            }
+            reply.append("可继续告诉我患者姓名/患者编号/住院号，查询其患者信息、病历摘要、有效医嘱或检验检查结果。");
+            return new ToolResult(reply.toString().trim(), null, null);
+        } catch (RuntimeException ex) {
+            return new ToolResult("患者列表暂时无法读取，请稍后重试或到患者列表查看。", null, null);
+        }
+    }
+
     private ToolResult patientInfo(AuthenticatedActor actor, String message, ChatRequest request, JsonNode args) {
         String encounterId = selectedEncounterId(request);
         if (encounterId == null) {
@@ -1317,14 +1457,15 @@ public class AssistantChatService {
                     .append("（住院记录：").append(actualEncounter)
                     .append("，科室：").append(departmentId).append("）\n");
             reply.append("- 住院号：").append(firstNonBlank(inpatientNo, "未记录"))
-                    .append("；在院状态：").append(inHospitalStatusLabel(inHospitalStatus)).append('\n');
+                    .append("；在院状态：").append(inpatientStatusText(inHospitalStatus)).append('\n');
             reply.append("- 住院位置：").append(locationText(data)).append('\n');
             reply.append("- 入院诊断：").append(diagnosis).append('\n');
             reply.append("- 主管医生：").append(firstNonBlank(attendingDoctorId, "未分配"))
                     .append("；责任护士：").append(firstNonBlank(primaryNurseId, "未分配")).append('\n');
             reply.append("- 性别：").append(gender)
                     .append("；年龄：").append(age == null || age.isBlank() ? "未知" : age).append('\n');
-            reply.append("- 过敏状态：").append(allergyStatusLabel(allergyStatus))
+            reply.append("- 过敏状态：").append(allergyStatus)
+                    .append("（").append(allergyStatusLabel(allergyStatus)).append("）")
                     .append(Boolean.TRUE.equals(data.get("allergyDegraded")) ? "（过敏查询降级）" : "")
                     .append("\n");
             List<Map<String, Object>> allergies = listOfMaps(data.get("allergies"));
@@ -1346,8 +1487,10 @@ public class AssistantChatService {
                     String severity = firstNonBlank(textOf(item.get("severity")), "UNKNOWN");
                     String status = firstNonBlank(textOf(item.get("status")), "UNKNOWN");
                     reply.append("\n  - ").append(allergen)
-                            .append("（严重度：").append(severityLabel(severity))
-                            .append("；状态：").append(allergyItemStatusLabel(status))
+                            .append("（严重度：").append(severity)
+                            .append("（").append(severityLabel(severity)).append("）")
+                            .append("；状态：").append(status)
+                            .append("（").append(allergyItemStatusLabel(status)).append("）")
                             .append("）");
                 }
             }
@@ -1717,28 +1860,6 @@ public class AssistantChatService {
         }
     }
 
-    private static final Map<String, List<String>> FALLBACK_LINE_KEYS = Map.ofEntries(
-            Map.entry("location", List.of("住院位置", "住院号")),
-            Map.entry("allergy", List.of("过敏")),
-            Map.entry("vitals", List.of("生命体征")),
-            Map.entry("diagnosis", List.of("入院诊断")),
-            Map.entry("staff", List.of("主管医生")),
-            Map.entry("medications", List.of("当前用药")),
-            Map.entry("diagnostics", List.of("检验检查")),
-            Map.entry("critical", List.of("危急值")),
-            Map.entry("progress", List.of("病情变化"))
-    );
-
-    private static String scopeFallback(String fallback, Set<String> scopes) {
-        if (scopes.isEmpty() || fallback == null) return fallback;
-        List<String> keys = scopes.stream()
-                .flatMap(scope -> FALLBACK_LINE_KEYS.getOrDefault(scope, List.of()).stream()).toList();
-        if (keys.isEmpty()) return fallback;
-        List<String> lines = fallback.lines()
-                .filter(line -> keys.stream().anyMatch(line::contains)).toList();
-        return lines.isEmpty() ? fallback : String.join("\n", lines);
-    }
-
     private String composePatientAnswer(
             AuthenticatedActor actor,
             String message,
@@ -1759,7 +1880,6 @@ public class AssistantChatService {
     ) {
         Set<String> scopes = aspect != null && QUESTION_SCOPES.containsKey(aspect)
                 ? Set.of(aspect) : questionScopes(message);
-        String scopedFallback = scopeFallback(fallback, scopes);
         try {
             ObjectNode input = objectMapper.createObjectNode();
             input.put("question", message == null ? "" : message);
@@ -1769,15 +1889,15 @@ public class AssistantChatService {
             AiPort.AiStructuredResponse response = aiPort.structured(new AiPort.AiStructuredRequest(
                     TraceContext.currentTraceId(), AiPort.InpatientAiScene.EMR_CHAT, "1", input));
             if (response == null || response.output() == null) {
-                return scopedFallback;
+                return fallback;
             }
             String composed = structuredModelText(response.output());
             if (composed.isBlank() || composed.contains("STUB")) {
-                return scopedFallback;
+                return fallback;
             }
             return composed;
         } catch (RuntimeException ex) {
-            return scopedFallback;
+            return fallback;
         }
     }
 
@@ -1853,14 +1973,16 @@ public class AssistantChatService {
         };
     }
 
-    private static String inHospitalStatusLabel(String status) {
+    private static String inpatientStatusText(String status) {
         if (status == null || status.isBlank()) return "未知";
-        return switch (status.trim().toUpperCase(java.util.Locale.ROOT)) {
+        String raw = status.trim().toUpperCase(java.util.Locale.ROOT);
+        String label = switch (raw) {
             case "IN_HOSPITAL" -> "在院";
             case "DISCHARGED" -> "已出院";
             case "ADMITTED" -> "已入院";
             default -> "未知";
         };
+        return raw + "（" + label + "）";
     }
 
     private static String severityLabel(String severity) {

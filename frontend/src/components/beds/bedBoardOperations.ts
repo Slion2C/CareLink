@@ -27,6 +27,33 @@ export interface BedBoardOperationState {
 type BedOperationResource = Pick<BedResource, 'status' | 'currentEncounterId' | 'isLocked' | 'lockReason'>
 type BedTransferTarget = Pick<BedResource, 'bedId' | 'status' | 'isLocked'>
 
+/**
+ * 解析床位看板应选中的患者 encounterId：
+ * 1) 优先 preferred（route.query.encounterId），但必须存在于床位 currentEncounterId 或已加载 encounters；
+ * 2) 否则保留 current 中仍有效的患者；
+ * 3) 再回退首个有占用床位的患者或 encounters 首个患者，避免无效 query 卡在空患者/白屏。
+ */
+export function resolveBedBoardEncounterId(
+  beds: readonly Pick<BedResource, 'currentEncounterId'>[],
+  encounters: readonly { encounterId: string }[],
+  preferredEncounterId?: unknown,
+  currentEncounterId?: unknown,
+): string {
+  const exists = (id: string) => beds.some((bed) => bed.currentEncounterId === id)
+    || encounters.some((encounter) => encounter.encounterId === id)
+  const preferred = typeof preferredEncounterId === 'string' ? preferredEncounterId.trim() : ''
+  if (preferred && exists(preferred)) {
+    return preferred
+  }
+  const current = typeof currentEncounterId === 'string' ? currentEncounterId.trim() : ''
+  if (current && exists(current)) {
+    return current
+  }
+  return beds.find((bed) => Boolean(bed.currentEncounterId))?.currentEncounterId
+    ?? encounters[0]?.encounterId
+    ?? ''
+}
+
 export function resolveBedBoardOperations(
   bed: BedOperationResource | null | undefined,
   flags: BedBoardOperationFlags = {},

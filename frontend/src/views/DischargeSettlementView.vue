@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
@@ -11,7 +11,10 @@ import {
 } from '@/composables/useDischarge'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useAuthStore } from '@/stores/auth'
-import { filterDischargePatientCards } from '@/components/discharge/dischargePatientCards'
+import {
+  filterDischargePatientCards,
+  resolveDischargeEncounterId,
+} from '@/components/discharge/dischargePatientCards'
 import { useWardNames } from '@/composables/useWardNames'
 
 const route = useRoute()
@@ -311,7 +314,7 @@ onMounted(async () => {
         }
       } catch { /* 预填解析失败忽略 */ }
     }
-    const target = preset || encounters.value[0]?.encounterId || ''
+    const target = resolveDischargeEncounterId(encounters.value, preset)
     if (target) {
       selectedEncounterId.value = target
       await selectEncounter(target)
@@ -319,6 +322,16 @@ onMounted(async () => {
   } catch {
     ElMessage.error(errorMessage.value || '出院结算页加载失败')
   }
+})
+
+// 已在 /discharge 时 AI navigate 仅改变 query 不会重挂载：监听 encounterId 变化切换患者，无效/清空时回退当前/首个患者
+watch(() => route.query.encounterId, async (value) => {
+  const preferred = typeof value === 'string' ? value : ''
+  const target = resolveDischargeEncounterId(encounters.value, preferred, selectedEncounterId.value)
+  if (!target || target === selectedEncounterId.value) {
+    return
+  }
+  await changeEncounter(target)
 })
 const { wardLabel, loadWardNames } = useWardNames()
 </script>

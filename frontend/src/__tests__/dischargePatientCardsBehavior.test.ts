@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Encounter } from '../api/encounters'
-import { filterDischargePatientCards } from '../components/discharge/dischargePatientCards'
+import {
+  filterDischargePatientCards,
+  resolveDischargeEncounterId,
+} from '../components/discharge/dischargePatientCards'
 
 function encounterOf(overrides: Partial<Encounter> = {}): Encounter {
   return {
@@ -100,6 +103,30 @@ describe('Discharge patient cards behavior', () => {
     expect(JSON.stringify(encounters)).toBe(snapshot)
     expect(helperSource()).toContain("import type { Encounter } from '@/api/encounters'")
     expect(helperSource()).not.toMatch(/from ['"]@\/api\/client['"]/)
+  })
+
+  it('resolves discharge encounter by query, falls back to current/first and rejects invalid preset', () => {
+    const encounters = [encounterOf({ encounterId: '5001' }), encounterOf({ encounterId: '5002' })]
+    // 同页 AI navigate query 变化：切换到 query 指定患者
+    expect(resolveDischargeEncounterId(encounters, '5002', '5001')).toBe('5002')
+    // 无效 query 回退当前有效患者
+    expect(resolveDischargeEncounterId(encounters, '500-invalid', '5001')).toBe('5001')
+    // query 清空保留当前有效患者；当前为空时回退首个患者
+    expect(resolveDischargeEncounterId(encounters, '', '5002')).toBe('5002')
+    expect(resolveDischargeEncounterId(encounters, '', '')).toBe('5001')
+    // 初始 onMounted：有效 preset 生效，无效 preset 回退首个患者不白屏
+    expect(resolveDischargeEncounterId(encounters, '5002')).toBe('5002')
+    expect(resolveDischargeEncounterId(encounters, '500-invalid')).toBe('5001')
+    expect(resolveDischargeEncounterId([], '5001', '5002')).toBe('')
+  })
+
+  it('DischargeSettlementView watches route.query.encounterId for same-page patient switching', () => {
+    const view = viewSource()
+    expect(view).toContain('resolveDischargeEncounterId')
+    expect(view).toMatch(/watch\(\(\) => route\.query\.encounterId/)
+    expect(view).toContain("const preferred = typeof value === 'string' ? value : ''")
+    expect(view).toContain('resolveDischargeEncounterId(encounters.value, preferred, selectedEncounterId.value)')
+    expect(view).toContain('await changeEncounter(target)')
   })
 
   it('replaces the old dropdown/raw ID row with filterable selectable patient cards', () => {
