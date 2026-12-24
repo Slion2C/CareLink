@@ -1,6 +1,9 @@
 package com.carelink.inpatient.infrastructure.integration.port;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
 
@@ -79,9 +82,12 @@ public interface StaffPort {
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record UserBrief(String userId, String realName, String status) {
     }
 
+    /** 科室 status 文档为 ENABLED/DISABLED；宽容兼容旧值 ACTIVE。 */
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record DepartmentBrief(
             String departmentId,
             String departmentCode,
@@ -89,12 +95,20 @@ public interface StaffPort {
             String parentId,
             String status
     ) {
+        public boolean enabled() {
+            return "ENABLED".equals(status) || "ACTIVE".equals(status);
+        }
     }
 
+    /**
+     * 主科室字段文档为 isPrimary，沈组旧字段 primary 双兼容（反序列化任一即可，
+     * 序列化仍输出 primary 保持沈组内部/前端契约不变）。
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record DoctorDepartment(
             String departmentId,
             String departmentName,
-            boolean primary,
+            @JsonProperty("primary") @JsonAlias("isPrimary") boolean primary,
             boolean outpatientEnabled
     ) {
         /** 兼容旧构造；未明确开通门诊时默认关闭。 */
@@ -103,6 +117,7 @@ public interface StaffPort {
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record DoctorBrief(
             String doctorId,
             String doctorName,
@@ -125,6 +140,12 @@ public interface StaffPort {
             Integer page,
             Integer size
     ) {
+        /** COM-08 分页钳制：page 至少 1，size 默认 20 且上限 100。 */
+        public DoctorSearchQuery {
+            page = page == null || page < 1 ? 1 : page;
+            size = size == null || size < 1 ? 20 : Math.min(size, 100);
+        }
+
         /** 兼容既有住院候选/人员查询构造。 */
         public DoctorSearchQuery(
                 List<String> doctorIds,
@@ -137,9 +158,11 @@ public interface StaffPort {
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record DoctorIdentity(String doctorId, String status) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record NurseBrief(
             String nurseId,
             String userId,
@@ -162,6 +185,7 @@ public interface StaffPort {
     ) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record NurseIdentity(String nurseId, String departmentId, String nurseType, String status) {
     }
 }

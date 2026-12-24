@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 门诊签到与候诊叫号 N-01～N-05。
+ * 门诊签到与候诊叫号 N-01～N-06。
  */
 @RestController
 @RequestMapping("/api/inpatient/v1/outpatient-visits")
@@ -74,6 +74,14 @@ public class OutpatientCallController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
         return ok(calls.skipPatient(registrationId, body == null ? null : body.reason(), idempotencyKey));
+    }
+
+    @PostMapping("/{registrationId}/complete")
+    public ApiResponse<OutpatientCallView> complete(
+            @PathVariable String registrationId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
+    ) {
+        return ok(calls.completeVisit(registrationId, idempotencyKey));
     }
 
     private <T> ApiResponse<T> ok(T data) {

@@ -246,6 +246,8 @@ public class StubLiDrugPort implements LiDrugPort {
         }
 
         private LiDrugItem view() {
+            // enabled 显式返回启停；joint 下李组缺失该字段时按启用处理（LiDrugItem.isEnabled）。
+
             return new LiDrugItem(id, name, format, price, stock, substituteGroup, enabled);
         }
     }

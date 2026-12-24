@@ -315,7 +315,7 @@ public class AiToolService {
             patient = patientPort.getPatientBasic(patientId, access);
         } catch (DomainExceptions.ExternalServiceException ex) {
             // 外部患者服务降级：基本信息未知，但住院上下文仍可返回
-            patient = new PatientPort.PatientBasic(patientId, null, null, null, null, null, null, null, "UNKNOWN");
+            patient = new PatientPort.PatientBasic(patientId, null, null, null, null, null, null, null);
         }
         PatientPort.AllergyProfile allergies;
         boolean allergyDegraded = false;

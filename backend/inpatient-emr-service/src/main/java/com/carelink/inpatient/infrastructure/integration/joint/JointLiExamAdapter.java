@@ -67,6 +67,8 @@ public class JointLiExamAdapter implements LiExamPort {
         return item == null ? null : normalizeMedicalTechItem(item);
     }
 
+    // LI-CAT-01/02 宽容规范化：orderable/unavailableReason 缺失时 isOrderable() 按 enabled 回退
+    // （启用即可开），不因李组按 07 文档未返回两字段而误判不可开；停用恒 DISABLED。
     private static MedicalTechItem normalizeMedicalTechItem(MedicalTechItem source) {
         if (!source.enabled()) {
             return new MedicalTechItem(
@@ -160,14 +162,40 @@ public class JointLiExamAdapter implements LiExamPort {
         }, "检查执行推送");
     }
 
+    /**
+     * LI-EXAM-05（07 文档）：请求 examRequestIds[]+reason，响应读 stoppedRequestIds/status
+     * 并核对覆盖全部请求分项；兼容旧 cancelled 字段（判定见
+     * {@link ExamExecutionCancelResult#isCancelledFor}）。未确认全停抛状态冲突，
+     * 调用方据此不退款、不置取消。执行中/已完成时李组整体 409，经错误映射透传。
+     */
     @Override
-    public ExamExecutionCancelResult cancelExamExecution(String examOrderId, String reason, String idempotencyKey) {
+    public ExamExecutionCancelResult cancelExamExecution(
+            String examOrderId,
+            List<String> examRequestIds,
+            String reason,
+            String idempotencyKey
+    ) {
         String id = required(examOrderId, "检查申请单编号");
         IdempotencyKeys.requireValid(idempotencyKey);
+        ExamExecutionCancelRequest request = new ExamExecutionCancelRequest(examRequestIds, reason);
+        if (request.examRequestIds().isEmpty()) {
+            throw new DomainExceptions.ValidationException("停止检查执行必须传全部分项 examRequestIds");
+        }
         return externalCall(() -> {
             RemoteEnvelope<ExamExecutionCancelResult> envelope =
-                    li.cancelExamExecution(id, idempotencyKey, new ExamExecutionCancelRequest(reason));
-            return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+                    li.cancelExamExecution(id, idempotencyKey, request);
+            ExamExecutionCancelResult result =
+                    JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+            if (result == null) {
+                throw new DomainExceptions.ExternalServiceException("停止检查执行返回为空");
+            }
+            if (!result.isCancelledFor(request.examRequestIds())) {
+                throw new DomainExceptions.StateConflictException(
+                        "检查系统未确认停止全部检查分项: 请求 " + request.examRequestIds()
+                                + "，已停 " + result.stoppedRequestIds()
+                                + "，status=" + result.status());
+            }
+            return result;
         }, "检查执行撤销");
     }
 
@@ -178,7 +206,7 @@ public class JointLiExamAdapter implements LiExamPort {
             RemoteEnvelope<List<LiExamReport>> envelope = li.listExamReports(regId);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "检查报告");
-        return result == null ? List.of() : List.copyOf(result);
+        return result == null ? List.of() : result.stream().filter(Objects::nonNull).toList();
     }
 
     @Override
@@ -188,10 +216,11 @@ public class JointLiExamAdapter implements LiExamPort {
             RemoteEnvelope<List<LiLabResult>> envelope = li.listLisResults(regId);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "检查系统检验结果");
-        return result == null ? List.of() : List.copyOf(result);
+        return result == null ? List.of() : result.stream().filter(Objects::nonNull).toList();
     }
 
     @Override
+    // LI-EXAM-04：examState 同义词/未知枚举在 LiExamRequestResult 紧凑构造器内映射兼容，不崩。
     public LiExamRequestResult getExamRequestResult(String examRequestId) {
         String id = required(examRequestId, "检查分项编号");
         return externalCall(() -> {
@@ -201,6 +230,7 @@ public class JointLiExamAdapter implements LiExamPort {
     }
 
     @Override
+    // LI-AI-01：allergyStatus 同义词在 LiDiagnosisAdvice 紧凑构造器内映射到沈组三值。
     public LiDiagnosisAdvice getDiagnosisAdvice(String examOrderId) {
         String id = required(examOrderId, "检查申请单编号");
         return externalCall(() -> {

@@ -1,6 +1,7 @@
 package com.carelink.inpatient.infrastructure.integration.port;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -14,6 +15,10 @@ public interface PatientPort {
 
     PatientBasic getPatientBasic(String patientId, PatientAccessContext access);
 
+    /**
+     * COM-03 授权校验。拒绝双兼容：余组 200 返回 allowed=false 或直接 403，
+     * 沈组统一按 allowed=false 处理，调用方必须据此拒绝，不得放行。
+     */
     AccessCheckResult verifyAccess(String patientId, PatientAccessContext access);
 
     List<PatientBasic> batchGetBasic(String purpose, List<PatientBatchItem> items);
@@ -22,6 +27,7 @@ public interface PatientPort {
 
     /**
      * COM-18 本人关系校验：由余组公共域返回当前登录账号是否与患者本人一致。
+     * 拒绝双兼容：200 返回 isSelf=false 或直接 403，沈组统一按 isSelf=false 处理。
      */
     SelfCheckResult verifySelf(String patientId, String userId);
 
@@ -82,8 +88,11 @@ public interface PatientPort {
     }
 
     /**
-     * allergyStatus：UNKNOWN / NONE_KNOWN / HAS_ALLERGY。UNKNOWN 不得显示为无过敏。
+     * COM-02/04 患者基本信息 8 字段（gender=MALE/FEMALE/UNKNOWN，
+     * insuranceType=EMPLOYEE_MI/RESIDENT_MI/SELF_PAY/COMMERCIAL/CROSS_PROVINCE，未知为 null）。
+     * 过敏状态不在此返回（沈组本地主域，见 getAllergies）；余组多返/少返字段均宽容忽略，不崩。
      */
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record PatientBasic(
             String patientId,
             String patientNo,
@@ -92,14 +101,15 @@ public interface PatientPort {
             LocalDate birthDate,
             Integer age,
             String ageUnit,
-            String insuranceType,
-            String allergyStatus
+            String insuranceType
     ) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record AccessCheckResult(boolean allowed, String patientId, String relationType) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record SelfCheckResult(boolean isSelf) {
     }
 

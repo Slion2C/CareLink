@@ -351,6 +351,12 @@ public class StubOutpatientPort implements OutpatientPort {
      * 本地演示/沙箱辅助：完成门诊接诊并释放诊位（等价虚拟 R021）。
      * 已完成时幂等返回；仅 IN_PROGRESS 可完成；指定医生时校验归属。
      */
+    @Override
+    public OutpatientCallView completeVisit(String registrationId, String doctorId, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        return completeVisit(registrationId, doctorId);
+    }
+
     public OutpatientCallView completeVisit(String registrationId, String doctorId) {
         String regId = requireRegistrationId(registrationId);
         String docId = doctorId == null || doctorId.isBlank() ? null : doctorId.trim();

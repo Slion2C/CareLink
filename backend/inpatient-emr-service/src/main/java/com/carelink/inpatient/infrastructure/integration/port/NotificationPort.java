@@ -5,6 +5,7 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 站内通知防腐层，对接 COM-10。
@@ -16,6 +17,10 @@ public interface NotificationPort {
     String TEMPLATE_NURSING_TASK = "NURSING_TASK";
     String TEMPLATE_EMR_REVIEW = "EMR_REVIEW";
     String TEMPLATE_INPATIENT_SETTLEMENT = "INPATIENT_SETTLEMENT";
+    /** 退方通知（余组已注册模板）：药房拒绝用 RX_REJECTED，退回用 RX_RETURNED，bizType 均为 PRESCRIPTION。 */
+    String TEMPLATE_RX_REJECTED = "RX_REJECTED";
+    String TEMPLATE_RX_RETURNED = "RX_RETURNED";
+    String BIZ_TYPE_PRESCRIPTION = "PRESCRIPTION";
 
     NotificationBatchResult sendBatch(
             List<String> userIds,
@@ -27,7 +32,8 @@ public interface NotificationPort {
     );
 
     /**
-     * 兼容入口。通知键由模板、业务类型和业务编号确定性派生。
+     * 兼容入口。幂等键带事件唯一成分（UUID），同一业务的重复通知（如医嘱再次驳回、
+     * 处方再次退回）不会被余组按同键重放/冲突；单次调用内的网络重试仍由调用方显式传键保证。
      */
     default NotificationBatchResult sendBatch(
             List<String> userIds,
@@ -41,7 +47,8 @@ public interface NotificationPort {
         }
         String biz = bizId == null ? "" : bizId;
         return sendBatch(userIds, templateCode, params, bizType, bizId,
-                IdempotencyKeys.fit(templateCode + ":" + bizType + ":" + biz));
+                IdempotencyKeys.fit(templateCode + ":" + bizType + ":" + biz + ":"
+                        + UUID.randomUUID().toString().replace("-", "")));
     }
 
     record NotificationItem(String userId, String notificationId, OffsetDateTime createTime) {

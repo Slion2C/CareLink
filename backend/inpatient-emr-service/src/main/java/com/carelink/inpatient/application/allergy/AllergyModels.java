@@ -122,13 +122,16 @@ public final class AllergyModels {
             String allergenName,
             String reaction,
             String severity,
+            String sourceType,
             String status
     ) {
     }
 
+    /** SH-EMR-01：version 为本地 allergy_profile 版本，供李组做过敏快照一致性校验。 */
     public record InternalAllergyView(
             String patientId,
             String allergyStatus,
+            int version,
             List<InternalAllergyItem> items
     ) {
         public InternalAllergyView {

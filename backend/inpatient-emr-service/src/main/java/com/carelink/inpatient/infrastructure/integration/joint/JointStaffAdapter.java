@@ -44,7 +44,10 @@ public class JointStaffAdapter implements StaffPort {
 
     @Override
     public PortPage<DoctorBrief> searchDoctors(DoctorSearchQuery query) {
-        RemoteEnvelope<PortPage<DoctorBrief>> envelope = common.searchDoctors(query);
+        // DoctorSearchQuery 构造时已钳制 page>=1、size<=100；null 时给默认分页。
+        DoctorSearchQuery safe = query == null
+                ? new DoctorSearchQuery(null, null, null, null, null, 1, 20) : query;
+        RemoteEnvelope<PortPage<DoctorBrief>> envelope = common.searchDoctors(safe);
         return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
     }
 

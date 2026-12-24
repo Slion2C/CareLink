@@ -94,7 +94,7 @@ describe('Outpatient Call Arrival Confirmation & Visit Completion Contract', () 
           waiting: [],
         })
       }
-      if (method === 'POST' && path.endsWith('/demo-auth/mock/outpatient-visits/60001/complete')) {
+      if (method === 'POST' && path.endsWith('/outpatient-visits/60001/complete')) {
         currentCallPayload = null
         return okEnvelope(config, {
           registrationId: '60001',
@@ -157,7 +157,7 @@ describe('Outpatient Call Arrival Confirmation & Visit Completion Contract', () 
     await reloadedStation.completeVisit('60001')
     expect(requests.some((r) =>
       r.method === 'POST'
-      && r.url === 'https://clinic.carelink.test/api/inpatient/v1/demo-auth/mock/outpatient-visits/60001/complete',
+      && r.url === 'https://clinic.carelink.test/api/inpatient/v1/outpatient-visits/60001/complete',
     )).toBe(true)
     expect(reloadedStation.queue.value?.currentCall).toBeNull()
     expect(reloadedStation.isCallArrived(recalled)).toBe(false)

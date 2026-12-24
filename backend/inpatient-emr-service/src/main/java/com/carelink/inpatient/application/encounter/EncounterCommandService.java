@@ -931,7 +931,7 @@ public class EncounterCommandService {
 
     private void requireActiveDepartment(long departmentId) {
         StaffPort.DepartmentBrief department = staffPort.getDepartment(Long.toString(departmentId));
-        if (department == null || !"ACTIVE".equals(department.status())) {
+        if (department == null || !department.enabled()) {
             throw new DomainExceptions.StateConflictException("目标科室未启用");
         }
     }

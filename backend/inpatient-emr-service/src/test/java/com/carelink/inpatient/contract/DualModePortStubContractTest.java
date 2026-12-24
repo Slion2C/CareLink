@@ -57,7 +57,7 @@ class DualModePortStubContractTest {
         );
         PatientPort.PatientBasic unknownPatient = patientPort.getPatientBasic("P-UNKNOWN", access);
         assertThat(unknownPatient.insuranceType()).isNull();
-        assertThat(unknownPatient.allergyStatus()).isEqualTo("UNKNOWN");
+        assertThat(unknownPatient.gender()).isEqualTo("UNKNOWN");
 
         PatientPort.AllergyProfile unknownAllergy = patientPort.getAllergies("P-UNKNOWN", access);
         assertThat(unknownAllergy.allergyStatus()).isEqualTo("UNKNOWN");

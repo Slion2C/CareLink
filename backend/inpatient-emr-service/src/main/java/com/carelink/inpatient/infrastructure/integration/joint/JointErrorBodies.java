@@ -22,7 +22,7 @@ public final class JointErrorBodies {
             JsonNode codeNode = node.get("code");
             if (node.isObject() && codeNode != null && codeNode.isIntegralNumber()) {
                 String message = node.hasNonNull("message") ? node.get("message").asText() : null;
-                return JointErrorMapper.fromBusinessCode(codeNode.intValue(), message);
+                return JointErrorMapper.fromBusinessCodeOrHttp(codeNode.intValue(), httpStatus, message);
             }
         } catch (Exception ignored) {
             return JointErrorMapper.fromHttpStatus(httpStatus, text);

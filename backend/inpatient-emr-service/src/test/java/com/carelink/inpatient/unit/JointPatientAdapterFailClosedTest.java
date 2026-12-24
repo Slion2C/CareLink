@@ -45,15 +45,34 @@ class JointPatientAdapterFailClosedTest {
         assertThatThrownBy(() -> adapter.verifySelf("10001", "10001"))
                 .isInstanceOf(DomainExceptions.ExternalServiceException.class);
 
+        // COM-18 拒绝双兼容：403 与 200+isSelf=false 同义，不抛错
         org.mockito.Mockito.doReturn(new RemoteEnvelope<>(403, "forbidden", null, "t", "2026-12-21T00:00:00Z"))
                 .when(common).verifySelf("10002", "10001");
-        assertThatThrownBy(() -> adapter.verifySelf("10002", "10001"))
-                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+        assertThat(adapter.verifySelf("10002", "10001").isSelf()).isFalse();
+
+        org.mockito.Mockito.doThrow(new DomainExceptions.AccessDeniedForResourceException("forbidden"))
+                .when(common).verifySelf("10003", "10001");
+        assertThat(adapter.verifySelf("10003", "10001").isSelf()).isFalse();
 
         org.mockito.Mockito.doReturn(new RemoteEnvelope<>(
                         200, "ok", new PatientPort.SelfCheckResult(true), "t", "2026-12-21T00:00:00Z"))
                 .when(common).verifySelf("10001", "10001");
         assertThat(adapter.verifySelf("10001", "10001").isSelf()).isTrue();
+    }
+
+    @Test
+    void verifyAccessTreats403AndBooleanFalseBothAsRejection() {
+        when(common.verifyAccess(any())).thenReturn(new RemoteEnvelope<>(
+                45003, "权限不足", null, "t", "2026-12-21T00:00:00Z"));
+        PatientPort.AccessCheckResult denied = adapter.verifyAccess("10001", access);
+        assertThat(denied.allowed()).isFalse();
+        assertThat(denied.patientId()).isEqualTo("10001");
+
+        when(common.verifyAccess(any())).thenReturn(new RemoteEnvelope<>(
+                200, "ok", new PatientPort.AccessCheckResult(false, null, null), "t", "2026-12-21T00:00:00Z"));
+        PatientPort.AccessCheckResult falseResult = adapter.verifyAccess("10001", access);
+        assertThat(falseResult.allowed()).isFalse();
+        assertThat(falseResult.patientId()).isEqualTo("10001");
     }
 
     @Test

@@ -34,10 +34,18 @@ public class JointPatientAdapter implements PatientPort {
     @Override
     public AccessCheckResult verifyAccess(String patientId, PatientAccessContext access) {
         access.validate();
-        RemoteEnvelope<AccessCheckResult> envelope = common.verifyAccess(new CommonInternalFeignClient.PatientAccessRequest(
-                patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId()
-        ));
-        return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+        try {
+            RemoteEnvelope<AccessCheckResult> envelope = common.verifyAccess(new CommonInternalFeignClient.PatientAccessRequest(
+                    patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId()
+            ));
+            AccessCheckResult result = JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+            // 200+allowed=false 与 403 都按拒绝；patientId 缺失时回填请求值供调用方核对归属。
+            return result.patientId() == null
+                    ? new AccessCheckResult(result.allowed(), patientId, result.relationType())
+                    : result;
+        } catch (DomainExceptions.AccessDeniedForResourceException ex) {
+            return new AccessCheckResult(false, patientId, null);
+        }
     }
 
     @Override
@@ -67,10 +75,16 @@ public class JointPatientAdapter implements PatientPort {
         if (userId == null || userId.isBlank()) {
             throw new DomainExceptions.ValidationException("用户编号不能为空");
         }
-        SelfCheckResult result = externalCall(() -> {
-            RemoteEnvelope<SelfCheckResult> envelope = common.verifySelf(pid, userId.trim());
-            return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "患者本人关系校验");
+        SelfCheckResult result;
+        try {
+            result = externalCall(() -> {
+                RemoteEnvelope<SelfCheckResult> envelope = common.verifySelf(pid, userId.trim());
+                return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+            }, "患者本人关系校验");
+        } catch (DomainExceptions.AccessDeniedForResourceException ex) {
+            // COM-18 拒绝双兼容：403 与 200+isSelf=false 同义。
+            return new SelfCheckResult(false);
+        }
         if (result == null) {
             throw new DomainExceptions.ExternalServiceException("患者本人关系校验返回空数据");
         }

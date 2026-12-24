@@ -748,12 +748,16 @@ public class ExamService {
 
     private void compensateLiCancelAfterPush(ExamOrderEntity order) {
         try {
+            List<String> requestIds = loadRequests(order.getId()).stream()
+                    .map(row -> Long.toString(row.getId()))
+                    .toList();
             LiExamPort.ExamExecutionCancelResult result = liExamPort.cancelExamExecution(
                     Long.toString(order.getId()),
+                    requestIds,
                     "sync-payment补偿撤销",
                     IdempotencyKeys.fit("li-cancel-comp:" + order.getExamOrderNo())
             );
-            if (result == null || !result.cancelled()) {
+            if (result == null || !result.isCancelledFor(requestIds)) {
                 log.warn("LI-EXAM-01 推送后补偿撤销未确认 orderId={}", order.getId());
             }
         } catch (RuntimeException ex) {
@@ -896,12 +900,15 @@ public class ExamService {
         }
         if (phase == CancelPhase.LI_CANCEL) {
             try {
+                // LI-EXAM-05 按 07 文档传全部分项 ID；stoppedRequestIds 须覆盖全部请求 ID
+                // （兼容旧 cancelled=true），未确认全停不进入退款。
                 LiExamPort.ExamExecutionCancelResult result = liExamPort.cancelExamExecution(
                         Long.toString(orderId),
+                        start.examRequestIds(),
                         valid.reason() == null ? "" : valid.reason(),
                         IdempotencyKeys.fit("li-cancel:" + start.examOrderNo())
                 );
-                if (result == null || !result.cancelled()) {
+                if (result == null || !result.isCancelledFor(start.examRequestIds())) {
                     throw new DomainExceptions.StateConflictException("检查系统拒绝停止检查执行");
                 }
             } catch (RuntimeException ex) {
@@ -1037,7 +1044,8 @@ public class ExamService {
                     valid.version(),
                     true,
                     order.getTotalAmount(),
-                    null
+                    null,
+                    requests.stream().map(row -> Long.toString(row.getId())).toList()
             );
         }
         throw new DomainExceptions.StateConflictException(
@@ -2026,10 +2034,11 @@ public class ExamService {
             int expectedVersion,
             boolean requestedByThisAttempt,
             BigDecimal totalAmount,
-            BillingPort.PaymentCreateRequest payCreateRequest
+            BillingPort.PaymentCreateRequest payCreateRequest,
+            List<String> examRequestIds
     ) {
         private static CancelStart finished(ExamOrderView view) {
-            return new CancelStart(true, view, null, null, null, 0, false, null, null);
+            return new CancelStart(true, view, null, null, null, 0, false, null, null, List.of());
         }
 
         private static CancelStart phase(
@@ -2041,6 +2050,20 @@ public class ExamService {
                 BigDecimal totalAmount,
                 BillingPort.PaymentCreateRequest payCreateRequest
         ) {
+            return phase(phase, examOrderNo, payOrderNo, expectedVersion,
+                    requestedByThisAttempt, totalAmount, payCreateRequest, List.of());
+        }
+
+        private static CancelStart phase(
+                CancelPhase phase,
+                String examOrderNo,
+                String payOrderNo,
+                int expectedVersion,
+                boolean requestedByThisAttempt,
+                BigDecimal totalAmount,
+                BillingPort.PaymentCreateRequest payCreateRequest,
+                List<String> examRequestIds
+        ) {
             return new CancelStart(
                     false,
                     null,
@@ -2050,7 +2073,8 @@ public class ExamService {
                     expectedVersion,
                     requestedByThisAttempt,
                     totalAmount,
-                    payCreateRequest
+                    payCreateRequest,
+                    examRequestIds == null ? List.of() : List.copyOf(examRequestIds)
             );
         }
     }

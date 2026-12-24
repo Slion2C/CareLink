@@ -255,10 +255,12 @@ public class AllergyService {
                 row.getAllergenName(),
                 row.getReaction(),
                 row.getSeverity(),
+                row.getSourceType(),
                 row.getStatus()
         )).toList();
         String status = profile == null ? STATUS_UNKNOWN : profile.getAllergyStatus();
-        return new InternalAllergyView(Long.toString(pid), status, items);
+        int version = profile == null || profile.getVersion() == null ? 0 : profile.getVersion();
+        return new InternalAllergyView(Long.toString(pid), status, version, items);
     }
 
     private AllergyCreateView createLocked(long patientId, long actorId, String sourceType, ValidatedCreate valid) {

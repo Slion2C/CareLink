@@ -38,8 +38,10 @@ public class JointBillingAdapter implements BillingPort {
     @Override
     public ClosePayOrderView closePayOrder(ClosePayOrderRequest request, String idempotencyKey) {
         IdempotencyKeys.requireValid(idempotencyKey);
-        RemoteEnvelope<ClosePayOrderView> envelope =
-                pay.closePayOrder(request.payOrderNo(), idempotencyKey, request);
+        RemoteEnvelope<ClosePayOrderView> envelope = pay.closePayOrder(
+                request.payOrderNo(), idempotencyKey,
+                new PayInternalFeignClient.ClosePayOrderBody(
+                        request.bizType(), request.bizOrderNo(), request.reasonCode()));
         return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
     }
 }

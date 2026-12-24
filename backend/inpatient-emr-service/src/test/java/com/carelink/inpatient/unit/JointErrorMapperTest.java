@@ -40,6 +40,25 @@ class JointErrorMapperTest {
                 .isInstanceOf(DomainExceptions.ResourceNotFoundException.class)
                 .hasMessage("COM-09 无医生档案");
 
+        // 余组 42/43/45xxx 码段按尾号归类：003→403、004→404、005/009→409，其余 424
+        assertThat(JointErrorMapper.fromBusinessCode(45003, "权限不足"))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+        assertThat(JointErrorMapper.fromBusinessCode(45004, "不存在"))
+                .isInstanceOf(DomainExceptions.ResourceNotFoundException.class);
+        assertThat(JointErrorMapper.fromBusinessCode(45005, "冲突"))
+                .isInstanceOf(DomainExceptions.IdempotencyConflictException.class);
+        assertThat(JointErrorMapper.fromBusinessCode(42009, "幂等冲突"))
+                .isInstanceOf(DomainExceptions.IdempotencyConflictException.class);
+        assertThat(JointErrorMapper.fromBusinessCode(43003, "权限不足"))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+        assertThat(JointErrorMapper.fromBusinessCode(45999, "未知"))
+                .isInstanceOf(DomainExceptions.ExternalServiceException.class);
+        assertThat(JointErrorMapper.fromBusinessCode(12345, "未知"))
+                .isInstanceOf(DomainExceptions.ExternalServiceException.class);
+        // 业务码未知但 HTTP 已是 403/404/409 时回退 HTTP 状态
+        assertThat(JointErrorMapper.fromBusinessCodeOrHttp(45999, 404, "不存在"))
+                .isInstanceOf(DomainExceptions.ResourceNotFoundException.class);
+
         assertThat(JointErrorMapper.unwrap(200, "ok", "payload")).isEqualTo("payload");
         assertThatThrownBy(() -> JointErrorMapper.unwrap(50003, "denied", "ignored"))
                 .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);

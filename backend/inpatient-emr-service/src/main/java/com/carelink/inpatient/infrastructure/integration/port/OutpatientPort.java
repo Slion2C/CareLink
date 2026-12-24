@@ -1,5 +1,7 @@
 package com.carelink.inpatient.infrastructure.integration.port;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -10,8 +12,10 @@ import java.util.List;
  */
 public interface OutpatientPort {
 
+    /** R026：错配以 valid=false 为准，不依赖 status 取值。 */
     VisitValidity isVisitValid(String registrationId, String patientId, LocalDate visitDate);
 
+    /** R035：patientId 必填（joint 模式本地校验）；本地 stub 为演示反查保留可选。 */
     RegistrationSummary getRegistrationSummary(String registrationId, String patientId);
 
     /** 按患者查今日门诊挂号（入院申请自动带入）；无则返回 null。 */
@@ -34,6 +38,15 @@ public interface OutpatientPort {
     /** N-05 过号跳过 */
     OutpatientCallView skipPatient(String registrationId, String doctorId, String reason, String idempotencyKey);
 
+    /**
+     * N-06 完成接诊：本地置 VISITED 释放叫号位，joint 同步余组 R021，
+     * 同步失败降级本地不阻断；重复调用幂等并重试未成功的同步。
+     */
+    default OutpatientCallView completeVisit(String registrationId, String doctorId, String idempotencyKey) {
+        throw new UnsupportedOperationException("当前适配器未实现完成接诊");
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record VisitValidity(
             boolean valid,
             String registrationId,
@@ -46,6 +59,7 @@ public interface OutpatientPort {
     ) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record RegistrationSummary(
             String registrationId,
             String patientId,

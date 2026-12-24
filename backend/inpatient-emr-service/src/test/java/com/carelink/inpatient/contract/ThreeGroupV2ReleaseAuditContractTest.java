@@ -52,8 +52,10 @@ class ThreeGroupV2ReleaseAuditContractTest {
             }
         }
 
-        // 161（既有基线）+ 助手流式对话/聊天内确认/记忆删除/记忆修改 (4) = 精确共 165 个业务端点
-        assertThat(businessRoutes).hasSize(165);
+        // 165（既有基线）+ N-06 完成接诊 (1) = 精确共 166 个业务端点
+        assertThat(businessRoutes).hasSize(166);
+        assertThat(businessRoutes).contains(
+                "POST /api/inpatient/v1/outpatient-visits/{registrationId}/complete");
 
         // 逐一断言 Wave 7A~7C 全部 30 个三组联合增量接口（6 过敏 + 5 叫号 + 8 检查 + 11 处方与病历共享）
         assertThat(businessRoutes).contains(

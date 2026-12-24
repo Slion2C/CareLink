@@ -514,10 +514,11 @@ export function useOutpatientCall() {
     submitting.value = true
     errorMessage.value = ''
     try {
-      const view = await completeMockOutpatientVisit(
-        regId,
-        cleanDoctor ? { doctorId: cleanDoctor } : {},
-      )
+      // 优先真实完成接诊接口（N-06，joint 同步 R021）；旧后端/演示沙箱 404 时回退 mock。
+      const view = await callApi.completeOutpatientVisit(regId).catch(async (error: unknown) => {
+        if (!isNotFoundError(error)) throw error
+        return completeMockOutpatientVisit(regId, cleanDoctor ? { doctorId: cleanDoctor } : {})
+      })
       clearArrival(view)
       if (cleanDoctor) {
         clearArrival(regId, contextDate, cleanDoctor)

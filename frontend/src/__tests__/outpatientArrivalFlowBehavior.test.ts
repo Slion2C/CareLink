@@ -311,7 +311,7 @@ describe('Outpatient Arrival Flow Behavior', () => {
         const visitDate = String((config.params as { visitDate?: string } | undefined)?.visitDate ?? '2026-12-21')
         return okEnvelope(config, queueViewOf(visitDate, visitDate === '2026-12-21' ? viewA : viewB))
       }
-      if (method === 'POST' && path.endsWith('/demo-auth/mock/outpatient-visits/60001/complete')) {
+      if (method === 'POST' && path.endsWith('/outpatient-visits/60001/complete')) {
         const view = await completeGate.promise
         return okEnvelope(config, view)
       }

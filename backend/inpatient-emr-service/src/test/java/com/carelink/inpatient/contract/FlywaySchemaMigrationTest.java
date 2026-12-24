@@ -32,7 +32,7 @@ class FlywaySchemaMigrationTest {
                         "WHERE TABLE_SCHEMA = SCHEMA() AND LOWER(TABLE_NAME) <> 'flyway_schema_history'",
                 String.class
         );
-        assertThat(tables).hasSize(50);
+        assertThat(tables).hasSize(51); // 50 + V9 outpatient_call_queue（叫号队列持久化）
         assertThat(tables).contains(
                 "ward", "room_type", "room", "bed", "care_level",
                 "inpatient_application", "inpatient_encounter", "bed_assignment", "doctor_assignment", "ai_recommendation",
@@ -42,7 +42,7 @@ class FlywaySchemaMigrationTest {
                 "emr_ai_generation", "ai_context_snapshot", "ai_tool_call", "emr_signature", "emr_archive",
                 "inpatient_discharge", "critical_value_alert", "ward_floor_layout", "nurse_zone", "nurse_zone_room",
                 "emr_conflict", "rag_knowledge_doc", "rag_skill", "consultation_record",
-                "exam_order", "exam_request", "exam_check_in", "pharmacy_check_in",
+                "exam_order", "exam_request", "exam_check_in", "pharmacy_check_in", "outpatient_call_queue",
                 "prescription", "prescription_item", "allergy_profile", "patient_allergy", "allergy_event"
         );
     }

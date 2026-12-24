@@ -87,3 +87,10 @@ export interface RegistrationSummary {
 export function findTodayRegistrationByPatient(patientId: string): Promise<RegistrationSummary | null> {
   return apiGet<RegistrationSummary | null>('/outpatient-visits/by-patient', { params: { patientId } })
 }
+
+export function completeOutpatientVisit(
+  registrationId: string,
+  idempotencyKey?: string,
+): Promise<OutpatientCallView> {
+  return apiPost<OutpatientCallView>(`/outpatient-visits/${registrationId}/complete`, {}, idempotencyKey)
+}

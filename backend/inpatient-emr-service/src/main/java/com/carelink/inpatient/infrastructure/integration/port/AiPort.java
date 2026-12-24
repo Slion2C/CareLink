@@ -61,7 +61,9 @@ public interface AiPort {
     }
 
     /**
-     * 联合设计冻结的 7 个住院 sceneCode。未注册场景不得调用。
+     * 住院 sceneCode。EMR_CHAT 仅 AI-001、NURSE_TASK_ASSIGN 未在余组注册：
+     * joint structured 调用失败时适配器降级为空 output，调用方走本地/规则路径。
+     * requestId 由 joint 适配器每调用生成唯一值，与 traceId 分离，调用方传值仅作本地关联。
      */
     enum InpatientAiScene {
         EMR_GENERATION,

@@ -259,7 +259,8 @@ public class PrescriptionService {
             if (drug == null) {
                 throw new DomainExceptions.ExternalServiceException("药品目录返回为空");
             }
-            if (!drug.enabled()) {
+            // LI-DRUG-02 enabled 缺失（07 文档无此字段）按启用，仅明确 false 拒绝开方。
+            if (!drug.isEnabled()) {
                 throw new DomainExceptions.StateConflictException("药品已停用: " + item.drugId());
             }
             if (drug.drugName() == null || drug.drugName().isBlank()) {
@@ -308,13 +309,14 @@ public class PrescriptionService {
         if (interactions == null) {
             throw new DomainExceptions.ExternalServiceException("相互作用检查返回为空");
         }
-        if (interactions.blocked()) {
+        // blocked 缺失已按 HIGH 等阻断级警告推导；unchecked 缺失默认 true 透传标记。
+        if (interactions.isBlocked()) {
             throw new DomainExceptions.StateConflictException("存在禁忌药物相互作用，禁止开方");
         }
         return new PricedResult(
                 List.copyOf(priced),
                 total,
-                interactions.unchecked(),
+                interactions.isUnchecked(),
                 interactions.warnings()
         );
     }
@@ -1072,16 +1074,19 @@ public class PrescriptionService {
                 log.warn("处方打回通知跳过：原医生缺少 userId prescriptionId={}", outcome.prescriptionId());
                 return;
             }
+            String template = "REJECTED".equals(outcome.targetStatus())
+                    ? NotificationPort.TEMPLATE_RX_REJECTED
+                    : NotificationPort.TEMPLATE_RX_RETURNED;
             Map<String, String> params = new LinkedHashMap<>();
-            params.put("eventType", "PRESCRIPTION_RETURN");
+            params.put("eventType", template);
             params.put("prescriptionNo", outcome.prescriptionNo());
             params.put("pharmacyStatus", outcome.targetStatus());
             params.put("returnReason", returnReason == null ? "" : returnReason);
             notificationPort.sendBatch(
                     List.of(doctor.userId()),
-                    NotificationPort.TEMPLATE_NURSING_TASK,
+                    template,
                     params,
-                    "PRESCRIPTION_RETURN",
+                    NotificationPort.BIZ_TYPE_PRESCRIPTION,
                     Long.toString(outcome.prescriptionId())
             );
         } catch (RuntimeException ex) {

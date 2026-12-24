@@ -239,7 +239,7 @@ public class AdmissionApplicationService {
             throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
         }
         StaffPort.DepartmentBrief department = staffPort.getDepartment(command.targetDepartmentId().trim());
-        if (department == null || !"ACTIVE".equals(department.status())) {
+        if (department == null || !department.enabled()) {
             throw new DomainExceptions.StateConflictException("拟收治科室未启用");
         }
         String registrationId = AdmissionRules.blankToNull(command.sourceRegistrationId());

@@ -18,7 +18,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 
 /**
- * 门诊签到与候诊叫号 N-01～N-05。
+ * 门诊签到与候诊叫号 N-01～N-06。
  */
 @Service
 public class OutpatientCallService {
@@ -102,6 +102,18 @@ public class OutpatientCallService {
             String regId = required(registrationId, "挂号单编号");
             requireRegistrationEligibility(regId, doctorId);
             return outpatientPort.skipPatient(regId, doctorId, rawReason.isEmpty() ? null : rawReason, idempotencyKey);
+        });
+    }
+
+    /** N-06 完成接诊：置 VISITED 释放叫号位（joint 同步 R021，失败降级不阻断）。 */
+    public OutpatientCallView completeVisit(String registrationId, String idempotencyKey) {
+        AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
+        String doctorId = requireDoctorId(actor);
+        String body = canonical("N-06", doctorId, registrationId == null ? "" : registrationId.trim());
+        return idempotencyGuard.execute(actor.userId(), "N-06", idempotencyKey, body, () -> {
+            String regId = required(registrationId, "挂号单编号");
+            requireRegistrationEligibility(regId, doctorId);
+            return outpatientPort.completeVisit(regId, doctorId, idempotencyKey);
         });
     }
 

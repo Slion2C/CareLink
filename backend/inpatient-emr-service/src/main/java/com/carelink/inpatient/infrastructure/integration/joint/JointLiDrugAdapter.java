@@ -30,9 +30,11 @@ public class JointLiDrugAdapter implements LiDrugPort {
             RemoteEnvelope<List<LiDrugItem>> envelope = li.listDrugs(kw);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "药品目录");
-        return result == null ? List.of() : List.copyOf(result);
+        return result == null ? List.of() : result.stream().filter(java.util.Objects::nonNull).toList();
     }
 
+    // LI-DRUG-02：enabled 缺失（07 文档无此字段）时 LiDrugItem.enabled=null，按启用处理，
+    // 仅明确 false 判停用，见 LiDrugItem.isEnabled()。
     @Override
     public LiDrugItem getDrug(String drugId) {
         String id = required(drugId, "药品编号");
@@ -89,6 +91,8 @@ public class JointLiDrugAdapter implements LiDrugPort {
             if (result == null) {
                 throw new DomainExceptions.ExternalServiceException("相互作用检查返回为空");
             }
+            // LI-DRUG-04 宽容解析已在 InteractionCheckResult 紧凑构造器完成：
+            // blocked 缺失按 HIGH 等阻断级警告推导、unchecked 缺失默认 true、未知 severity 不崩。
             return result;
         }, "相互作用检查");
     }

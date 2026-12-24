@@ -449,7 +449,8 @@ public class CriticalValueService {
                         params,
                         BIZ_TYPE_CRITICAL_VALUE_ALERT,
                         alertIdText,
-                        IdempotencyKeys.fit("critical-value-escalate:" + alertIdText)
+                        IdempotencyKeys.fit("critical-value-escalate:" + alertIdText + ":"
+                                + java.util.UUID.randomUUID().toString().replace("-", ""))
                 );
             } catch (RuntimeException ex) {
                 log.warn("危急值升级通知失败，升级状态已保留: alertId={}, alertNo={}, {}",

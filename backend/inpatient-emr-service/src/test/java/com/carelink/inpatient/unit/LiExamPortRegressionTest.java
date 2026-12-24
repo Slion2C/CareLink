@@ -90,7 +90,7 @@ class LiExamPortRegressionTest {
         assertThat(pending.examResult()).isNull();
 
         port.markExamExecuting("7001");
-        assertThatThrownBy(() -> port.cancelExamExecution("7001", "取消", "cancel-started"))
+        assertThatThrownBy(() -> port.cancelExamExecution("7001", List.of("701"), "取消", "cancel-started"))
                 .isInstanceOf(DomainExceptions.StateConflictException.class);
 
         OffsetDateTime finish = OffsetDateTime.of(2026, 12, 21, 10, 0, 0, 0, ZoneOffset.UTC);
@@ -105,17 +105,20 @@ class LiExamPortRegressionTest {
         StubLiExamPort completable = new StubLiExamPort();
         completable.pushExamExecution(pushRequest("PAID"), "push-cancel");
         LiExamPort.ExamExecutionCancelResult cancelled1 =
-                completable.cancelExamExecution("7001", "患者取消", "cancel-key");
+                completable.cancelExamExecution("7001", List.of("701"), "患者取消", "cancel-key");
         LiExamPort.ExamExecutionCancelResult cancelled2 =
-                completable.cancelExamExecution("7001", "再次撤销", "cancel-key-2");
+                completable.cancelExamExecution("7001", List.of("701"), "再次撤销", "cancel-key-2");
         assertThat(cancelled1.cancelled()).isTrue();
+        assertThat(cancelled1.stoppedRequestIds()).containsExactly("701");
+        assertThat(cancelled1.status()).isEqualTo("STOPPED");
         assertThat(cancelled2.cancelled()).isTrue();
+        assertThat(cancelled2.isCancelledFor(List.of("701"))).isTrue();
         assertThat(completable.getExamRequestResult("701").pending()).isFalse();
 
         StubLiExamPort rejected = new StubLiExamPort();
         rejected.pushExamExecution(pushRequest("PAID"), "push-reject");
         rejected.markCancelRejected("7001");
-        assertThatThrownBy(() -> rejected.cancelExamExecution("7001", "撤销", "cancel-reject"))
+        assertThatThrownBy(() -> rejected.cancelExamExecution("7001", List.of("701"), "撤销", "cancel-reject"))
                 .isInstanceOf(DomainExceptions.StateConflictException.class);
 
         assertThat(port.getDiagnosisAdvice("7001").status()).isEqualTo("READY");

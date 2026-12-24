@@ -54,8 +54,8 @@ public class StubLiExamPort implements LiExamPort {
     ) {
         int safePage = page == null ? 1 : page;
         int safeSize = size == null ? 20 : size;
-        if (safePage < 1 || safeSize < 1 || safeSize > 200) {
-            throw new DomainExceptions.ValidationException("分页参数必须为 page>=1、1<=size<=200");
+        if (safePage < 1 || safeSize < 1 || safeSize > 100) {
+            throw new DomainExceptions.ValidationException("分页参数必须为 page>=1、1<=size<=100");
         }
         String typeFilter = trimToNull(techType);
         String keywordFilter = trimToNull(keyword);
@@ -271,37 +271,75 @@ public class StubLiExamPort implements LiExamPort {
 
     /**
      * 桩行为边界：LI-EXAM-05 对未推送过的 examOrderId 在真实李组契约中应由李组返回 404/不产生记录；
-     * 本 local-stub 为支持提前撤销演示，对任意非空 examOrderId 未执行时容忍返回 cancelled=true 并缓存幂等结果。
+     * 本 local-stub 为支持提前撤销演示，对任意非空 examOrderId 未执行时容忍确认停止并缓存幂等结果。
      * Stub 不代表真实契约语义，joint 模式必须走 JointLiExamAdapter。
+     * 按 07 文档语义：传 examRequestIds 时仅停这些分项并回 stoppedRequestIds/status=STOPPED
+     * （同时带旧 cancelled=true 兼容）；不传（旧三参入口）停该单全部分项。
      */
     @Override
-    public ExamExecutionCancelResult cancelExamExecution(String examOrderId, String reason, String idempotencyKey) {
+    public ExamExecutionCancelResult cancelExamExecution(
+            String examOrderId,
+            List<String> examRequestIds,
+            String reason,
+            String idempotencyKey
+    ) {
         String orderId = required(examOrderId, "检查申请单编号");
         IdempotencyKeys.requireValid(idempotencyKey);
+        List<String> requestedIds = examRequestIds == null
+                ? List.of()
+                : examRequestIds.stream()
+                        .filter(id -> id != null && !id.isBlank())
+                        .map(String::trim)
+                        .distinct()
+                        .toList();
         synchronized (lock) {
             ExamExecutionCancelResult existing = cancelledOrders.get(orderId);
             if (existing != null) {
-                // 已确认撤销的订单若后续又被推送执行，重复撤销仍应把新分项置为 CANCELLED。
+                // 已确认撤销的订单若后续又被推送执行，重复撤销仍应把新分项置为 CANCELLED，
+                // 且 stoppedRequestIds 须覆盖本次请求的全部 ID。
+                List<String> stopped = new ArrayList<>(existing.stoppedRequestIds());
                 for (ExamRequestState state : requests.values()) {
-                    if (orderId.equals(state.examOrderId) && !"DONE".equals(state.examState)) {
+                    if (orderId.equals(state.examOrderId) && !"DONE".equals(state.examState)
+                            && (requestedIds.isEmpty() || requestedIds.contains(state.examRequestId))) {
                         state.examState = "CANCELLED";
+                        if (!stopped.contains(state.examRequestId)) {
+                            stopped.add(state.examRequestId);
+                        }
                     }
                 }
-                return existing;
+                for (String requestedId : requestedIds) {
+                    if (!stopped.contains(requestedId)) {
+                        stopped.add(requestedId);
+                    }
+                }
+                ExamExecutionCancelResult merged = new ExamExecutionCancelResult(
+                        orderId, true, stopped, "STOPPED", existing.message());
+                cancelledOrders.put(orderId, merged);
+                return merged;
             }
             boolean started = cancelRejectedOrders.contains(orderId)
                     || requests.values().stream().anyMatch(state -> orderId.equals(state.examOrderId)
+                    && (requestedIds.isEmpty() || requestedIds.contains(state.examRequestId))
                     && ("EXECUTING".equals(state.examState) || "DONE".equals(state.examState)));
             if (started) {
                 throw new DomainExceptions.StateConflictException("检查已开始执行或完成，不能撤销");
             }
+            List<String> stopped = new ArrayList<>();
             for (ExamRequestState state : requests.values()) {
-                if (orderId.equals(state.examOrderId)) {
+                if (orderId.equals(state.examOrderId)
+                        && (requestedIds.isEmpty() || requestedIds.contains(state.examRequestId))) {
                     state.examState = "CANCELLED";
+                    stopped.add(state.examRequestId);
+                }
+            }
+            // 未推送过的分项（提前撤销演示）也确认停止，保证 stopped 覆盖全部请求 ID。
+            for (String requestedId : requestedIds) {
+                if (!stopped.contains(requestedId)) {
+                    stopped.add(requestedId);
                 }
             }
             ExamExecutionCancelResult result = new ExamExecutionCancelResult(
-                    orderId, true, "已撤销（原型来源：检查本地桩）");
+                    orderId, true, stopped, "STOPPED", "已撤销（原型来源：检查本地桩）");
             cancelledOrders.put(orderId, result);
             return result;
         }

@@ -104,11 +104,14 @@ class JointOutboundHeaderTest {
             assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
 
             // PAY-C04：POST /internal/v1/pay/orders/{payOrderNo}/close 携带 Idempotency-Key 与 X-Request-Id
-            var closed = pay.closePayOrder("PAY-1", "close-key-01", new BillingPort.ClosePayOrderRequest(
-                    "PAY-1", BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-1", BillingPort.CLOSE_REASON_EXAM_CANCEL
+            var closed = pay.closePayOrder("PAY-1", "close-key-01", new PayInternalFeignClient.ClosePayOrderBody(
+                    BillingPort.BIZ_TYPE_EXAM_ORDER, "EX-CLOSE-1", BillingPort.CLOSE_REASON_EXAM_CANCEL
             ));
             assertThat(closed.data().status()).isEqualTo("CLOSED");
             assertThat(captured.get().url()).contains("/internal/v1/pay/orders/PAY-1/close");
+            // PAY-C04 请求体不再重复携带 payOrderNo（只在路径中）
+            assertThat(new String(captured.get().body(), StandardCharsets.UTF_8))
+                    .doesNotContain("payOrderNo");
             assertThat(header(captured.get(), "Idempotency-Key")).isEqualTo("close-key-01");
             assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
 
@@ -139,7 +142,7 @@ class JointOutboundHeaderTest {
             assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
 
             var cancel = li.cancelExamExecution("7001", "li-cancel-key-01",
-                    new LiExamPort.ExamExecutionCancelRequest("患者取消"));
+                    new LiExamPort.ExamExecutionCancelRequest(List.of("701"), "患者取消"));
             assertThat(cancel.code()).isEqualTo(200);
             assertThat(captured.get().url()).contains("/internal/li/v1/exam-executions/7001/cancel");
             assertThat(header(captured.get(), "Idempotency-Key")).isEqualTo("li-cancel-key-01");

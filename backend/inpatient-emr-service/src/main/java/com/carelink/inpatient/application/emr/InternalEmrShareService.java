@@ -59,6 +59,9 @@ public class InternalEmrShareService {
             List.of("physicalexam", "physical_exam", "体格检查", "查体"));
     private static final FieldAliases INITIAL_DIAGNOSIS = new FieldAliases(
             List.of("initialdiagnosis", "initial_diagnosis", "初步诊断", "诊断"));
+    private static final FieldAliases MEDICATION = new FieldAliases(
+            List.of("medicationsummary", "medication_summary", "medication", "medications",
+                    "用药", "用药摘要", "处理计划", "treatmentplan", "treatment_plan"));
 
     private final ConsultationRecordMapper consultationMapper;
     private final EmrRecordMapper recordMapper;
@@ -205,6 +208,10 @@ public class InternalEmrShareService {
                     initialDiagnosis = normalizeText(consultation.getInitialDiagnosis());
                 }
             }
+            String summary = summaryText(version);
+            // SH-EMR-03 别名字段：diagnosisSummary=initialDiagnosis；
+            // medicationSummary 优先取用药/处理计划段，无该段时回退 summary（与既有字段同源脱敏）。
+            String medicationSummary = firstNonBlank(sectionValue(version, MEDICATION), summary);
             result.add(new PatientEmrHistoryItem(
                     Long.toString(record.getId()),
                     record.getEmrCategory(),
@@ -212,7 +219,9 @@ public class InternalEmrShareService {
                     record.getRecordDate(),
                     record.getTitle(),
                     initialDiagnosis,
-                    summaryText(version),
+                    summary,
+                    initialDiagnosis,
+                    medicationSummary,
                     record.getStatus(),
                     disclosure.qcRevisionNotice()
             ));

@@ -18,11 +18,11 @@ public class StubStaffPort implements StaffPort {
 
     private static final String DEPT = "D01";
     private static final List<DepartmentBrief> DEPARTMENTS = List.of(
-            new DepartmentBrief("D01", "CARD", "心内科", null, "ACTIVE"),
-            new DepartmentBrief("1001", "CARD-IP", "心内科", null, "ACTIVE"),
-            new DepartmentBrief("1002", "RESP-IP", "呼吸内科", null, "ACTIVE"),
-            new DepartmentBrief("1003", "LAB", "检验科", null, "ACTIVE"),
-            new DepartmentBrief("1004", "PHARM", "药房", null, "ACTIVE")
+            new DepartmentBrief("D01", "CARD", "心内科", null, "ENABLED"),
+            new DepartmentBrief("1001", "CARD-IP", "心内科", null, "ENABLED"),
+            new DepartmentBrief("1002", "RESP-IP", "呼吸内科", null, "ENABLED"),
+            new DepartmentBrief("1003", "LAB", "检验科", null, "ENABLED"),
+            new DepartmentBrief("1004", "PHARM", "药房", null, "ENABLED")
     );
     /** 演示账号角色：3001 为 DOCTOR+EXAM_DOCTOR 兼岗，3005/3006 为纯检查医生/纯药师。 */
     private static final Map<String, Set<String>> DOCTOR_ROLES = Map.of(
@@ -150,7 +150,7 @@ public class StubStaffPort implements StaffPort {
                 .map(doctor -> trimDepartments(safe, doctor))
                 .toList();
         int page = safe.page() == null || safe.page() < 1 ? 1 : safe.page();
-        int size = safe.size() == null || safe.size() < 1 ? 20 : safe.size();
+        int size = safe.size() == null || safe.size() < 1 ? 20 : Math.min(safe.size(), 100);
         int from = (page - 1) * size;
         List<DoctorBrief> pageItems = from >= matched.size()
                 ? List.of()
@@ -205,7 +205,7 @@ public class StubStaffPort implements StaffPort {
                 .filter(nurse -> matchesNurseType(safe.nurseType(), nurse.nurseType()))
                 .toList();
         int page = safe.page() == null || safe.page() < 1 ? 1 : safe.page();
-        int size = safe.size() == null || safe.size() < 1 ? 20 : safe.size();
+        int size = safe.size() == null || safe.size() < 1 ? 20 : Math.min(safe.size(), 100);
         int from = (page - 1) * size;
         List<NurseBrief> pageItems = from >= matched.size()
                 ? List.of()

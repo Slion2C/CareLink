@@ -38,6 +38,10 @@ public interface PayInternalFeignClient {
     RemoteEnvelope<BillingPort.ClosePayOrderView> closePayOrder(
             @PathVariable("payOrderNo") String payOrderNo,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
-            @RequestBody BillingPort.ClosePayOrderRequest request
+            @RequestBody ClosePayOrderBody request
     );
+
+    /** PAY-C04 请求体：payOrderNo 只在路径中，body 不再重复携带。 */
+    record ClosePayOrderBody(String bizType, String bizOrderNo, String reasonCode) {
+    }
 }
