@@ -284,7 +284,7 @@ async function exportRecord() {
     <div class="emr-page">
       <header class="emr-header">
         <div class="emr-header-main">
-          <span class="eyebrow">{{ editor.store.category === 'OUTPATIENT' ? 'OUTPATIENT EMR' : 'INPATIENT EMR' }}</span>
+          <span class="eyebrow">{{ editor.store.category === 'OUTPATIENT' ? '门诊电子病历' : '住院电子病历' }}</span>
           <h2>{{ pageTitle }}</h2>
           <p v-if="editor.store.current">
             {{ editor.store.current.title }} · {{ editor.store.current.recordNo }}
@@ -356,7 +356,7 @@ async function exportRecord() {
                 患者编号 {{ box.patientId }} · {{ box.admissionDiagnosisName || '未填写诊断' }}
               </span>
               <span class="box-line">
-                病区 {{ box.wardId || '未分配' }} · 床位 {{ box.bedId || '未分床' }}
+                病区 {{ box.wardId ? '已分配' : '未分配' }} · 床位 {{ box.bedId ? '已分床' : '未分床' }}
               </span>
               <span class="box-tags">
                 <el-tag

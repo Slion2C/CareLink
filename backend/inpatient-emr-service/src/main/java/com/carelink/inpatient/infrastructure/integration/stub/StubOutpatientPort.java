@@ -237,6 +237,15 @@ public class StubOutpatientPort implements OutpatientPort {
         if (visitDate == null) {
             throw new DomainExceptions.ValidationException("就诊日期不能为空");
         }
+        // 跨日演示：查询今日队列但尚无当日种子时自动补种，避免次日打开门诊为空
+        if (visitDate.equals(LocalDate.now(SHANGHAI))) {
+            synchronized (lock) {
+                boolean hasToday = queue.values().stream().anyMatch(e -> visitDate.equals(e.visitDate));
+                if (!hasToday) {
+                    seedLocalDemoQueue(visitDate);
+                }
+            }
+        }
         synchronized (lock) {
             OutpatientCallView current = null;
             List<OutpatientCallView> waiting = new ArrayList<>();

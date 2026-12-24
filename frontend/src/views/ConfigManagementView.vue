@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import { labelOf } from '@/utils/labels'
 import CanvasBedMap, { type BedInfo } from '@/components/CanvasBedMap.vue'
 import AdvancedConfigPanels from '@/components/AdvancedConfigPanels.vue'
 import { useConfig } from '@/composables/useConfig'
@@ -591,6 +592,7 @@ interface LayoutRoom {
       :closable="false"
       style="margin-bottom: 12px"
     />
+    <section class="config-card">
     <el-tabs>
       <el-tab-pane label="房型字典">
         <el-button type="primary" @click="openRoom()">新建房型</el-button>
@@ -599,7 +601,7 @@ interface LayoutRoom {
           <el-table-column prop="typeName" label="名称" />
           <el-table-column prop="bedCount" label="床位数" width="90" />
           <el-table-column prop="dailyFee" label="日费用" width="100" />
-          <el-table-column prop="status" label="状态" width="110" />
+          <el-table-column label="状态" width="110"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
           <el-table-column label="操作" width="90">
             <template #default="{ row }">
               <el-button link type="primary" @click="openRoom(row)">编辑</el-button>
@@ -615,7 +617,7 @@ interface LayoutRoom {
           <el-table-column prop="levelName" label="名称" />
           <el-table-column prop="levelOrder" label="顺序" width="80" />
           <el-table-column prop="dailyFee" label="日费用" width="100" />
-          <el-table-column prop="status" label="状态" width="110" />
+          <el-table-column label="状态" width="110"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
           <el-table-column label="操作" width="90">
             <template #default="{ row }">
               <el-button link type="primary" @click="openCare(row)">编辑</el-button>
@@ -631,7 +633,7 @@ interface LayoutRoom {
           <el-table-column prop="wardName" label="名称" />
           <el-table-column prop="departmentId" label="科室" />
           <el-table-column prop="genderPolicy" label="性别策略" width="110" />
-          <el-table-column prop="status" label="状态" width="110" />
+          <el-table-column label="状态" width="110"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
           <el-table-column label="操作" width="180">
             <template #default="{ row }">
               <el-button link type="primary" @click="openWard(row)">编辑</el-button>
@@ -648,7 +650,7 @@ interface LayoutRoom {
           <el-table-column prop="name" label="名称" />
           <el-table-column prop="recordType" label="文书类型" />
           <el-table-column prop="templateVersion" label="版本" width="90" />
-          <el-table-column prop="status" label="状态" width="110" />
+          <el-table-column label="状态" width="110"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
           <el-table-column label="操作" width="90">
             <template #default="{ row }">
               <el-button link type="primary" @click="openTemplate(row)">编辑</el-button>
@@ -664,7 +666,7 @@ interface LayoutRoom {
           <el-table-column prop="name" label="名称" />
           <el-table-column prop="diagnosisCode" label="诊断" width="120" />
           <el-table-column prop="pathwayVersion" label="版本" width="90" />
-          <el-table-column prop="status" label="状态" width="110" />
+          <el-table-column label="状态" width="110"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
           <el-table-column label="项目数" width="90">
             <template #default="{ row }">{{ row.items?.length ?? 0 }}</template>
           </el-table-column>
@@ -688,6 +690,7 @@ interface LayoutRoom {
         <AdvancedConfigPanels mode="rag" />
       </el-tab-pane>
     </el-tabs>
+    </section>
 
     <el-drawer v-model="roomOpen" title="房型" size="420px">
       <el-form label-position="top">
@@ -697,7 +700,7 @@ interface LayoutRoom {
         <el-form-item label="日费用" required><el-input-number v-model="roomForm.dailyFee" :min="0" :precision="2" /></el-form-item>
         <el-form-item label="说明"><el-input v-model="roomForm.description" /></el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="roomForm.status"><el-option v-for="item in ACTIVE_STATUS" :key="item" :label="item" :value="item" /></el-select>
+          <el-select v-model="roomForm.status"><el-option v-for="item in ACTIVE_STATUS" :key="item" :label="labelOf(item)" :value="item" /></el-select>
         </el-form-item>
         <el-button type="primary" :loading="cfg.saving.value" :disabled="cfg.saving.value" @click="submitRoom">保存</el-button>
       </el-form>
@@ -711,7 +714,7 @@ interface LayoutRoom {
         <el-form-item label="日费用" required><el-input-number v-model="careForm.dailyFee" :min="0" :precision="2" /></el-form-item>
         <el-form-item label="说明"><el-input v-model="careForm.description" /></el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="careForm.status"><el-option v-for="item in ACTIVE_STATUS" :key="item" :label="item" :value="item" /></el-select>
+          <el-select v-model="careForm.status"><el-option v-for="item in ACTIVE_STATUS" :key="item" :label="labelOf(item)" :value="item" /></el-select>
         </el-form-item>
         <el-button type="primary" :loading="cfg.saving.value" :disabled="cfg.saving.value" @click="submitCare">保存</el-button>
       </el-form>
@@ -724,11 +727,11 @@ interface LayoutRoom {
         <el-form-item label="科室编号" required><el-input v-model="wardForm.departmentId" placeholder="例如 1001" /></el-form-item>
         <el-form-item label="位置"><el-input v-model="wardForm.location" /></el-form-item>
         <el-form-item label="性别策略">
-          <el-select v-model="wardForm.genderPolicy"><el-option v-for="item in GENDER" :key="item" :label="item" :value="item" /></el-select>
+          <el-select v-model="wardForm.genderPolicy"><el-option v-for="item in GENDER" :key="item" :label="labelOf(item)" :value="item" /></el-select>
         </el-form-item>
         <el-form-item label="支持隔离"><el-switch v-model="wardForm.isolationSupported" /></el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="wardForm.status"><el-option v-for="item in ACTIVE_STATUS" :key="item" :label="item" :value="item" /></el-select>
+          <el-select v-model="wardForm.status"><el-option v-for="item in ACTIVE_STATUS" :key="item" :label="labelOf(item)" :value="item" /></el-select>
         </el-form-item>
         <el-button type="primary" :loading="cfg.saving.value" :disabled="cfg.saving.value" @click="submitWard">保存</el-button>
       </el-form>
@@ -739,7 +742,7 @@ interface LayoutRoom {
         <el-form-item label="编码" required><el-input v-model="templateForm.code" /></el-form-item>
         <el-form-item label="名称" required><el-input v-model="templateForm.name" /></el-form-item>
         <el-form-item label="文书类型">
-          <el-select v-model="templateForm.recordType"><el-option v-for="item in RECORD_TYPES" :key="item" :label="item" :value="item" /></el-select>
+          <el-select v-model="templateForm.recordType"><el-option v-for="item in RECORD_TYPES" :key="item" :label="labelOf(item)" :value="item" /></el-select>
         </el-form-item>
         <el-form-item label="版本"><el-input v-model="templateForm.templateVersion" /></el-form-item>
         <el-form-item label="提示词编码"><el-input v-model="templateForm.promptCode" /></el-form-item>
@@ -754,7 +757,7 @@ interface LayoutRoom {
           <el-button style="margin-top: 8px" @click="formatContent">格式化并校验</el-button>
         </el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="templateForm.status"><el-option v-for="item in TEMPLATE_STATUS" :key="item" :label="item" :value="item" /></el-select>
+          <el-select v-model="templateForm.status"><el-option v-for="item in TEMPLATE_STATUS" :key="item" :label="labelOf(item)" :value="item" /></el-select>
         </el-form-item>
         <el-button type="primary" :loading="cfg.saving.value" :disabled="cfg.saving.value" @click="submitTemplate">保存</el-button>
       </el-form>
@@ -769,7 +772,7 @@ interface LayoutRoom {
         <el-form-item label="诊断名称"><el-input v-model="pathwayForm.diagnosisName" /></el-form-item>
         <el-form-item label="版本"><el-input v-model="pathwayForm.pathwayVersion" /></el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="pathwayForm.status"><el-option v-for="item in PATHWAY_STATUS" :key="item" :label="item" :value="item" /></el-select>
+          <el-select v-model="pathwayForm.status"><el-option v-for="item in PATHWAY_STATUS" :key="item" :label="labelOf(item)" :value="item" /></el-select>
         </el-form-item>
         <div class="items">
           <div class="items__head">
@@ -836,10 +839,10 @@ interface LayoutRoom {
           </el-select>
           <el-input v-model="room.floorNo" placeholder="楼层" style="width: 90px" />
           <el-select v-model="room.genderRestriction" style="width: 120px">
-            <el-option v-for="item in GENDER" :key="item" :label="item" :value="item" />
+            <el-option v-for="item in GENDER" :key="item" :label="labelOf(item)" :value="item" />
           </el-select>
           <el-select v-model="room.isolationLevel" style="width: 140px">
-            <el-option v-for="item in ISOLATION" :key="item" :label="item" :value="item" />
+            <el-option v-for="item in ISOLATION" :key="item" :label="labelOf(item)" :value="item" />
           </el-select>
           <el-button type="danger" link @click="removeLayoutRoom(roomIndex)">移除病房</el-button>
         </div>
@@ -847,10 +850,10 @@ interface LayoutRoom {
           <el-tag v-if="bed.protectedBed" type="danger">{{ bed.liveStatus }} 占用中</el-tag>
           <el-input v-model="bed.bedCode" :disabled="bed.protectedBed" placeholder="床位号" style="width: 140px" />
           <el-select v-model="bed.bedType" :disabled="bed.protectedBed" style="width: 140px">
-            <el-option v-for="item in BED_TYPES" :key="item" :label="item" :value="item" />
+            <el-option v-for="item in BED_TYPES" :key="item" :label="labelOf(item)" :value="item" />
           </el-select>
           <el-select v-model="bed.status" :disabled="bed.protectedBed" style="width: 160px">
-            <el-option v-for="item in BED_STATUS" :key="item" :label="item" :value="item" />
+            <el-option v-for="item in BED_STATUS" :key="item" :label="labelOf(item)" :value="item" />
           </el-select>
           <el-button type="danger" link :disabled="bed.protectedBed" @click="removeLayoutBed(room, bedIndex)">删除</el-button>
         </div>
@@ -865,6 +868,7 @@ interface LayoutRoom {
 </template>
 
 <style scoped>
+.config-card { background: var(--surface, #fff); border: 1px solid var(--border, #e3e8e4); border-radius: 16px; padding: 8px 20px 20px; box-shadow: 0 2px 10px rgba(20,83,45,.05); }
 .hint,
 .room {
   margin-bottom: 12px;

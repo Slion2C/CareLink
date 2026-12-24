@@ -100,12 +100,22 @@ function goOutpatientLogin() {
 
 <template>
   <main class="login">
+    <aside class="login__brand">
+      <div class="login__logo">+</div>
+      <h2>住院病历助手</h2>
+      <p>医患一体 AI 医疗平台 · 住院工作站</p>
+      <ul>
+        <li>三级医师审签与质控门控</li>
+        <li>AI 病历起草，医生审阅签名</li>
+        <li>危急值闭环与 SBAR 交接</li>
+      </ul>
+    </aside>
     <section class="login__panel">
       <div class="login__switch">
         <el-button type="primary" plain @click="goOutpatientLogin">前往门诊医生站登录</el-button>
       </div>
       <h1>住院工作站 · 住院病历助手</h1>
-      <p>以住院工作站身份登录，包含入院、床位、医嘱、护理、住院问病与住院电子病历功能。选择演示角色获取本地 JWT。</p>
+      <p>入院、床位、医嘱、护理、问病与电子病历一站式住院工作台。请选择您的岗位登录。</p>
       <div class="login__grid">
         <button
           v-for="role in INPATIENT_LOGIN_ROLES"
@@ -120,12 +130,12 @@ function goOutpatientLogin() {
         </button>
       </div>
       <el-collapse v-model="manualOpen">
-        <el-collapse-item title="手动输入联调 JWT" name="manual">
+        <el-collapse-item title="使用令牌登录" name="manual">
           <el-input
             v-model="manualToken"
             type="textarea"
             :rows="4"
-            placeholder="粘贴 Bearer 后面的 JWT，不会写入地址栏"
+            placeholder="粘贴登录令牌"
           />
           <el-button style="margin-top: 12px" type="primary" @click="loginWithToken">使用该令牌登录</el-button>
         </el-collapse-item>
@@ -138,12 +148,34 @@ function goOutpatientLogin() {
 .login {
   min-height: 100vh;
   display: grid;
-  place-items: center;
-  padding: 32px 16px;
+  grid-template-columns: 380px 1fr;
+  align-items: stretch;
+}
+.login__brand {
+  background: linear-gradient(160deg, #14532d, #1b7a43 55%, #2e9e5b);
+  color: #fff;
+  padding: 64px 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.login__logo {
+  width: 52px; height: 52px; border-radius: 14px;
+  background: rgba(255,255,255,.16); display: grid; place-items: center;
+  font-size: 30px; font-weight: 700; margin-bottom: 22px;
+}
+.login__brand h2 { margin: 0 0 8px; font-size: 30px; }
+.login__brand p { margin: 0 0 28px; opacity: .85; }
+.login__brand ul { margin: 0; padding-left: 18px; line-height: 2; opacity: .92; }
+@media (max-width: 860px) {
+  .login { grid-template-columns: 1fr; }
+  .login__brand { padding: 32px 24px; }
 }
 
 .login__panel {
   width: min(920px, 100%);
+  margin: auto;
+  padding: 32px 40px;
 }
 
 .login__switch {
@@ -170,13 +202,15 @@ function goOutpatientLogin() {
 
 .login__card {
   text-align: left;
-  padding: 14px;
+  padding: 18px;
+  transition: border-color .15s, box-shadow .15s, transform .15s;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
   cursor: pointer;
 }
 
+.login__card:hover { border-color: #2e9e5b; box-shadow: 0 6px 18px rgba(20,83,45,.12); transform: translateY(-2px); }
 .login__card strong,
 .login__card span {
   display: block;

@@ -1773,7 +1773,7 @@ onBeforeUnmount(() => {
 .canvas-stage {
   position: relative;
   width: 100%;
-  height: clamp(560px, calc(100vh - 220px), 840px);
+  height: clamp(600px, calc(100vh - 190px), 920px);
   overflow: hidden;
   user-select: none;
   cursor: grab;

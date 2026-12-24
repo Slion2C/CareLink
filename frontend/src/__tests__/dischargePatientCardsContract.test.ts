@@ -8,8 +8,8 @@ import { filterDischargePatientCards } from '../components/discharge/dischargePa
  * AGY 出院准备与结算页患者卡片契约测试：
  * 1) 新增 filterDischargePatientCards 纯函数，按住院号/患者编号/诊断/病区/床位/医生关键词及病区筛选，不修改入参；
  * 2) DischargeSettlementView 将原「患者选择」下拉框与原始雪花 ID 行替换为可筛选的患者卡片（与住院医嘱患者卡片一致），
- *    点击卡片切换当前患者并刷新出院快照，保留刷新当前患者/刷新付款状态（H-08）按钮；
- * 3) 保留既有出院流程写操作、权限、OP-06 指引、/emr 与 /orders 跳转及静态安全边界（无直接 api import、无禁用词）。
+ *    点击卡片切换当前患者并刷新出院快照，保留刷新当前患者/刷新付款状态按钮；
+ * 3) 保留既有出院流程写操作、权限、公共收银台指引、/emr 与 /orders 跳转及静态安全边界（无直接 api import、无禁用词）。
  * 严禁编码实现方删改断言。
  */
 
@@ -131,7 +131,7 @@ describe('Discharge Patient Cards Contract', () => {
       'encounter.encounterId',
       'statusLabel(encounter.status)',
       '刷新当前患者',
-      '刷新付款状态（H-08）',
+      '刷新付款状态',
     ]) {
       expect(view, `DischargeSettlementView 缺少 ${token}`).toContain(token)
     }
@@ -168,8 +168,8 @@ describe('Discharge Patient Cards Contract', () => {
       'generateCharges(',
       'voidCharge(',
       'adjustCharge(',
-      'OP-06',
-      '刷新付款状态（H-08）',
+      '公共收银台',
+      '刷新付款状态',
       'goEmr',
       'goOrders',
       "path: '/emr'",

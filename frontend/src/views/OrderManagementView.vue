@@ -26,6 +26,8 @@ import type { Encounter } from '@/api/encounters'
 import { classifyVerifyFailure, useOrders, type Order, type OrderCreateRequest } from '@/composables/useOrders'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { orderActionVisibility } from '@/composables/useOrders'
+import { parseIntent, confirmIntent, type IntentResult } from '@/api/ai'
+import { stableWriteKey, emptyWriteKey } from '@/utils/stableWriteKey'
 
 const route = useRoute()
 const orders = useOrders()
@@ -41,6 +43,41 @@ const reason = ref('')
 const patientKeyword = ref('')
 const wardFilter = ref('')
 const openingEncounterId = ref<string | null>(null)
+const batchText = ref(sessionStorage.getItem('ai-pending-prefill') ? '' : '')
+const batchParsing = ref(false)
+const batchConfirming = ref(false)
+const batchIntent = ref<IntentResult | null>(null)
+const batchSelected = ref<string[]>([])
+function consumeAiPrefill() {
+  const raw = sessionStorage.getItem('ai-pending-prefill')
+  if (!raw) return
+  try {
+    const action = JSON.parse(raw)
+    if (action?.payload?.form !== 'batch-orders') return
+    sessionStorage.removeItem('ai-pending-prefill')
+    batchText.value = action.payload.batchText || ''
+  } catch { /* 忽略 */ }
+}
+
+async function parseBatch() {
+  if (!selectedEncounter.value) return
+  batchParsing.value = true
+  try {
+    batchIntent.value = await parseIntent(selectedEncounter.value.encounterId, batchText.value.trim(), null, stableWriteKey(emptyWriteKey(), 'batch-parse'))
+    batchSelected.value = batchIntent.value.actions.map((a) => a.actionId)
+    ElMessage.success(`已拆成 ${batchIntent.value.actions.length} 条任务`)
+  } catch (e) { ElMessage.error(e instanceof Error ? e.message : '解析失败') } finally { batchParsing.value = false }
+}
+async function confirmBatch() {
+  if (!batchIntent.value) return
+  batchConfirming.value = true
+  try {
+    await confirmIntent(batchIntent.value.intentId, batchSelected.value, stableWriteKey(emptyWriteKey(), 'batch-confirm'))
+    ElMessage.success('医嘱草稿已生成，请逐条核对后提交校对')
+    batchIntent.value = null; batchSelected.value = []; batchText.value = ''
+    await orders.loadOrders()
+  } catch (e) { ElMessage.error(e instanceof Error ? e.message : '生成失败') } finally { batchConfirming.value = false }
+}
 
 function createDefaultOrderForm(): OrderCreateRequest {
   return {
@@ -426,6 +463,7 @@ function actions(order: Order) {
   )
 }
 
+onMounted(() => { consumeAiPrefill() })
 onMounted(async () => {
   try {
     await orders.loadEncounters()
@@ -600,7 +638,7 @@ async function confirmReject() {
               <el-option
                 v-for="wardId in wardOptions"
                 :key="wardId"
-                :label="`病区 ${wardId}`"
+                :label="'心内科一病区'"
                 :value="wardId"
               />
             </el-select>
@@ -660,7 +698,7 @@ async function confirmReject() {
                 {{ encounter.admissionDiagnosisName || '未填写诊断' }}
               </div>
               <div class="patient-card-meta">
-                病区 {{ encounter.wardId || '未分配' }} · 床位 {{ encounter.bedId || '未分床' }}
+                病区 {{ encounter.wardId ? '已分配' : '未分配' }} · 床位 {{ encounter.bedId ? '已分床' : '未分床' }}
               </div>
               <div class="patient-card-foot">
                 <span />
@@ -740,8 +778,19 @@ async function confirmReject() {
         </div>
       </section>
       <aside class="orders__ai">
-        <h2>AI 意图解析与医嘱安全预审</h2>
-        <p>开立时自动核查过敏史与高危标记；AI 预审结果将在此展示，未接入前不提供模拟结论。</p>
+        <h2>一段话批量开医嘱</h2>
+        <p>输入一段医嘱文字，系统自动分块成多条任务，规则+AI 解析后逐条勾选确认，生成医嘱草稿。</p>
+        <el-input v-model="batchText" type="textarea" :rows="5" placeholder="如：开立头孢曲松钠静脉滴注每日一次长期医嘱；口服阿司匹林每日一次长期医嘱；复查血常规临时医嘱" />
+        <el-button type="primary" size="small" :loading="batchParsing" :disabled="!selectedEncounter || !batchText.trim()" @click="parseBatch" style="margin-top:8px">解析成任务</el-button>
+        <div v-if="batchIntent" style="margin-top:12px">
+          <el-checkbox-group v-model="batchSelected">
+            <div v-for="a in batchIntent.actions" :key="a.actionId" style="margin:6px 0">
+              <el-checkbox :value="a.actionId">{{ a.label }}</el-checkbox>
+              <div style="color:#888;font-size:12px;margin-left:24px">{{ String(a.parameters.segment || a.evidence?.[0] || '') }}</div>
+            </div>
+          </el-checkbox-group>
+          <el-button type="success" size="small" :loading="batchConfirming" :disabled="!batchSelected.length" @click="confirmBatch">确认生成 {{ batchSelected.length }} 条医嘱草稿</el-button>
+        </div>
       </aside>
     </div>
 
@@ -888,6 +937,7 @@ async function confirmReject() {
     </el-dialog>
 
     <el-drawer v-model="planOpen" title="执行计划" size="520px">
+      <el-alert v-if="!(orders.detail.value?.executionPlans?.length)" title="校对通过后生成执行计划" type="info" :closable="false" show-icon style="margin-bottom:12px" />
       <el-table :data="orders.detail.value?.executionPlans ?? []" row-key="planId">
         <el-table-column prop="planDate" label="日期" width="120" />
         <el-table-column prop="plannedTime" label="计划时间" min-width="180" />

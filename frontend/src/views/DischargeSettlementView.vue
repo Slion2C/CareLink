@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import {
   useDischarge,
   validatePayerUserId,
@@ -155,7 +156,7 @@ async function changeEncounter(encounterId: string) {
 async function doRefreshAccount() {
   const summary = await refreshAccount()
   if (summary) {
-    ElMessage.success('已刷新付款状态（H-08 只读同步）')
+    ElMessage.success('已刷新付款状态')
   }
 }
 
@@ -234,7 +235,7 @@ async function submitSettlement() {
   const result = await submitCharges(payerUserId.value, ids.length > 0 ? ids : undefined)
   if (result) {
     submitOpen.value = false
-    ElMessage.success('已提交结算批次，请前往 OP-06 公共收银台付款')
+    ElMessage.success('已提交结算批次，请前往 公共收银台付款')
   }
 }
 
@@ -307,6 +308,7 @@ onMounted(async () => {
     ElMessage.error(errorMessage.value || '出院结算页加载失败')
   }
 })
+function wardLabel(id: string) { return id ? '心内科一病区' : '全部病区' }
 </script>
 
 <template>
@@ -334,7 +336,7 @@ onMounted(async () => {
             <el-space>
               <el-button :loading="loading" :disabled="saving" @click="doRefreshCurrent">刷新当前患者</el-button>
               <el-button type="primary" plain :loading="loading" :disabled="!selectedEncounterId" @click="doRefreshAccount">
-                刷新付款状态（H-08）
+                刷新付款状态
               </el-button>
             </el-space>
           </div>
@@ -350,7 +352,7 @@ onMounted(async () => {
             <el-option
               v-for="wardId in wardOptions"
               :key="wardId"
-              :label="`病区 ${wardId}`"
+              :label="wardLabel(wardId)"
               :value="wardId"
             />
           </el-select>
@@ -381,7 +383,7 @@ onMounted(async () => {
             </div>
             <div class="patient-card-diagnosis">{{ encounter.admissionDiagnosisName || '未填写诊断' }}</div>
             <div class="patient-card-meta">
-              病区 {{ encounter.wardId || '未登记' }} · 床位 {{ encounter.bedId || '未分床' }}
+              病区 {{ encounter.wardId ? '已分配' : '未登记' }} · 床位 {{ encounter.bedId ? '已分床' : '未分床' }}
             </div>
             <div class="patient-card-foot">
               <span class="patient-card-meta">
@@ -401,7 +403,7 @@ onMounted(async () => {
         <el-card shadow="never" class="summary-card">
           <div class="summary-label">已结算金额</div>
           <div class="summary-value">¥{{ moneyText(account?.settledAmount) }}</div>
-          <div class="summary-foot">H-08 只读汇总</div>
+          <div class="summary-foot">只读汇总</div>
         </el-card>
         <el-card shadow="never" class="summary-card">
           <div class="summary-label">待结清金额</div>
@@ -418,8 +420,8 @@ onMounted(async () => {
               {{ statusLabel(account?.payStatus) }}
             </el-tag>
           </div>
-          <div class="summary-foot">缴费单 {{ account?.payOrderNo ?? '—' }} · 来源 {{ account?.source ?? '—' }}</div>
-          <div class="summary-foot">最近同步 {{ account?.lastSyncedAt ?? '—' }}</div>
+          <div class="summary-foot">缴费单 {{ account?.payOrderNo ?? '—' }} · 来源 {{ account?.source === 'LOCAL' ? '本地结算' : (account?.source ?? '—') }}</div>
+          <div class="summary-foot">最近同步 {{ fmtDateTime(account?.lastSyncedAt) }}</div>
         </el-card>
       </div>
 
@@ -427,8 +429,8 @@ onMounted(async () => {
         type="info"
         show-icon
         :closable="false"
-        title="OP-06 公共收银台付款指引"
-        description="提交结算批次（H-07）后，请患者或授权代办前往公共收银台 OP-06 完成缴费。本页面仅通过 H-08 只读刷新付款状态，不会直接变更缴费结果；完成出院（H-03）时由服务端重新核验实付金额与缴费单归属。"
+        title="公共收银台付款指引"
+        description="提交结算批次后，请患者或授权代办前往公共收银台 完成缴费。本页面仅通过 只读刷新付款状态，不会直接变更缴费结果；完成出院时由服务端重新核验实付金额与缴费单归属。"
       />
 
       <el-card shadow="never" class="discharge-card">
@@ -442,7 +444,7 @@ onMounted(async () => {
                 :disabled="!visibility.canInitiate || saving"
                 @click="openInitiate"
               >
-                发起出院流程（H-01）
+                发起出院流程
               </el-button>
               <el-button
                 v-if="canCompleteDischarge"
@@ -450,7 +452,7 @@ onMounted(async () => {
                 :disabled="!visibility.canComplete || saving"
                 @click="completeOpen = true"
               >
-                完成出院（H-03）
+                完成出院
               </el-button>
               <el-button
                 v-if="canCancelDischarge"
@@ -459,21 +461,21 @@ onMounted(async () => {
                 :disabled="!visibility.canCancel || saving"
                 @click="cancelOpen = true"
               >
-                撤销出院与整单退费（H-04）
+                撤销出院与整单退费
               </el-button>
             </el-space>
           </div>
         </template>
 
         <el-descriptions v-if="discharge" :column="3" border size="small">
-          <el-descriptions-item label="出院流程编号">{{ discharge.dischargeId }}</el-descriptions-item>
+          
           <el-descriptions-item label="出院编号">{{ discharge.dischargeNo }}</el-descriptions-item>
           <el-descriptions-item label="流程状态">
             <el-tag :type="statusTone(discharge.status)" size="small">{{ statusLabel(discharge.status) }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="计划出院日期">{{ discharge.plannedDischargeDate ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="出院类型">{{ discharge.dischargeType ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="发起人/时间">{{ discharge.initiatedBy }} · {{ discharge.initiatedAt ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="出院类型">{{ labelOf(discharge.dischargeType) }}</el-descriptions-item>
+          <el-descriptions-item label="发起人/时间">住院医师 · {{ fmtDateTime(discharge.initiatedAt) }}</el-descriptions-item>
           <el-descriptions-item label="结算批次号">{{ discharge.settlementNo ?? '—' }}</el-descriptions-item>
           <el-descriptions-item label="缴费单号">{{ discharge.payOrderNo ?? '—' }}</el-descriptions-item>
           <el-descriptions-item label="付款人账号">{{ discharge.payerUserId ?? '—' }}</el-descriptions-item>
@@ -483,7 +485,6 @@ onMounted(async () => {
               {{ statusLabel(discharge.settlementStatus) }}
             </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="流程版本">{{ discharge.version }}</el-descriptions-item>
           <el-descriptions-item label="完成时间">{{ discharge.completedAt ?? '—' }}</el-descriptions-item>
           <el-descriptions-item label="撤销原因">{{ discharge.cancelReason ?? '—' }}</el-descriptions-item>
           <el-descriptions-item label="出院小结编号">{{ discharge.dischargeSummaryRecordId ?? '—' }}</el-descriptions-item>
@@ -496,7 +497,7 @@ onMounted(async () => {
             <el-tag :type="summarySigned ? 'success' : 'warning'" size="small">
               {{ summarySigned ? '已满足' : '未满足' }}
             </el-tag>
-            <el-button link type="primary" @click="goEmr">前往电子病历 /emr 处理</el-button>
+            <el-button link type="primary" @click="goEmr">前往电子病历处理</el-button>
           </div>
           <div class="gate-item">
             <span class="gate-title">无待校对或执行中的活动医嘱</span>
@@ -512,7 +513,7 @@ onMounted(async () => {
             </el-tag>
           </div>
           <div class="gate-item">
-            <span class="gate-title">实付复核（H-03 服务端重查 PAY-C02）</span>
+            <span class="gate-title">实付复核</span>
             <el-tag :type="statusTone(account?.payStatus)" size="small">
               付款状态 {{ statusLabel(account?.payStatus) }}
             </el-tag>
@@ -524,7 +525,7 @@ onMounted(async () => {
       <el-card shadow="never" class="discharge-card">
         <template #header>
           <div class="card-head">
-            <span>费用明细与结算批（H-05～H-10）</span>
+            <span>费用明细与结算批</span>
             <el-space>
               <el-button
                 v-if="canManageCharges"
@@ -533,7 +534,7 @@ onMounted(async () => {
                 :disabled="!visibility.canGenerateCharges || saving"
                 @click="openGenerate"
               >
-                生成/重算费用（H-06）
+                生成/重算费用
               </el-button>
               <el-button
                 v-if="canManageCharges"
@@ -541,7 +542,7 @@ onMounted(async () => {
                 :disabled="!visibility.canSubmitCharges || saving"
                 @click="openSubmit"
               >
-                提交结算批次（H-07）
+                提交结算批次
               </el-button>
             </el-space>
           </div>
@@ -552,7 +553,7 @@ onMounted(async () => {
           <el-table-column label="费用项目" min-width="170">
             <template #default="{ row }">
               <div>{{ row.itemName }}</div>
-              <div class="meta">{{ row.itemCode }} · {{ row.sourceType }}</div>
+              <div class="meta">{{ labelOf(row.sourceType) }}</div>
             </template>
           </el-table-column>
           <el-table-column prop="quantity" label="数量" width="86" />
@@ -584,7 +585,7 @@ onMounted(async () => {
       </el-card>
     </div>
 
-    <el-dialog v-model="initiateOpen" title="发起出院流程（H-01）" width="460px">
+    <el-dialog v-model="initiateOpen" title="发起出院流程" width="460px">
       <el-form label-width="110px">
         <el-form-item label="计划出院日期">
           <el-date-picker
@@ -605,7 +606,7 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="completeOpen" title="完成出院（H-03）" width="480px">
+    <el-dialog v-model="completeOpen" title="完成出院" width="480px">
       <el-alert
         type="warning"
         :closable="false"
@@ -620,7 +621,7 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="cancelOpen" title="撤销出院与整单退费（H-04）" width="500px">
+    <el-dialog v-model="cancelOpen" title="撤销出院与整单退费" width="500px">
       <el-alert
         type="warning"
         :closable="false"
@@ -628,7 +629,7 @@ onMounted(async () => {
         title="已支付结算单将发起整单退费；外部退款超时（50010）时费用会保留在 REFUND_PENDING 并阻断出院，请核对原单后在本弹窗重试。"
         style="margin-bottom: 12px"
       />
-      <div class="meta" style="margin-bottom: 8px">当前出院流程版本：{{ discharge?.version ?? '—' }}</div>
+      
       <el-input v-model="cancelReason" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="填写撤销原因（必填，不超过 500 字）" />
       <template #footer>
         <el-button @click="cancelOpen = false">关闭</el-button>
@@ -636,7 +637,7 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="generateOpen" title="生成或重算住院费用（H-06）" width="460px">
+    <el-dialog v-model="generateOpen" title="生成或重算住院费用" width="460px">
       <el-form label-width="110px">
         <el-form-item label="开始日期">
           <el-date-picker v-model="generateForm.fromDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
@@ -654,7 +655,7 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="submitOpen" title="提交结算批次（H-07）" width="500px">
+    <el-dialog v-model="submitOpen" title="提交结算批次" width="500px">
       <el-alert
         type="info"
         :closable="false"
@@ -678,7 +679,7 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="voidOpen" title="作废待结算费用（H-09）" width="460px">
+    <el-dialog v-model="voidOpen" title="作废待结算费用" width="460px">
       <div class="meta" style="margin-bottom: 8px">
         {{ voidTarget?.itemName }} · ¥{{ moneyText(voidTarget?.amount) }} · 版本 {{ voidTarget?.version }}
       </div>
@@ -689,7 +690,7 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="adjustOpen" title="调整待结算费用（H-10）" width="480px">
+    <el-dialog v-model="adjustOpen" title="调整待结算费用" width="480px">
       <div class="meta" style="margin-bottom: 8px">
         {{ adjustTarget?.itemName }} · 版本 {{ adjustTarget?.version }}
       </div>

@@ -86,3 +86,25 @@ export function skipNursingTask(taskId: string, reason: string, version: number,
 export function fetchWorkload(wardId: string, query: { date?: string; shiftCode?: string }): Promise<NurseWorkload[]> {
   return apiGet<NurseWorkload[]>(`/wards/${wardId}/workload`, { params: query })
 }
+
+export interface NurseAssignmentCandidate {
+  nurseId: string
+  nurseName?: string | null
+  taskPending: number
+  taskCompleted: number
+  workloadPoints: number
+  score: number
+  reasons: string[]
+}
+
+export interface NurseAssignmentRecommendation {
+  engine: string
+  candidates: NurseAssignmentCandidate[]
+}
+
+export function fetchNurseAssignmentRecommendation(
+  wardId: string,
+  query: { date?: string; shiftCode?: string; taskDescription?: string },
+): Promise<NurseAssignmentRecommendation> {
+  return apiGet<NurseAssignmentRecommendation>(`/wards/${wardId}/nurse-assignment-recommendation`, { params: query })
+}

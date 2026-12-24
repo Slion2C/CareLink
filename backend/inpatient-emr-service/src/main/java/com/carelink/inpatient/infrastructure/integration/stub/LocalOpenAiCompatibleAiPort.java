@@ -51,6 +51,63 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
         this.objectMapper = objectMapper;
     }
 
+    /**
+     * 原生 Function Calling 协议：
+     * 请求带 tools[{type:function,function:{name,description,parameters}}] + tool_choice=auto，
+     * 模型返回 choices[0].message.tool_calls[0].function.{name,arguments}。
+     */
+    @Override
+    public AiToolCallResponse toolCall(AiToolCallRequest request) {
+        String apiKey = requireApiKey();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("model", modelName());
+        payload.put("temperature", 0);
+        payload.put("tool_choice", "auto");
+        List<Map<String, Object>> tools = new ArrayList<>();
+        for (AiToolDefinition tool : request.tools()) {
+            Map<String, Object> function = new LinkedHashMap<>();
+            function.put("name", tool.name());
+            function.put("description", tool.description());
+            function.put("parameters", tool.parametersSchema());
+            tools.add(Map.of("type", "function", "function", function));
+        }
+        payload.put("tools", tools);
+        payload.put("messages", List.of(
+                Map.of("role", "system", "content", "你是医疗平台助手。根据用户消息语义决定是否调用工具；不需要工具时直接回复。"),
+                Map.of("role", "user", "content", request.userMessage())));
+        String requestJson;
+        try {
+            requestJson = objectMapper.writeValueAsString(payload);
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ExternalServiceException("工具调用请求构造失败");
+        }
+        long timeoutMs = properties.getTimeoutMs() <= 0 ? 25000L : properties.getTimeoutMs();
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(timeoutMs)).build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofMillis(timeoutMs));
+        String rawResponse = RestClient.builder().requestFactory(requestFactory).build().post()
+                .uri(URI.create(endpointUrl()))
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(requestJson)
+                .retrieve()
+                .body(String.class);
+        try {
+            JsonNode root = objectMapper.readTree(rawResponse);
+            JsonNode message = root.path("choices").path(0).path("message");
+            JsonNode toolCalls = message.path("tool_calls");
+            if (!toolCalls.isArray() || toolCalls.isEmpty()) {
+                return new AiToolCallResponse(null, null, modelName());
+            }
+            JsonNode function = toolCalls.path(0).path("function");
+            String name = function.path("name").asText("");
+            JsonNode arguments = objectMapper.readTree(function.path("arguments").asText("{}"));
+            return new AiToolCallResponse(name.isBlank() ? null : name, arguments, modelName());
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ExternalServiceException("工具调用响应解析失败");
+        }
+    }
+
     @Override
     public AiStructuredResponse structured(AiStructuredRequest request) {
         String requestId = request == null ? null : request.requestId();
@@ -290,8 +347,18 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
                     .append("{\"draftText\":\"...\",\"sections\":{\"chiefComplaint\":\"...\",\"presentIllness\":\"...\",\"pastHistory\":\"...\",\"diagnosis\":\"...\",\"treatmentPlan\":\"...\"},\"warnings\":[]}。")
                     .append("严禁编造生命体征、未查检验结果或 UNKNOWN 过敏结论。");
             case ORDER_REVIEW -> prompt.append("本次任务为医嘱预审（ORDER_REVIEW）。输出 JSON 格式：{\"explanation\":\"...\",\"warnings\":[]}");
-            case DOCTOR_INTENT -> prompt.append("本次任务为医生意图解析（DOCTOR_INTENT）。输出 JSON 格式：{\"actions\":[],\"warnings\":[]}");
+            case DOCTOR_INTENT -> prompt.append("本次任务为医生意图解析（DOCTOR_INTENT）：把医生一段话拆成多个独立任务，一条医嘱一个动作，不要合并、不要遗漏。\n")
+                    .append("输出 JSON：{\"actions\":[{\"type\":\"动作类型\",\"label\":\"中文任务名\",\"parameters\":{}}],\"warnings\":[]}\n")
+                    .append("type 只能取五种：CREATE_ORDER_DRAFT（开医嘱）、APPLY_PATHWAY（临床路径）、GENERATE_EMR（起草病历）、PREPARE_DISCHARGE（准备出院）、QUERY（查询）。\n")
+                    .append("CREATE_ORDER_DRAFT 的 parameters 必须含：itemName（项目名，不带途径频次）、orderType（LONG长期/STAT临时/PRN备用）、itemType（DRUG药品/EXAM检查/LAB检验）、routeCode（PO口服/IV静脉滴注/IVP静脉注射/IM肌注/SC皮下/INH雾化，未提及留空）、frequencyCode（QD每日一次/BID每日两次/TID每日三次/Q8H/Q12H，未提及留空）、segment（原文片段）。\n")
+                    .append("示例输入 utterance=\"开立头孢曲松钠静脉滴注每日一次长期医嘱；口服阿司匹林每日一次长期医嘱；复查血常规临时医嘱\"\n")
+                    .append("示例输出：{\"actions\":[{\"type\":\"CREATE_ORDER_DRAFT\",\"label\":\"开立长期医嘱：头孢曲松钠\",\"parameters\":{\"itemName\":\"头孢曲松钠\",\"orderType\":\"LONG\",\"itemType\":\"DRUG\",\"routeCode\":\"IV\",\"frequencyCode\":\"QD\",\"segment\":\"开立头孢曲松钠静脉滴注每日一次长期医嘱\"}},{\"type\":\"CREATE_ORDER_DRAFT\",\"label\":\"开立长期医嘱：阿司匹林\",\"parameters\":{\"itemName\":\"阿司匹林\",\"orderType\":\"LONG\",\"itemType\":\"DRUG\",\"routeCode\":\"PO\",\"frequencyCode\":\"QD\",\"segment\":\"口服阿司匹林每日一次长期医嘱\"}},{\"type\":\"CREATE_ORDER_DRAFT\",\"label\":\"开立临时医嘱：血常规\",\"parameters\":{\"itemName\":\"血常规\",\"orderType\":\"STAT\",\"itemType\":\"LAB\",\"routeCode\":\"\",\"frequencyCode\":\"\",\"segment\":\"复查血常规临时医嘱\"}}],\"warnings\":[]}\n")
+                    .append("原文没提到的剂量、途径、频次不要编造，留空并在 warnings 说明。");
+            case INPATIENT_DOCTOR_RANK -> prompt.append("本次任务为住院医生匹配排序（INPATIENT_DOCTOR_RANK）：根据患者诊断、病情严重度、医保/经济情况与候选医生职称、专科、工作量综合排序。\n")
+                    .append("原则：病情危重/疑难优先主任/主治；病情平稳且自费或医保报销低的患者，优先住院医师/主治以控制费用，避免过度医疗；专科匹配优先；工作量过高降权。不得因经济情况降低必要诊疗质量。\n")
+                    .append("输出 JSON：{\"ranking\":[{\"doctorId\":\"候选ID\",\"reason\":\"匹配理由\"}],\"warnings\":[]}，只能使用输入 candidates 中的 doctorId。");
             case HANDOVER_SUMMARY -> prompt.append("本次任务为交班汇总（HANDOVER_SUMMARY）。输出 JSON 格式：{\"items\":[{\"encounterId\":\"...\",\"recommendation\":\"...\"}]}");
+            case NURSE_TASK_ASSIGN -> prompt.append("本次任务为护士派工推荐（NURSE_TASK_ASSIGN）。根据候选护士待执行任务数、已完成数与工作量点数，结合任务描述排序：优先待执行少、工作量低者，避免过载，兼顾公平。只能使用输入候选 nurseId。输出 JSON：{\"ranking\":[{\"nurseId\":\"...\",\"reason\":\"...\"}],\"warnings\":[]}");
             default -> prompt.append("请输出符合当前临床场景的结构化 JSON 对象。");
         }
         return prompt.toString();

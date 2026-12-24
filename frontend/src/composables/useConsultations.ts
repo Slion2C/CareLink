@@ -242,6 +242,10 @@ export function useConsultations() {
         return
       }
       encounters.value = encounterOptions
+      // 只有一个在院患者时自动选中，省去每次手动选择
+      if (!encounterId.value && encounterOptions.length === 1) {
+        encounterId.value = encounterOptions[0].encounterId
+      }
       templates.value = templateRows
     } catch (error) {
       if (!asyncScopeAllows(lookups, token, true)) {

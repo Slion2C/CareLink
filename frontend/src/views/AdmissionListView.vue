@@ -80,7 +80,25 @@ function openCreate() {
 
 onMounted(() => {
   void reload()
+  consumeAiPrefill()
 })
+
+/** AI 助手跳转预填：打开新建申请并填入讨论内容，等医生确认。 */
+function consumeAiPrefill() {
+  const raw = sessionStorage.getItem('ai-pending-prefill')
+  if (!raw) return
+  try {
+    const action = JSON.parse(raw)
+    if (action?.payload?.form !== 'admission-create') return
+    sessionStorage.removeItem('ai-pending-prefill')
+    openCreate()
+    if (action.payload.patientId) draft.patientId = action.payload.patientId
+    if (action.payload.preliminaryDiagnosisName) draft.preliminaryDiagnosisName = action.payload.preliminaryDiagnosisName
+    if (action.payload.admissionReason) draft.admissionReason = action.payload.admissionReason
+    void autoFillRegistration()
+    ElMessage.success('已填入 AI 整理内容，请确认后提交')
+  } catch { /* 预填解析失败忽略 */ }
+}
 
 async function reload() {
   try {

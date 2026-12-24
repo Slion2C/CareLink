@@ -5,6 +5,7 @@ import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
 import com.carelink.inpatient.application.nursing.NursingModels.NurseWorkload;
 import com.carelink.inpatient.application.nursing.NursingModels.TaskAssignRequest;
 import com.carelink.inpatient.application.nursing.NursingModels.TaskCompleteRequest;
+import com.carelink.inpatient.application.nursing.NurseAssignmentRecommendService;
 import com.carelink.inpatient.application.nursing.NursingQueryService;
 import com.carelink.inpatient.application.order.OrderModels.ReasonRequest;
 import com.carelink.inpatient.application.order.OrderModels.VersionedActionRequest;
@@ -26,10 +27,23 @@ public class NursingController {
 
     private final NursingQueryService queries;
     private final NursingCommandService commands;
+    private final NurseAssignmentRecommendService assignmentRecommend;
 
-    public NursingController(NursingQueryService queries, NursingCommandService commands) {
+    public NursingController(NursingQueryService queries, NursingCommandService commands,
+                             NurseAssignmentRecommendService assignmentRecommend) {
         this.queries = queries;
         this.commands = commands;
+        this.assignmentRecommend = assignmentRecommend;
+    }
+
+    @GetMapping("/wards/{wardId}/nurse-assignment-recommendation")
+    public ApiResponse<NurseAssignmentRecommendService.Recommendation> assignmentRecommendation(
+            @PathVariable String wardId,
+            @RequestParam(required = false) String date,
+            @RequestParam(required = false) String shiftCode,
+            @RequestParam(required = false) String taskDescription
+    ) {
+        return ApiResponse.ok(assignmentRecommend.recommend(wardId, date, shiftCode, taskDescription), TraceContext.currentTraceId());
     }
 
     @GetMapping("/wards/{wardId}/nursing-tasks")

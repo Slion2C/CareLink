@@ -128,7 +128,7 @@ describe('Discharge patient cards behavior', () => {
       "IN_HOSPITAL: '在院'",
       "PENDING_DISCHARGE: '待出院'",
       '刷新当前患者',
-      '刷新付款状态（H-08）',
+      '刷新付款状态',
     ]) {
       expect(view).toContain(token)
     }
@@ -163,7 +163,7 @@ describe('Discharge patient cards behavior', () => {
     expect(view).not.toContain('床位 {{ selectedEncounter.bedId')
   })
 
-  it('keeps discharge write flows, permissions, H-08/OP-06 and safety boundaries intact', () => {
+  it('keeps discharge write flows, permissions, 付款刷新与收银台指引 and safety boundaries intact', () => {
     const view = viewSource()
 
     expect(view).toContain('useDischarge()')
@@ -181,9 +181,9 @@ describe('Discharge patient cards behavior', () => {
       'generateCharges(',
       'voidCharge(',
       'adjustCharge(',
-      'OP-06',
+      '公共收银台',
       '刷新当前患者',
-      '刷新付款状态（H-08）',
+      '刷新付款状态',
       'doRefreshCurrent',
       'doRefreshAccount',
       'goEmr',
@@ -222,8 +222,8 @@ describe('Discharge patient cards behavior', () => {
     for (const banned of ['预交金', '医保', '统筹', '个账', '试算', '二维码', 'Webhook', 'webhook', '删除']) {
       expect(view.includes(banned), `view should not mention ${banned}`).toBe(false)
     }
-    expect(view).toContain('刷新付款状态（H-08）')
-    expect(view).toContain('OP-06')
+    expect(view).toContain('刷新付款状态')
+    expect(view).toContain('公共收银台')
     expect(view).toContain('<el-card shadow="never" class="discharge-card">')
     expect(view).toContain('summary-grid')
   })

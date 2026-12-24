@@ -1,6 +1,7 @@
 package com.carelink.inpatient.interfaces.rest;
 
 import com.carelink.inpatient.application.ai.AiGenerationService;
+import com.carelink.inpatient.application.ai.AssistantChatService;
 import com.carelink.inpatient.application.ai.AiModels.ConfirmIntentRequest;
 import com.carelink.inpatient.application.ai.AiModels.GenerateEmrRequest;
 import com.carelink.inpatient.application.ai.AiModels.GenerationTask;
@@ -30,11 +31,45 @@ public class AiController {
     private final AiGenerationService generations;
     private final DoctorIntentService intents;
     private final OrderPreReviewService preReviews;
+    private final AssistantChatService assistantChat;
 
-    public AiController(AiGenerationService generations, DoctorIntentService intents, OrderPreReviewService preReviews) {
+    public AiController(AiGenerationService generations, DoctorIntentService intents, OrderPreReviewService preReviews,
+                        AssistantChatService assistantChat) {
         this.generations = generations;
         this.intents = intents;
         this.preReviews = preReviews;
+        this.assistantChat = assistantChat;
+    }
+
+    @PostMapping("/ai/assistant/chat")
+    public ApiResponse<AssistantChatService.ChatReply> assistantChat(
+            @RequestBody(required = false) AssistantChatService.ChatRequest command
+    ) {
+        return ApiResponse.ok(assistantChat.chat(command), TraceContext.currentTraceId());
+    }
+
+    @GetMapping("/ai/assistant/sessions")
+    public ApiResponse<java.util.List<AssistantChatService.SessionInfo>> assistantSessions() {
+        return ApiResponse.ok(assistantChat.listSessions(), TraceContext.currentTraceId());
+    }
+
+    @GetMapping("/ai/assistant/sessions/{sessionId}")
+    public ApiResponse<AssistantChatService.ChatReply> assistantOpenSession(
+            @PathVariable String sessionId
+    ) {
+        return ApiResponse.ok(assistantChat.openSession(sessionId), TraceContext.currentTraceId());
+    }
+
+    @GetMapping("/ai/assistant/audit")
+    public ApiResponse<java.util.List<AssistantChatService.AuditEntry>> assistantAudit(
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "50") int limit
+    ) {
+        return ApiResponse.ok(assistantChat.auditLog(limit), TraceContext.currentTraceId());
+    }
+
+    @GetMapping("/ai/assistant/memory")
+    public ApiResponse<java.util.List<String>> assistantMemory() {
+        return ApiResponse.ok(assistantChat.longTermMemory(), TraceContext.currentTraceId());
     }
 
     @PostMapping("/encounters/{encounterId}/ai/emr-generations")

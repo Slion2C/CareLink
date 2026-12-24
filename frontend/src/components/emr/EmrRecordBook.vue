@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import { computed, ref } from 'vue'
 import type { EmrPatientBox, EmrTimelineItem } from '../../api/emr'
 import type { AllergyProfileView } from '../../api/allergy'
@@ -120,7 +121,7 @@ function handleKeydown(event: KeyboardEvent) {
           >
             <template v-if="currentPage.kind === 'PROFILE'">
               <div class="emr-book__page-heading">
-                <span class="emr-book__page-kind">PROFILE · 第 1 页</span>
+                <span class="emr-book__page-kind">患者档案 · 第 1 页</span>
                 <h3>{{ currentPage.title }}</h3>
               </div>
 
@@ -143,15 +144,15 @@ function handleKeydown(event: KeyboardEvent) {
                 </div>
                 <div>
                   <dt>病区 / 床位</dt>
-                  <dd>{{ patient.wardId || '未分配' }} / {{ patient.bedId || '未分床' }}</dd>
+                  <dd>{{ patient.wardId ? '已分配病区' : '未分配' }} / {{ patient.bedId ? '已分床' : '未分床' }}</dd>
                 </div>
                 <div>
                   <dt>入科时间</dt>
-                  <dd>{{ patient.admissionTime || '未记录' }}</dd>
+                  <dd>{{ fmtDateTime(patient.admissionTime) }}</dd>
                 </div>
                 <div>
                   <dt>状态</dt>
-                  <dd>{{ patient.status || '未知' }}</dd>
+                  <dd>{{ labelOf(patient.status) }}</dd>
                 </div>
               </dl>
 

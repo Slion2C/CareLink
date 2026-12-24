@@ -109,7 +109,7 @@ const SAMPLE_ALERT: CriticalValueAlert = {
   refRange: '3.5-5.3',
   reportedAt: '2026-12-22T04:00:00Z',
   deadlineAt: '2026-12-22T04:30:00Z',
-  status: 'PENDING',
+  status: 'UNACKED',
   escalated: false,
   actionNote: null,
   handledBy: null,

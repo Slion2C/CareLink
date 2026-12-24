@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { ElMessage } from 'element-plus'
+import { createApplication, submitApplication } from '@/api/admissions'
+import { stableWriteKey, emptyWriteKey } from '@/utils/stableWriteKey'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
@@ -165,6 +168,10 @@ watch([registrationId, patientId], ([nextReg, nextPid]) => {
       if (registrationId.value.trim() !== cleanReg || patientId.value.trim() !== cleanPid) {
         return
       }
+      if (cleanReg) {
+        activeStep.value = 'consultation'
+        void consultationStation.load({ silentNotFound: true }).catch(() => undefined)
+      }
       void allergyStation.loadProfile(cleanPid, {
         purpose: 'OUTPATIENT',
         registrationId: cleanReg,
@@ -265,7 +272,41 @@ async function completeSelectedVisit(callOverride?: OutpatientCallView | null) {
   }
 }
 
+const admitOpen = ref(false)
+const admitSaving = ref(false)
+const admitDept = ref('1001')
+const admitDiagnosis = ref('')
+const admitReason = ref('')
+function openAdmit() {
+  admitDiagnosis.value = consultationStation.form.initialDiagnosis || ''
+  admitReason.value = consultationStation.form.chiefComplaint || ''
+  admitOpen.value = true
+}
+async function submitAdmit() {
+  if (!admitReason.value.trim()) { ElMessage.warning('请填写入院理由'); return }
+  admitSaving.value = true
+  try {
+    const created = await createApplication({
+      patientId: patientId.value,
+      sourceType: 'OUTPATIENT',
+      targetDepartmentId: admitDept.value,
+      applicantDepartmentId: admitDept.value,
+      admissionReason: admitReason.value.trim(),
+      sourceRegistrationId: registrationId.value,
+      preliminaryDiagnosisName: admitDiagnosis.value.trim() || undefined,
+    }, stableWriteKey(emptyWriteKey(), 'admit-create'))
+    await submitApplication(created.applicationId, created.version, stableWriteKey(emptyWriteKey(), 'admit-submit'))
+    ElMessage.success('入院申请已提交，等待护士长接收')
+    admitOpen.value = false
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '入院申请提交失败')
+  } finally { admitSaving.value = false }
+}
 function openEmr() {
+  if (!registrationId.value || !patientId.value) {
+    ElMessage.warning('请先在候诊队列选择患者')
+    return
+  }
   void router.push({
     path: '/emr',
     query: {
@@ -375,6 +416,7 @@ onUnmounted(() => {
               </el-button>
             </template>
             <el-button size="small" @click="openEmr">打开电子病历</el-button>
+            <el-button size="small" type="success" :disabled="!registrationId || !patientId" @click="openAdmit">收住院</el-button>
           </div>
 
           <div class="context-manual">
@@ -382,17 +424,34 @@ onUnmounted(() => {
             <el-input
               v-model="registrationId"
               size="small"
-              placeholder="挂号单号 registrationId"
+              placeholder="挂号单号"
               style="width: 190px"
             />
             <el-input
               v-model="patientId"
               size="small"
-              placeholder="患者ID patientId"
+              placeholder="患者编号"
               style="width: 160px"
             />
           </div>
         </header>
+        <el-dialog v-model="admitOpen" title="收住院 · 入院申请" width="560px" align-center>
+          <el-form label-width="110px">
+            <el-form-item label="患者编号"><el-input v-model="patientId" disabled style="width:180px" /></el-form-item>
+            <el-form-item label="门诊挂号单"><el-input v-model="registrationId" disabled style="width:220px" /></el-form-item>
+            <el-form-item label="拟收治科室">
+              <el-select v-model="admitDept" style="width:200px">
+                <el-option label="心内科" value="1001" /><el-option label="呼吸科" value="1002" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="初步诊断"><el-input v-model="admitDiagnosis" style="width:300px" placeholder="如 社区获得性肺炎" /></el-form-item>
+            <el-form-item label="入院理由"><el-input v-model="admitReason" type="textarea" :rows="3" placeholder="病情及收住院原因" /></el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button @click="admitOpen = false">取消</el-button>
+            <el-button type="primary" :loading="admitSaving" @click="submitAdmit">提交入院申请</el-button>
+          </template>
+        </el-dialog>
 
         <nav class="visit-stepper" aria-label="接诊进度">
           <template v-for="(step, index) in steps" :key="step.id">
