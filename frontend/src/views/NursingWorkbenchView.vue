@@ -97,7 +97,8 @@ onMounted(async () => {
     if (nursing.selectedWardId.value) {
       await nursing.reload()
     }
-    consumeAiPrefill()
+    window.addEventListener('ai-prefill', consumeAiPrefill)
+  consumeAiPrefill()
   } catch {
     ElMessage.error(nursing.errorMessage.value || '护理工作台加载失败')
   }

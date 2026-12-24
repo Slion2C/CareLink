@@ -80,7 +80,7 @@ public class StubLiExamPort implements LiExamPort {
     public MedicalTechItem getMedicalTechnology(String medicalTechnologyId) {
         String id = required(medicalTechnologyId, "检查项目编号");
         if ("999".equals(id)) {
-            throw new DomainExceptions.ExternalServiceException("李组检查项目服务暂不可用");
+            throw new DomainExceptions.ExternalServiceException("检查项目服务暂不可用");
         }
         synchronized (lock) {
             MedicalTechItem raw = allTechnologies().stream()
@@ -233,7 +233,7 @@ public class StubLiExamPort implements LiExamPort {
         String examType = required(item.examType(), "检查类型");
         MedicalTechItem tech;
         if ("999".equals(techId)) {
-            throw new DomainExceptions.ExternalServiceException("李组检查项目服务暂不可用");
+            throw new DomainExceptions.ExternalServiceException("检查项目服务暂不可用");
         }
         synchronized (lock) {
             tech = allTechnologies().stream()
@@ -301,7 +301,7 @@ public class StubLiExamPort implements LiExamPort {
                 }
             }
             ExamExecutionCancelResult result = new ExamExecutionCancelResult(
-                    orderId, true, "已撤销（原型来源：李组检查本地桩）");
+                    orderId, true, "已撤销（原型来源：检查本地桩）");
             cancelledOrders.put(orderId, result);
             return result;
         }
@@ -387,7 +387,7 @@ public class StubLiExamPort implements LiExamPort {
             return new LiDiagnosisAdvice(
                     "ADV-" + orderId,
                     orderId,
-                    failed ? null : "请结合临床表现与检查结果综合判断（原型来源：李组 AI 诊断本地桩）",
+                    failed ? null : "请结合临床表现与检查结果综合判断（原型来源：检查系统 AI 诊断本地桩）",
                     failed ? null : "LI-STUB",
                     "UNKNOWN",
                     failed ? "FAILED" : "READY"

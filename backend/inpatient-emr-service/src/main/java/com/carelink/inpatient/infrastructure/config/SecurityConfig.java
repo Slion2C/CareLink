@@ -96,6 +96,12 @@ public class SecurityConfig {
                     if (demoAuthEnabled) {
                         auth.requestMatchers("/api/inpatient/v1/demo-auth/**").permitAll();
                     }
+                    // SSE 异步派发时 JWT 过滤器不再执行，初始请求已完成认证
+                    auth.requestMatchers(request ->
+                                    request.getDispatcherType() == jakarta.servlet.DispatcherType.ASYNC
+                                            && "/api/inpatient/v1/ai/assistant/chat/stream"
+                                                    .equals(request.getRequestURI()))
+                            .permitAll();
                     auth.anyRequest().authenticated();
                 })
                 .exceptionHandling(ex -> ex

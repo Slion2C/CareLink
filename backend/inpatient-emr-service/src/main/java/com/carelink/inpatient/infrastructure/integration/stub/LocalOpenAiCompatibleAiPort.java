@@ -72,9 +72,34 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
             tools.add(Map.of("type", "function", "function", function));
         }
         payload.put("tools", tools);
-        payload.put("messages", List.of(
-                Map.of("role", "system", "content", "你是医疗平台助手。根据用户消息语义决定是否调用工具；不需要工具时直接回复。"),
-                Map.of("role", "user", "content", request.userMessage())));
+        List<Map<String, Object>> messages = new ArrayList<>();
+        messages.add(Map.of("role", "system", "content",
+                "你是医疗平台助手。根据用户消息语义决定是否调用工具；可以连续调用多个工具完成复合任务，"
+                        + "每步都会收到工具结果，信息足够后直接给出最终回答，不要重复调用同一工具查同一信息。"));
+        if (request.history() == null || request.history().isEmpty()) {
+            messages.add(Map.of("role", "user", "content", request.userMessage()));
+        } else {
+            for (AiToolMessage history : request.history()) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("role", history.role());
+                if ("assistant".equals(history.role()) && history.toolName() != null) {
+                    item.put("content", "");
+                    Map<String, Object> function = new LinkedHashMap<>();
+                    function.put("name", history.toolName());
+                    function.put("arguments", history.arguments() == null ? "{}" : history.arguments().toString());
+                    item.put("tool_calls", List.of(Map.of(
+                            "id", history.toolCallId() == null ? "call_0" : history.toolCallId(),
+                            "type", "function", "function", function)));
+                } else if ("tool".equals(history.role())) {
+                    item.put("tool_call_id", history.toolCallId() == null ? "call_0" : history.toolCallId());
+                    item.put("content", history.content() == null ? "" : history.content());
+                } else {
+                    item.put("content", history.content() == null ? "" : history.content());
+                }
+                messages.add(item);
+            }
+        }
+        payload.put("messages", messages);
         String requestJson;
         try {
             requestJson = objectMapper.writeValueAsString(payload);
@@ -97,12 +122,16 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
             JsonNode message = root.path("choices").path(0).path("message");
             JsonNode toolCalls = message.path("tool_calls");
             if (!toolCalls.isArray() || toolCalls.isEmpty()) {
-                return new AiToolCallResponse(null, null, modelName());
+                String content = message.path("content").asText("");
+                return new AiToolCallResponse(null, null, modelName(),
+                        content.isBlank() ? null : content, null);
             }
             JsonNode function = toolCalls.path(0).path("function");
             String name = function.path("name").asText("");
             JsonNode arguments = objectMapper.readTree(function.path("arguments").asText("{}"));
-            return new AiToolCallResponse(name.isBlank() ? null : name, arguments, modelName());
+            String callId = toolCalls.path(0).path("id").asText("");
+            return new AiToolCallResponse(name.isBlank() ? null : name, arguments, modelName(),
+                    null, callId.isBlank() ? null : callId);
         } catch (JsonProcessingException ex) {
             throw new DomainExceptions.ExternalServiceException("工具调用响应解析失败");
         }
@@ -238,22 +267,62 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
         payload.put("temperature", properties.getTemperature());
         payload.put("messages", messages);
 
-        WebClient webClient = WebClient.builder().build();
-        return webClient.post()
-                .uri(URI.create(endpointUrl()))
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .accept(MediaType.TEXT_EVENT_STREAM)
-                .bodyValue(payload)
-                .retrieve()
-                .onStatus(HttpStatusCode::isError, response -> Mono.just(
-                        new DomainExceptions.ExternalServiceException(
-                                "本地真实 AI 服务返回 HTTP " + response.statusCode().value())))
-                .bodyToFlux(SSE_TYPE)
-                .concatMap(sse -> toStreamEvent(requestId, traceId, sse))
-                .onErrorMap(ex -> ex instanceof DomainExceptions.ExternalServiceException
-                        ? ex
-                        : new DomainExceptions.ExternalServiceException("本地真实 AI 流式请求失败"));
+        // 用 JDK HttpClient 流式读取（与 structured/toolCall 一致，走系统代理；Reactor Netty 在部分环境 DNS 失败）
+        String requestJson;
+        try {
+            requestJson = objectMapper.writeValueAsString(payload);
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ExternalServiceException("流式请求序列化失败");
+        }
+        return Flux.create(sink -> {
+            Thread.ofVirtual().start(() -> {
+                try {
+                    HttpClient client = HttpClient.newBuilder()
+                            .connectTimeout(Duration.ofSeconds(10)).build();
+                    java.net.http.HttpRequest httpRequest = java.net.http.HttpRequest.newBuilder()
+                            .uri(URI.create(endpointUrl()))
+                            .timeout(Duration.ofSeconds(90))
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
+                            .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                            .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE)
+                            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(requestJson))
+                            .build();
+                    java.net.http.HttpResponse<java.util.stream.Stream<String>> response =
+                            client.send(httpRequest, java.net.http.HttpResponse.BodyHandlers.ofLines());
+                    if (response.statusCode() >= 400) {
+                        sink.error(new DomainExceptions.ExternalServiceException(
+                                "本地真实 AI 服务返回 HTTP " + response.statusCode()));
+                        return;
+                    }
+                    try (java.util.stream.Stream<String> lines = response.body()) {
+                        lines.forEach(line -> {
+                            if (sink.isCancelled()) return;
+                            String trimmed = line.trim();
+                            if (!trimmed.startsWith("data:")) return;
+                            String data = trimmed.substring(5).trim();
+                            if (data.isEmpty()) return;
+                            if ("[DONE]".equals(data)) {
+                                sink.next(new AiStreamEvent("done", requestId, null, "stop", null, traceId));
+                                return;
+                            }
+                            try {
+                                JsonNode node = objectMapper.readTree(data);
+                                String delta = node.path("choices").path(0).path("delta")
+                                        .path("content").asText("");
+                                if (!delta.isEmpty()) {
+                                    sink.next(new AiStreamEvent("delta", requestId, delta, null, null, traceId));
+                                }
+                            } catch (JsonProcessingException ignored) {
+                            }
+                        });
+                    }
+                    sink.complete();
+                } catch (Exception ex) {
+                    System.err.println("local ai stream failed: " + ex);
+                    sink.error(new DomainExceptions.ExternalServiceException("本地真实 AI 流式请求失败"));
+                }
+            });
+        });
     }
 
     private Mono<AiStreamEvent> toStreamEvent(String requestId, String traceId, ServerSentEvent<String> sse) {
@@ -360,10 +429,11 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
             case HANDOVER_SUMMARY -> prompt.append("本次任务为交班汇总（HANDOVER_SUMMARY）。输出 JSON 格式：{\"items\":[{\"encounterId\":\"...\",\"recommendation\":\"...\"}]}");
             case NURSE_TASK_ASSIGN -> prompt.append("本次任务为护士派工推荐（NURSE_TASK_ASSIGN）。根据候选护士待执行任务数、已完成数与工作量点数，结合任务描述排序：优先待执行少、工作量低者，避免过载，兼顾公平。只能使用输入候选 nurseId。输出 JSON：{\"ranking\":[{\"nurseId\":\"...\",\"reason\":\"...\"}],\"warnings\":[]}");
             case EMR_CHAT -> prompt.append("本次任务为临床 AI 助手对话（EMR_CHAT）。")
-                    .append("当输入包含 question 与 toolData 时，只回答 question 所问的问题，仅依据 toolData 组织简明扼要的中文回答，不要复述与问题无关的字段；")
-                    .append("toolData 未包含的信息明确说明未找到或需核实，不得编造；allergyStatus 为 UNKNOWN 时不得说无过敏；verified=false 或来源为 PROTOTYPE_SAMPLE 时必须标注未核实。\n")
+                    .append("当输入包含 question 与 toolData 时，只回答 question 所问的那一方面，answerScope 非 full 时 toolData 已按问题裁剪，回答控制在 1-3 句，不要补充 toolData 之外的信息、不要罗列无关字段、不要加免责套话；")
+                    .append("toolData 未包含的信息明确说明未找到或需核实，不得编造；过敏状态未知时不得说无过敏；未核实或样例数据必须标注未核实。")
+                    .append("回答必须全中文：不得出现英文状态码、字段名或内部标识（如 UNKNOWN、UNACKED、ACTIVE、medications、activeOrders、PROTOTYPE_SAMPLE），一律转成中文（未知待核实、危急值待处理、执行中、当前用药、未核实样例）；医学通用缩写和药品英文名除外。不要使用 Markdown 加粗符号。\n")
                     .append("当 toolData 含 clinicalOverview（vitalSigns/latestRecord/recentRecords/activeOrders/medications/diagnostics/criticalValues）时，基于这些字段回答病情、严重程度、用药、检验等问题；")
-                    .append("未记录字段明确说明未记录，不得编造；PROTOTYPE_SAMPLE 或 verified=false 标注未核实；criticalValues 出现 UNACKED 时提示危急值待处理/需及时核实；")
+                    .append("未记录字段明确说明未记录，不得编造；样例或未核实数据标注未核实；有待处理危急值时提示及时核实；")
                     .append("严重程度判断需客观列出异常指标并建议结合床旁评估，不得给出确定性诊断。\n")
                     .append("当输入仅包含 message（无 question）时，按 message 的对话或摘要要求处理，不要破坏现有对话与摘要。\n")
                     .append("输出 JSON 格式：{\"reply\":\"...\",\"warnings\":[]}；\"reply\" 字段填写面向医生的最终回答正文，warnings 列出不确定性。");

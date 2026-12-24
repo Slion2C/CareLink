@@ -12,6 +12,7 @@ import {
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useAuthStore } from '@/stores/auth'
 import { filterDischargePatientCards } from '@/components/discharge/dischargePatientCards'
+import { useWardNames } from '@/composables/useWardNames'
 
 const route = useRoute()
 const router = useRouter()
@@ -296,9 +297,20 @@ function goOrders() {
 }
 
 onMounted(async () => {
+  void loadWardNames()
   try {
     await loadEncounters()
-    const preset = typeof route.query.encounterId === 'string' ? route.query.encounterId : ''
+    let preset = typeof route.query.encounterId === 'string' ? route.query.encounterId : ''
+    const rawPrefill = sessionStorage.getItem('ai-pending-prefill')
+    if (rawPrefill) {
+      try {
+        const action = JSON.parse(rawPrefill)
+        if (action?.payload?.form === 'discharge-select') {
+          sessionStorage.removeItem('ai-pending-prefill')
+          if (action.payload.encounterId) preset = action.payload.encounterId
+        }
+      } catch { /* 预填解析失败忽略 */ }
+    }
     const target = preset || encounters.value[0]?.encounterId || ''
     if (target) {
       selectedEncounterId.value = target
@@ -308,7 +320,7 @@ onMounted(async () => {
     ElMessage.error(errorMessage.value || '出院结算页加载失败')
   }
 })
-function wardLabel(id: string) { return id ? '心内科一病区' : '全部病区' }
+const { wardLabel, loadWardNames } = useWardNames()
 </script>
 
 <template>

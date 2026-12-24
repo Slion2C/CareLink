@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { labelOf } from '@/utils/labels'
 import { useAiAssistant, templatesForConsultationTrack, type Order } from '@/composables/useAiAssistant'
 import { safeMessage } from '@/composables/clinicalAsync'
 import { useEmrEditorStore } from '@/stores/emrEditor'
@@ -111,7 +112,7 @@ async function cancel() {
         </el-form>
         <el-button type="primary" @click="generate">开始生成</el-button>
         <el-button v-if="assistant.assistant.generation" @click="cancel">取消</el-button>
-        <p v-if="assistant.assistant.generation">{{ assistant.assistant.generation.status }} {{ assistant.assistant.generation.progressPercent ?? 0 }}%</p>
+        <p v-if="assistant.assistant.generation">{{ labelOf(assistant.assistant.generation.status) }} {{ assistant.assistant.generation.progressPercent ?? 0 }}%</p>
       </el-tab-pane>
       <el-tab-pane label="意图确认" name="intent">
         <el-input v-model="utterance" type="textarea" placeholder="描述医嘱意图" />
@@ -135,7 +136,7 @@ async function cancel() {
         <el-input v-model="focus" placeholder="关注点" />
         <el-button type="primary" :disabled="!orderId" @click="review">预审</el-button>
         <el-alert v-if="assistant.assistant.recommendation" type="info" show-icon :title="assistant.assistant.recommendation.explanation || '暂无解释'">
-          <p>状态 {{ assistant.assistant.recommendation.status }}，置信度 {{ assistant.assistant.recommendation.confidence ?? '未知' }}</p>
+          <p>状态 {{ labelOf(assistant.assistant.recommendation.status) }}，置信度 {{ assistant.assistant.recommendation.confidence ?? '未知' }}</p>
         </el-alert>
       </el-tab-pane>
     </el-tabs>

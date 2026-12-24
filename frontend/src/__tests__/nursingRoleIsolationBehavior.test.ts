@@ -80,6 +80,9 @@ describe('Nursing role isolation behavior', () => {
     auth.setSession({ userId: '9001', username: 'admin', roles: ['ADMIN'], token: 'tok-admin' })
     await router.push('/nursing')
     expect(router.currentRoute.value.path).toBe('/config')
+    expect(rolePermissions(['ADMIN']).navOrders).toBe(false)
+    await router.push('/orders')
+    expect(router.currentRoute.value.path).toBe('/config')
 
     for (const role of ['NURSE', 'HEAD_NURSE', 'QC_OFFICER'] as const) {
       auth.setSession({ userId: '2010', username: role.toLowerCase(), roles: [role], token: `tok-${role}` })

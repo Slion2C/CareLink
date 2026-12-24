@@ -177,7 +177,7 @@ function handleKeydown(event: KeyboardEvent) {
                     <ul v-if="allergyProfile.items.length" class="emr-book__allergy-items">
                       <li v-for="allergy in allergyProfile.items" :key="allergy.allergyId">
                         <strong>{{ allergy.allergenName }}</strong>
-                        <span>{{ allergy.allergyType }} · {{ allergy.severity }} · {{ allergy.status }}</span>
+                        <span>{{ labelOf(allergy.allergyType) }} · {{ labelOf(allergy.severity) }} · {{ labelOf(allergy.status) }}</span>
                         <span>反应：{{ allergy.reaction || '未记录' }}</span>
                       </li>
                     </ul>
@@ -219,7 +219,7 @@ function handleKeydown(event: KeyboardEvent) {
               </div>
 
               <div class="emr-book__page-heading">
-                <span class="emr-book__page-kind">RECORD · 第 {{ currentIndex + 1 }} 页</span>
+                <span class="emr-book__page-kind">病历记录 · 第 {{ currentIndex + 1 }} 页</span>
                 <h3>{{ currentPage.title }}</h3>
               </div>
 

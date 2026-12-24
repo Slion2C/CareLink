@@ -61,7 +61,7 @@ public class StubLiDrugPort implements LiDrugPort {
         }
         synchronized (lock) {
             if (EXTERNAL_FAILURE_DRUG_ID.equals(id)) {
-                throw new DomainExceptions.ExternalServiceException("李组药品服务暂不可用");
+                throw new DomainExceptions.ExternalServiceException("药品服务暂不可用");
             }
             DrugState state = catalog.get(id);
             if (state == null) {
@@ -78,7 +78,7 @@ public class StubLiDrugPort implements LiDrugPort {
         String id = required(drugId, "药品编号");
         synchronized (lock) {
             if (EXTERNAL_FAILURE_DRUG_ID.equals(id)) {
-                throw new DomainExceptions.ExternalServiceException("李组药品服务暂不可用");
+                throw new DomainExceptions.ExternalServiceException("药品服务暂不可用");
             }
             DrugState state = catalog.get(id);
             if (state == null) {
@@ -114,7 +114,7 @@ public class StubLiDrugPort implements LiDrugPort {
         String id = required(drugId, "药品编号");
         synchronized (lock) {
             if (EXTERNAL_FAILURE_DRUG_ID.equals(id)) {
-                throw new DomainExceptions.ExternalServiceException("李组药品服务暂不可用");
+                throw new DomainExceptions.ExternalServiceException("药品服务暂不可用");
             }
             DrugState state = catalog.get(id);
             if (state == null) {
@@ -146,7 +146,7 @@ public class StubLiDrugPort implements LiDrugPort {
                 String drugId = entry.getKey();
                 BigDecimal demand = entry.getValue();
                 if (EXTERNAL_FAILURE_DRUG_ID.equals(drugId)) {
-                    throw new DomainExceptions.ExternalServiceException("李组药品服务暂不可用");
+                    throw new DomainExceptions.ExternalServiceException("药品服务暂不可用");
                 }
                 DrugState state = catalog.get(drugId);
                 if (state == null) {
@@ -179,7 +179,7 @@ public class StubLiDrugPort implements LiDrugPort {
         }
         synchronized (lock) {
             if (drugIds.contains(EXTERNAL_FAILURE_DRUG_ID)) {
-                throw new DomainExceptions.ExternalServiceException("李组药品服务暂不可用");
+                throw new DomainExceptions.ExternalServiceException("药品服务暂不可用");
             }
             List<InteractionWarning> unknownWarnings = new ArrayList<>();
             for (String drugId : drugIds) {

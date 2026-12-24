@@ -254,10 +254,10 @@ public class PrescriptionService {
             } catch (InpatientException ex) {
                 throw ex;
             } catch (RuntimeException ex) {
-                throw new DomainExceptions.ExternalServiceException("李组药品服务暂不可用", ex);
+                throw new DomainExceptions.ExternalServiceException("药品服务暂不可用", ex);
             }
             if (drug == null) {
-                throw new DomainExceptions.ExternalServiceException("李组药品目录返回为空");
+                throw new DomainExceptions.ExternalServiceException("药品目录返回为空");
             }
             if (!drug.enabled()) {
                 throw new DomainExceptions.StateConflictException("药品已停用: " + item.drugId());
@@ -289,10 +289,10 @@ public class PrescriptionService {
         } catch (InpatientException ex) {
             throw ex;
         } catch (RuntimeException ex) {
-            throw new DomainExceptions.ExternalServiceException("李组库存预检失败", ex);
+            throw new DomainExceptions.ExternalServiceException("库存预检失败", ex);
         }
         if (stock == null) {
-            throw new DomainExceptions.ExternalServiceException("李组库存预检返回为空");
+            throw new DomainExceptions.ExternalServiceException("库存预检返回为空");
         }
         if (!stock.enough()) {
             throw new DomainExceptions.StateConflictException("药品库存不足，不能开立处方");
@@ -303,10 +303,10 @@ public class PrescriptionService {
         } catch (InpatientException ex) {
             throw ex;
         } catch (RuntimeException ex) {
-            throw new DomainExceptions.ExternalServiceException("李组相互作用检查失败", ex);
+            throw new DomainExceptions.ExternalServiceException("相互作用检查失败", ex);
         }
         if (interactions == null) {
-            throw new DomainExceptions.ExternalServiceException("李组相互作用检查返回为空");
+            throw new DomainExceptions.ExternalServiceException("相互作用检查返回为空");
         }
         if (interactions.blocked()) {
             throw new DomainExceptions.StateConflictException("存在禁忌药物相互作用，禁止开方");

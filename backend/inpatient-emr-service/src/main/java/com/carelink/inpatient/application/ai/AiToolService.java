@@ -310,8 +310,22 @@ public class AiToolService {
         String patientId = EmrIds.text(encounter.getPatientId());
         PatientAccessContext access = new PatientAccessContext(
                 PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null);
-        PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
-        PatientPort.AllergyProfile allergies = patientPort.getAllergies(patientId, access);
+        PatientPort.PatientBasic patient;
+        try {
+            patient = patientPort.getPatientBasic(patientId, access);
+        } catch (DomainExceptions.ExternalServiceException ex) {
+            // 外部患者服务降级：基本信息未知，但住院上下文仍可返回
+            patient = new PatientPort.PatientBasic(patientId, null, null, null, null, null, null, null, "UNKNOWN");
+        }
+        PatientPort.AllergyProfile allergies;
+        boolean allergyDegraded = false;
+        try {
+            allergies = patientPort.getAllergies(patientId, access);
+        } catch (DomainExceptions.ExternalServiceException ex) {
+            // 过敏查询降级：标记 UNKNOWN 待核实，不能视为无过敏，也不能整包失败
+            allergies = new PatientPort.AllergyProfile("UNKNOWN", List.of());
+            allergyDegraded = true;
+        }
         List<String> secrets = List.of(patient.patientName() == null ? "" : patient.patientName());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("encounterId", EmrIds.text(encounter.getId()));
@@ -329,6 +343,7 @@ public class AiToolService {
             items.add(row);
         }
         body.put("allergies", items);
+        body.put("allergyDegraded", allergyDegraded);
         body.put("departmentId", EmrIds.text(encounter.getAdmittingDepartmentId()));
         body.put("inpatientNo", redactOrNull(encounter.getInpatientNo(), secrets));
         body.put("status", encounter.getStatus());

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { apiGet, apiPost } from '@/api/client'
+import { apiGet, apiPost, apiStream } from '@/api/client'
 import { fetchEmrPatients, type EmrPatientBox } from '@/api/emr'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
 
-interface Turn { role: string; text: string }
-interface AssistantAction { type: string; navigateTo: string; label: string; payload: Record<string, string> }
-interface ChatReply { reply: string; toolUsed?: string | null; history: Turn[]; sessionId: string; navigateTo?: string | null; action?: AssistantAction | null; encounterId?: string | null }
+interface Step { tool: string; argsSummary: string; resultSummary: string; durationMs: number }
+interface Turn { role: string; text: string; steps?: Step[]; cotOpen?: boolean }
+interface AssistantAction { type: string; navigateTo: string; label: string; payload: Record<string, string>; confirmToken?: string | null; confirmSummary?: string | null }
+interface ChatReply { reply: string; toolUsed?: string | null; history: Turn[]; sessionId: string; navigateTo?: string | null; action?: AssistantAction | null; encounterId?: string | null; steps?: Step[] }
 interface SessionInfo { sessionId: string; title: string; turnCount: number; encounterId?: string | null }
 
 const auth = useAuthStore()
@@ -55,6 +56,36 @@ const patientHint = computed(() => {
   }
   return '可先在上方选择患者，再查询患者信息、病历摘要、有效医嘱、检验检查结果；也可直接问：青霉素过敏能用头孢吗？ / 新任务派给谁？'
 })
+const TOOL_LABELS: Record<string, string> = {
+  navigate: '跳转页面', patient_info: '查询患者信息', patient_emr: '读取病历摘要',
+  patient_orders: '查询有效医嘱', patient_diagnostics: '查询检验检查',
+  search_rag_knowledge: '检索知识库', nurse_assignment_recommendation: '派工推荐',
+  prefill_admission: '预填入院申请', prefill_orders: '预填医嘱',
+  prefill_discharge: '出院定位', prefill_qc_return: '预填质控退回',
+}
+function toolLabel(tool: string) { return TOOL_LABELS[tool] || tool }
+const ARG_LABELS: Record<string, string> = {
+  patientName: '患者', aspect: '方面', page: '页面', query: '检索',
+  patientId: '患者编号', diagnosis: '诊断', orderText: '医嘱', taskDescription: '任务', reason: '退回原因',
+}
+const ARG_VALUE_LABELS: Record<string, string> = {
+  location: '床位位置', allergy: '过敏', vitals: '生命体征', diagnosis: '诊断',
+  staff: '主管医护', medications: '用药', diagnostics: '检验检查', critical: '危急值',
+  progress: '病情变化', orders: '医嘱', beds: '床位', emr: '病历', nursing: '护理',
+  handover: '交接班', discharge: '出院', qc: '质控', admissions: '入院',
+  consultation: '问诊', outpatient: '门诊', config: '配置', profile: '个人信息', home: '首页',
+}
+function argsLabel(summary: string) {
+  return summary.split('，').map((part) => {
+    const [key, ...rest] = part.split('=')
+    const value = rest.join('=')
+    return `${ARG_LABELS[key] || key}=${ARG_VALUE_LABELS[value] || value}`
+  }).join('，')
+}
+function cotSeconds(turn: Turn) {
+  return ((turn.steps || []).reduce((sum, s) => sum + s.durationMs, 0) / 1000).toFixed(1)
+}
+function toggleCot(turn: Turn) { turn.cotOpen = !turn.cotOpen }
 const quickPrompts = [
   '查看患者信息',
   '读取病历摘要',
@@ -295,12 +326,41 @@ function toggleExpanded() {
   }
 }
 
+const confirming = ref(false)
+const confirmReason = ref('')
+
+async function confirmInChat() {
+  if (!pendingAction.value?.confirmToken || confirming.value) return
+  const contextSeq = chatSeq
+  confirming.value = true
+  try {
+    const result = await apiPost<{ ok: boolean; message: string }>('/ai/assistant/action/confirm', {
+      token: pendingAction.value.confirmToken,
+      reason: confirmReason.value.trim() || undefined,
+    })
+    if (contextSeq !== chatSeq) return
+    turns.value.push({ role: 'assistant', text: result.message })
+    // 成功或失败都移除卡片：失败时令牌可能仍可用，但避免误点，重新发起更清晰
+    pendingAction.value = null
+    confirmReason.value = '' 
+  } catch {
+    turns.value.push({ role: 'assistant', text: '确认失败，请跳转页面处理。' })
+  } finally {
+    confirming.value = false
+    await scrollBottom()
+  }
+}
+
 async function runAction() {
   if (!pendingAction.value) return
   sessionStorage.setItem('ai-pending-prefill', JSON.stringify(pendingAction.value))
   const target = pendingAction.value.navigateTo
   pendingAction.value = null
-  await router.push(target)
+  if (router.currentRoute.value.path === target) {
+    window.dispatchEvent(new CustomEvent('ai-prefill'))
+  } else {
+    await router.push(target)
+  }
 }
 
 async function scrollBottom() {
@@ -328,30 +388,67 @@ async function send() {
   const contextSeq = chatSeq
   const requestEncounterId = selectedEncounterId.value
   input.value = ''
+  pendingAction.value = null
+  confirmReason.value = ''
   turns.value.push({ role: 'user', text: message })
   loading.value = true
   await scrollBottom()
   try {
     const rawWard = auth.wardIds?.[0] || ''
     const wardId = /^\d+$/.test(rawWard) ? rawWard : undefined
-    const result = await apiPost<ChatReply>('/ai/assistant/chat', {
+    if (contextSeq !== chatSeq) return
+    // 流式：先放一个进行中的助手气泡，步骤与回答增量实时填充
+    const liveTurn: Turn = { role: 'assistant', text: '', steps: [], cotOpen: true }
+    turns.value.push(liveTurn)
+    let result: ChatReply | null = null
+    await apiStream('/ai/assistant/chat/stream', {
       message,
       wardId,
       sessionId: sessionId.value || undefined,
       encounterId: requestEncounterId || undefined,
-    }, `assistant-${Date.now()}`)
+    }, (event, data) => {
+      if (contextSeq !== chatSeq) return
+      const payload = data as { step?: Step; delta?: string }
+      if (event === 'step' && payload.step) {
+        liveTurn.steps = [...(liveTurn.steps || []), payload.step]
+        void scrollBottom()
+      } else if (event === 'token' && payload.delta) {
+        liveTurn.text += payload.delta
+        void scrollBottom()
+      } else if (event === 'done') {
+        result = data as ChatReply
+      } else if (event === 'error') {
+        throw new Error('stream error')
+      }
+    })
+    if (!result) throw new Error('no result')
+    const finalResult: ChatReply = result
     if (contextSeq !== chatSeq || requestEncounterId !== selectedEncounterId.value) return
-    sessionId.value = result.sessionId
-    sessionStorage.setItem('ai-assistant-session', result.sessionId)
+    sessionId.value = finalResult.sessionId
+    sessionStorage.setItem('ai-assistant-session', finalResult.sessionId)
     void loadSessions()
-    pendingAction.value = result.action ?? null
-    if (result.navigateTo) {
-      await router.push(result.navigateTo)
+    pendingAction.value = finalResult.action ?? null
+    if (finalResult.encounterId && finalResult.encounterId !== selectedEncounterId.value
+        && patients.value.some((item) => item.encounterId === finalResult.encounterId)) {
+      selectedEncounterId.value = finalResult.encounterId
+      sessionStorage.setItem('ai-assistant-patient', finalResult.encounterId)
     }
-    turns.value = result.history.length ? result.history : [...turns.value, { role: 'assistant', text: result.reply }]
+    if (finalResult.navigateTo) {
+      await router.push(finalResult.navigateTo)
+    }
+    turns.value = finalResult.history.length ? finalResult.history : [...turns.value.slice(0, -1), { role: 'assistant', text: finalResult.reply }]
+    if (finalResult.steps?.length) {
+      const last = [...turns.value].reverse().find((t) => t.role === 'assistant')
+      if (last) last.steps = finalResult.steps
+    }
   } catch {
     if (contextSeq !== chatSeq || requestEncounterId !== selectedEncounterId.value) return
-    turns.value.push({ role: 'assistant', text: '助手暂时不可用，请稍后重试。' })
+    const last = turns.value[turns.value.length - 1]
+    if (last?.role === 'assistant' && !last.text && !last.steps?.length) {
+      last.text = '助手暂时不可用，请稍后重试。'
+    } else {
+      turns.value.push({ role: 'assistant', text: '助手暂时不可用，请稍后重试。' })
+    }
   } finally {
     if (contextSeq === chatSeq && requestEncounterId === selectedEncounterId.value) {
       loading.value = false
@@ -461,16 +558,43 @@ async function send() {
       </div>
       <div v-for="(turn, index) in turns" :key="index" class="ai-msg-row" :class="turn.role">
         <span class="ai-avatar" aria-hidden="true">{{ turn.role === 'assistant' ? '✦' : (auth.username ? auth.username.slice(0, 1) : '我') }}</span>
-        <div class="ai-bubble">{{ turn.text }}</div>
+        <div class="ai-bubble">
+          <div v-if="turn.steps?.length" class="ai-cot">
+            <button type="button" class="ai-cot__toggle" @click="toggleCot(turn)">
+              <span>已思考 {{ turn.steps.length }} 步 · {{ cotSeconds(turn) }}s</span>
+              <span class="ai-cot__chevron" :class="{ open: turn.cotOpen }">›</span>
+            </button>
+            <div v-if="turn.cotOpen" class="ai-cot__body">
+              <div v-for="(step, si) in turn.steps" :key="si" class="ai-step">
+                <span class="ai-step__tool">{{ toolLabel(step.tool) }}</span>
+                <span v-if="step.argsSummary" class="ai-step__args">（{{ argsLabel(step.argsSummary) }}）</span>
+                <span class="ai-step__time">{{ (step.durationMs / 1000).toFixed(1) }}s</span>
+                <div class="ai-step__result">{{ step.resultSummary }}</div>
+              </div>
+            </div>
+          </div>
+          <span v-if="turn.text">{{ turn.text }}</span>
+          <span v-else-if="loading && index === turns.length - 1" class="ai-thinking">正在思考<span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>
+        </div>
       </div>
-      <div v-if="loading" class="ai-msg-row assistant">
+      <div v-if="loading && !turns.length" class="ai-msg-row assistant">
         <span class="ai-avatar" aria-hidden="true">✦</span>
         <div class="ai-bubble ai-bubble--loading">
           <span>正在思考</span>
           <span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>
         </div>
       </div>
-      <button v-if="pendingAction" class="ai-action-btn" type="button" @click="runAction">
+      <div v-if="pendingAction?.confirmToken" class="ai-confirm-card">
+        <div class="ai-confirm-card__summary">{{ pendingAction.confirmSummary }}</div>
+        <el-input v-if="pendingAction.payload.form === 'qc-return'" v-model="confirmReason"
+          size="small" placeholder="退回原因（可修改，留空用上方原因）" />
+        <div class="ai-confirm-card__actions">
+          <el-button type="primary" size="small" :loading="confirming" @click="confirmInChat">确认执行</el-button>
+          <el-button size="small" @click="runAction">{{ pendingAction.label }}</el-button>
+          <el-button size="small" link @click="pendingAction = null">取消</el-button>
+        </div>
+      </div>
+      <button v-else-if="pendingAction" class="ai-action-btn" type="button" @click="runAction">
         <span>前往 {{ pendingAction.label }}</span>
         <span aria-hidden="true">→</span>
       </button>
@@ -859,6 +983,17 @@ async function send() {
   color: #14532d;
   border-top-right-radius: 4px;
 }
+.ai-cot { margin-bottom: 8px; }
+.ai-cot__toggle { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; cursor: pointer; font-size: 12px; color: #94a3b8; }
+.ai-cot__toggle:hover { color: #64748b; }
+.ai-cot__chevron { display: inline-block; transition: transform .15s ease; font-size: 14px; line-height: 1; }
+.ai-cot__chevron.open { transform: rotate(90deg); }
+.ai-cot__body { margin-top: 6px; padding-left: 10px; border-left: 2px solid #e2e8f0; font-size: 12px; color: #64748b; }
+.ai-step { margin-top: 6px; }
+.ai-step:first-child { margin-top: 0; }
+.ai-step__tool { color: #475569; font-weight: 600; }
+.ai-step__time { margin-left: 6px; color: #cbd5e1; }
+.ai-step__result { margin-top: 2px; line-height: 1.5; }
 .ai-bubble--loading {
   display: inline-flex;
   align-items: center;
@@ -1059,4 +1194,7 @@ async function send() {
     font-size: 10px;
   }
 }
+.ai-confirm-card { margin: 8px 12px; padding: 12px; border: 1px solid #c7d2fe; background: #eef2ff; border-radius: 12px; display: flex; flex-direction: column; gap: 8px; }
+.ai-confirm-card__summary { font-size: 13px; color: #1e293b; line-height: 1.6; }
+.ai-confirm-card__actions { display: flex; gap: 8px; align-items: center; }
 </style>

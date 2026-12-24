@@ -55,6 +55,6 @@ public class JointOutpatientAdapter implements OutpatientPort {
     }
 
     private static DomainExceptions.ExternalServiceException unsupportedCall() {
-        return new DomainExceptions.ExternalServiceException("余组尚未开放门诊签到叫号内部接口");
+        return new DomainExceptions.ExternalServiceException("缴费系统尚未开放门诊签到叫号内部接口");
     }
 }

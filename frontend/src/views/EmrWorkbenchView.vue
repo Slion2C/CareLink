@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { labelOf } from '@/utils/labels'
 import AppShell from '@/components/AppShell.vue'
 import AiAssistantDrawer from '@/components/AiAssistantDrawer.vue'
 import EmrRecordBook from '@/components/emr/EmrRecordBook.vue'
@@ -420,7 +421,7 @@ async function exportRecord() {
                 <small>{{ editor.store.current.recordNo }} · {{ editor.store.current.emrCategory }}</small>
               </div>
               <el-tag :type="editor.store.current.status === 'SIGNED' ? 'success' : 'warning'">
-                {{ editor.store.current.status }}
+                {{ recordStatusLabel(editor.store.current.status) }}
               </el-tag>
             </div>
             <el-alert
@@ -461,7 +462,7 @@ async function exportRecord() {
               <el-tab-pane label="版本与差异">
                 <el-timeline>
                   <el-timeline-item v-for="item in editor.store.versions" :key="item.versionId" :timestamp="item.createdAt">
-                    v{{ item.versionNo }} {{ item.versionStatus }} {{ item.source }}
+                    v{{ item.versionNo }} {{ labelOf(item.versionStatus) }} {{ labelOf(item.source) }}
                   </el-timeline-item>
                 </el-timeline>
                 <div class="diff-row">
@@ -476,10 +477,10 @@ async function exportRecord() {
                 </el-table>
               </el-tab-pane>
               <el-tab-pane label="证据">
-                <el-alert v-if="degraded" type="warning" show-icon title="证据不足或已降级：缺少锁定的 ragDocVersion，或 supportStatus 为未命中/冲突。不能把缺失当成无异常。" />
+                <el-alert v-if="degraded" type="warning" show-icon title="证据不足或已降级：缺少锁定的 ragDocVersion，或 支持状态为未命中/冲突。不能把缺失当成无异常。" />
                 <el-table :data="editor.store.evidence">
                   <el-table-column prop="sectionCode" label="章节" />
-                  <el-table-column prop="supportStatus" label="支持状态" />
+                  <el-table-column label="支持状态"><template #default="{ row }">{{ labelOf(row.supportStatus) }}</template></el-table-column>
                   <el-table-column label="锁定版本">
                     <template #default="{ row }">
                       <el-tag type="success">{{ row.ragDocVersion || '未锁定' }}</el-tag>

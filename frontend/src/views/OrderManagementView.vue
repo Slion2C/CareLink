@@ -28,6 +28,7 @@ import { useRolePermissions } from '@/composables/useRolePermissions'
 import { orderActionVisibility } from '@/composables/useOrders'
 import { parseIntent, confirmIntent, type IntentResult } from '@/api/ai'
 import { stableWriteKey, emptyWriteKey } from '@/utils/stableWriteKey'
+import { useWardNames } from '@/composables/useWardNames'
 
 const route = useRoute()
 const orders = useOrders()
@@ -42,6 +43,7 @@ const activeOrder = ref<Order | null>(null)
 const reason = ref('')
 const patientKeyword = ref('')
 const wardFilter = ref('')
+const { wardLabel, loadWardNames } = useWardNames()
 const openingEncounterId = ref<string | null>(null)
 const batchText = ref(sessionStorage.getItem('ai-pending-prefill') ? '' : '')
 const batchParsing = ref(false)
@@ -463,8 +465,9 @@ function actions(order: Order) {
   )
 }
 
-onMounted(() => { consumeAiPrefill() })
+onMounted(() => { window.addEventListener('ai-prefill', consumeAiPrefill); consumeAiPrefill() })
 onMounted(async () => {
+  void loadWardNames()
   try {
     await orders.loadEncounters()
     const preset = typeof route.query.encounterId === 'string' ? route.query.encounterId : ''
@@ -638,7 +641,7 @@ async function confirmReject() {
               <el-option
                 v-for="wardId in wardOptions"
                 :key="wardId"
-                :label="'心内科一病区'"
+                :label="wardLabel(wardId)"
                 :value="wardId"
               />
             </el-select>

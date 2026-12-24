@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { labelOf } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import PhysicalExamEditor from '@/components/consultation/PhysicalExamEditor.vue'
 import EmrFullRecordDrawer from '@/components/emr/EmrFullRecordDrawer.vue'
@@ -46,10 +47,10 @@ const statusText = computed(() => {
   if (props.station.saving.value) return '正在保存…'
   if (props.station.generation.value) {
     const task = props.station.generation.value
-    return `AI 生成中：${task.status} ${task.progressPercent ?? ''}%`
+    return `AI 生成中：${labelOf(task.status)} ${task.progressPercent ?? ''}%`
   }
   if (props.station.current.value) {
-    return `已加载问诊 · ${props.station.current.value.status}`
+    return `已加载问诊 · ${labelOf(props.station.current.value.status)}`
   }
   return '尚未加载问诊'
 })
@@ -288,8 +289,8 @@ function openEmr() {
                   </span>
                   <span class="past-source-main">
                     {{ source.recordDate || '日期未知' }} ·
-                    {{ source.title || source.recordType || '历史病历' }}
-                    <template v-if="source.status">（{{ source.status }}）</template>
+                    {{ source.title || labelOf(source.recordType) || '历史病历' }}
+                    <template v-if="source.status">（{{ labelOf(source.status) }}）</template>
                   </span>
                   <el-button
                     size="small"
@@ -447,7 +448,7 @@ function openEmr() {
       </div>
 
       <p v-if="station.generation.value" class="generation-line">
-        生成状态：{{ station.generation.value.status }} {{ station.generation.value.progressPercent ?? '' }}%
+        生成状态：{{ labelOf(station.generation.value.status) }} {{ station.generation.value.progressPercent ?? '' }}%
         <el-button
           v-if="linkedRecordId"
           size="small"

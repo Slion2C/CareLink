@@ -22,6 +22,7 @@ import QualityControlView from '@/views/QualityControlView.vue'
 import DischargeSettlementView from '@/views/DischargeSettlementView.vue'
 import HandoverSafetyView from '@/views/HandoverSafetyView.vue'
 import OutpatientStationView from '@/views/OutpatientStationView.vue'
+import ProfileView from '@/views/ProfileView.vue'
 import { rolePermissions } from '@/composables/useRolePermissions'
 
 declare module 'vue-router' {
@@ -31,6 +32,7 @@ declare module 'vue-router' {
     requiresDoctor?: boolean
     requiresClinical?: boolean
     requiresNursing?: boolean
+    requiresOrders?: boolean
     workstation?: WorkstationMode | 'SHARED'
     title?: string
   }
@@ -71,7 +73,7 @@ export const routes: RouteRecordRaw[] = [
     path: '/orders',
     name: 'orders',
     component: OrderManagementView,
-    meta: { workstation: 'INPATIENT', title: '住院医嘱' },
+    meta: { requiresOrders: true, workstation: 'INPATIENT', title: '住院医嘱' },
   },
   {
     path: '/nursing',
@@ -116,6 +118,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresClinical: true, workstation: 'INPATIENT', title: '危急值与交接班' },
   },
   {
+    path: '/profile',
+    name: 'profile',
+    component: ProfileView,
+    meta: { workstation: 'SHARED', title: '个人信息' },
+  },
+  {
     path: '/outpatient',
     name: 'outpatient',
     component: OutpatientStationView,
@@ -129,6 +137,7 @@ interface GuardMeta {
   requiresDoctor?: boolean
   requiresClinical?: boolean
   requiresNursing?: boolean
+  requiresOrders?: boolean
   workstation?: WorkstationMode | 'SHARED'
 }
 
@@ -182,6 +191,9 @@ function deniedTargetFor(meta: GuardMeta, auth: ReturnType<typeof useAuthStore>)
   if (meta.requiresNursing && !flags.navNursing) {
     return auth.roles.includes('ADMIN') ? '/config' : '/'
   }
+  if (meta.requiresOrders && !flags.navOrders) {
+    return auth.roles.includes('ADMIN') ? '/config' : '/'
+  }
   if (meta.requiresDoctor && !flags.canManageConsultations) {
     return '/'
   }
@@ -227,6 +239,9 @@ export function applyAuthGuards(router: Router): void {
       return auth.roles.includes('ADMIN') ? '/config' : '/'
     }
     if (to.meta.requiresNursing && !flags.navNursing) {
+      return auth.roles.includes('ADMIN') ? '/config' : '/'
+    }
+    if (to.meta.requiresOrders && !flags.navOrders) {
       return auth.roles.includes('ADMIN') ? '/config' : '/'
     }
     if (to.meta.requiresDoctor && !flags.canManageConsultations) {

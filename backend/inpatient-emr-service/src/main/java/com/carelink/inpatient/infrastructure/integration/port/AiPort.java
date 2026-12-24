@@ -28,12 +28,36 @@ public interface AiPort {
     record AiToolDefinition(String name, String description, JsonNode parametersSchema) {
     }
 
-    record AiToolCallRequest(String requestId, InpatientAiScene sceneCode, String userMessage,
-                             List<AiToolDefinition> tools) {
+    /** 链式调用的一条历史消息：tool 角色携带 toolCallId 与工具结果。 */
+    record AiToolMessage(String role, String content, String toolCallId, String toolName,
+                         JsonNode arguments) {
+        public static AiToolMessage user(String content) {
+            return new AiToolMessage("user", content, null, null, null);
+        }
+
+        public static AiToolMessage assistantToolCall(String toolCallId, String toolName, JsonNode arguments) {
+            return new AiToolMessage("assistant", null, toolCallId, toolName, arguments);
+        }
+
+        public static AiToolMessage toolResult(String toolCallId, String toolName, String content) {
+            return new AiToolMessage("tool", content, toolCallId, toolName, null);
+        }
     }
 
-    /** toolName 为空表示模型决定不调用工具。 */
-    record AiToolCallResponse(String toolName, JsonNode arguments, String modelVersion) {
+    record AiToolCallRequest(String requestId, InpatientAiScene sceneCode, String userMessage,
+                             List<AiToolDefinition> tools, List<AiToolMessage> history) {
+        public AiToolCallRequest(String requestId, InpatientAiScene sceneCode, String userMessage,
+                                 List<AiToolDefinition> tools) {
+            this(requestId, sceneCode, userMessage, tools, List.of());
+        }
+    }
+
+    /** toolName 为空表示模型决定不调用工具，此时 content 为最终回答。 */
+    record AiToolCallResponse(String toolName, JsonNode arguments, String modelVersion,
+                              String content, String toolCallId) {
+        public AiToolCallResponse(String toolName, JsonNode arguments, String modelVersion) {
+            this(toolName, arguments, modelVersion, null, null);
+        }
     }
 
     /**

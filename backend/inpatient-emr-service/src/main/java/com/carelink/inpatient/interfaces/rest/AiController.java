@@ -48,6 +48,55 @@ public class AiController {
         return ApiResponse.ok(assistantChat.chat(command), TraceContext.currentTraceId());
     }
 
+    /** SSE 流式对话：step（工具步骤）/ token（回答增量）/ done（完整 ChatReply）/ error。 */
+    @PostMapping(value = "/ai/assistant/chat/stream",
+            produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+    public org.springframework.web.servlet.mvc.method.annotation.SseEmitter assistantChatStream(
+            @RequestBody(required = false) AssistantChatService.ChatRequest command
+    ) {
+        var emitter = new org.springframework.web.servlet.mvc.method.annotation.SseEmitter(120_000L);
+        var authentication = org.springframework.security.core.context.SecurityContextHolder
+                .getContext().getAuthentication();
+        Thread.ofVirtual().start(() -> {
+            org.springframework.security.core.context.SecurityContextHolder.getContext()
+                    .setAuthentication(authentication);
+            try {
+                AssistantChatService.ChatReply reply = assistantChat.chat(command, event -> {
+                    try {
+                        emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter
+                                .event().name(event.type()).data(event));
+                    } catch (java.io.IOException ex) {
+                        throw new IllegalStateException(ex);
+                    }
+                });
+                emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter
+                        .event().name("done").data(reply));
+                emitter.complete();
+            } catch (Exception ex) {
+                try {
+                    emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter
+                            .event().name("error").data(java.util.Map.of("message", "助手暂时不可用，请重试")));
+                } catch (Exception ignored) {
+                }
+                emitter.complete();
+            } finally {
+                org.springframework.security.core.context.SecurityContextHolder.clearContext();
+            }
+        });
+        return emitter;
+    }
+
+    public record ConfirmActionRequest(String token, String reason) {
+    }
+
+    @PostMapping("/ai/assistant/action/confirm")
+    public ApiResponse<AssistantChatService.ConfirmResult> assistantConfirmAction(
+            @RequestBody ConfirmActionRequest request
+    ) {
+        return ApiResponse.ok(assistantChat.confirmAction(request.token(), request.reason()),
+                TraceContext.currentTraceId());
+    }
+
     @GetMapping("/ai/assistant/sessions")
     public ApiResponse<java.util.List<AssistantChatService.SessionInfo>> assistantSessions() {
         return ApiResponse.ok(assistantChat.listSessions(), TraceContext.currentTraceId());
@@ -70,6 +119,21 @@ public class AiController {
     @GetMapping("/ai/assistant/memory")
     public ApiResponse<java.util.List<String>> assistantMemory() {
         return ApiResponse.ok(assistantChat.longTermMemory(), TraceContext.currentTraceId());
+    }
+
+    public record MemoryEditRequest(String oldEntry, String newEntry) {
+    }
+
+    @PostMapping("/ai/assistant/memory/delete")
+    public ApiResponse<Boolean> assistantMemoryDelete(@RequestBody MemoryEditRequest request) {
+        return ApiResponse.ok(assistantChat.deleteLongTermMemory(request.oldEntry()),
+                TraceContext.currentTraceId());
+    }
+
+    @PostMapping("/ai/assistant/memory/update")
+    public ApiResponse<Boolean> assistantMemoryUpdate(@RequestBody MemoryEditRequest request) {
+        return ApiResponse.ok(assistantChat.updateLongTermMemory(request.oldEntry(), request.newEntry()),
+                TraceContext.currentTraceId());
     }
 
     @PostMapping("/encounters/{encounterId}/ai/emr-generations")

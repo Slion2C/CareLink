@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { labelOf } from '@/utils/labels'
 import { ElMessage } from 'element-plus'
 import type { PrescriptionView } from '@/api/outpatientPrescription'
 import type { OutpatientPrescriptionStation } from '@/composables/useOutpatientPrescription'
@@ -37,7 +38,7 @@ function statusLabel(status: string | null | undefined): string {
   if (!status) {
     return '—'
   }
-  return STATUS_LABEL[status] ?? status
+  return STATUS_LABEL[status] ?? labelOf(status)
 }
 
 function statusTone(status: string | null | undefined): 'success' | 'warning' | 'danger' | 'info' | undefined {
@@ -388,7 +389,7 @@ watch([() => props.registrationId, () => props.patientId], () => {
         <el-descriptions-item label="金额">{{ station.currentPrescription.value.totalAmount }}</el-descriptions-item>
         <el-descriptions-item label="原处方号">{{ station.currentPrescription.value.previousPrescriptionNo ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="缴费单号">{{ station.currentPrescription.value.payOrderNo ?? '—' }}</el-descriptions-item>
-        <el-descriptions-item label="支付状态">{{ station.currentPrescription.value.payStatus ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="支付状态">{{ labelOf(station.currentPrescription.value.payStatus) }}</el-descriptions-item>
         <el-descriptions-item label="退回原因">{{ station.currentPrescription.value.returnReason ?? '—' }}</el-descriptions-item>
       </el-descriptions>
       <el-table :data="station.currentPrescription.value.items" border size="small" style="margin-top: 10px">
@@ -407,7 +408,7 @@ watch([() => props.registrationId, () => props.patientId], () => {
         <el-descriptions-item label="归档ID">{{ archiveResult.archiveId }}</el-descriptions-item>
         <el-descriptions-item label="归档号">{{ archiveResult.archiveNo }}</el-descriptions-item>
         <el-descriptions-item label="文件ID">{{ archiveResult.fileId ?? '—' }}</el-descriptions-item>
-        <el-descriptions-item label="状态">{{ archiveResult.status }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ labelOf(archiveResult.status) }}</el-descriptions-item>
         <el-descriptions-item label="病历ID">{{ archiveResult.recordId }}</el-descriptions-item>
         <el-descriptions-item label="归档时间">{{ archiveResult.archivedAt ?? '—' }}</el-descriptions-item>
       </el-descriptions>

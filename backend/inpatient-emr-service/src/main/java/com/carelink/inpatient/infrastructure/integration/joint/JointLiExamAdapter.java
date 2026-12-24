@@ -44,7 +44,7 @@ public class JointLiExamAdapter implements LiExamPort {
             RemoteEnvelope<PortPage<MedicalTechItem>> envelope =
                     li.listMedicalTechnologies(normalizedType, trimToNull(keyword), enabled, page, size);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "李组检查项目目录");
+        }, "检查项目目录");
         if (catalogPage == null) {
             return null;
         }
@@ -63,7 +63,7 @@ public class JointLiExamAdapter implements LiExamPort {
         MedicalTechItem item = externalCall(() -> {
             RemoteEnvelope<MedicalTechItem> envelope = li.getMedicalTechnology(id);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "李组检查项目详情");
+        }, "检查项目详情");
         return item == null ? null : normalizeMedicalTechItem(item);
     }
 
@@ -157,7 +157,7 @@ public class JointLiExamAdapter implements LiExamPort {
         return externalCall(() -> {
             RemoteEnvelope<ExamExecutionPushResult> envelope = li.pushExamExecution(idempotencyKey, request);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "李组检查执行推送");
+        }, "检查执行推送");
     }
 
     @Override
@@ -168,7 +168,7 @@ public class JointLiExamAdapter implements LiExamPort {
             RemoteEnvelope<ExamExecutionCancelResult> envelope =
                     li.cancelExamExecution(id, idempotencyKey, new ExamExecutionCancelRequest(reason));
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "李组检查执行撤销");
+        }, "检查执行撤销");
     }
 
     @Override
@@ -177,7 +177,7 @@ public class JointLiExamAdapter implements LiExamPort {
         List<LiExamReport> result = externalCall(() -> {
             RemoteEnvelope<List<LiExamReport>> envelope = li.listExamReports(regId);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "李组检查报告");
+        }, "检查报告");
         return result == null ? List.of() : List.copyOf(result);
     }
 
@@ -187,7 +187,7 @@ public class JointLiExamAdapter implements LiExamPort {
         List<LiLabResult> result = externalCall(() -> {
             RemoteEnvelope<List<LiLabResult>> envelope = li.listLisResults(regId);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "李组检验结果");
+        }, "检查系统检验结果");
         return result == null ? List.of() : List.copyOf(result);
     }
 
@@ -197,7 +197,7 @@ public class JointLiExamAdapter implements LiExamPort {
         return externalCall(() -> {
             RemoteEnvelope<LiExamRequestResult> envelope = li.getExamRequestResult(id);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "李组检查结果查询");
+        }, "检查结果查询");
     }
 
     @Override
@@ -206,7 +206,7 @@ public class JointLiExamAdapter implements LiExamPort {
         return externalCall(() -> {
             RemoteEnvelope<LiDiagnosisAdvice> envelope = li.getDiagnosisAdvice(id);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "李组 AI 诊断建议");
+        }, "检查系统 AI 诊断建议");
     }
 
     private static String required(String raw, String label) {

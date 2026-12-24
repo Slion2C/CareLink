@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { labelOf } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import { listCriticalValues } from '@/api/clinicalSafety'
 import { ElMessage } from 'element-plus'
@@ -871,7 +872,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                   <span class="bed-badge calm-mono">
                     {{ formatBedDisplay(item.bedId, item.wardId, bedMap, wardMap).bedLabel }}
                   </span>
-                  <span>{{ item.assignmentType }} · {{ item.status }}</span>
+                  <span>{{ labelOf(item.assignmentType) }} · {{ labelOf(item.status) }}</span>
                 </div>
               </div>
               <div v-else class="detail-empty">暂无床位变更记录</div>
@@ -887,7 +888,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                 >
                   <span>
                     <strong>{{ item.doctorName || item.doctorId }}</strong>
-                    <small>{{ item.role }} · {{ item.status }}</small>
+                    <small>{{ labelOf(item.role) }} · {{ labelOf(item.status) }}</small>
                   </span>
                   <el-button
                     v-if="canAcceptDoctor && item.status === 'ACTIVE'"

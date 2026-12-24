@@ -170,6 +170,7 @@ function switchWorkstation(path: string) {
           >
             切换至门诊医生站
           </el-button>
+          <el-button link type="primary" @click="router.push('/profile')">个人信息</el-button>
           <el-button link type="danger" @click="logout">退出</el-button>
         </div>
       </header>

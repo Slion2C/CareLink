@@ -136,7 +136,7 @@ describe('EMR patient timeline behavior', () => {
 
     expect(emrCategoryLabel('INPATIENT')).toBe('住院病历')
     expect(emrCategoryLabel('OUTPATIENT')).toBe('门诊病历')
-    expect(emrCategoryLabel('OTHER')).toBe('OTHER')
+    expect(emrCategoryLabel('OTHER')).toBe('未知病历')
     expect(emrCategoryLabel(null)).toBe('未知病历')
 
     expect(recordStatusLabel('DRAFT')).toBe('草稿')
@@ -144,7 +144,7 @@ describe('EMR patient timeline behavior', () => {
     expect(recordStatusLabel('SIGNED')).toBe('已签名')
     expect(recordStatusLabel('ARCHIVED')).toBe('已归档')
     expect(recordStatusLabel('RETURNED_QC')).toBe('质控退回')
-    expect(recordStatusLabel('VOID')).toBe('VOID')
+    expect(recordStatusLabel('VOID')).toBe('已作废')
 
     const input: EmrTimelineItem[] = [
       itemOf(recordOf({ recordId: 'old', recordDate: '2024-03-18' })),

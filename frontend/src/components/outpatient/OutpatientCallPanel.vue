@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { labelOf } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useOutpatientCall, type OutpatientCallStation } from '@/composables/useOutpatientCall'
@@ -217,7 +218,7 @@ onMounted(async () => {
           <div>
             <strong>挂号单 {{ currentCall.registrationId }}</strong>
             <span class="muted">患者 {{ currentCall.patientId }} · 队列号 {{ currentCall.queueNo ?? '—' }}</span>
-            <el-tag size="small" style="margin-left: 8px">{{ currentCall.status }}</el-tag>
+            <el-tag size="small" style="margin-left: 8px">{{ labelOf(currentCall.status) }}</el-tag>
           </div>
           <div class="call-actions">
             <el-button size="small" type="primary" :disabled="!canAccessOutpatientStation" @click="doCallPatient(currentCall.registrationId, currentCall.patientId)">
@@ -232,7 +233,7 @@ onMounted(async () => {
           v-if="callResultMatchesVisitDate(station.lastCall.value, station.activeVisitDate.value)"
           class="muted"
         >
-          最近叫号：{{ station.lastCall.value?.registrationId }}（{{ station.lastCall.value?.status }}，第 {{ station.lastCall.value?.callCount }} 次）
+          最近叫号：{{ station.lastCall.value?.registrationId }}（{{ labelOf(station.lastCall.value?.status) }}，第 {{ station.lastCall.value?.callCount }} 次）
         </p>
       </el-card>
       <el-empty v-else description="暂无当前叫号" :image-size="60" />
@@ -277,7 +278,7 @@ onMounted(async () => {
         type="success"
         :closable="false"
         style="margin-top: 8px"
-        :title="`最近签到：挂号 ${station.lastCheckIn.value?.registrationId}（${station.lastCheckIn.value?.status}）`"
+        :title="`最近签到：挂号 ${station.lastCheckIn.value?.registrationId}（${labelOf(station.lastCheckIn.value?.status)}）`"
       />
     </div>
   </div>

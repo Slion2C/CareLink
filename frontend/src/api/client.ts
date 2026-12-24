@@ -123,6 +123,70 @@ http.interceptors.response.use(
   },
 )
 
+/** SSE 流式 POST：逐事件回调（event 名 + JSON data），用于 AI 助手流式输出。 */
+export async function apiStream(
+  url: string,
+  body: unknown,
+  onEvent: (event: string, data: unknown) => void,
+): Promise<void> {
+  const base = import.meta.env.VITE_API_BASE_URL || '/api/inpatient/v1'
+  const token = tokenProvider?.()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 120_000)
+  try {
+    const response = await fetch(`${base}${url}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+    if (response.status === 401) {
+      notifyUnauthorized()
+      throw new Error('登录已失效，请重新登录')
+    }
+    if (!response.ok || !response.body) {
+      throw new Error(`stream failed: ${response.status}`)
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    const dispatch = (block: string) => {
+      let event = 'message'
+      const dataLines: string[] = []
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim()
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+      }
+      if (!dataLines.length) return
+      let data: unknown
+      try {
+        data = JSON.parse(dataLines.join('\n'))
+      } catch {
+        return
+      }
+      onEvent(event, data)
+    }
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+      let index = buffer.indexOf('\n\n')
+      while (index >= 0) {
+        dispatch(buffer.slice(0, index))
+        buffer = buffer.slice(index + 2)
+        index = buffer.indexOf('\n\n')
+      }
+    }
+    if (buffer.trim()) dispatch(buffer)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function apiGet<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
   const response = await http.get<ApiResponse<T>>(url, config)
   return unwrapApiResponse(response.data)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
 import { labelOf } from '@/utils/labels'
@@ -73,9 +74,35 @@ const returnOpen = ref(false)
 const reason = ref('')
 const active = ref<QcRow | null>(null)
 
-onMounted(() => {
-  void qc.reload()
+onMounted(async () => {
+  await qc.reload()
+  window.addEventListener('ai-prefill', consumeAiPrefill)
+  consumeAiPrefill()
 })
+
+/** AI 助手跳转预填：定位患者病历并打开退回弹窗填入原因，等质控员确认。 */
+function consumeAiPrefill() {
+  const raw = sessionStorage.getItem('ai-pending-prefill')
+  if (!raw) return
+  try {
+    const action = JSON.parse(raw)
+    if (action?.payload?.form !== 'qc-return') return
+    sessionStorage.removeItem('ai-pending-prefill')
+    const recordId = action.payload.recordId || ''
+    const encounterId = action.payload.encounterId || ''
+    const row = qc.rows.value.find((r) => (recordId && r.recordId === recordId)
+      || (encounterId && r.encounterId === encounterId))
+    if (!row) {
+      ElMessage.warning('未在质控列表定位到该病历，请手动选择')
+      return
+    }
+    if (row) {
+      active.value = row
+      reason.value = action.payload.reason || ''
+      returnOpen.value = true
+    }
+  } catch { /* 预填解析失败忽略 */ }
+}
 
 function openRecord(row: QcRow) {
   void router.push({

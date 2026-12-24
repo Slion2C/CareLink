@@ -22,7 +22,7 @@ export function allergyStatusLabel(status: string | null | undefined): string {
 export function emrCategoryLabel(category: string | null | undefined): string {
   if (category === 'INPATIENT') return '住院病历'
   if (category === 'OUTPATIENT') return '门诊病历'
-  return category && category.trim() ? category : '未知病历'
+  return '未知病历'
 }
 
 export function recordStatusLabel(status: string | null | undefined): string {
@@ -37,8 +37,10 @@ export function recordStatusLabel(status: string | null | undefined): string {
       return '已归档'
     case 'RETURNED_QC':
       return '质控退回'
+    case 'VOID':
+      return '已作废'
     default:
-      return status && status.trim() ? status : '未知'
+      return '未知状态'
   }
 }
 

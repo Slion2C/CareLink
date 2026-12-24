@@ -81,7 +81,7 @@ const statusLabel = computed(() => {
   if (status === 'HAS_ALLERGY') {
     return '有已知过敏'
   }
-  return status
+  return '未知状态'
 })
 
 async function loadAll() {

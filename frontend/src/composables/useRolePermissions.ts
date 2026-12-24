@@ -65,7 +65,7 @@ export function rolePermissions(
     // 任务只读与病历只读。
     navAdmissions: doctor || has('HEAD_NURSE'),
     navBeds: doctor || nurseLine,
-    navOrders: doctor || nurseLine,
+    navOrders: (doctor || nurseLine) && !has('ADMIN'),
     navNursing: nurseLine || qc,
     navEmr: doctor || nurseLine || qc,
     navQc: doctor || qc,

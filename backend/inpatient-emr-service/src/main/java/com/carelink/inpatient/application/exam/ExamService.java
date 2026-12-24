@@ -176,10 +176,10 @@ public class ExamService {
         } catch (InpatientException ex) {
             throw ex;
         } catch (RuntimeException ex) {
-            throw new DomainExceptions.ExternalServiceException("李组检查项目目录查询失败", ex);
+            throw new DomainExceptions.ExternalServiceException("检查项目目录查询失败", ex);
         }
         if (portPage == null) {
-            throw new DomainExceptions.ExternalServiceException("李组检查项目目录查询失败");
+            throw new DomainExceptions.ExternalServiceException("检查项目目录查询失败");
         }
         List<ExamCatalogItemView> items = new ArrayList<>();
         if (portPage.items() != null) {
@@ -265,10 +265,10 @@ public class ExamService {
             } catch (InpatientException ex) {
                 throw ex;
             } catch (RuntimeException ex) {
-                throw new DomainExceptions.ExternalServiceException("李组检查项目字典查询失败", ex);
+                throw new DomainExceptions.ExternalServiceException("检查项目字典查询失败", ex);
             }
             if (tech == null) {
-                throw new DomainExceptions.ExternalServiceException("李组检查项目字典返回为空");
+                throw new DomainExceptions.ExternalServiceException("检查项目字典返回为空");
             }
             String techId = item.medicalTechnologyId();
             if (!tech.enabled() || "DISABLED".equals(tech.effectiveUnavailableReason())) {
@@ -404,7 +404,7 @@ public class ExamService {
             if (ex instanceof DomainExceptions.ExternalServiceException external) {
                 throw external;
             }
-            throw new DomainExceptions.ExternalServiceException("余组缴费建单失败，可重试提交", ex);
+            throw new DomainExceptions.ExternalServiceException("缴费建单失败，可重试提交", ex);
         }
         validatePayOrderCreatedView(payOrder, preparation.examOrderNo(), preparation.payRequest().amount());
         // 阶段 3：短事务校验并落盘 PENDING_PAYMENT 与分项 PENDING_PAY。
@@ -603,7 +603,7 @@ public class ExamService {
                 || view.amount() == null
                 || expectedAmount == null
                 || view.amount().compareTo(expectedAmount) != 0) {
-            throw new DomainExceptions.ExternalServiceException("余组缴费建单返回校验失败");
+            throw new DomainExceptions.ExternalServiceException("缴费建单返回校验失败");
         }
     }
 
@@ -633,7 +633,7 @@ public class ExamService {
                 }
                 BillingPort.PayOrderStatusView payStatus = billingPort.queryPayOrder(snapshot.getPayOrderNo());
                 if (payStatus == null) {
-                    throw new DomainExceptions.ExternalServiceException("余组缴费查询返回为空");
+                    throw new DomainExceptions.ExternalServiceException("缴费查询返回为空");
                 }
                 if (!"PAID".equals(payStatus.status())) {
                     // 不信任前端，未支付时保持本地真实状态，不伪造 PAID。
@@ -850,7 +850,7 @@ public class ExamService {
             } catch (RuntimeException ex) {
                 RuntimeException normalized = isDeterministicPayCreateRejection(ex)
                         ? ex
-                        : normalizeCancelExternalFailure(ex, "余组缴费建单核实失败，不能取消");
+                        : normalizeCancelExternalFailure(ex, "缴费建单核实失败，不能取消");
                 restoreCancelState(orderId, "REQUESTED", "NONE", expectedVersion,
                         start.requestedByThisAttempt(), normalized);
                 throw normalized;
@@ -884,10 +884,10 @@ public class ExamService {
                         || !"CLOSED".equals(closed.status())
                         || closePayOrderNo == null
                         || !closePayOrderNo.equals(closed.payOrderNo())) {
-                    throw new DomainExceptions.ExternalServiceException("余组关单响应校验失败");
+                    throw new DomainExceptions.ExternalServiceException("关单响应校验失败");
                 }
             } catch (RuntimeException ex) {
-                RuntimeException normalized = normalizeCancelExternalFailure(ex, "余组关闭缴费单失败");
+                RuntimeException normalized = normalizeCancelExternalFailure(ex, "关闭缴费单失败");
                 restoreCancelState(orderId, "REQUESTED", "NONE", expectedVersion,
                         start.requestedByThisAttempt(), normalized);
                 throw normalized;
@@ -902,10 +902,10 @@ public class ExamService {
                         IdempotencyKeys.fit("li-cancel:" + start.examOrderNo())
                 );
                 if (result == null || !result.cancelled()) {
-                    throw new DomainExceptions.StateConflictException("李组拒绝停止检查执行");
+                    throw new DomainExceptions.StateConflictException("检查系统拒绝停止检查执行");
                 }
             } catch (RuntimeException ex) {
-                RuntimeException normalized = normalizeCancelExternalFailure(ex, "李组停止检查执行失败");
+                RuntimeException normalized = normalizeCancelExternalFailure(ex, "停止检查执行失败");
                 restoreCancelState(orderId, "REQUESTED", "NONE", expectedVersion,
                         start.requestedByThisAttempt(), normalized);
                 throw normalized;
@@ -1178,14 +1178,14 @@ public class ExamService {
                     && totalAmount != null
                     && refund.refundAmount().compareTo(totalAmount) == 0;
             if (!valid) {
-                throw new DomainExceptions.ExternalServiceException("余组退款响应校验失败，保留撤销停止状态");
+                throw new DomainExceptions.ExternalServiceException("退款响应校验失败，保留撤销停止状态");
             }
         } catch (RuntimeException ex) {
             // 退款失败或响应不合法保留 cancelState=STOPPED，允许后续重试。
             if (ex instanceof DomainExceptions.ExternalServiceException external) {
                 throw external;
             }
-            throw new DomainExceptions.ExternalServiceException("余组退款失败，可重试撤销", ex);
+            throw new DomainExceptions.ExternalServiceException("退款失败，可重试撤销", ex);
         }
         return finalizeCancel(orderId, expectedVersion, true, "REFUNDED");
     }

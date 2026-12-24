@@ -1105,9 +1105,9 @@ public class AiGenerationService {
                 }
                 String aiPast = aiSectionText(aiSections, secrets, "pastHistory");
                 if (aiPast.isBlank() || unsafePastHistoryClaim(aiPast, allergyStatus)) {
-                    yield rowPast;
+                    yield dedupePastHistory(rowPast);
                 }
-                yield aiPast;
+                yield mergePastHistory(rowPast, aiPast);
             }
             // 医生录入的体格检查为不可变临床原值，绝对禁止 AI 改写。
             case "physicalExam" -> rowExam;
@@ -1144,6 +1144,68 @@ public class AiGenerationService {
         }
         String text = node.asText("").trim();
         return text.isBlank() ? "" : EmrRedactor.redact(text, secrets);
+    }
+
+    /**
+     * 既往史合并去重：AI 整理文本为底稿（时间轴顺序），问诊原文中未被 AI 覆盖的
+     * 句子补在后面；按规范化（去空白/标点）后的句子比较，完全重复或被已有句子
+     * 包含的片段丢弃，保留首次出现与原顺序，避免问诊既往史与 AI 回声重复拼接。
+     */
+    static String mergePastHistory(String consultationPast, String aiPast) {
+        List<String> kept = new ArrayList<>();
+        List<String> keptNormalized = new ArrayList<>();
+        for (String source : List.of(aiPast == null ? "" : aiPast,
+                consultationPast == null ? "" : consultationPast)) {
+            for (String segment : splitPastHistorySegments(source)) {
+                String normalized = normalizePastHistorySegment(segment);
+                if (normalized.isEmpty()) {
+                    continue;
+                }
+                boolean covered = false;
+                for (String existing : keptNormalized) {
+                    if (existing.equals(normalized) || existing.contains(normalized)) {
+                        covered = true;
+                        break;
+                    }
+                }
+                if (!covered) {
+                    kept.add(segment);
+                    keptNormalized.add(normalized);
+                }
+            }
+        }
+        if (kept.isEmpty()) {
+            return "";
+        }
+        if (kept.size() == 1) {
+            return kept.get(0);
+        }
+        return String.join("；", kept) + "。";
+    }
+
+    static String dedupePastHistory(String text) {
+        return mergePastHistory("", text);
+    }
+
+    private static List<String> splitPastHistorySegments(String text) {
+        List<String> segments = new ArrayList<>();
+        if (text == null || text.isBlank()) {
+            return segments;
+        }
+        for (String part : text.split("[。；;\n]+")) {
+            String segment = part.trim();
+            // 去掉段首的既往史标签，避免与章节标题重复
+            segment = segment.replaceFirst("^既往史[:：]\s*", "");
+            if (!segment.isBlank()) {
+                segments.add(segment);
+            }
+        }
+        return segments;
+    }
+
+    private static String normalizePastHistorySegment(String segment) {
+        return segment.replaceAll("[\\s，。；;、,.：:（）()【】\\[\\]\"'“”‘’·—/-]+", "")
+                .toLowerCase(Locale.ROOT);
     }
 
     private static boolean unsafePastHistoryClaim(String text, String allergyStatus) {

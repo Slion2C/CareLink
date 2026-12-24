@@ -64,10 +64,10 @@ const statusText = computed(() => {
   if (page.saving.value) return '保存中，请稍候…'
   if (page.generation.value) {
     const task = page.generation.value
-    return `AI 病历生成中：${task.status} ${task.progressPercent ?? ''}%`
+    return `AI 病历生成中：${labelOf(task.status)} ${task.progressPercent ?? ''}%`
   }
   if (page.current.value) {
-    return `问诊已加载（${page.current.value.status}），可继续编辑或生成 AI 病历`
+    return `问诊已加载（${labelOf(page.current.value.status)}），可继续编辑或生成 AI 病历`
   }
   return '编辑中 — 请填写以下问诊项目'
 })
@@ -291,7 +291,7 @@ function goOutpatientStation() {
                     {{ selectedHistoryRecord.title || labelOf(selectedHistoryRecord.recordType) || '历史病历' }}
                   </span>
                   <el-tag v-if="selectedHistoryRecord.status" size="small" type="info">
-                    {{ selectedHistoryRecord.status }}
+                    {{ labelOf(selectedHistoryRecord.status) }}
                   </el-tag>
                 </div>
                 <p class="history-summary">
@@ -448,7 +448,7 @@ function goOutpatientStation() {
                       <span class="past-source-main">
                         {{ source.recordDate || '日期未知' }} ·
                         {{ source.title || labelOf(source.recordType) || '历史病历' }}
-                        <template v-if="source.status">（{{ source.status }}）</template>
+                        <template v-if="source.status">（{{ labelOf(source.status) }}）</template>
                       </span>
                       <el-button
                         size="small"

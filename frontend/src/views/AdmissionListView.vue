@@ -80,6 +80,7 @@ function openCreate() {
 
 onMounted(() => {
   void reload()
+  window.addEventListener('ai-prefill', consumeAiPrefill)
   consumeAiPrefill()
 })
 

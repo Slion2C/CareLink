@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { labelOf } from '@/utils/labels'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError } from '@/api/client'
 import type { ExamCatalogItem, ExamItemCreate } from '@/api/outpatientExam'
@@ -290,7 +291,7 @@ async function doCheckIn(examRequestId: string) {
       <el-input v-model="loadOrderId" placeholder="检查申请单号/ID" style="width: 200px" />
       <el-button :loading="station.loading.value" @click="doLoadOrder()">加载检查单</el-button>
       <span v-if="currentOrder" class="muted">
-        当前：{{ currentOrder.examOrderNo }} · {{ currentOrder.payStatus ?? '未提交缴费' }} · v{{ currentOrder.version }}
+        当前：{{ currentOrder.examOrderNo }} · {{ currentOrder.payStatus ? labelOf(currentOrder.payStatus) : '未提交缴费' }} · v{{ currentOrder.version }}
       </span>
     </div>
 
@@ -435,7 +436,7 @@ async function doCheckIn(examRequestId: string) {
         <el-descriptions-item label="支付状态">{{ currentOrder.payStatus ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="撤销状态">{{ currentOrder.cancelState }}</el-descriptions-item>
         <el-descriptions-item label="全部完成">{{ currentOrder.allDone ? '是' : '否' }}</el-descriptions-item>
-        <el-descriptions-item label="AI 建议">{{ currentOrder.adviceStatus }}</el-descriptions-item>
+        <el-descriptions-item label="AI 建议">{{ labelOf(currentOrder.adviceStatus) }}</el-descriptions-item>
         <el-descriptions-item label="版本">{{ currentOrder.version }}</el-descriptions-item>
       </el-descriptions>
       <el-table :data="currentOrder.items" border size="small" style="margin-top: 10px">

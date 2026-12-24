@@ -29,7 +29,7 @@ public class JointLiDrugAdapter implements LiDrugPort {
         List<LiDrugItem> result = externalCall(() -> {
             RemoteEnvelope<List<LiDrugItem>> envelope = li.listDrugs(kw);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "李组药品目录");
+        }, "药品目录");
         return result == null ? List.of() : List.copyOf(result);
     }
 
@@ -39,7 +39,7 @@ public class JointLiDrugAdapter implements LiDrugPort {
         return externalCall(() -> {
             RemoteEnvelope<LiDrugItem> envelope = li.getDrug(id);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-        }, "李组药品详情");
+        }, "药品详情");
     }
 
     @Override
@@ -63,10 +63,10 @@ public class JointLiDrugAdapter implements LiDrugPort {
             RemoteEnvelope<StockCheckResult> envelope = li.checkStock(request);
             StockCheckResult result = JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
             if (result == null) {
-                throw new DomainExceptions.ExternalServiceException("李组库存预检返回为空");
+                throw new DomainExceptions.ExternalServiceException("库存预检返回为空");
             }
             return result;
-        }, "李组库存预检");
+        }, "库存预检");
     }
 
     @Override
@@ -87,10 +87,10 @@ public class JointLiDrugAdapter implements LiDrugPort {
             RemoteEnvelope<InteractionCheckResult> envelope = li.checkInteractions(request);
             InteractionCheckResult result = JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
             if (result == null) {
-                throw new DomainExceptions.ExternalServiceException("李组相互作用检查返回为空");
+                throw new DomainExceptions.ExternalServiceException("相互作用检查返回为空");
             }
             return result;
-        }, "李组相互作用检查");
+        }, "相互作用检查");
     }
 
     private static String required(String raw, String label) {

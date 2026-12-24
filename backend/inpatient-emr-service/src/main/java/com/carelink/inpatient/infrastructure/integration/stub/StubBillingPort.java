@@ -67,7 +67,7 @@ public class StubBillingPort implements BillingPort {
                 return order.refund;
             }
             if (failNextRefundPayOrderNos.remove(order.payOrderNo)) {
-                throw new DomainExceptions.ExternalServiceException("余组退款服务暂不可用（测试模拟）");
+                throw new DomainExceptions.ExternalServiceException("退款服务暂不可用（测试模拟）");
             }
             if (!"PAID".equals(order.status)) {
                 throw new DomainExceptions.StateConflictException("只有已支付订单可以退款");

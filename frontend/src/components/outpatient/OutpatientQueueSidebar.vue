@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { labelOf } from '@/utils/labels'
 import { ElMessage } from 'element-plus'
 import type { OutpatientCallStation } from '@/composables/useOutpatientCall'
 import type { OutpatientCallView } from '@/api/outpatientCall'
@@ -447,7 +448,7 @@ onMounted(async () => {
 
     <div v-if="callResultMatchesVisitDate(station.lastCheckIn.value, visitDate)" class="queue-footer">
       <span class="last-checkin">
-        最近签到：{{ station.lastCheckIn.value?.registrationId }}（{{ station.lastCheckIn.value?.status }}）
+        最近签到：{{ station.lastCheckIn.value?.registrationId }}（{{ labelOf(station.lastCheckIn.value?.status) }}）
       </span>
     </div>
   </aside>

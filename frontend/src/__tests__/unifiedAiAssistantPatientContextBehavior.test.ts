@@ -135,13 +135,15 @@ describe('Unified AI Assistant patient context behavior', () => {
     })
     vi.spyOn(emrApi, 'fetchEmrPatients').mockResolvedValue([patientOf()])
     vi.spyOn(clientApi, 'apiGet').mockResolvedValue([])
-    vi.spyOn(clientApi, 'apiPost').mockResolvedValue({
-      reply: 'ok',
-      history: [
-        { role: 'user', text: 'q' },
-        { role: 'assistant', text: 'ok' },
-      ],
-      sessionId: 'SESSION-1',
+    vi.spyOn(clientApi, 'apiStream').mockImplementation(async (_url, _body, onEvent) => {
+      onEvent('done', {
+        reply: 'ok',
+        history: [
+          { role: 'user', text: 'q' },
+          { role: 'assistant', text: 'ok' },
+        ],
+        sessionId: 'SESSION-1',
+      })
     })
   })
 
@@ -190,8 +192,8 @@ describe('Unified AI Assistant patient context behavior', () => {
     bindings.selectedEncounterId.value = 'E1'
     bindings.input.value = '查看患者信息'
     await bindings.send()
-    const postSpy = clientApi.apiPost as unknown as ReturnType<typeof vi.fn>
-    const call = postSpy.mock.calls.find(([url]) => url === '/ai/assistant/chat')
+    const postSpy = clientApi.apiStream as unknown as ReturnType<typeof vi.fn>
+    const call = postSpy.mock.calls.find(([url]) => url === '/ai/assistant/chat/stream')
     expect(call).toBeTruthy()
     expect(call?.[1]).toMatchObject({ message: '查看患者信息', encounterId: 'E1' })
     unmount()
@@ -318,7 +320,10 @@ describe('Unified AI Assistant patient context behavior', () => {
 
   it('drops a slow response from the previous patient after switching patients', async () => {
     const slow = deferred<any>()
-    vi.spyOn(clientApi, 'apiPost').mockReturnValue(slow.promise as any)
+    vi.spyOn(clientApi, 'apiStream').mockImplementation(async (_url, _body, onEvent) => {
+      const data = await slow.promise
+      onEvent('done', data)
+    })
     const { bindings, unmount } = captureAssistant()
     bindings.selectedEncounterId.value = 'E1'
     bindings.input.value = '旧患者问题'

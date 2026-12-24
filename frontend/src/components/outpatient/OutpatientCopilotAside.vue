@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { labelOf } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import type { AllergyStation } from '@/composables/useAllergy'
 import type { OutpatientExamStation } from '@/composables/useOutpatientExam'
@@ -40,10 +41,10 @@ const consultStatusText = computed(() => {
   if (consultReadonly.value) return '已签名锁定'
   if (props.consultationStation.saving.value) return '保存中…'
   if (props.consultationStation.generation.value) {
-    return `AI 生成中 · ${props.consultationStation.generation.value.status}`
+    return `AI 生成中 · ${labelOf(props.consultationStation.generation.value.status)}`
   }
   if (props.consultationStation.current.value) {
-    return `已保存 · ${props.consultationStation.current.value.status}`
+    return `已保存 · ${labelOf(props.consultationStation.current.value.status)}`
   }
   return '尚未加载问诊'
 })
@@ -168,7 +169,7 @@ function openEmr() {
       </div>
       <div v-if="consultationStation.generation.value" class="generation-meta">
         生成任务 {{ consultationStation.generation.value.generationId }} ·
-        {{ consultationStation.generation.value.status }}
+        {{ labelOf(consultationStation.generation.value.status) }}
         {{ consultationStation.generation.value.progressPercent ?? '' }}%
       </div>
       <div v-if="consultationStation.errorMessage.value" class="aside-error">
@@ -184,15 +185,15 @@ function openEmr() {
     <section class="assistant-section" aria-label="检查检验洞察">
       <div class="assistant-section-title">
         <span>检查检验洞察</span>
-        <span v-if="currentOrder" class="section-state">{{ currentOrder.payStatus ?? '未提交缴费' }}</span>
+        <span v-if="currentOrder" class="section-state">{{ currentOrder.payStatus ? labelOf(currentOrder.payStatus) : '未提交缴费' }}</span>
       </div>
       <template v-if="currentOrder">
         <div class="summary-grid">
           <div><span>检查单号</span><strong class="calm-mono">{{ currentOrder.examOrderNo }}</strong></div>
           <div><span>金额</span><strong class="calm-mono">{{ currentOrder.totalAmount }}</strong></div>
-          <div><span>支付状态</span><strong>{{ currentOrder.payStatus ?? '—' }}</strong></div>
+          <div><span>支付状态</span><strong>{{ labelOf(currentOrder.payStatus) }}</strong></div>
           <div><span>全部完成</span><strong>{{ currentOrder.allDone ? '是' : '否' }}</strong></div>
-          <div><span>AI 建议状态</span><strong>{{ currentOrder.adviceStatus }}</strong></div>
+          <div><span>AI 建议状态</span><strong>{{ labelOf(currentOrder.adviceStatus) }}</strong></div>
         </div>
       </template>
       <p v-else class="empty-line">暂未创建或加载检查检验申请。</p>
