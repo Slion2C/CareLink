@@ -1,6 +1,6 @@
 # AGENTS.md
 
-> 适用于 **OpenCode / Antigravity (AGY) / Grok** 等所有接入本仓库的 AI 编程 Agent。所有回复、评审说明与文档变更统一使用简体中文。
+> 适用于接入本仓库的所有 AI 编程 Agent（当前为同一 Herdr Tab 内的三个 OpenCode Pane）。所有回复、评审说明与文档变更统一使用简体中文。
 
 ## 1. 项目定位与事实源索引（Source of Truth）
 
@@ -19,39 +19,39 @@
 
 ## 2. 多 Agent 协作分工与 Herdr 统一视图协同
 
-本仓库采用 **AGY + Grok + OpenCode** 三角职责隔离模式，在 **Herdr 统一视图（同一 Workspace / Tab 的多个 Pane）** 内通过 `herdr` skill 在目标 Pane 处于 `idle` / `done` 状态时进行跨 Pane 调度与交接。
+本仓库当前采用 **同一 Herdr Tab 内三个 OpenCode Pane** 的三角职责隔离模式：**OpenCode-主控**（承接原 AGY 职责）、**OpenCode-实现**（承接原 Grok 职责）、**OpenCode-审查**（承接原独立 Code Review 职责）。三方在 **Herdr 统一视图（同一 Workspace / Tab 的多个 Pane）** 内通过 `herdr-core` 的 `hc` CLI 在目标 Pane 处于 `idle` / `done` 状态时进行跨 Pane 调度与交接。角色分工以对话中的明确指派和 `hc ls --table` / `hc get <t>` 的实时信息为准，不按 Agent 类型区分。
 
 ### 2.1 三角角色与独占权（Single Owner）
 
 | 角色 | 核心职责 | 独占权（其他角色不得越权） | 明确禁止 |
 | --- | --- | --- | --- |
-| **AGY（Antigravity）**<br/>计划、测试与总控 | 需求拆解、契约核对、制定小步计划、编写验收/契约/核心状态机/回归测试、最终全量验收、仲裁分歧 | **唯一 Git `commit`/`push`/PR 权**、**唯一契约/文档/依赖变更审批权**、**最终放行权** | 不得跳过 OpenCode 审查直接合入大范围业务改动 |
-| **Grok**<br/>编码实现与修复 | 严格按 AGY 计划与当前契约优先级中的 v2.0 / v1.4 适用契约编写业务代码、把红灯测试跑绿、补充局部辅助单测、按 OpenCode 审查意见修复缺陷、定位 Bug 根因 | **业务代码主力编写权** | **严禁删改 AGY 的验收/契约测试断言来凑通过**；禁止私自发明字段/状态码、私自新增依赖、私自 `commit`/`push` |
-| **OpenCode**<br/>独立 Code Review | 只读审查 Grok 的改动 diff：核查契约一致性、7 角色/病区越权、并发乐观锁与幂等、医疗/财务安全红线、测试覆盖与坏味道 | **审查结论权**（`APPROVE` / `REQUEST_CHANGES`） | **只审不直接改业务代码**（保持审查独立性；最多提供局部 patch 建议） |
+| **OpenCode-主控**<br/>计划、测试与总控（对应原 AGY 职责） | 需求拆解、契约核对、制定小步计划、编写验收/契约/核心状态机/回归测试、最终全量验收、仲裁分歧 | **唯一 Git `commit`/`push`/PR 权**、**唯一契约/文档/依赖变更审批权**、**最终放行权** | 不得跳过 OpenCode-审查直接合入大范围业务改动 |
+| **OpenCode-实现**<br/>编码实现与修复（对应原 Grok 职责） | 严格按主控计划与当前契约优先级中的 v2.0 / v1.4 适用契约编写业务代码、把红灯测试跑绿、补充局部辅助单测、按审查意见修复缺陷、定位 Bug 根因 | **业务代码主力编写权** | **严禁删改主控的验收/契约测试断言来凑通过**；禁止私自发明字段/状态码、私自新增依赖、私自 `commit`/`push` |
+| **OpenCode-审查**<br/>独立 Code Review（对应原 OpenCode 职责） | 只读审查实现 Pane 的改动 diff：核查契约一致性、7 角色/病区越权、并发乐观锁与幂等、医疗/财务安全红线、测试覆盖与坏味道 | **审查结论权**（`APPROVE` / `REQUEST_CHANGES`） | **只审不直接改业务代码**（保持审查独立性；最多提供局部 patch 建议） |
 
 ### 2.2 标准闭环、测试分层与 Bug 分工
 
 1. **标准开发闭环**：
-   `AGY 查契约 + 出计划/验收标准（核心规则先落红灯测试）` → `Grok 编码实现并自测跑绿` → `OpenCode 分级审查` →（存在 `BLOCKER`/`MAJOR`）`Grok 按条修复 → OpenCode 复审` → `AGY 实跑全量验证 + 更新进度 + Git 提交`。
+   `OpenCode-主控 查契约 + 出计划/验收标准（核心规则先落红灯测试）` → `OpenCode-实现 编码实现并自测跑绿` → `OpenCode-审查 分级审查` →（存在 `BLOCKER`/`MAJOR`）`OpenCode-实现 按条修复 → OpenCode-审查 复审` → `OpenCode-主控 实跑全量验证 + 更新进度 + Git 提交`。
 2. **审查分级门禁**：
    - `BLOCKER`：契约偏离、越权/医疗安全/财务红线违背、数据破坏 → **必须修复**；
    - `MAJOR`：逻辑缺陷、并发/幂等漏洞、核心规则缺测 → **必须修复**；
    - `MINOR`：命名/可读性/注释微调 → 可顺手修或记录后续优化。
-   - 若 Grok 对某条意见有技术异议，不得忽略或擅自跳过，须写明依据交由 **AGY 裁决**。
-3. **测试分层归属**：AGY 负责契约测试、核心状态机测试、越权/异常边界与回归测试；Grok 负责让测试通过并补充内部工具方法单测。
-4. **Bug 排错分工**：AGY 复现并先补失败回归测试 → Grok 按系统化排错定位根因并修复 → OpenCode 复核无副作用与边界遗漏。
+   - 若 OpenCode-实现对某条意见有技术异议，不得忽略或擅自跳过，须写明依据交由 **OpenCode-主控裁决**。
+3. **测试分层归属**：OpenCode-主控负责契约测试、核心状态机测试、越权/异常边界与回归测试；OpenCode-实现负责让测试通过并补充内部工具方法单测。
+4. **Bug 排错分工**：OpenCode-主控复现并先补失败回归测试 → OpenCode-实现按系统化排错定位根因并修复 → OpenCode-审查复核无副作用与边界遗漏。
 5. **跨 Agent 极简交接单**：
-   - **AGY → Grok（任务单）**：目标端点/表编号 + 允许修改范围 + 禁止触碰文件 + 必过测试命令；
-   - **Grok → OpenCode（交付单）**：改动文件清单 + 关键实现说明 + 自测命令与输出 + 已知边界；
-   - **OpenCode → AGY/Grok（审查单）**：`APPROVE` / `REQUEST_CHANGES` + 按 `BLOCKER/MAJOR/MINOR` 列出 `文件:行号` 与修复要求。
+   - **OpenCode-主控 → OpenCode-实现（任务单）**：目标端点/表编号 + 允许修改范围 + 禁止触碰文件 + 必过测试命令；
+   - **OpenCode-实现 → OpenCode-审查（交付单）**：改动文件清单 + 关键实现说明 + 自测命令与输出 + 已知边界；
+   - **OpenCode-审查 → OpenCode-主控/实现（审查单）**：`APPROVE` / `REQUEST_CHANGES` + 按 `BLOCKER/MAJOR/MINOR` 列出 `文件:行号` 与修复要求。
 
 ### 2.3 Herdr-Core（`hc`）统一视图跨 Pane `idle` 协同规范
 
-当 AGY / Grok / OpenCode 运行在同一 `herdr-core` Tab 的不同 Pane 内时，跨 Pane 调度必须严格遵守 `hc --skill` 规则（**本机使用 `herdr-core` 的 `hc` CLI，不是旧版 desktop `herdr`**）：
+当三个 OpenCode Pane（主控 / 实现 / 审查）运行在同一 `herdr-core` Tab 内时，跨 Pane 调度必须严格遵守 `hc --skill` 规则（**本机使用 `herdr-core` 的 `hc` CLI，不是旧版 desktop `herdr`**）：
 
 1. **环境前置检查**：执行任何 `hc` 控制命令前先确认当前处于 `herdr-core` 托管环境（PowerShell：`$env:HC_TERMINAL_ID` 与 `$env:HC_TERMINAL_SOCKET` 非空）；`$env:HC_TERMINAL_ID` 即当前 Agent 自身地址。
 2. **统一视图发现**：
-   - 执行 `hc ls --table`（或 `hc ls` 读取 JSON）查看同一 Tab（`WHERE`）内的活跃终端、Agent 类型与实时状态（例如 `t1m` = `antigravity`、`t1q` = `grok`、`t1p` = `opencode`），禁止凭印象猜测终端 ID。
+   - 执行 `hc ls --table`（或 `hc ls` 读取 JSON）查看同一 Tab（`WHERE`）内的活跃终端、Agent 类型（当前均为 `opencode`）与实时状态；各 Pane 的职责需结合对话中的角色指派或交接单确认，实际终端 ID 以 `hc ls --table`、`hc get <t>` 与 `$env:HC_TERMINAL_ID` 的实时结果为准（如使用占位符 `<主控ID>` / `<实现ID>` / `<审查ID>`），禁止凭印象猜测或写死终端 ID。
    - 如需补充新终端，使用 `hc run --bg --name <role> --cwd <repo-path> ...`；但若同 Tab 内已有对应的存活 Agent Pane，直接复用现有终端，不重复拉起。
 3. **`idle` / `done` 状态门禁（空闲再派发）**：
    - 派发前先执行 `hc get <t>` 检查目标 Pane 生命周期状态（来自 OSC 7501 报告，不凭屏幕文本猜测）：
