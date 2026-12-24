@@ -142,7 +142,8 @@ public class DoctorIntentService {
             AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest(
                     TraceContext.currentTraceId(), InpatientAiScene.DOCTOR_INTENT, "1", input));
             List<IntentAction> actions = mergeActions(ruleActions(utterance), ai, secrets);
-            return writes.write(() -> insertIntent(actor, doctorId, encounter, utterance, contextRecordId, actions));
+            String modelName = resolveModelName(ai);
+            return writes.write(() -> insertIntent(actor, doctorId, encounter, utterance, contextRecordId, actions, modelName));
         });
     }
 
@@ -360,7 +361,8 @@ public class DoctorIntentService {
             InpatientEncounterEntity encounter,
             String utterance,
             String contextRecordId,
-            List<IntentAction> actions
+            List<IntentAction> actions,
+            String modelName
     ) {
         DoctorIntentEntity row = new DoctorIntentEntity();
         row.setVersion(0);
@@ -375,7 +377,7 @@ public class DoctorIntentService {
             parsed.put("contextRecordId", contextRecordId);
         }
         row.setParsedJson(writes.json(parsed));
-        row.setModelName("stub");
+        row.setModelName(modelName == null || modelName.isBlank() ? "stub" : modelName.trim());
         row.setPromptVersion("1");
         row.setExpiresAt(writes.now().plusMinutes(30));
         row.setCreatedBy(EmrIds.actorId(actor));
@@ -400,6 +402,11 @@ public class DoctorIntentService {
             secrets.add(doctor.employeeNo());
         }
         return secrets;
+    }
+
+    private static String resolveModelName(AiStructuredResponse ai) {
+        String version = ai == null ? null : ai.modelVersion();
+        return version == null || version.isBlank() ? "stub" : version.trim();
     }
 
     private List<IntentAction> mergeActions(List<IntentAction> rules, AiStructuredResponse ai, List<String> secrets) {

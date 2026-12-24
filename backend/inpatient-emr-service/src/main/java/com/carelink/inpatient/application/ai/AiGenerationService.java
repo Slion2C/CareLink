@@ -496,7 +496,7 @@ public class AiGenerationService {
             manifest.put("warning", EmrRedactor.redact(warning, secrets));
         }
         String manifestJson = EmrRedactor.redact(writes.json(manifest), secrets);
-        return new DraftContext(sections, manifestJson, retrieval, warning, secrets, instruction);
+        return new DraftContext(sections, manifestJson, retrieval, warning, secrets, instruction, modelNameOf(ai));
     }
 
     private Boolean save(Job job, DraftContext context, long startedNanos) {
@@ -566,7 +566,7 @@ public class AiGenerationService {
         generation.setRecordId(record.getId());
         generation.setResultVersionId(version.getId());
         generation.setContextSnapshotId(snapshot.getId());
-        generation.setModelName("stub");
+        generation.setModelName(normalizeModelName(context.modelName()));
         generation.setPromptVersion("1");
         generation.setTokenIn(Math.max(1, context.instruction().length()));
         generation.setTokenOut(Math.max(1, stored.plain().length()));
@@ -845,7 +845,7 @@ public class AiGenerationService {
             manifest.put("warning", EmrRedactor.redact(warning, secrets));
         }
         String manifestJson = EmrRedactor.redact(writes.json(manifest), secrets);
-        return new DraftContext(sections, manifestJson, retrieval, warning, secrets, instruction);
+        return new DraftContext(sections, manifestJson, retrieval, warning, secrets, instruction, modelNameOf(ai));
     }
 
     private Boolean saveConsultation(Job job, DraftContext context, long startedNanos) {
@@ -914,7 +914,7 @@ public class AiGenerationService {
         generation.setRecordId(record.getId());
         generation.setResultVersionId(version.getId());
         generation.setContextSnapshotId(snapshot.getId());
-        generation.setModelName("stub");
+        generation.setModelName(normalizeModelName(context.modelName()));
         generation.setPromptVersion("1");
         generation.setTokenIn(Math.max(1, context.instruction().length()));
         generation.setTokenOut(Math.max(1, stored.plain().length()));
@@ -1491,7 +1491,16 @@ public class AiGenerationService {
             Retrieval retrieval,
             String warning,
             List<String> secrets,
-            String instruction
+            String instruction,
+            String modelName
     ) {
+    }
+
+    private static String modelNameOf(AiStructuredResponse response) {
+        return normalizeModelName(response == null ? null : response.modelVersion());
+    }
+
+    private static String normalizeModelName(String raw) {
+        return raw == null || raw.isBlank() ? "stub" : raw.trim();
     }
 }

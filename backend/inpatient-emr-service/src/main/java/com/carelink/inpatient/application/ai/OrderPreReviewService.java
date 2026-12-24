@@ -167,16 +167,25 @@ public class OrderPreReviewService {
         }
         String modelNote = "";
         String engine = "RULE";
+        String modelName = "stub";
         try {
             AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest(
                     TraceContext.currentTraceId(), InpatientAiScene.ORDER_REVIEW, "1", input));
-            engine = "HYBRID";
-            if (ai.output() != null && ai.output().hasNonNull("explanation")) {
-                modelNote = ai.output().get("explanation").asText("");
-            } else if (ai.output() != null) {
-                modelNote = ai.output().path("warnings").toString();
+            if (ai != null) {
+                engine = "HYBRID";
+                String version = ai.modelVersion();
+                if (version != null && !version.isBlank()) {
+                    modelName = version.trim();
+                }
+                if (ai.output() != null && ai.output().hasNonNull("explanation")) {
+                    modelNote = ai.output().get("explanation").asText("");
+                } else if (ai.output() != null) {
+                    modelNote = ai.output().path("warnings").toString();
+                }
             }
         } catch (DomainExceptions.ExternalServiceException ex) {
+            modelNote = "模型预审不可用";
+        } catch (RuntimeException ex) {
             modelNote = "模型预审不可用";
         }
         return new ReviewFacts(
@@ -188,7 +197,8 @@ public class OrderPreReviewService {
                 retrieval.degraded(),
                 retrieval.guidelines(),
                 EmrRedactor.redact(modelNote, secrets),
-                engine
+                engine,
+                modelName
         );
     }
 
@@ -232,7 +242,7 @@ public class OrderPreReviewService {
         row.setRecommendationType("ORDER_PRE_REVIEW");
         row.setStatus("PROPOSED");
         row.setEngine(facts.engine());
-        row.setModelName("stub");
+        row.setModelName(facts.modelName() == null || facts.modelName().isBlank() ? "stub" : facts.modelName().trim());
         row.setPromptVersion("1");
         row.setInputSummaryJson(writes.json(input));
         row.setCandidatesJson(writes.json(candidates));
@@ -371,7 +381,8 @@ public class OrderPreReviewService {
             boolean ragDegraded,
             List<RagRanking.GuidelineHit> guidelineHits,
             String modelNote,
-            String engine
+            String engine,
+            String modelName
     ) {
     }
 }

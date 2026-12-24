@@ -6,6 +6,7 @@ import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -490,7 +491,7 @@ public class AssistantChatService {
             AiPort.AiStructuredResponse response = aiPort.structured(new AiPort.AiStructuredRequest(
                     TraceContext.currentTraceId(), AiPort.InpatientAiScene.EMR_CHAT, "1", input));
             if (response == null || response.output() == null) return null;
-            String text = response.output().path("reply").asText("");
+            String text = structuredModelText(response.output());
             return text.isBlank() || text.contains("STUB") ? null : text;
         } catch (RuntimeException ex) {
             return null;
@@ -752,13 +753,27 @@ public class AssistantChatService {
             if (response == null || response.output() == null) {
                 return null;
             }
-            String text = response.output().path("reply").asText("");
-            if (text.isBlank()) {
-                text = response.output().path("explanation").asText("");
-            }
+            String text = structuredModelText(response.output());
             return text.isBlank() || text.contains("STUB") ? null : text;
         } catch (RuntimeException ex) {
             return null;
         }
+    }
+
+    /**
+     * 兼容真实模型 structured 输出的常见文本字段：优先 reply，其次 message/content/text/explanation，
+     * 避免模型按通用 JSON 返回 message 时被误判为未接入模型。
+     */
+    private static String structuredModelText(JsonNode output) {
+        if (output == null || output.isNull()) {
+            return "";
+        }
+        for (String field : List.of("reply", "message", "content", "text", "explanation")) {
+            String value = output.path(field).asText("");
+            if (!value.isBlank()) {
+                return value;
+            }
+        }
+        return "";
     }
 }
