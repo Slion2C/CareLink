@@ -1,5 +1,7 @@
 package com.carelink.inpatient.application.ai;
 
+import com.carelink.inpatient.application.ai.AiModels.ToolExecuteRequest;
+import com.carelink.inpatient.application.ai.AiModels.ToolExecutionResult;
 import com.carelink.inpatient.application.nursing.NurseAssignmentRecommendService;
 import com.carelink.inpatient.infrastructure.integration.port.AiPort;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
@@ -15,8 +17,12 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -41,15 +47,26 @@ public class AssistantChatService {
 
     private static final class Session {
         final String id;
+        final String encounterId;
         String title = "新会话";
         final Deque<Turn> turns = new ArrayDeque<>();
         /** 被压缩的原文归档：压缩只影响上下文视图，原文可恢复。 */
         final List<Turn> archivedTurns = new ArrayList<>();
         String summary = "";
-        Session(String id) { this.id = id; }
+        Session(String id, String encounterId) {
+            this.id = id;
+            this.encounterId = encounterId;
+        }
     }
+    private static final Set<RoleCode> PATIENT_READ_ROLES = Set.of(
+            RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
+            RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER, RoleCode.ADMIN);
+    private static final String NO_PATIENT_SELECTED = "请先在 AI 助手顶部选择患者后再查询。";
+    private static final String PATIENT_READ_FAILED = "无法读取该患者数据，请确认已选择当前有权限的患者。";
+
     private final RagKnowledgeService rag;
     private final NurseAssignmentRecommendService nurseRecommend;
+    private final AiToolService aiToolService;
     private final AiPort aiPort;
     private final ObjectMapper objectMapper;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
@@ -57,12 +74,13 @@ public class AssistantChatService {
     private final com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper auditMapper;
 
     public AssistantChatService(RagKnowledgeService rag, NurseAssignmentRecommendService nurseRecommend,
-                                AiPort aiPort, ObjectMapper objectMapper,
+                                AiToolService aiToolService, AiPort aiPort, ObjectMapper objectMapper,
                                 org.springframework.jdbc.core.JdbcTemplate jdbc,
                                 com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper wardMapper,
                                 com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper auditMapper) {
         this.rag = rag;
         this.nurseRecommend = nurseRecommend;
+        this.aiToolService = aiToolService;
         this.aiPort = aiPort;
         this.objectMapper = objectMapper;
         this.jdbc = jdbc;
@@ -90,40 +108,90 @@ public class AssistantChatService {
     public record Turn(String role, String text) {
     }
 
-    public record ChatRequest(String message, String wardId, String sessionId) {
+    public record ChatRequest(String message, String wardId, String sessionId, String encounterId) {
     }
 
     public record ChatReply(String reply, String toolUsed, List<Turn> history, String sessionId, String navigateTo,
-                            Action action) {
+                            Action action, String encounterId) {
     }
 
     /** 可执行动作：跳转页面并预填表单，用户确认后才提交。 */
     public record Action(String type, String navigateTo, String label, java.util.Map<String, String> payload) {
     }
 
-    public record SessionInfo(String sessionId, String title, int turnCount) {
+    public record SessionInfo(String sessionId, String title, int turnCount, String encounterId) {
     }
 
     public record ToolResult(String reply, Action action, String navigateTo) {
     }
 
-    /** 工具注册表条目：新工具只需 register 一行，主流程不再改。 */
-    private record ToolDef(String name, String description, java.util.Set<RoleCode> roles,
-                           List<String> keywords,
-                           java.util.function.BiFunction<AuthenticatedActor, String, ToolResult> handler) {
+    @FunctionalInterface
+    private interface ToolHandler {
+        ToolResult handle(AuthenticatedActor actor, String message, ChatRequest request);
     }
 
-    private final Map<String, ToolDef> toolRegistry = new java.util.LinkedHashMap<>();
+    /** 工具注册表条目：新工具只需 register 一行，主流程不再改。 */
+    private record ToolDef(String name, String description, Set<RoleCode> roles,
+                           List<String> keywords, ToolHandler handler) {
+    }
+
+    private final Map<String, ToolDef> toolRegistry = new LinkedHashMap<>();
 
     private void registerTools() {
-        register(new ToolDef("navigate", "用户要求打开/进入某个页面时调用", java.util.Set.of(),
-                List.of("打开", "跳转", "进入"), (actor, message) -> {
+        // 既有导航/预填优先级保持高于患者只读工具，患者只读工具高于宽泛 RAG 关键词
+        register(new ToolDef("navigate", "用户要求打开/进入某个页面时调用", Set.of(),
+                List.of("打开", "跳转", "进入"), (actor, message, request) -> {
             String target = resolveNavigation(message);
             return new ToolResult(target == null ? "没找到对应页面，你可以说打开医嘱、床位、病历、护理、交接班等。"
                     : "正在为你打开" + navigationLabel(target) + "。", null, target);
         }));
+        register(new ToolDef("prefill_admission", "整理入院申请并预填表单",
+                Set.of(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.DOCTOR),
+                List.of("入院申请", "收住院"), (actor, message, request) -> {
+            java.util.regex.Matcher patientMatcher = java.util.regex.Pattern.compile("患者\\s*(\\d{4,})").matcher(message);
+            String patientId = patientMatcher.find() ? patientMatcher.group(1) : "";
+            String diagnosis = message.replaceAll(".*诊断[是为：:]?", "").trim();
+            if (diagnosis.equals(message.trim()) || diagnosis.length() > 40) diagnosis = "";
+            return new ToolResult(
+                    "已根据讨论整理入院申请" + (patientId.isEmpty() ? "" : "（患者 " + patientId + "）")
+                            + (diagnosis.isEmpty() ? "" : "，初步诊断：" + diagnosis)
+                            + "。点下方按钮跳转入院申请页，内容会自动填入，确认后提交。",
+                    new Action("prefill", "/admissions", "跳转并填入入院申请",
+                            Map.of("form", "admission-create", "patientId", patientId,
+                                    "preliminaryDiagnosisName", diagnosis, "admissionReason", message)),
+                    "/admissions");
+        }));
+        register(new ToolDef("prefill_orders", "整理医嘱内容并预填批量开医嘱框",
+                Set.of(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF),
+                List.of("开医嘱", "开立医嘱", "开立"), (actor, message, request) -> {
+            return new ToolResult(
+                    "已记录医嘱内容。点下方按钮跳转住院医嘱页，内容会自动填入批量开医嘱框，解析确认后生成草稿。",
+                    new Action("prefill", "/orders", "跳转并填入医嘱",
+                            Map.of("form", "batch-orders", "batchText", message)),
+                    "/orders");
+        }));
+        register(new ToolDef("patient_info",
+                "读取当前选择患者的基本信息（性别、年龄、住院记录、科室）与过敏状态/过敏项",
+                PATIENT_READ_ROLES,
+                List.of("患者信息", "基本信息", "过敏信息", "过敏状态", "过敏史", "床位信息"),
+                (actor, message, request) -> patientInfo(request)));
+        register(new ToolDef("patient_emr",
+                "读取当前选择患者的病历列表与脱敏摘要（最近 5 份）",
+                PATIENT_READ_ROLES,
+                List.of("病历摘要", "病历", "病史", "病程", "入院记录", "既往史"),
+                (actor, message, request) -> patientEmrSummary(request)));
+        register(new ToolDef("patient_orders",
+                "读取当前选择患者的当前有效医嘱与执行计划",
+                PATIENT_READ_ROLES,
+                List.of("有效医嘱", "当前医嘱", "医嘱", "用药", "执行单"),
+                (actor, message, request) -> patientActiveOrders(request)));
+        register(new ToolDef("patient_diagnostics",
+                "读取当前选择患者的检验与检查结果（含来源与是否核实）",
+                PATIENT_READ_ROLES,
+                List.of("检验检查", "检查结果", "检验结果", "检验", "检查", "化验"),
+                (actor, message, request) -> patientDiagnostics(request)));
         register(new ToolDef("nurse_assignment_recommendation", "根据护士任务与工作量推荐新任务派给谁，仅护士长",
-                java.util.Set.of(RoleCode.HEAD_NURSE), List.of("派工", "分配", "派给谁", "排班"), (actor, message) -> {
+                Set.of(RoleCode.HEAD_NURSE), List.of("派工", "分配", "派给谁", "排班"), (actor, message, request) -> {
             String wardId = defaultWardId(actor);
             var result = wardId == null
                     ? new NurseAssignmentRecommendService.Recommendation("RULE", List.of())
@@ -136,12 +204,12 @@ public class AssistantChatService {
                     + "（待执行 " + top.taskPending() + " 项，工作量点数 " + top.workloadPoints() + "）。"
                     + String.join("；", top.reasons()) + "。点下方按钮跳转护理页，推荐排班会自动填入，确认后生效。",
                     new Action("prefill", "/nursing", "跳转并填入推荐排班",
-                            java.util.Map.of("form", "nurse-assign", "nurseId", top.nurseId(),
+                            Map.of("form", "nurse-assign", "nurseId", top.nurseId(),
                                     "nurseName", top.nurseName() == null ? "" : top.nurseName(),
                                     "comment", "AI 推荐：" + String.join("；", top.reasons()))), null);
         }));
-        register(new ToolDef("search_rag_knowledge", "检索诊疗规范、药品知识与过敏交叉反应", java.util.Set.of(),
-                List.of("过敏", "规范", "指南", "交叉"), (actor, message) -> {
+        register(new ToolDef("search_rag_knowledge", "检索诊疗规范、药品知识与过敏交叉反应", Set.of(),
+                List.of("过敏", "规范", "指南", "交叉"), (actor, message, request) -> {
             var retrieval = rag.retrieve(message, null, null);
             if (retrieval.guidelines().isEmpty()) {
                 return new ToolResult("知识库未检索到相关规范（状态 " + retrieval.status() + "），请查阅药品说明书或咨询药学部。", null, null);
@@ -150,26 +218,6 @@ public class AssistantChatService {
             retrieval.guidelines().forEach(hit -> sb.append("《").append(hit.title()).append("》"));
             return new ToolResult(sb.append("。具体处置请结合患者过敏史与医嘱审查结论。").toString(), null, null);
         }));
-        register(new ToolDef("prefill_admission", "整理入院申请并预填表单",
-                java.util.Set.of(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.DOCTOR),
-                List.of("入院申请", "收住院"), (actor, message) -> {
-            java.util.regex.Matcher patientMatcher = java.util.regex.Pattern.compile("患者\\s*(\\d{4,})").matcher(message);
-            String patientId = patientMatcher.find() ? patientMatcher.group(1) : "";
-            String diagnosis = message.replaceAll(".*诊断[是为：:]?", "").trim();
-            if (diagnosis.equals(message.trim()) || diagnosis.length() > 40) diagnosis = "";
-            return new ToolResult("已根据讨论整理入院申请" + (patientId.isEmpty() ? "" : "（患者 " + patientId + "）")
-                    + (diagnosis.isEmpty() ? "" : "，初步诊断：" + diagnosis)
-                    + "。点下方按钮跳转入院申请页，内容会自动填入，确认后提交。",
-                    new Action("prefill", "/admissions", "跳转并填入入院申请",
-                            java.util.Map.of("form", "admission-create", "patientId", patientId,
-                                    "preliminaryDiagnosisName", diagnosis, "admissionReason", message)), null);
-        }));
-        register(new ToolDef("prefill_orders", "整理医嘱内容并预填批量开医嘱框",
-                java.util.Set.of(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF),
-                List.of("开医嘱", "开立医嘱"), (actor, message) -> new ToolResult(
-                "已记录医嘱内容。点下方按钮跳转住院医嘱页，内容会自动填入批量开医嘱框，解析确认后生成草稿。",
-                new Action("prefill", "/orders", "跳转并填入医嘱",
-                        java.util.Map.of("form", "batch-orders", "batchText", message)), null)));
     }
 
     private void register(ToolDef tool) {
@@ -184,16 +232,24 @@ public class AssistantChatService {
         long startedAt = System.currentTimeMillis();
         AuthenticatedActor actor = ActorContext.requireActor();
         String message = request == null || request.message() == null ? "" : request.message().trim();
-        Session session = resolveSession(actor, request == null ? null : request.sessionId());
+        String encounterId = request == null || request.encounterId() == null || request.encounterId().isBlank()
+                ? null : request.encounterId().trim();
+        ChatRequest effectiveRequest = new ChatRequest(
+                message,
+                request == null ? null : request.wardId(),
+                request == null ? null : request.sessionId(),
+                encounterId
+        );
+        Session session = resolveSession(actor, effectiveRequest.sessionId(), encounterId);
         if (message.isEmpty()) {
-            return new ChatReply("请先输入问题。", null, historyOf(session), session.id, null, null);
+            return new ChatReply("请先输入问题。", null, historyOf(session), session.id, null, null, session.encounterId);
         }
         Deque<Turn> turns = session.turns;
         String toolUsed = null;
         String reply;
         Action action = null;
         // AI 决定调哪个工具（原生 Function Calling），注册表校验角色后执行，规则仅作降级
-        String aiTool = aiSelectTool(actor, message);
+        String aiTool = aiSelectTool(actor, message, encounterId);
         ToolDef selected = null;
         if (aiTool != null && !"none".equals(aiTool)) {
             ToolDef candidate = toolRegistry.get(aiTool);
@@ -213,7 +269,7 @@ public class AssistantChatService {
         String navigateTo = null;
         if (selected != null) {
             toolUsed = selected.name();
-            ToolResult result = selected.handler().apply(actor, message);
+            ToolResult result = selected.handler().handle(actor, message, effectiveRequest);
             reply = result.reply();
             action = result.action();
             navigateTo = result.navigateTo();
@@ -235,7 +291,7 @@ public class AssistantChatService {
         recordLongTermMemory(actor, message);
         persistSession(actor, session);
         audit(actor, toolUsed, message, reply, System.currentTimeMillis() - startedAt);
-        return new ChatReply(reply, toolUsed, historyOf(session), session.id, navigateTo, action);
+        return new ChatReply(reply, toolUsed, historyOf(session), session.id, navigateTo, action, session.encounterId);
     }
 
     public record AuditEntry(String userId, String toolName, String message, String reply,
@@ -277,7 +333,8 @@ public class AssistantChatService {
         List<SessionInfo> result = new ArrayList<>();
         mine.values().forEach(session -> {
             synchronized (session.turns) {
-                result.add(new SessionInfo(session.id, session.title, session.turns.size() / 2));
+                result.add(new SessionInfo(
+                        session.id, session.title, session.turns.size() / 2, session.encounterId));
             }
         });
         return result;
@@ -289,8 +346,8 @@ public class AssistantChatService {
         sessions.getOrDefault(actor.userId(), Map.of()).values().stream()
                 .filter(existing -> !existing.id.equals(sessionId))
                 .forEach(existing -> sedimentSession(actor, existing));
-        Session session = resolveSession(actor, sessionId);
-        return new ChatReply("", null, historyOf(session), session.id, null, null);
+        Session session = resolveExistingSession(actor, sessionId);
+        return new ChatReply("", null, historyOf(session), session.id, null, null, session.encounterId);
     }
 
     /** 整轮会话沉淀：把本轮用户要点压缩记入长期记忆，同一会话只沉淀增量。 */
@@ -331,11 +388,34 @@ public class AssistantChatService {
         }
     }
 
-    private Session resolveSession(AuthenticatedActor actor, String sessionId) {
+    private Session resolveSession(AuthenticatedActor actor, String sessionId, String encounterId) {
+        String normalizedEncounterId = blankToNull(encounterId);
         Map<String, Session> mine = sessions.computeIfAbsent(actor.userId(), k -> new ConcurrentHashMap<>());
         if (sessionId != null && !sessionId.isBlank()) {
-            if (mine.containsKey(sessionId)) {
-                return mine.get(sessionId);
+            Session existing = mine.get(sessionId);
+            if (existing != null && Objects.equals(existing.encounterId, normalizedEncounterId)) {
+                return existing;
+            }
+            if (existing == null) {
+                Session loaded = loadSession(actor.userId(), sessionId);
+                if (loaded != null && Objects.equals(loaded.encounterId, normalizedEncounterId)) {
+                    mine.put(loaded.id, loaded);
+                    return loaded;
+                }
+            }
+            // 会话与当前患者不一致（或请求带旧患者 sessionId）：不复用旧历史，新建绑定当前 encounterId 的会话
+        }
+        Session created = new Session(newSessionId(normalizedEncounterId), normalizedEncounterId);
+        mine.put(created.id, created);
+        return created;
+    }
+
+    private Session resolveExistingSession(AuthenticatedActor actor, String sessionId) {
+        Map<String, Session> mine = sessions.computeIfAbsent(actor.userId(), k -> new ConcurrentHashMap<>());
+        if (sessionId != null && !sessionId.isBlank()) {
+            Session existing = mine.get(sessionId);
+            if (existing != null) {
+                return existing;
             }
             Session loaded = loadSession(actor.userId(), sessionId);
             if (loaded != null) {
@@ -343,9 +423,37 @@ public class AssistantChatService {
                 return loaded;
             }
         }
-        Session created = new Session(java.util.UUID.randomUUID().toString());
+        Session created = new Session(newSessionId(null), null);
         mine.put(created.id, created);
         return created;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static String newSessionId(String encounterId) {
+        String uuid = UUID.randomUUID().toString().replace("-", "");
+        String normalized = blankToNull(encounterId);
+        if (normalized == null) {
+            return uuid;
+        }
+        String safe = normalized.replaceAll("[^0-9A-Za-z_-]", "");
+        if (safe.isEmpty()) {
+            return uuid;
+        }
+        String id = uuid + "-e" + safe;
+        return id.length() <= 64 ? id : id.substring(0, 64);
+    }
+
+    private static String encounterIdFromSessionId(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return null;
+        }
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("^[0-9a-f]{32}-e([0-9A-Za-z_-]+)$")
+                .matcher(sessionId.trim());
+        return matcher.matches() ? matcher.group(1) : null;
     }
 
     /** 落库：会话与记忆写穿数据库，重启/多实例可恢复；表不存在时降级内存。 */
@@ -370,7 +478,7 @@ public class AssistantChatService {
             var rows = jdbc.queryForList(
                     "SELECT title,summary,turns_json FROM assistant_session WHERE id=? AND user_id=?", sessionId, userId);
             if (rows.isEmpty()) return null;
-            Session session = new Session(sessionId);
+            Session session = new Session(sessionId, encounterIdFromSessionId(sessionId));
             session.title = String.valueOf(rows.get(0).get("title"));
             Object summary = rows.get(0).get("summary");
             session.summary = summary == null ? "" : String.valueOf(summary);
@@ -471,7 +579,7 @@ public class AssistantChatService {
     /** 恢复被压缩的原文到会话（摘要保留，原文重新进入历史）。 */
     public int restoreArchivedTurns(String sessionId) {
         AuthenticatedActor actor = ActorContext.requireActor();
-        Session session = resolveSession(actor, sessionId);
+        Session session = resolveExistingSession(actor, sessionId);
         synchronized (session.turns) {
             int restored = session.archivedTurns.size();
             List<Turn> all = new ArrayList<>(session.archivedTurns);
@@ -687,14 +795,17 @@ public class AssistantChatService {
      * 返回白名单内工具名、"none" 表示不调工具、null 表示模型不可用（走规则降级）。
      * 模型只能选工具，执行权限仍由后端按请求者身份校验。
      */
-    private String aiSelectTool(AuthenticatedActor actor, String message) {
+    private String aiSelectTool(AuthenticatedActor actor, String message, String encounterId) {
         // 第一优先：原生 Function Calling 协议（tools/tool_calls）
         try {
             ObjectNode emptyParams = objectMapper.createObjectNode();
             emptyParams.put("type", "object");
             emptyParams.putObject("properties");
+            String userMessage = encounterId == null || encounterId.isBlank()
+                    ? message
+                    : "当前已选择住院患者 encounterId=" + encounterId + "。\n" + message;
             var nativeResponse = aiPort.toolCall(new AiPort.AiToolCallRequest(
-                    TraceContext.currentTraceId(), AiPort.InpatientAiScene.EMR_CHAT, message,
+                    TraceContext.currentTraceId(), AiPort.InpatientAiScene.EMR_CHAT, userMessage,
                     toolRegistry.values().stream()
                             .filter(tool -> toolAllowed(tool, actor))
                             .map(tool -> new AiPort.AiToolDefinition(tool.name(), tool.description(), emptyParams))
@@ -710,6 +821,271 @@ public class AssistantChatService {
             // 原生协议不可用，降级结构化输出/规则
         }
         return null;
+    }
+
+    // ---------------------------------------------------------------------
+    // 患者上下文只读工具（复用 AiToolService，统一审计/脱敏/权限校验）
+    // ---------------------------------------------------------------------
+
+    private ToolResult patientInfo(ChatRequest request) {
+        String encounterId = selectedEncounterId(request);
+        if (encounterId == null) {
+            return new ToolResult(NO_PATIENT_SELECTED, null, null);
+        }
+        try {
+            Map<String, Object> data = mapOf(executeReadTool("get_patient_context", encounterId));
+            String patientId = textOf(data.get("patientId"));
+            String actualEncounter = firstNonBlank(textOf(data.get("encounterId")), encounterId);
+            String departmentId = firstNonBlank(textOf(data.get("departmentId")), "未知");
+            String gender = genderLabel(textOf(data.get("gender")));
+            String age = textOf(data.get("age"));
+            String allergyStatus = textOf(data.get("allergyStatus"));
+            if (allergyStatus == null || allergyStatus.isBlank()) {
+                allergyStatus = "UNKNOWN";
+            }
+            StringBuilder reply = new StringBuilder("【患者信息】\n");
+            reply.append("- 患者编号：").append(firstNonBlank(patientId, "未知"))
+                    .append("（住院记录：").append(actualEncounter)
+                    .append("，科室：").append(departmentId).append("）\n");
+            reply.append("- 性别：").append(gender)
+                    .append("；年龄：").append(age == null || age.isBlank() ? "未知" : age).append('\n');
+            reply.append("- 过敏状态：").append(allergyStatus)
+                    .append("（").append(allergyStatusLabel(allergyStatus)).append("）\n");
+            List<Map<String, Object>> allergies = listOfMaps(data.get("allergies"));
+            if (allergies.isEmpty()) {
+                String normalizedStatus = allergyStatus.trim().toUpperCase(java.util.Locale.ROOT);
+                if ("UNKNOWN".equals(normalizedStatus)) {
+                    reply.append("- 过敏项：未记录/待核实（不能视为无过敏）");
+                } else if ("HAS_ALLERGY".equals(normalizedStatus)) {
+                    reply.append("- 过敏项：未返回过敏明细，请核实");
+                } else if ("NONE_KNOWN".equals(normalizedStatus)) {
+                    reply.append("- 过敏项：无");
+                } else {
+                    reply.append("- 过敏项：未知，请核实");
+                }
+            } else {
+                reply.append("- 过敏项：");
+                for (Map<String, Object> item : allergies) {
+                    String allergen = firstNonBlank(textOf(item.get("allergen")), "未提供过敏原");
+                    String severity = firstNonBlank(textOf(item.get("severity")), "UNKNOWN");
+                    String status = firstNonBlank(textOf(item.get("status")), "UNKNOWN");
+                    reply.append("\n  - ").append(allergen)
+                            .append("（严重度：").append(severity)
+                            .append("；状态：").append(status).append("/").append(allergyItemStatusLabel(status))
+                            .append("）");
+                }
+            }
+            return new ToolResult(reply.toString(), null, null);
+        } catch (RuntimeException ex) {
+            return new ToolResult("无法读取该患者信息，请确认已选择当前有权限的患者。", null, null);
+        }
+    }
+
+    private ToolResult patientEmrSummary(ChatRequest request) {
+        String encounterId = selectedEncounterId(request);
+        if (encounterId == null) {
+            return new ToolResult(NO_PATIENT_SELECTED, null, null);
+        }
+        try {
+            Map<String, Object> data = mapOf(executeReadTool("get_emr_history", encounterId));
+            List<Map<String, Object>> items = listOfMaps(data.get("items"));
+            StringBuilder reply = new StringBuilder("【病历摘要】\n");
+            if (items.isEmpty()) {
+                reply.append("- 暂无可展示的病历摘要。\n");
+            } else {
+                for (Map<String, Object> item : items) {
+                    String date = firstNonBlank(textOf(item.get("recordDate")), "日期未知");
+                    String type = firstNonBlank(textOf(item.get("recordType")), "未知类型");
+                    String status = firstNonBlank(textOf(item.get("status")), "未知状态");
+                    String summary = textOf(item.get("summary"));
+                    if (summary == null) {
+                        summary = "";
+                    }
+                    if (summary.length() > 220) {
+                        summary = summary.substring(0, 220) + "…";
+                    }
+                    reply.append("- ").append(date).append(" | ").append(type)
+                            .append(" | ").append(status).append("：").append(summary).append('\n');
+                }
+            }
+            reply.append("仅展示脱敏摘要，完整内容请到电子病历页查看。");
+            return new ToolResult(reply.toString(), null, null);
+        } catch (RuntimeException ex) {
+            return new ToolResult("无法读取该患者病历摘要，请确认已选择当前有权限的患者。", null, null);
+        }
+    }
+
+    private ToolResult patientActiveOrders(ChatRequest request) {
+        String encounterId = selectedEncounterId(request);
+        if (encounterId == null) {
+            return new ToolResult(NO_PATIENT_SELECTED, null, null);
+        }
+        try {
+            Map<String, Object> data = mapOf(executeReadTool("get_active_orders", encounterId));
+            List<Map<String, Object>> orders = listOfMaps(data.get("orders"));
+            StringBuilder reply = new StringBuilder("【当前有效医嘱】\n");
+            if (orders.isEmpty()) {
+                reply.append("- 当前没有执行中的有效医嘱。");
+            } else {
+                for (Map<String, Object> order : orders) {
+                    String orderId = firstNonBlank(textOf(order.get("orderId")), "未知医嘱");
+                    String orderType = firstNonBlank(textOf(order.get("orderType")), "未知类型");
+                    List<String> items = stringList(order.get("items"));
+                    Map<String, Object> plans = mapOf(order.get("executionPlans"));
+                    String total = firstNonBlank(textOf(plans.get("total")), "0");
+                    Map<String, Object> byStatus = mapOf(plans.get("byStatus"));
+                    reply.append("- 医嘱 ").append(orderId).append("（").append(orderType).append("）：项目：")
+                            .append(items.isEmpty() ? "无" : String.join("、", items))
+                            .append("；执行计划共 ").append(total).append(" 条");
+                    if (!byStatus.isEmpty()) {
+                        List<String> statusParts = new ArrayList<>();
+                        byStatus.forEach((status, count) ->
+                                statusParts.add(status + "=" + textOf(count)));
+                        reply.append("（").append(String.join("，", statusParts)).append("）");
+                    }
+                    reply.append('\n');
+                }
+            }
+            return new ToolResult(reply.toString().trim(), null, null);
+        } catch (RuntimeException ex) {
+            return new ToolResult("无法读取该患者当前有效医嘱，请确认已选择当前有权限的患者。", null, null);
+        }
+    }
+
+    private ToolResult patientDiagnostics(ChatRequest request) {
+        String encounterId = selectedEncounterId(request);
+        if (encounterId == null) {
+            return new ToolResult(NO_PATIENT_SELECTED, null, null);
+        }
+        try {
+            Map<String, Object> data = mapOf(executeReadTool("get_diagnostic_results", encounterId));
+            List<Map<String, Object>> labs = listOfMaps(data.get("labs"));
+            List<Map<String, Object>> exams = listOfMaps(data.get("exams"));
+            StringBuilder reply = new StringBuilder("【检验检查结果】\n");
+            if (labs.isEmpty() && exams.isEmpty()) {
+                reply.append("- 暂无可展示的检验检查结果。\n");
+            } else {
+                for (Map<String, Object> lab : labs) {
+                    reply.append("- 检验：").append(firstNonBlank(textOf(lab.get("itemName")), "未命名检验"))
+                            .append("（来源：").append(firstNonBlank(textOf(lab.get("sourceLabel")), "未知"))
+                            .append("；").append(verifiedLabel(lab.get("verified"))).append("）\n");
+                }
+                for (Map<String, Object> exam : exams) {
+                    reply.append("- 检查：").append(firstNonBlank(textOf(exam.get("itemName")), "未命名检查"))
+                            .append("（来源：").append(firstNonBlank(textOf(exam.get("sourceLabel")), "未知"))
+                            .append("；").append(verifiedLabel(exam.get("verified"))).append("）\n");
+                }
+            }
+            String note = textOf(data.get("note"));
+            reply.append("风险提示：结果未标注为已核实，不能作为已确认检验结果。");
+            if (note != null && !note.isBlank()) {
+                reply.append("（").append(note).append("）");
+            }
+            return new ToolResult(reply.toString(), null, null);
+        } catch (RuntimeException ex) {
+            return new ToolResult("无法读取该患者检验检查结果，请确认已选择当前有权限的患者。", null, null);
+        }
+    }
+
+    private Object executeReadTool(String toolName, String encounterId) {
+        String idempotencyKey = "assistant-read-" + UUID.randomUUID().toString().replace("-", "").substring(0, 24);
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("encounterId", encounterId);
+        ToolExecutionResult result = aiToolService.execute(
+                toolName,
+                idempotencyKey,
+                new ToolExecuteRequest(encounterId, args, null)
+        );
+        return result == null ? null : result.result();
+    }
+
+    private static String selectedEncounterId(ChatRequest request) {
+        if (request == null || request.encounterId() == null || request.encounterId().isBlank()) {
+            return null;
+        }
+        return request.encounterId().trim();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> mapOf(Object value) {
+        return value instanceof Map<?, ?> raw ? (Map<String, Object>) raw : Map.of();
+    }
+
+    private static List<Map<String, Object>> listOfMaps(Object value) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (value instanceof List<?> raw) {
+            for (Object item : raw) {
+                if (item instanceof Map<?, ?> map) {
+                    result.add(mapOf(map));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static List<String> stringList(Object value) {
+        List<String> result = new ArrayList<>();
+        if (value instanceof List<?> raw) {
+            for (Object item : raw) {
+                if (item != null) {
+                    result.add(String.valueOf(item));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static String textOf(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() || "null".equalsIgnoreCase(text) ? null : text;
+    }
+
+    private static String firstNonBlank(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private static String genderLabel(String gender) {
+        if (gender == null || gender.isBlank()) {
+            return "未知";
+        }
+        String normalized = gender.trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (normalized) {
+            case "M", "MALE", "男" -> "男";
+            case "F", "FEMALE", "女" -> "女";
+            default -> gender.trim();
+        };
+    }
+
+    private static String allergyStatusLabel(String status) {
+        if (status == null || status.isBlank()) {
+            return "过敏史未知";
+        }
+        return switch (status.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "NONE_KNOWN" -> "无已知过敏，已核实";
+            case "UNKNOWN" -> "过敏史未知，待核实";
+            case "HAS_ALLERGY" -> "有过敏史";
+            default -> status.trim();
+        };
+    }
+
+    private static String allergyItemStatusLabel(String status) {
+        if (status == null || status.isBlank()) {
+            return "未知";
+        }
+        return switch (status.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "CONFIRMED", "ACTIVE" -> "已确认";
+            case "PENDING" -> "待核实";
+            case "EXCLUDED" -> "已排除";
+            default -> status.trim();
+        };
+    }
+
+    private static String verifiedLabel(Object verified) {
+        boolean checked = verified instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(verified));
+        return checked ? "已核实" : "未核实";
     }
 
     private String resolveNavigation(String message) {

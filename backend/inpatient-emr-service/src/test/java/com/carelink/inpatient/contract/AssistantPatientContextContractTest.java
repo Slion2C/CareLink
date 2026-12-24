@@ -1,0 +1,204 @@
+package com.carelink.inpatient.contract;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.annotation.Transactional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * AGY 全局 AI 助手患者上下文能力契约测试（严禁编码实现方删改断言）：
+ * 选中当前有权限的住院患者后，AI 助手必须支持读取：
+ * 1. 患者信息（基本信息/住院与过敏状态）
+ * 2. 病历摘要（仅脱敏摘要，不含敏感隐私）
+ * 3. 当前有效医嘱（含项目与执行计划统计）
+ * 4. 检验检查结果（标注来源与未核实状态）
+ * 未选择患者时给出明确提示；无权或不存在患者时不泄露数据并返回可读错误。
+ */
+@SpringBootTest(properties = {
+        "carelink.security.demo-auth-enabled=true",
+        "carelink.seed.enabled=true",
+        "carelink.integration.mode=local-stub"
+})
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Transactional
+class AssistantPatientContextContractTest {
+
+    @Autowired private MockMvc mockMvc;
+    @Autowired private ObjectMapper objectMapper;
+    @Autowired private JdbcTemplate jdbcTemplate;
+
+    private String loginAttending() throws Exception {
+        MvcResult res = mockMvc.perform(post("/api/inpatient/v1/demo-auth/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"ATTENDING\",\"workstation\":\"INPATIENT\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        return "Bearer " + objectMapper.readTree(res.getResponse().getContentAsString())
+                .path("data").path("token").asText();
+    }
+
+    private String encounterId(String inpatientNo) {
+        Long id = jdbcTemplate.queryForObject(
+                "SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", Long.class, inpatientNo);
+        assertThat(id).isNotNull();
+        return Long.toString(id);
+    }
+
+    private String chat(String token, String message, String encounterId) throws Exception {
+        return chat(token, message, encounterId, null);
+    }
+
+    private String chat(String token, String message, String encounterId, String sessionId) throws Exception {
+        java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("message", message);
+        if (encounterId != null) {
+            payload.put("encounterId", encounterId);
+        }
+        if (sessionId != null) {
+            payload.put("sessionId", sessionId);
+        }
+        return mockMvc.perform(post("/api/inpatient/v1/ai/assistant/chat")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andReturn().getResponse().getContentAsString();
+    }
+
+    @Test
+    @DisplayName("选中患者后 AI 助手可读取患者信息、病历摘要、有效医嘱与检验检查结果")
+    void assistantReadsSelectedPatientInfoEmrOrdersAndDiagnostics() throws Exception {
+        String attending = loginAttending();
+        String e1 = encounterId("IP-DEMO-001");
+        String e2 = encounterId("IP-DEMO-002");
+
+        // 1. 患者信息：10001 无已知过敏
+        String infoRes = chat(attending, "查看患者信息", e1);
+        assertThat(objectMapper.readTree(infoRes).path("data").path("toolUsed").asText()).isEqualTo("patient_info");
+        String infoReply = objectMapper.readTree(infoRes).path("data").path("reply").asText();
+        assertThat(infoReply).contains("10001").contains("NONE_KNOWN").contains("过敏");
+
+        // 2. 患者信息：10005 有确认青霉素过敏 + 待核实头孢克洛（不得把待核实写成已确认）
+        String allergyRes = chat(attending, "查看患者过敏信息", e2);
+        assertThat(objectMapper.readTree(allergyRes).path("data").path("toolUsed").asText()).isEqualTo("patient_info");
+        String allergyReply = objectMapper.readTree(allergyRes).path("data").path("reply").asText();
+        assertThat(allergyReply).contains("10005").contains("青霉素").contains("头孢克洛").contains("HAS_ALLERGY");
+
+        // 3. 病历摘要：读取当前患者病历摘要（脱敏）
+        String emrRes = chat(attending, "读取病历摘要", e1);
+        assertThat(objectMapper.readTree(emrRes).path("data").path("toolUsed").asText()).isEqualTo("patient_emr");
+        String emrReply = objectMapper.readTree(emrRes).path("data").path("reply").asText();
+        assertThat(emrReply).contains("社区获得性肺炎").contains("病历");
+
+        // 4. 当前有效医嘱：包含执行中抗感染医嘱与会诊医嘱
+        String orderRes = chat(attending, "查看当前有效医嘱", e1);
+        assertThat(objectMapper.readTree(orderRes).path("data").path("toolUsed").asText()).isEqualTo("patient_orders");
+        String orderReply = objectMapper.readTree(orderRes).path("data").path("reply").asText();
+        assertThat(orderReply).contains("头孢曲松钠").contains("心内科会诊");
+
+        // 5. 检验检查结果：保留演示桩来源标记与未核实提示
+        String diagRes = chat(attending, "查看检验检查结果", e1);
+        assertThat(objectMapper.readTree(diagRes).path("data").path("toolUsed").asText()).isEqualTo("patient_diagnostics");
+        String diagReply = objectMapper.readTree(diagRes).path("data").path("reply").asText();
+        assertThat(diagReply).contains("PROTOTYPE_SAMPLE").contains("未核实");
+
+        // 6. UNKNOWN 过敏不得显示为“过敏项：无”
+        String pre = encounterId("IP-DEMO-PRE-001");
+        String unknownRes = chat(attending, "查看患者信息", pre);
+        String unknownReply = objectMapper.readTree(unknownRes).path("data").path("reply").asText();
+        assertThat(unknownReply).contains("10002").contains("UNKNOWN").contains("待核实");
+        assertThat(unknownReply).doesNotContain("过敏项：无");
+    }
+
+    @Test
+    @DisplayName("关键词降级保持既有导航/预填优先级，同时患者工具仍可路由")
+    void keywordFallbackKeepsNavigationAndPrefillPriority() throws Exception {
+        String attending = loginAttending();
+        String e1 = encounterId("IP-DEMO-001");
+
+        String navEmr = chat(attending, "打开病历", null);
+        assertThat(objectMapper.readTree(navEmr).path("data").path("toolUsed").asText()).isEqualTo("navigate");
+        assertThat(objectMapper.readTree(navEmr).path("data").path("navigateTo").asText()).isEqualTo("/emr");
+
+        String navOrders = chat(attending, "打开医嘱", null);
+        assertThat(objectMapper.readTree(navOrders).path("data").path("toolUsed").asText()).isEqualTo("navigate");
+        assertThat(objectMapper.readTree(navOrders).path("data").path("navigateTo").asText()).isEqualTo("/orders");
+
+        String prefillOrders = chat(attending, "开立长期医嘱：头孢曲松钠 2g 静脉滴注每日一次", null);
+        assertThat(objectMapper.readTree(prefillOrders).path("data").path("toolUsed").asText()).isEqualTo("prefill_orders");
+        assertThat(objectMapper.readTree(prefillOrders).path("data").path("action").path("type").asText()).isEqualTo("prefill");
+        assertThat(objectMapper.readTree(prefillOrders).path("data").path("navigateTo").asText()).isEqualTo("/orders");
+
+        String prefillAdmission = chat(attending, "整理入院申请：患者 10001 诊断肺炎", null);
+        assertThat(objectMapper.readTree(prefillAdmission).path("data").path("toolUsed").asText()).isEqualTo("prefill_admission");
+        assertThat(objectMapper.readTree(prefillAdmission).path("data").path("navigateTo").asText()).isEqualTo("/admissions");
+
+        String patientEmr = chat(attending, "读取病历摘要", e1);
+        assertThat(objectMapper.readTree(patientEmr).path("data").path("toolUsed").asText()).isEqualTo("patient_emr");
+        String patientOrders = chat(attending, "查看当前有效医嘱", e1);
+        assertThat(objectMapper.readTree(patientOrders).path("data").path("toolUsed").asText()).isEqualTo("patient_orders");
+    }
+
+    @Test
+    @DisplayName("会话绑定患者：跨患者复用旧 sessionId 必须开启新会话并返回 encounterId 供前端隔离")
+    void sessionsAreBoundToSelectedPatient() throws Exception {
+        String attending = loginAttending();
+        String e1 = encounterId("IP-DEMO-001");
+        String e2 = encounterId("IP-DEMO-002");
+
+        String first = chat(attending, "你好", e1);
+        String firstSessionId = objectMapper.readTree(first).path("data").path("sessionId").asText();
+        assertThat(firstSessionId).isNotBlank();
+
+        String sessionsBody = mockMvc.perform(
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                                .get("/api/inpatient/v1/ai/assistant/sessions")
+                                .header("Authorization", attending))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        boolean boundE1 = false;
+        for (com.fasterxml.jackson.databind.JsonNode row : objectMapper.readTree(sessionsBody).path("data")) {
+            if (firstSessionId.equals(row.path("sessionId").asText())) {
+                boundE1 = e1.equals(row.path("encounterId").asText());
+            }
+        }
+        assertThat(boundE1).isTrue();
+
+        // 携带旧患者 sessionId 但选择新患者：后端必须新建会话，不把旧患者历史带入
+        String second = chat(attending, "你好", e2, firstSessionId);
+        com.fasterxml.jackson.databind.JsonNode secondData = objectMapper.readTree(second).path("data");
+        assertThat(secondData.path("sessionId").asText()).isNotEqualTo(firstSessionId);
+        assertThat(secondData.path("history").size()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("未选择患者给出明确提示，不存在/无权患者返回可读错误且不泄露数据")
+    void assistantRequiresSelectedAccessiblePatientAndDoesNotLeak() throws Exception {
+        String attending = loginAttending();
+
+        String noPatientRes = chat(attending, "查看患者信息", null);
+        assertThat(objectMapper.readTree(noPatientRes).path("data").path("toolUsed").asText()).isEqualTo("patient_info");
+        String noPatientReply = objectMapper.readTree(noPatientRes).path("data").path("reply").asText();
+        assertThat(noPatientReply).contains("选择患者");
+
+        String badRes = chat(attending, "查看当前有效医嘱", "999999999");
+        String badReply = objectMapper.readTree(badRes).path("data").path("reply").asText();
+        assertThat(badReply).contains("无法读取");
+        assertThat(badReply).doesNotContain("头孢曲松钠");
+    }
+}

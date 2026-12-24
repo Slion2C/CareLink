@@ -108,7 +108,7 @@ public class DemoSeedRunner implements ApplicationRunner {
         outpatientTemplate("TPL_OUTPATIENT_INITIAL", "OUTPATIENT_INITIAL", "门诊初诊病历");
         outpatientTemplate("TPL_OUTPATIENT_FOLLOWUP", "OUTPATIENT_FOLLOWUP", "门诊复诊病历");
 
-        pathway("CP_CAP", "社区获得性肺炎路径", 1002L, "J18.9", "社区获得性肺炎", List.of(
+        pathway("CP_DEMO_CAP", "社区获得性肺炎路径", 1002L, "J18.9", "社区获得性肺炎", List.of(
                 item("LAB", "血常规与CRP", 0, 6, true, 1),
                 item("EXAM", "胸部影像", 24, 48, false, 2)
         ));
