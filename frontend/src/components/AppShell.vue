@@ -31,6 +31,36 @@ const demo = useDemoAuth()
 const showDemoSwitch = import.meta.env.DEV
 const sandboxOpen = ref(false)
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'carelink-sidebar-collapsed'
+function readSidebarCollapsed(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return false
+    }
+    return localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const sidebarCollapsed = ref(readSidebarCollapsed())
+const sidebarToggleLabel = computed(() => (sidebarCollapsed.value ? '展开侧边栏' : '收起侧边栏'))
+const shellClass = computed(() => ({
+  'shell--admin': auth.canManageConfig,
+  'shell--outpatient': auth.isOutpatientWorkspace,
+  'shell--sidebar-collapsed': sidebarCollapsed.value,
+}))
+
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, sidebarCollapsed.value ? '1' : '0')
+    }
+  } catch {
+    // 测试/隐私模式禁用存储时仅内存生效
+  }
+}
+
 const roleText = computed(() => auth.roles.map((role) => ROLE_LABEL[role]).join('、') || '未登录')
 const doctorAvatar = computed(() => (auth.username || '医').slice(0, 1))
 const demoRoles = computed<readonly RoleCode[]>(() =>
@@ -75,7 +105,7 @@ function switchWorkstation(path: string) {
 <template>
   <div
     class="shell"
-    :class="{ 'shell--admin': auth.canManageConfig, 'shell--outpatient': auth.isOutpatientWorkspace }"
+    :class="shellClass"
   >
     <aside class="shell__side">
       <div class="shell__brand">
@@ -89,26 +119,71 @@ function switchWorkstation(path: string) {
         <template v-if="auth.isOutpatientWorkspace">
           <div class="shell__nav-label">门诊工作</div>
           <el-menu :default-active="route.path" router class="shell__menu">
-            <el-menu-item index="/outpatient">门诊医生站</el-menu-item>
-            <el-menu-item index="/consultations">门诊问病</el-menu-item>
-            <el-menu-item index="/emr">门诊电子病历</el-menu-item>
+            <el-menu-item index="/outpatient" title="门诊医生站">
+              <span class="shell__menu-icon" aria-hidden="true">门</span>
+              <span class="shell__menu-text">门诊医生站</span>
+            </el-menu-item>
+            <el-menu-item index="/consultations" title="门诊问病">
+              <span class="shell__menu-icon" aria-hidden="true">问</span>
+              <span class="shell__menu-text">门诊问病</span>
+            </el-menu-item>
+            <el-menu-item index="/emr" title="门诊电子病历">
+              <span class="shell__menu-icon" aria-hidden="true">历</span>
+              <span class="shell__menu-text">门诊电子病历</span>
+            </el-menu-item>
           </el-menu>
         </template>
         <template v-else>
           <div class="shell__nav-label">{{ auth.isInpatientWorkspace ? '住院工作' : '临床工作' }}</div>
           <el-menu :default-active="route.path" router class="shell__menu">
-            <el-menu-item index="/">住院工作台</el-menu-item>
-            <el-menu-item v-if="navAdmissions" index="/admissions">入院申请与接收</el-menu-item>
-            <el-menu-item v-if="navBeds" index="/beds">病区床位看板</el-menu-item>
-            <el-menu-item v-if="navOrders" index="/orders">住院医嘱</el-menu-item>
-            <el-menu-item v-if="navNursing" index="/nursing">护理任务与工作量</el-menu-item>
-            <el-menu-item v-if="canManageConsultations" index="/consultations">医生问病</el-menu-item>
-            <el-menu-item v-if="navEmr" index="/emr">电子病历</el-menu-item>
-            <el-menu-item v-if="showClinicalNav && !auth.isInpatientWorkspace" index="/outpatient">门诊医生站</el-menu-item>
-            <el-menu-item v-if="navQc" index="/qc">质控看板</el-menu-item>
-            <el-menu-item v-if="navDischarge" index="/discharge">出院准备与结算</el-menu-item>
-            <el-menu-item v-if="navHandover" index="/handover">危急值与交接班</el-menu-item>
-            <el-menu-item v-if="auth.canManageConfig" index="/config">基础配置管理</el-menu-item>
+            <el-menu-item index="/" title="住院工作台">
+              <span class="shell__menu-icon" aria-hidden="true">工</span>
+              <span class="shell__menu-text">住院工作台</span>
+            </el-menu-item>
+            <el-menu-item v-if="navAdmissions" index="/admissions" title="入院申请与接收">
+              <span class="shell__menu-icon" aria-hidden="true">入</span>
+              <span class="shell__menu-text">入院申请与接收</span>
+            </el-menu-item>
+            <el-menu-item v-if="navBeds" index="/beds" title="病区床位看板">
+              <span class="shell__menu-icon" aria-hidden="true">床</span>
+              <span class="shell__menu-text">病区床位看板</span>
+            </el-menu-item>
+            <el-menu-item v-if="navOrders" index="/orders" title="住院医嘱">
+              <span class="shell__menu-icon" aria-hidden="true">嘱</span>
+              <span class="shell__menu-text">住院医嘱</span>
+            </el-menu-item>
+            <el-menu-item v-if="navNursing" index="/nursing" title="护理任务与工作量">
+              <span class="shell__menu-icon" aria-hidden="true">护</span>
+              <span class="shell__menu-text">护理任务与工作量</span>
+            </el-menu-item>
+            <el-menu-item v-if="canManageConsultations" index="/consultations" title="医生问病">
+              <span class="shell__menu-icon" aria-hidden="true">问</span>
+              <span class="shell__menu-text">医生问病</span>
+            </el-menu-item>
+            <el-menu-item v-if="navEmr" index="/emr" title="电子病历">
+              <span class="shell__menu-icon" aria-hidden="true">历</span>
+              <span class="shell__menu-text">电子病历</span>
+            </el-menu-item>
+            <el-menu-item v-if="showClinicalNav && !auth.isInpatientWorkspace" index="/outpatient" title="门诊医生站">
+              <span class="shell__menu-icon" aria-hidden="true">门</span>
+              <span class="shell__menu-text">门诊医生站</span>
+            </el-menu-item>
+            <el-menu-item v-if="navQc" index="/qc" title="质控看板">
+              <span class="shell__menu-icon" aria-hidden="true">质</span>
+              <span class="shell__menu-text">质控看板</span>
+            </el-menu-item>
+            <el-menu-item v-if="navDischarge" index="/discharge" title="出院准备与结算">
+              <span class="shell__menu-icon" aria-hidden="true">出</span>
+              <span class="shell__menu-text">出院准备与结算</span>
+            </el-menu-item>
+            <el-menu-item v-if="navHandover" index="/handover" title="危急值与交接班">
+              <span class="shell__menu-icon" aria-hidden="true">危</span>
+              <span class="shell__menu-text">危急值与交接班</span>
+            </el-menu-item>
+            <el-menu-item v-if="auth.canManageConfig" index="/config" title="基础配置管理">
+              <span class="shell__menu-icon" aria-hidden="true">配</span>
+              <span class="shell__menu-text">基础配置管理</span>
+            </el-menu-item>
           </el-menu>
         </template>
       </div>
@@ -133,6 +208,16 @@ function switchWorkstation(path: string) {
     <section class="shell__main">
       <header class="shell__top">
         <div class="shell__top-left">
+          <button
+            type="button"
+            class="shell__sidebar-toggle"
+            :aria-label="sidebarToggleLabel"
+            :title="sidebarToggleLabel"
+            :aria-expanded="!sidebarCollapsed"
+            @click="toggleSidebar"
+          >
+            <span class="shell__sidebar-toggle-icon" aria-hidden="true">{{ sidebarCollapsed ? '»' : '«' }}</span>
+          </button>
           <h1>{{ title }}</h1>
           <span class="shell__crumb">{{ auth.isOutpatientWorkspace ? '门诊工作站' : '住院工作站' }}</span>
         </div>
@@ -187,8 +272,13 @@ function switchWorkstation(path: string) {
 .shell {
   display: grid;
   grid-template-columns: var(--sidebar-w, 240px) minmax(0, 1fr);
+  transition: grid-template-columns 0.22s ease;
   min-height: 100vh;
   background: var(--bg);
+}
+
+.shell--sidebar-collapsed {
+  grid-template-columns: var(--sidebar-collapsed, 64px) minmax(0, 1fr);
 }
 
 .shell__side {
@@ -251,6 +341,9 @@ function switchWorkstation(path: string) {
 
 .shell__menu :deep(.el-menu-item) {
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   height: 42px;
   line-height: 42px;
   margin-bottom: 2px;
@@ -258,6 +351,26 @@ function switchWorkstation(path: string) {
   border-radius: 8px;
   color: var(--sidebar-fg, var(--fg));
   font: 500 14px/1 var(--font-body);
+}
+
+.shell__menu-icon {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--fg-soft);
+  color: var(--sidebar-fg, var(--fg));
+  font: 600 13px/1 var(--font-body);
+}
+
+.shell__menu-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .shell__menu :deep(.el-menu-item:hover) {
@@ -280,6 +393,39 @@ function switchWorkstation(path: string) {
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--accent);
+}
+
+.shell--sidebar-collapsed .shell__brand {
+  justify-content: center;
+  padding: 0;
+}
+
+.shell--sidebar-collapsed .shell__brand-text,
+.shell--sidebar-collapsed .shell__nav-label,
+.shell--sidebar-collapsed .shell__demo {
+  display: none;
+}
+
+.shell--sidebar-collapsed .shell__nav {
+  padding: 12px 8px;
+}
+
+.shell--sidebar-collapsed .shell__menu :deep(.el-menu-item) {
+  justify-content: center;
+  padding: 0 !important;
+}
+
+.shell--sidebar-collapsed .shell__menu-icon {
+  display: inline-flex;
+}
+
+.shell--sidebar-collapsed .shell__menu-text {
+  display: none;
+}
+
+.shell--sidebar-collapsed .shell__menu :deep(.el-menu-item.is-active) .shell__menu-icon {
+  background: var(--accent);
+  color: #fff;
 }
 
 .shell__demo {
@@ -329,9 +475,36 @@ function switchWorkstation(path: string) {
 
 .shell__top-left {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.shell__sidebar-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.shell__sidebar-toggle:hover {
+  background: var(--fg-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.shell__sidebar-toggle-icon {
+  font-size: 18px;
+  line-height: 1;
 }
 
 .shell__top h1 {
@@ -416,11 +589,24 @@ function switchWorkstation(path: string) {
     display: none;
   }
 
+  .shell__nav {
+    padding: 12px 8px;
+  }
+
   .shell__menu :deep(.el-menu-item) {
-    padding: 0 8px !important;
+    justify-content: center;
+    padding: 0 !important;
     font-size: 12px;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .shell__menu-icon {
+    display: inline-flex;
+  }
+
+  .shell__menu-text {
+    display: none;
   }
 }
 
