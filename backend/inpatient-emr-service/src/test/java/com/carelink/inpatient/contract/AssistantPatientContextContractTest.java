@@ -99,23 +99,37 @@ class AssistantPatientContextContractTest {
         String allergyReply = objectMapper.readTree(allergyRes).path("data").path("reply").asText();
         assertThat(allergyReply).contains("10005").contains("青霉素").contains("头孢克洛").contains("HAS_ALLERGY");
 
-        // 3. 病历摘要：读取当前患者病历摘要（脱敏）
+        // 3. 患者位置：10005 住在 W01 心内科一病区 502-01 床，患者信息工具须返回住院号/位置/诊断/状态/主管医生
+        String bedRes = chat(attending, "患者10005住在哪个床位", e2);
+        assertThat(objectMapper.readTree(bedRes).path("data").path("toolUsed").asText()).isEqualTo("patient_info");
+        String bedReply = objectMapper.readTree(bedRes).path("data").path("reply").asText();
+        assertThat(bedReply).contains("10005")
+                .contains("IP-DEMO-002")
+                .contains("IN_HOSPITAL")
+                .contains("W01")
+                .contains("心内科一病区")
+                .contains("502-01")
+                .contains("慢性阻塞性肺疾病急性加重")
+                .contains("3001");
+
+        // 3. 病历摘要：读取当前患者病历摘要（脱敏，最近 5 份）
         String emrRes = chat(attending, "读取病历摘要", e1);
         assertThat(objectMapper.readTree(emrRes).path("data").path("toolUsed").asText()).isEqualTo("patient_emr");
         String emrReply = objectMapper.readTree(emrRes).path("data").path("reply").asText();
-        assertThat(emrReply).contains("社区获得性肺炎").contains("病历");
+        assertThat(emrReply).contains("社区获得性肺炎").contains("病历").contains("脱敏摘要");
 
-        // 4. 当前有效医嘱：包含执行中抗感染医嘱与会诊医嘱
+        // 4. 当前有效医嘱：仅 ACTIVE 医嘱（不得混入草稿/已取消等非有效医嘱）
         String orderRes = chat(attending, "查看当前有效医嘱", e1);
         assertThat(objectMapper.readTree(orderRes).path("data").path("toolUsed").asText()).isEqualTo("patient_orders");
         String orderReply = objectMapper.readTree(orderRes).path("data").path("reply").asText();
         assertThat(orderReply).contains("头孢曲松钠").contains("心内科会诊");
+        assertThat(orderReply).doesNotContain("阿托伐他汀钙片").doesNotContain("布洛芬缓释胶囊");
 
         // 5. 检验检查结果：保留演示桩来源标记与未核实提示
         String diagRes = chat(attending, "查看检验检查结果", e1);
         assertThat(objectMapper.readTree(diagRes).path("data").path("toolUsed").asText()).isEqualTo("patient_diagnostics");
         String diagReply = objectMapper.readTree(diagRes).path("data").path("reply").asText();
-        assertThat(diagReply).contains("PROTOTYPE_SAMPLE").contains("未核实");
+        assertThat(diagReply).contains("PROTOTYPE_SAMPLE").contains("未核实").contains("风险提示");
 
         // 6. UNKNOWN 过敏不得显示为“过敏项：无”
         String pre = encounterId("IP-DEMO-PRE-001");
@@ -139,19 +153,53 @@ class AssistantPatientContextContractTest {
         assertThat(objectMapper.readTree(navOrders).path("data").path("toolUsed").asText()).isEqualTo("navigate");
         assertThat(objectMapper.readTree(navOrders).path("data").path("navigateTo").asText()).isEqualTo("/orders");
 
-        String prefillOrders = chat(attending, "开立长期医嘱：头孢曲松钠 2g 静脉滴注每日一次", null);
-        assertThat(objectMapper.readTree(prefillOrders).path("data").path("toolUsed").asText()).isEqualTo("prefill_orders");
-        assertThat(objectMapper.readTree(prefillOrders).path("data").path("action").path("type").asText()).isEqualTo("prefill");
-        assertThat(objectMapper.readTree(prefillOrders).path("data").path("navigateTo").asText()).isEqualTo("/orders");
+        String orderMessage = "开立长期医嘱：头孢曲松钠 2g 静脉滴注每日一次";
+        String prefillOrders = chat(attending, orderMessage, null);
+        com.fasterxml.jackson.databind.JsonNode prefillOrderData = objectMapper.readTree(prefillOrders).path("data");
+        assertThat(prefillOrderData.path("toolUsed").asText()).isEqualTo("prefill_orders");
+        assertThat(prefillOrderData.path("action").path("type").asText()).isEqualTo("prefill");
+        assertThat(prefillOrderData.path("action").path("payload").path("form").asText()).isEqualTo("batch-orders");
+        assertThat(prefillOrderData.path("action").path("payload").path("batchText").asText()).isEqualTo(orderMessage);
+        assertThat(prefillOrderData.path("navigateTo").asText()).isEqualTo("/orders");
 
         String prefillAdmission = chat(attending, "整理入院申请：患者 10001 诊断肺炎", null);
-        assertThat(objectMapper.readTree(prefillAdmission).path("data").path("toolUsed").asText()).isEqualTo("prefill_admission");
-        assertThat(objectMapper.readTree(prefillAdmission).path("data").path("navigateTo").asText()).isEqualTo("/admissions");
+        com.fasterxml.jackson.databind.JsonNode prefillAdmissionData = objectMapper.readTree(prefillAdmission).path("data");
+        assertThat(prefillAdmissionData.path("toolUsed").asText()).isEqualTo("prefill_admission");
+        assertThat(prefillAdmissionData.path("action").path("payload").path("form").asText()).isEqualTo("admission-create");
+        assertThat(prefillAdmissionData.path("action").path("payload").path("patientId").asText()).isEqualTo("10001");
+        assertThat(prefillAdmissionData.path("action").path("payload").path("preliminaryDiagnosisName").asText()).contains("肺炎");
+        assertThat(prefillAdmissionData.path("navigateTo").asText()).isEqualTo("/admissions");
 
         String patientEmr = chat(attending, "读取病历摘要", e1);
         assertThat(objectMapper.readTree(patientEmr).path("data").path("toolUsed").asText()).isEqualTo("patient_emr");
         String patientOrders = chat(attending, "查看当前有效医嘱", e1);
         assertThat(objectMapper.readTree(patientOrders).path("data").path("toolUsed").asText()).isEqualTo("patient_orders");
+        String rag = chat(attending, "青霉素过敏能用头孢吗", null);
+        assertThat(objectMapper.readTree(rag).path("data").path("toolUsed").asText()).isEqualTo("search_rag_knowledge");
+    }
+
+    @Test
+    @DisplayName("护士派工推荐工具仅护士长可用且动作参数与描述一致")
+    void nurseAssignmentToolMatchesDescriptionAndRole() throws Exception {
+        MvcResult headRes = mockMvc.perform(post("/api/inpatient/v1/demo-auth/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"HEAD_NURSE\",\"workstation\":\"INPATIENT\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String headNurse = "Bearer " + objectMapper.readTree(headRes.getResponse().getContentAsString())
+                .path("data").path("token").asText();
+        String reply = chat(headNurse, "有新任务派给谁", null);
+        com.fasterxml.jackson.databind.JsonNode data = objectMapper.readTree(reply).path("data");
+        assertThat(data.path("toolUsed").asText()).isEqualTo("nurse_assignment_recommendation");
+        assertThat(data.path("action").path("type").asText()).isEqualTo("prefill");
+        assertThat(data.path("action").path("navigateTo").asText()).isEqualTo("/nursing");
+        assertThat(data.path("action").path("payload").path("form").asText()).isEqualTo("nurse-assign");
+        assertThat(data.path("action").path("payload").path("nurseId").asText()).isNotBlank();
+
+        String attending = loginAttending();
+        String nurseChat = chat(attending, "有新任务派给谁", null);
+        assertThat(objectMapper.readTree(nurseChat).path("data").path("toolUsed").asText())
+                .isNotEqualTo("nurse_assignment_recommendation");
     }
 
     @Test

@@ -41,6 +41,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.OrderExecutionPl
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.OrderItemEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
@@ -53,6 +54,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPl
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderItemMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
@@ -88,6 +90,7 @@ public class AiToolService {
     private final EmrArchiveService archiveService;
     private final InpatientEncounterMapper encounterMapper;
     private final WardMapper wardMapper;
+    private final RoomMapper roomMapper;
     private final BedMapper bedMapper;
     private final InpatientOrderMapper orderMapper;
     private final OrderItemMapper orderItemMapper;
@@ -113,6 +116,7 @@ public class AiToolService {
             EmrArchiveService archiveService,
             InpatientEncounterMapper encounterMapper,
             WardMapper wardMapper,
+            RoomMapper roomMapper,
             BedMapper bedMapper,
             InpatientOrderMapper orderMapper,
             OrderItemMapper orderItemMapper,
@@ -137,6 +141,7 @@ public class AiToolService {
         this.archiveService = archiveService;
         this.encounterMapper = encounterMapper;
         this.wardMapper = wardMapper;
+        this.roomMapper = roomMapper;
         this.bedMapper = bedMapper;
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
@@ -320,7 +325,31 @@ public class AiToolService {
         }
         body.put("allergies", items);
         body.put("departmentId", EmrIds.text(encounter.getAdmittingDepartmentId()));
+        body.put("inpatientNo", redactOrNull(encounter.getInpatientNo(), secrets));
+        body.put("status", encounter.getStatus());
+        body.put("admissionDiagnosisCode", encounter.getAdmissionDiagnosisCode());
+        body.put("admissionDiagnosisName", redactOrNull(encounter.getAdmissionDiagnosisName(), secrets));
+        body.put("admissionTime", encounter.getAdmissionTime() == null
+                ? null
+                : encounter.getAdmissionTime().atOffset(java.time.ZoneOffset.UTC).toString());
+        WardEntity ward = encounter.getWardId() == null ? null : wardMapper.selectById(encounter.getWardId());
+        body.put("wardId", EmrIds.text(encounter.getWardId()));
+        body.put("wardCode", ward == null ? null : ward.getWardCode());
+        body.put("wardName", ward == null ? null : redactOrNull(ward.getWardName(), secrets));
+        RoomEntity room = encounter.getRoomId() == null ? null : roomMapper.selectById(encounter.getRoomId());
+        body.put("roomId", EmrIds.text(encounter.getRoomId()));
+        body.put("roomNo", room == null ? null : redactOrNull(room.getRoomNo(), secrets));
+        BedEntity bed = encounter.getBedId() == null ? null : bedMapper.selectById(encounter.getBedId());
+        body.put("bedId", EmrIds.text(encounter.getBedId()));
+        body.put("bedCode", bed == null ? null : redactOrNull(bed.getBedNo(), secrets));
+        body.put("bedStatus", bed == null ? null : bed.getStatus());
+        body.put("attendingDoctorId", EmrIds.text(encounter.getAttendingDoctorId()));
+        body.put("primaryNurseId", EmrIds.text(encounter.getPrimaryNurseId()));
         return body;
+    }
+
+    private static String redactOrNull(String value, List<String> secrets) {
+        return value == null ? null : EmrRedactor.redact(value, secrets);
     }
 
     private Map<String, Object> outpatientHistory(AuthenticatedActor actor, ToolExecuteRequest command) {
