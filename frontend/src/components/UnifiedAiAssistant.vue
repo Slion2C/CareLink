@@ -13,6 +13,7 @@ interface SessionInfo { sessionId: string; title: string; turnCount: number; enc
 const auth = useAuthStore()
 const router = useRouter()
 const open = ref(sessionStorage.getItem('ai-assistant-open') === '1')
+const expanded = ref(sessionStorage.getItem('ai-assistant-expanded') === '1')
 const input = ref('')
 const loading = ref(false)
 const turns = ref<Turn[]>([])
@@ -38,6 +39,14 @@ const patientHint = computed(() => {
   }
   return '可先在上方选择患者，再查询患者信息、病历摘要、有效医嘱、检验检查结果；也可直接问：青霉素过敏能用头孢吗？ / 新任务派给谁？'
 })
+const quickPrompts = [
+  '查看患者信息',
+  '读取病历摘要',
+  '查看当前有效医嘱',
+  '查看检验检查结果',
+  '患者住在哪个床位',
+  '青霉素过敏能用头孢吗',
+]
 
 onMounted(async () => {
   await loadPatients()
@@ -123,6 +132,11 @@ function toggleOpen() {
   }
 }
 
+function toggleExpanded() {
+  expanded.value = !expanded.value
+  sessionStorage.setItem('ai-assistant-expanded', expanded.value ? '1' : '0')
+}
+
 async function runAction() {
   if (!pendingAction.value) return
   sessionStorage.setItem('ai-pending-prefill', JSON.stringify(pendingAction.value))
@@ -134,6 +148,20 @@ async function runAction() {
 async function scrollBottom() {
   await nextTick()
   if (bodyRef.value) bodyRef.value.scrollTop = bodyRef.value.scrollHeight
+}
+
+function sendPrompt(prompt: string) {
+  if (loading.value) return
+  input.value = prompt
+  void send()
+}
+
+function onInputKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.shiftKey) return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    void send()
+  }
 }
 
 async function send() {
@@ -177,24 +205,49 @@ async function send() {
 </script>
 
 <template>
-  <button class="ai-fab" type="button" @click="toggleOpen">AI 助手</button>
-  <section v-if="open" class="ai-panel">
+  <button v-if="!open" class="ai-fab" type="button" aria-label="打开 AI 助手" @click="toggleOpen">
+    <span class="ai-fab__icon">✦</span>
+    <span>AI 助手</span>
+    <span class="ai-fab__dot" aria-hidden="true"></span>
+  </button>
+  <section v-if="open" class="ai-panel" :class="{ 'is-expanded': expanded }" role="dialog" aria-label="AI 临床助手" :aria-modal="false">
     <header class="ai-panel__head">
-      <strong>AI 助手</strong>
-      <span>{{ selectedPatient ? `已选患者：${selectedPatient.patientName || selectedPatient.patientId}` : '选患者可查信息、病历、医嘱、检验检查' }}</span>
-      <el-select
-        :model-value="sessionId"
-        placeholder="历史会话"
-        size="small"
-        style="width:110px"
-        :no-data-text="selectedEncounterId ? '当前患者暂无历史会话' : '请先选择患者查看对应历史会话'"
-        @change="switchSession"
-      >
-        <el-option v-for="item in filteredSessions" :key="item.sessionId" :label="item.title" :value="item.sessionId" />
-      </el-select>
-      <button type="button" @click="newSession">新会话</button>
+      <div class="ai-brand">
+        <span class="ai-brand__icon" aria-hidden="true">✚</span>
+        <div class="ai-brand__text">
+          <strong>AI 临床助手</strong>
+          <span>{{ selectedPatient ? `已选患者：${selectedPatient.patientName || selectedPatient.patientId} · ${selectedPatient.inpatientNo}` : '通用问答 · 可先选择患者' }}</span>
+        </div>
+      </div>
+      <div class="ai-panel__actions">
+        <el-select
+          :model-value="sessionId"
+          placeholder="历史会话"
+          size="small"
+          class="ai-history-select"
+          :no-data-text="selectedEncounterId ? '当前患者暂无历史会话' : '请先选择患者查看对应历史会话'"
+          @change="switchSession"
+        >
+          <el-option v-for="item in filteredSessions" :key="item.sessionId" :label="item.title" :value="item.sessionId" />
+        </el-select>
+        <button class="ai-head-btn ai-head-btn--new" type="button" title="新会话" aria-label="新会话" @click="newSession">
+          <span class="ai-head-btn__icon" aria-hidden="true">＋</span>
+          <span class="ai-head-btn__text">新会话</span>
+        </button>
+        <button
+          class="ai-head-btn ai-head-btn--icon"
+          type="button"
+          :title="expanded ? '还原窗口' : '放大窗口'"
+          :aria-label="expanded ? '还原窗口' : '放大窗口'"
+          @click="toggleExpanded"
+        >
+          {{ expanded ? '⤡' : '⤢' }}
+        </button>
+        <button class="ai-head-btn ai-head-btn--close" type="button" title="关闭 AI 助手" aria-label="关闭 AI 助手" @click="toggleOpen">×</button>
+      </div>
     </header>
     <div class="ai-patient-bar">
+      <span class="ai-patient-label">患者上下文</span>
       <el-select
         :model-value="selectedEncounterId"
         :disabled="loading"
@@ -202,7 +255,7 @@ async function send() {
         clearable
         placeholder="选择患者（可选）"
         size="small"
-        style="flex: 1; min-width: 0"
+        class="ai-patient-select"
         @change="onPatientChange"
       >
         <el-option
@@ -212,39 +265,612 @@ async function send() {
           :value="item.encounterId"
         />
       </el-select>
-      <span v-if="selectedPatient" class="ai-patient-chip">
+      <span
+        v-if="selectedPatient"
+        class="ai-patient-chip"
+        :title="`${selectedPatient.admissionDiagnosisName || '诊断待补充'} · ${selectedPatient.status}`"
+      >
         {{ selectedPatient.patientName || selectedPatient.patientId }} · {{ selectedPatient.inpatientNo }}
       </span>
+      <span v-else class="ai-patient-empty">未选择患者</span>
     </div>
     <div ref="bodyRef" class="ai-panel__body">
-      <p v-if="turns.length === 0" class="ai-panel__hint">{{ patientHint }}</p>
-      <div v-for="(turn, index) in turns" :key="index" class="ai-msg" :class="turn.role">
-        {{ turn.text }}
+      <div v-if="turns.length === 0 && !loading" class="ai-welcome">
+        <div class="ai-welcome__icon" aria-hidden="true">✦</div>
+        <h3>有什么可以帮您？</h3>
+        <p>{{ patientHint }}</p>
+        <div class="ai-quick-grid">
+          <button
+            v-for="prompt in quickPrompts"
+            :key="prompt"
+            class="ai-quick-chip"
+            type="button"
+            :disabled="loading"
+            @click="sendPrompt(prompt)"
+          >
+            {{ prompt }}
+          </button>
+        </div>
       </div>
-      <div v-if="loading" class="ai-msg assistant">思考中…</div>
-      <button v-if="pendingAction" class="ai-action-btn" type="button" @click="runAction">{{ pendingAction.label }}</button>
+      <div v-for="(turn, index) in turns" :key="index" class="ai-msg-row" :class="turn.role">
+        <span class="ai-avatar" aria-hidden="true">{{ turn.role === 'assistant' ? '✦' : (auth.username ? auth.username.slice(0, 1) : '我') }}</span>
+        <div class="ai-bubble">{{ turn.text }}</div>
+      </div>
+      <div v-if="loading" class="ai-msg-row assistant">
+        <span class="ai-avatar" aria-hidden="true">✦</span>
+        <div class="ai-bubble ai-bubble--loading">
+          <span>正在思考</span>
+          <span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        </div>
+      </div>
+      <button v-if="pendingAction" class="ai-action-btn" type="button" @click="runAction">
+        <span>前往 {{ pendingAction.label }}</span>
+        <span aria-hidden="true">→</span>
+      </button>
     </div>
     <footer class="ai-panel__foot">
-      <el-input v-model="input" placeholder="输入问题，回车发送" @keyup.enter="send" />
-      <el-button type="primary" :loading="loading" @click="send">发送</el-button>
+      <div class="ai-composer">
+        <el-input
+          v-model="input"
+          type="textarea"
+          :autosize="{ minRows: 1, maxRows: 4 }"
+          resize="none"
+          placeholder="输入问题，例如：这个患者住在哪个床位…"
+          @keydown="onInputKeydown"
+        />
+        <el-button class="ai-send-btn" type="primary" :loading="loading" :disabled="!input.trim() || loading" @click="send">
+          发送
+        </el-button>
+      </div>
+      <div class="ai-foot-hint">
+        <span>Enter 发送 · Shift+Enter 换行</span>
+        <span>回答仅基于已授权脱敏数据，需医生确认</span>
+      </div>
     </footer>
   </section>
 </template>
 
 <style scoped>
-.ai-fab { position: fixed; right: 24px; bottom: 24px; z-index: 2000; padding: 12px 20px; border: 0; border-radius: 999px; background: linear-gradient(135deg, #14532d, #2e9e5b); color: #fff; font-weight: 600; box-shadow: 0 8px 24px rgb(20 83 45 / 35%); cursor: pointer; }
-.ai-panel { position: fixed; right: 24px; bottom: 84px; z-index: 2000; width: min(400px, calc(100vw - 32px)); height: min(560px, calc(100vh - 120px)); display: flex; flex-direction: column; background: #fff; border: 1px solid #dbe4ea; border-radius: 16px; box-shadow: 0 16px 48px rgb(15 23 42 / 18%); overflow: hidden; }
-.ai-panel__head { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid #eef2f5; }
-.ai-panel__head span { flex: 1; color: #64748b; font-size: 12px; }
-.ai-panel__head button { border: 0; background: none; color: #2e9e5b; cursor: pointer; }
-.ai-patient-bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid #eef2f5; background: #f8fafc; }
-.ai-patient-chip { flex-shrink: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: #e8f7ee; color: #14532d; font-size: 12px; }
-.ai-panel__body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-.ai-panel__hint { color: #94a3b8; font-size: 13px; }
-.ai-msg { max-width: 85%; padding: 10px 12px; border-radius: 12px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
-.ai-msg.user { align-self: flex-end; background: #dcf2e3; }
-.ai-msg.assistant { align-self: flex-start; background: #f1f5f9; }
-.ai-action-btn { align-self: flex-start; border: 1px solid #2e9e5b; background: #e8f7ee; color: #14532d; border-radius: 999px; padding: 8px 14px; cursor: pointer; font-size: 13px; }
-.ai-action-btn:hover { background: #d3f0dd; }
-.ai-panel__foot { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #eef2f5; }
+.ai-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 2000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #14532d 0%, #2e9e5b 100%);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 12px 32px rgb(20 83 45 / 32%);
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.ai-fab:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 18px 40px rgb(20 83 45 / 38%);
+}
+.ai-fab__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 18%);
+  font-size: 13px;
+}
+.ai-fab__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #86efac;
+  box-shadow: 0 0 0 3px rgb(134 239 172 / 26%);
+}
+.ai-panel {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 2000;
+  width: min(520px, calc(100vw - 32px));
+  height: min(760px, calc(100vh - 104px));
+  height: min(760px, calc(100dvh - 104px));
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid #dbe4ea;
+  border-radius: 20px;
+  box-shadow: 0 24px 64px rgb(15 23 42 / 24%);
+  overflow: hidden;
+  transition: width 0.22s ease, height 0.22s ease, border-radius 0.22s ease;
+}
+.ai-panel.is-expanded {
+  width: min(1040px, calc(100vw - 48px));
+  height: calc(100vh - 48px);
+  height: calc(100dvh - 48px);
+  right: 24px;
+  bottom: 24px;
+}
+.ai-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e7eef3;
+  background: linear-gradient(180deg, #ffffff 0%, #f7fbf9 100%);
+}
+.ai-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ai-brand__icon {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #14532d 0%, #2e9e5b 100%);
+  color: #fff;
+  font-size: 17px;
+  box-shadow: 0 6px 16px rgb(20 83 45 / 24%);
+}
+.ai-brand__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.ai-brand__text strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #0f2f1d;
+  font-size: 15px;
+  line-height: 1.25;
+}
+.ai-brand__text span {
+  display: block;
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #64748b;
+  font-size: 12px;
+}
+.ai-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.ai-history-select {
+  flex-shrink: 0;
+  width: 128px;
+}
+.ai-head-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #2e7d52;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.ai-head-btn:hover {
+  background: #e8f7ee;
+  color: #14532d;
+}
+.ai-head-btn--new {
+  gap: 3px;
+  white-space: nowrap;
+}
+.ai-head-btn__icon {
+  display: none;
+  font-size: 15px;
+  line-height: 1;
+}
+.ai-head-btn--icon {
+  width: 28px;
+  padding: 0;
+  font-size: 16px;
+  color: #475569;
+}
+.ai-head-btn--close {
+  width: 28px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+  color: #64748b;
+}
+.ai-head-btn--close:hover {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.ai-patient-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 18px;
+  border-bottom: 1px solid #edf3f1;
+  background: #f4faf6;
+}
+.ai-patient-label {
+  flex-shrink: 0;
+  color: #14532d;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ai-patient-select {
+  flex: 1;
+  min-width: 0;
+}
+.ai-patient-chip {
+  flex-shrink: 0;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #dcf3e5;
+  color: #14532d;
+  font-size: 12px;
+  font-weight: 500;
+}
+.ai-patient-empty {
+  flex-shrink: 0;
+  color: #94a3b8;
+  font-size: 12px;
+}
+.ai-panel__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: #fbfdfc;
+  scrollbar-width: thin;
+  scrollbar-color: #cfe3d8 transparent;
+}
+.ai-panel__body::-webkit-scrollbar {
+  width: 6px;
+}
+.ai-panel__body::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: #cfe3d8;
+}
+.ai-welcome {
+  margin: auto;
+  width: min(100%, 440px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 18px 6px;
+}
+.ai-welcome__icon {
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #e8f7ee 0%, #dcf3e5 100%);
+  color: #14532d;
+  font-size: 22px;
+  box-shadow: inset 0 0 0 1px rgb(46 158 91 / 16%);
+}
+.ai-welcome h3 {
+  margin: 0;
+  color: #0f2f1d;
+  font-size: 17px;
+  font-weight: 650;
+}
+.ai-welcome p {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.ai-quick-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.ai-quick-chip {
+  padding: 9px 10px;
+  border: 1px solid #d7e8de;
+  border-radius: 10px;
+  background: #fff;
+  color: #234437;
+  font-size: 12px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+.ai-quick-chip:hover:not(:disabled) {
+  border-color: #2e9e5b;
+  background: #f2fbf6;
+  transform: translateY(-1px);
+}
+.ai-quick-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.ai-msg-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 88%;
+}
+.ai-msg-row.user {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+.ai-msg-row.assistant {
+  align-self: flex-start;
+}
+.ai-avatar {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ai-msg-row.assistant .ai-avatar {
+  background: linear-gradient(135deg, #14532d 0%, #2e9e5b 100%);
+  color: #fff;
+}
+.ai-msg-row.user .ai-avatar {
+  background: #d8efe1;
+  color: #14532d;
+}
+.ai-bubble {
+  max-width: 82%;
+  padding: 10px 13px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ai-msg-row.assistant .ai-bubble {
+  background: #fff;
+  border: 1px solid #e2ebe6;
+  color: #1e293b;
+  box-shadow: 0 2px 10px rgb(15 23 42 / 5%);
+  border-top-left-radius: 4px;
+}
+.ai-msg-row.user .ai-bubble {
+  background: #dcf3e5;
+  border: 1px solid #c2e7d0;
+  color: #14532d;
+  border-top-right-radius: 4px;
+}
+.ai-bubble--loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #64748b;
+}
+.ai-dots {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.ai-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #2e9e5b;
+  animation: ai-dot-bounce 1.1s infinite ease-in-out;
+}
+.ai-dots i:nth-child(2) { animation-delay: 0.15s; }
+.ai-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes ai-dot-bounce {
+  0%, 80%, 100% { transform: translateY(0); opacity: 0.45; }
+  40% { transform: translateY(-4px); opacity: 1; }
+}
+.ai-action-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #2e9e5b;
+  background: #e8f7ee;
+  color: #14532d;
+  border-radius: 999px;
+  padding: 8px 16px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.ai-action-btn:hover {
+  background: #d3f0dd;
+  transform: translateY(-1px);
+}
+.ai-panel__foot {
+  padding: 12px 16px 10px;
+  border-top: 1px solid #eef2f5;
+  background: #fff;
+}
+.ai-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.ai-composer :deep(.el-textarea) {
+  flex: 1;
+  min-width: 0;
+}
+.ai-composer :deep(.el-textarea__inner) {
+  border-radius: 12px;
+  resize: none;
+  padding: 9px 12px;
+  line-height: 1.5;
+  box-shadow: 0 0 0 1px #dbe4ea inset;
+}
+.ai-composer :deep(.el-textarea__inner:focus) {
+  box-shadow: 0 0 0 1px #2e9e5b inset;
+}
+.ai-send-btn {
+  flex-shrink: 0;
+  min-width: 76px;
+  border-radius: 10px;
+  --el-button-bg-color: #2e9e5b;
+  --el-button-border-color: #2e9e5b;
+  --el-button-hover-bg-color: #23814a;
+  --el-button-hover-border-color: #23814a;
+}
+.ai-foot-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  color: #94a3b8;
+  font-size: 11px;
+  line-height: 1.4;
+}
+@media (max-width: 720px) {
+  .ai-fab {
+    right: 16px;
+    bottom: 16px;
+  }
+  .ai-panel,
+  .ai-panel.is-expanded {
+    inset: 8px;
+    width: calc(100vw - 16px);
+    height: calc(100vh - 16px);
+    height: calc(100dvh - 16px);
+    border-radius: 16px;
+  }
+  .ai-panel__head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 12px;
+    gap: 8px;
+  }
+  .ai-brand {
+    flex: 1 1 100%;
+  }
+  .ai-brand__text {
+    flex: 1;
+  }
+  .ai-brand__text strong,
+  .ai-brand__text span {
+    max-width: 100%;
+  }
+  .ai-panel__actions {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .ai-patient-bar {
+    padding: 8px 12px;
+    flex-wrap: wrap;
+  }
+  .ai-panel__body {
+    padding: 14px;
+  }
+  .ai-quick-grid {
+    grid-template-columns: 1fr;
+  }
+  .ai-foot-hint {
+    flex-direction: column;
+    gap: 2px;
+  }
+}
+@media (max-width: 480px) {
+  .ai-panel__head {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .ai-brand__icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+  .ai-panel__actions {
+    gap: 3px;
+  }
+  .ai-history-select {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+  .ai-head-btn--new,
+  .ai-head-btn--icon,
+  .ai-head-btn--close {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+  }
+  .ai-head-btn--new .ai-head-btn__icon {
+    display: inline;
+  }
+  .ai-head-btn--new .ai-head-btn__text {
+    display: none;
+  }
+  .ai-patient-bar {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .ai-patient-label {
+    display: none;
+  }
+  .ai-patient-chip {
+    max-width: 112px;
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+  .ai-patient-empty {
+    display: none;
+  }
+  .ai-panel__foot {
+    padding: 10px 12px 8px;
+  }
+  .ai-send-btn {
+    min-width: 64px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .ai-foot-hint {
+    font-size: 10px;
+  }
+}
 </style>

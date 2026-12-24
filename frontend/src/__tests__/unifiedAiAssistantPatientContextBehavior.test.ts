@@ -181,6 +181,19 @@ describe('Unified AI Assistant patient context behavior', () => {
     unmount()
   })
 
+  it('toggles expanded floating window state and persists preference', () => {
+    storage.setItem('ai-assistant-expanded', '1')
+    const { bindings, unmount } = captureAssistant()
+    expect(bindings.expanded.value).toBe(true)
+    bindings.toggleExpanded()
+    expect(bindings.expanded.value).toBe(false)
+    expect(storage.getItem('ai-assistant-expanded')).toBe('0')
+    bindings.toggleExpanded()
+    expect(bindings.expanded.value).toBe(true)
+    expect(storage.getItem('ai-assistant-expanded')).toBe('1')
+    unmount()
+  })
+
   it('drops a slow response from the previous patient after switching patients', async () => {
     const slow = deferred<any>()
     vi.spyOn(clientApi, 'apiPost').mockReturnValue(slow.promise as any)
