@@ -1,6 +1,10 @@
 package com.carelink.inpatient.application.admission;
 
+import com.carelink.inpatient.application.bed.BedModels;
+import com.carelink.inpatient.application.doctor.DoctorModels;
+
 import java.time.OffsetDateTime;
+import java.util.List;
 
 /**
  * 模块 A 的请求与视图。字段对齐交接文档 4.5.2，并带回整数 version。
@@ -36,7 +40,44 @@ public final class AdmissionModels {
     public record VersionedActionCommand(Long version, String comment) {
     }
 
-    public record AcceptApplicationCommand(String targetWardId, String preferredBedId, String triageNote) {
+    public record AcceptApplicationCommand(
+            String targetWardId,
+            String preferredBedId,
+            String triageNote,
+            Boolean reserveBed,
+            String attendingDoctorId,
+            String bedRecommendationId,
+            String doctorRecommendationId
+    ) {
+        /** 兼容旧调用：不启用预留床位/医生指派新行为。 */
+        public AcceptApplicationCommand(String targetWardId, String preferredBedId, String triageNote) {
+            this(targetWardId, preferredBedId, triageNote, null, null, null, null);
+        }
+    }
+
+    public record PlacementRecommendationRequest(
+            String specialtyCode,
+            Boolean preferCostEfficient,
+            Boolean includeWorkload,
+            String roomTypePreferenceId
+    ) {
+    }
+
+    public record TemporaryBedOptions(boolean allowed, boolean overLimitRequiresChief) {
+    }
+
+    public record PlacementRecommendation(
+            String applicationId,
+            String bedRecommendationId,
+            String doctorRecommendationId,
+            String engine,
+            List<BedModels.BedCandidate> bedCandidates,
+            List<DoctorModels.DoctorCandidate> doctorCandidates,
+            boolean bedFull,
+            TemporaryBedOptions temporaryBedOptions,
+            OffsetDateTime expiresAt,
+            OffsetDateTime generatedAt
+    ) {
     }
 
     public record ReasonCommand(String reason, Long version, String expectedStatus) {
@@ -84,7 +125,25 @@ public final class AdmissionModels {
             String status,
             String inpatientNo,
             String encounterId,
-            String encounterStatus
+            String encounterStatus,
+            String wardId,
+            String roomId,
+            String bedId,
+            String bedAssignmentId,
+            String attendingDoctorId,
+            String doctorAssignmentId
     ) {
+        /** 兼容旧构造调用（旧 accept 路径无预留/指派结果，字段为 null）。 */
+        public AdmissionAcceptResult(
+                String applicationId,
+                String applyNo,
+                String status,
+                String inpatientNo,
+                String encounterId,
+                String encounterStatus
+        ) {
+            this(applicationId, applyNo, status, inpatientNo, encounterId, encounterStatus,
+                    null, null, null, null, null, null);
+        }
     }
 }

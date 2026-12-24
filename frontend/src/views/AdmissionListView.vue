@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
@@ -7,7 +7,16 @@ import { useAdmissions } from '@/composables/useAdmissions'
 import { canCancelAdmissionStatus, useRolePermissions } from '@/composables/useRolePermissions'
 import { useAuthStore } from '@/stores/auth'
 import { findTodayRegistrationByPatient } from '@/api/outpatientCall'
-import type { AdmissionApplication, CreateAdmissionBody } from '@/api/admissions'
+import { ApiError } from '@/api/client'
+import type {
+  AcceptApplicationBody,
+  AdmissionApplication,
+  AdmissionAcceptResult,
+  BedCandidate,
+  CreateAdmissionBody,
+  DoctorCandidate,
+  PlacementRecommendationRequest,
+} from '@/api/admissions'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '@/utils/stableWriteKey'
 
 const STATUS_OPTIONS = ['', 'DRAFT', 'SUBMITTED', 'ACCEPTED', 'WAIT_BED', 'ADMITTED', 'REJECTED', 'CANCELLED']
@@ -36,13 +45,92 @@ const drawerOpen = ref(false)
 const acceptOpen = ref(false)
 const resultOpen = ref(false)
 const activeId = ref('')
+const activeApplication = ref<AdmissionApplication | null>(null)
 const targetWardId = ref('')
-const accepted = ref<{ inpatientNo: string; encounterId: string } | null>(null)
+const triageNote = ref('')
+const selectedBedId = ref('')
+const selectedDoctorId = ref('')
+const accepted = ref<{
+  inpatientNo: string
+  encounterId: string
+  wardId?: string | null
+  bedId?: string | null
+  bedLabel?: string
+  doctorLabel?: string
+} | null>(null)
 const draftKey = reactive(emptyWriteKey())
 const submitKey = reactive(emptyWriteKey())
 const acceptKey = reactive(emptyWriteKey())
+const recommendationKey = reactive(emptyWriteKey())
 const rejectKey = reactive(emptyWriteKey())
 const cancelKey = reactive(emptyWriteKey())
+const recommendationNonce = ref(0)
+const isHeadNurse = computed(() => auth.hasRole('HEAD_NURSE'))
+const isChief = computed(() => auth.hasRole('CHIEF'))
+const recommendation = computed(() => admissions.recommendation.value)
+const recommendationLoading = computed(() => admissions.recommendationLoading.value)
+const recommendationError = computed(() => admissions.recommendationError.value)
+const bedCandidates = computed<BedCandidate[]>(() => recommendation.value?.bedCandidates ?? [])
+const doctorCandidates = computed<DoctorCandidate[]>(() => recommendation.value?.doctorCandidates ?? [])
+const selectedBed = computed(() => (
+  bedCandidates.value.find((item) => item.bedId === selectedBedId.value) ?? null
+))
+const selectedDoctor = computed(() => (
+  doctorCandidates.value.find((item) => item.doctorId === selectedDoctorId.value) ?? null
+))
+const temporaryBedOptions = computed(() => recommendation.value?.temporaryBedOptions ?? null)
+const bedFull = computed(() => Boolean(recommendation.value)
+  && (Boolean(recommendation.value?.bedFull) || bedCandidates.value.length === 0))
+const canConfirmAccept = computed(() => {
+  if (!activeApplication.value || admissions.saving.value || recommendationLoading.value) {
+    return false
+  }
+  if (selectedBed.value) {
+    return true
+  }
+  if (recommendationError.value || !recommendation.value) {
+    return isHeadNurse.value
+  }
+  if (bedFull.value || !selectedBedId.value) {
+    if (isHeadNurse.value) {
+      return true
+    }
+    return Boolean(selectedDoctor.value)
+  }
+  return isHeadNurse.value
+})
+const acceptDisabledHint = computed(() => {
+  if (recommendationLoading.value) {
+    return '正在生成安置推荐，请稍候…'
+  }
+  if (isChief.value && !isHeadNurse.value && !selectedBed.value && !selectedDoctor.value
+    && (bedFull.value || recommendationError.value || !recommendation.value)) {
+    return '当前无可用床位且未选择医生：请先前往床位看板加床或选择医生后再确认接收。'
+  }
+  return ''
+})
+
+const SEVERITY_LABELS: Record<string, string> = { STABLE: '平稳', SERIOUS: '较重', CRITICAL: '危重' }
+const INSURANCE_LABELS: Record<string, string> = {
+  EMPLOYEE_MI: '职工医保', RESIDENT_MI: '居民医保', SELF_PAY: '自费', COMMERCIAL: '商业保险', CROSS_PROVINCE: '跨省医保',
+}
+const PRIORITY_LABELS: Record<string, string> = { NORMAL: '普通', URGENT: '加急', EMERGENCY: '急诊' }
+function severityText(value?: string | null) {
+  if (!value) return '—'
+  return SEVERITY_LABELS[value] || value
+}
+function insuranceText(value?: string | null) {
+  if (!value) return '未知/未填写'
+  return INSURANCE_LABELS[value] || value
+}
+function priorityText(value?: string | null) {
+  if (!value) return '—'
+  return PRIORITY_LABELS[value] || value
+}
+function isolationText(row: AdmissionApplication) {
+  if (!row.isolationRequired) return '不需要'
+  return row.isolationType || '需要'
+}
 
 const draft = reactive({
   patientId: '',
@@ -196,29 +284,154 @@ async function submit(row: AdmissionApplication) {
   }
 }
 
-function openAccept(row: AdmissionApplication) {
-  activeId.value = row.applicationId
-  targetWardId.value = ''
-  acceptOpen.value = true
+async function requestRecommendations(row: AdmissionApplication, forceNew = false) {
+  if (forceNew) {
+    recommendationNonce.value += 1
+  }
+  selectedBedId.value = ''
+  selectedDoctorId.value = ''
+  const body: PlacementRecommendationRequest = { includeWorkload: true }
+  const key = stableWriteKey(recommendationKey, {
+    id: row.applicationId,
+    version: row.version,
+    nonce: recommendationNonce.value,
+  })
+  try {
+    const result = await admissions.loadPlacementRecommendations(row.applicationId, body, key)
+    if (!result || activeId.value !== row.applicationId) {
+      return
+    }
+    selectedBedId.value = result.bedCandidates?.[0]?.bedId ?? ''
+    selectedDoctorId.value = result.doctorCandidates?.[0]?.doctorId ?? ''
+  } catch {
+    // 推荐错误由 recommendationError 展示；保留弹窗与“重试/仅接收”分支
+  }
 }
 
-async function confirmAccept() {
+function refreshRecommendations() {
+  if (!activeApplication.value) {
+    return
+  }
+  void requestRecommendations(activeApplication.value, true)
+}
+
+function openAccept(row: AdmissionApplication) {
+  activeId.value = row.applicationId
+  activeApplication.value = row
+  targetWardId.value = ''
+  triageNote.value = ''
+  selectedBedId.value = ''
+  selectedDoctorId.value = ''
+  recommendationNonce.value = 0
+  resetWriteKey(recommendationKey)
+  admissions.resetRecommendation()
+  acceptOpen.value = true
+  void requestRecommendations(row)
+}
+
+function onAcceptDialogClosed() {
+  if (acceptOpen.value) {
+    return
+  }
+  admissions.resetRecommendation()
+  activeApplication.value = null
+  selectedBedId.value = ''
+  selectedDoctorId.value = ''
+}
+
+function buildAcceptPayload(forceOldOnly = false): AcceptApplicationBody {
+  const payload: AcceptApplicationBody = {}
+  const triage = triageNote.value.trim()
+  if (triage) {
+    payload.triageNote = triage
+  }
+  const bed = forceOldOnly ? null : selectedBed.value
+  const doctor = selectedDoctor.value
+  const rec = recommendation.value
+  if (bed) {
+    const ward = bed.wardId || targetWardId.value.trim()
+    if (ward) {
+      payload.targetWardId = ward
+    }
+    payload.preferredBedId = bed.bedId
+    payload.reserveBed = true
+    if (rec?.bedRecommendationId) {
+      payload.bedRecommendationId = rec.bedRecommendationId
+    }
+    if (doctor) {
+      payload.attendingDoctorId = doctor.doctorId
+      if (rec?.doctorRecommendationId) {
+        payload.doctorRecommendationId = rec.doctorRecommendationId
+      }
+    }
+    return payload
+  }
+  const ward = targetWardId.value.trim()
+  if (ward) {
+    payload.targetWardId = ward
+  }
+  if (doctor) {
+    payload.attendingDoctorId = doctor.doctorId
+    if (rec?.doctorRecommendationId) {
+      payload.doctorRecommendationId = rec.doctorRecommendationId
+    }
+  }
+  return payload
+}
+
+async function confirmAccept(forceOldOnly = false) {
+  const row = activeApplication.value
+  if (!row) {
+    return
+  }
+  if (admissions.saving.value || recommendationLoading.value) {
+    return
+  }
+  if (!forceOldOnly && !canConfirmAccept.value) {
+    return
+  }
   const ward = targetWardId.value.trim()
   if (ward && !/^\d+$/.test(ward)) {
     ElMessage.warning('拟收治病区请填写数字编号，或留空稍后分床')
     return
   }
-  const key = stableWriteKey(acceptKey, { id: activeId.value, ward })
+  const payload = buildAcceptPayload(forceOldOnly)
+  const key = stableWriteKey(acceptKey, {
+    id: row.applicationId,
+    version: row.version,
+    ...payload,
+  })
   try {
-    const result = await admissions.accept(activeId.value, {
-      targetWardId: ward || undefined,
-    }, key)
+    const result: AdmissionAcceptResult = await admissions.accept(row.applicationId, payload, key)
     resetWriteKey(acceptKey)
-    accepted.value = { inpatientNo: result.inpatientNo, encounterId: result.encounterId }
+    const bed = forceOldOnly ? null : selectedBed.value
+    const doctor = selectedDoctor.value
+    const bedLabel = result.bedId
+      ? `${result.wardId ?? bed?.wardId ?? ''} 病区 / ${bed?.roomNo ? `${bed.roomNo} 房 / ` : ''}${bed?.bedCode ?? result.bedId} 床`
+      : ''
+    const doctorLabel = result.attendingDoctorId
+      ? (doctor ? `${doctor.doctorName}（${doctor.title || '医生'}）` : result.attendingDoctorId)
+      : ''
+    accepted.value = {
+      inpatientNo: result.inpatientNo,
+      encounterId: result.encounterId,
+      wardId: result.wardId ?? null,
+      bedId: result.bedId ?? null,
+      bedLabel,
+      doctorLabel,
+    }
     acceptOpen.value = false
     resultOpen.value = true
-  } catch {
+    admissions.resetRecommendation()
+  } catch (error) {
     ElMessage.error(admissions.errorMessage.value || '接收失败')
+    const code = error instanceof ApiError ? error.code : null
+    if (code === 50005 || code === 50006 || code === 50007) {
+      // 409/推荐过期/床位并发冲突：保留当前申请上下文并刷新推荐，旧请求由 composable 序号丢弃
+      if (activeId.value === row.applicationId) {
+        await requestRecommendations(row, true)
+      }
+    }
   }
 }
 
@@ -228,6 +441,19 @@ function goBeds() {
   }
   resultOpen.value = false
   void router.push({ path: '/beds', query: { encounterId: accepted.value.encounterId } })
+}
+
+function goEmr() {
+  if (!accepted.value) {
+    return
+  }
+  resultOpen.value = false
+  void router.push({ path: '/emr', query: { encounterId: accepted.value.encounterId } })
+}
+
+function goBedBoard() {
+  acceptOpen.value = false
+  void router.push('/beds')
 }
 
 async function askReason(title: string, bag: WriteKeyBag, row: AdmissionApplication): Promise<string | null> {
@@ -291,7 +517,11 @@ async function cancel(row: AdmissionApplication) {
       <el-button v-if="canCreateAdmission" type="primary" @click="openCreate">新建申请</el-button>
     </div>
     <p class="scope-hint">
-      {{ canAcceptAdmission ? '护士长：接收/拒收已提交的申请，分配病区床位。' : '医生：新建并提交入院申请；接收与分床由护士长完成。' }}
+      {{ canAcceptAdmission
+        ? (isHeadNurse
+          ? '护士长：接收/拒收已提交申请，可按推荐预留床位并指派医生；无床位时可仅接收稍后分床。'
+          : '主任医师：可按安置推荐确认接收（含超限临时加床二次审批）；拒收由护士长操作。')
+        : '医生：新建并提交入院申请；接收与分床由护士长完成。' }}
     </p>
     <p v-if="admissions.errorMessage.value" class="error">{{ admissions.errorMessage.value }}</p>
     <el-table v-loading="admissions.loading.value" :data="admissions.applications.value" row-key="applicationId">
@@ -356,7 +586,7 @@ async function cancel(row: AdmissionApplication) {
             @click="openAccept(row)"
           >接收</el-button>
           <el-button
-            v-if="row.status === 'SUBMITTED' && canAcceptAdmission"
+            v-if="row.status === 'SUBMITTED' && isHeadNurse"
             link
             :loading="admissions.saving.value"
             :disabled="admissions.saving.value"
@@ -428,23 +658,148 @@ async function cancel(row: AdmissionApplication) {
       </el-form>
     </el-dialog>
 
-    <el-dialog v-model="acceptOpen" title="护士长接收" width="420px">
-      <el-input v-model="targetWardId" placeholder="拟收治病区，可稍后再分床" />
+    <el-dialog v-model="acceptOpen" title="接收入院申请" width="780px" @closed="onAcceptDialogClosed">
+      <div v-if="activeApplication" class="accept-body">
+        <el-descriptions title="申请摘要" :column="2" border size="small">
+          <el-descriptions-item label="患者编号">{{ activeApplication.patientId }}</el-descriptions-item>
+          <el-descriptions-item label="申请号">{{ activeApplication.applyNo }}</el-descriptions-item>
+          <el-descriptions-item label="初步诊断">{{ activeApplication.preliminaryDiagnosisName || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="严重度">{{ severityText(activeApplication.severity) }}</el-descriptions-item>
+          <el-descriptions-item label="医保类型">{{ insuranceText(activeApplication.insuranceType) }}</el-descriptions-item>
+          <el-descriptions-item label="优先级">{{ priorityText(activeApplication.priority) }}</el-descriptions-item>
+          <el-descriptions-item label="护理级别">{{ activeApplication.expectedCareLevelId || '未指定' }}</el-descriptions-item>
+          <el-descriptions-item label="隔离要求">{{ isolationText(activeApplication) }}</el-descriptions-item>
+          <el-descriptions-item label="房型偏好">{{ activeApplication.preferredRoomTypeId || '未指定' }}</el-descriptions-item>
+          <el-descriptions-item label="拟收治科室">{{ activeApplication.targetDepartmentId }}</el-descriptions-item>
+          <el-descriptions-item label="入院理由" :span="2">{{ activeApplication.admissionReason || '—' }}</el-descriptions-item>
+        </el-descriptions>
+
+        <div class="recommend-section">
+          <div class="recommend-head">
+            <h4>安置推荐</h4>
+            <el-button
+              size="small"
+              :loading="recommendationLoading"
+              :disabled="recommendationLoading || admissions.saving.value"
+              @click="refreshRecommendations"
+            >刷新推荐</el-button>
+          </div>
+          <p v-if="recommendationLoading" class="hint">正在生成床位/医生推荐，请稍候…</p>
+          <el-alert
+            v-if="recommendationError"
+            type="error"
+            show-icon
+            :closable="false"
+            :title="`推荐加载失败：${recommendationError}`"
+          >
+            <template #default>
+              <el-button size="small" :loading="recommendationLoading" @click="refreshRecommendations">重试</el-button>
+              <span v-if="isHeadNurse" class="hint"> 也可使用下方“仅接收，稍后分床”继续。</span>
+            </template>
+          </el-alert>
+        </div>
+
+        <template v-if="recommendation">
+          <div class="recommend-head">
+            <h4>推荐床位</h4>
+            <span class="hint">引擎 {{ recommendation.engine }} · 有效期至 {{ fmtTime(recommendation.expiresAt) }}</span>
+          </div>
+          <div v-if="bedCandidates.length" class="candidate-list">
+            <button
+              v-for="bed in bedCandidates"
+              :key="bed.bedId"
+              type="button"
+              class="candidate-card bed-card"
+              :class="{ active: selectedBedId === bed.bedId }"
+              @click="selectedBedId = bed.bedId"
+            >
+              <span class="candidate-rank">#{{ bed.rank }}</span>
+              <span class="candidate-main">
+                <strong>{{ bed.wardId }} 病区 · {{ bed.roomNo }} 房 · {{ bed.bedCode }} 床</strong>
+                <span class="candidate-meta">
+                  {{ bed.roomType || '标准房型' }} · 预估日费 {{ bed.estimatedDailyFee != null ? `¥${Number(bed.estimatedDailyFee).toFixed(2)}` : '—' }} · 评分 {{ bed.score }}
+                </span>
+                <span class="candidate-reasons">{{ (bed.reasons || []).join('；') }}</span>
+              </span>
+            </button>
+          </div>
+          <el-alert v-else type="warning" show-icon :closable="false" title="本科室暂无可用床位">
+            <template #default>
+              <p class="hint">可前往床位看板创建临时加床，或使用“仅接收，稍后分床 / 仅指派医生”继续。</p>
+              <p v-if="temporaryBedOptions?.allowed" class="hint">
+                {{ temporaryBedOptions.overLimitRequiresChief
+                  ? '临时加床已达/将超上限：需由主任医师（CHIEF）审批并确认接收。'
+                  : '允许临时加床：护士长可直接操作，超上限时需主任医师确认接收。' }}
+              </p>
+              <p v-else class="hint">当前科室病区暂无可用病房，无法新增临时加床，请联系管理员。</p>
+              <el-button size="small" @click="goBedBoard">前往床位看板</el-button>
+              <el-button size="small" :loading="recommendationLoading" @click="refreshRecommendations">刷新推荐</el-button>
+            </template>
+          </el-alert>
+
+          <div class="recommend-head doctor-head">
+            <h4>推荐医生</h4>
+            <el-button v-if="selectedDoctorId" size="small" link type="primary" @click="selectedDoctorId = ''">清空选择</el-button>
+          </div>
+          <div v-if="doctorCandidates.length" class="candidate-list">
+            <button
+              v-for="doctor in doctorCandidates"
+              :key="doctor.doctorId"
+              type="button"
+              class="candidate-card doctor-card"
+              :class="{ active: selectedDoctorId === doctor.doctorId }"
+              @click="selectedDoctorId = doctor.doctorId"
+            >
+              <span class="candidate-rank">#{{ doctor.rank }}</span>
+              <span class="candidate-main">
+                <strong>{{ doctor.doctorName }} · {{ doctor.title || '医生' }}</strong>
+                <span class="candidate-meta">
+                  专科匹配：{{ (doctor.specialtyMatch || []).join('、') || '—' }} · 在管患者 {{ doctor.activePatientCount ?? '—' }} · 评分 {{ doctor.score }}
+                </span>
+                <span class="candidate-reasons">{{ (doctor.reasons || []).join('；') }}</span>
+              </span>
+            </button>
+          </div>
+          <p v-else class="hint">暂无推荐医生；可不指定医生直接接收，或稍后处理医生分配。</p>
+        </template>
+
+        <div class="accept-manual">
+          <div>
+            <label class="hint">拟收治病区（可选，数字编号）</label>
+            <el-input v-model="targetWardId" placeholder="无床位时可稍后分床" />
+          </div>
+          <div>
+            <label class="hint">接收备注</label>
+            <el-input v-model="triageNote" placeholder="可选，如：按推荐收治" />
+          </div>
+        </div>
+        <p v-if="acceptDisabledHint" class="hint warning-text">{{ acceptDisabledHint }}</p>
+      </div>
       <template #footer>
         <el-button @click="acceptOpen = false">取消</el-button>
         <el-button
+          v-if="isHeadNurse"
+          :loading="admissions.saving.value"
+          :disabled="admissions.saving.value || recommendationLoading || !activeApplication"
+          @click="confirmAccept(true)"
+        >仅接收，稍后分床</el-button>
+        <el-button
           type="primary"
           :loading="admissions.saving.value"
-          :disabled="admissions.saving.value"
-          @click="confirmAccept"
+          :disabled="!canConfirmAccept || admissions.saving.value"
+          @click="confirmAccept(false)"
         >确认接收</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="resultOpen" title="已生成住院号" width="420px">
+    <el-dialog v-model="resultOpen" title="已生成住院号" width="460px">
       <p>住院号 {{ accepted?.inpatientNo }}</p>
+      <p v-if="accepted?.bedLabel">已预留床位：{{ accepted.bedLabel }}</p>
+      <p v-if="accepted?.doctorLabel">已指派医生：{{ accepted.doctorLabel }}</p>
       <template #footer>
-        <el-button type="primary" @click="goBeds">去床位看板分床</el-button>
+        <el-button @click="resultOpen = false">关闭</el-button>
+        <el-button @click="goEmr">查看病历</el-button>
+        <el-button type="primary" @click="goBeds">去床位看板</el-button>
       </template>
     </el-dialog>
   </AppShell>
@@ -476,4 +831,33 @@ async function cancel(row: AdmissionApplication) {
 .error {
   color: var(--danger);
 }
+
+.accept-body { display: grid; gap: 14px; }
+.recommend-section { display: grid; gap: 8px; }
+.recommend-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.recommend-head h4 { margin: 0; font-size: 14px; color: var(--fg); }
+.doctor-head { margin-top: 6px; }
+.candidate-list { display: grid; gap: 8px; }
+.candidate-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.candidate-card:hover { border-color: var(--accent); }
+.candidate-card.active { border-color: var(--accent); background: var(--accent-soft); }
+.candidate-rank { flex-shrink: 0; color: var(--accent); font-weight: 700; font-size: 12px; }
+.candidate-main { display: grid; gap: 4px; min-width: 0; }
+.candidate-meta { color: var(--muted); font-size: 12px; }
+.candidate-reasons { color: var(--fg); font-size: 12px; line-height: 1.5; }
+.accept-manual { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.warning-text { color: var(--danger); }
 </style>

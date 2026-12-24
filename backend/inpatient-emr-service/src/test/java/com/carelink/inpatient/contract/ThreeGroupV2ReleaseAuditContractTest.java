@@ -52,8 +52,8 @@ class ThreeGroupV2ReleaseAuditContractTest {
             }
         }
 
-        // 165（既有基线）+ N-06 完成接诊 (1) = 精确共 166 个业务端点
-        assertThat(businessRoutes).hasSize(166);
+        // 165（既有基线）+ N-06 完成接诊 (1) + Phase1 申请级床位/医生推荐 (1) = 精确共 167 个业务端点
+        assertThat(businessRoutes).hasSize(167);
         assertThat(businessRoutes).contains(
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/complete");
 
@@ -108,7 +108,10 @@ class ThreeGroupV2ReleaseAuditContractTest {
 
                 // 电子病历按当前医生患者盒子与患者个人跨就诊病历时间轴 (2)
                 "GET /api/inpatient/v1/emr-patients",
-                "GET /api/inpatient/v1/patients/{patientId}/emr-timeline"
+                "GET /api/inpatient/v1/patients/{patientId}/emr-timeline",
+
+                // Phase 1 入院申请级床位/医生组合推荐 (1)
+                "POST /api/inpatient/v1/admission-applications/{applicationId}/placement-recommendations"
         );
     }
 }

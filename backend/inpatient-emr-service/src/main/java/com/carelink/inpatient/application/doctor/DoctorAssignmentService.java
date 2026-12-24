@@ -15,6 +15,7 @@ import com.carelink.inpatient.infrastructure.integration.port.AiPort;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.DoctorAssignmentEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
@@ -110,11 +111,41 @@ public class DoctorAssignmentService {
             if (departmentId == null) {
                 throw new DomainExceptions.ValidationException("科室编号不能为空");
             }
-            List<DoctorCandidate> candidates = scoreDoctors(encounter, departmentId, optional(safe.specialtyCode()), !Boolean.FALSE.equals(safe.includeWorkload()));
-            Ranked ranked = rerankDoctors(encounter, candidates);
+            DoctorScoreContext context = encounterContext(encounter, departmentId);
+            List<DoctorCandidate> candidates = scoreDoctors(context, optional(safe.specialtyCode()), !Boolean.FALSE.equals(safe.includeWorkload()));
+            Ranked ranked = rerankDoctors(context, candidates);
             String finalDepartment = departmentId;
             return write(() -> storeRecommendation(actor, encounter, safe, finalDepartment, ranked));
         });
+    }
+
+    /** 申请级医生推荐结果：含推荐 DTO 与引擎（RULE/HYBRID），供申请级组合推荐返回。 */
+    public record ApplicationRecommendation(DoctorRecommendation recommendation, String engine) {
+    }
+
+    /**
+     * 申请级医生推荐：不依赖 encounter，使用申请诊断/病情/医保/来源类型/拟收治科室评分，
+     * 写 ai_recommendation(application_id, encounter_id=null, type=DOCTOR_ASSIGNMENT, status=GENERATED)，
+     * 不写 doctor_assignment；AI 重排失败自动回退 RULE。
+     */
+    public ApplicationRecommendation recommendForApplication(
+            InpatientApplicationEntity application,
+            String specialtyCodeRaw,
+            Boolean includeWorkload
+    ) {
+        if (application == null || application.getId() == null) {
+            throw new DomainExceptions.ValidationException("住院申请不能为空");
+        }
+        String departmentId = text(application.getTargetDepartmentId());
+        if (departmentId == null) {
+            throw new DomainExceptions.ValidationException("科室编号不能为空");
+        }
+        String specialtyCode = limit(specialtyCodeRaw, 64, "专科编码");
+        DoctorScoreContext context = applicationContext(application, departmentId);
+        List<DoctorCandidate> candidates = scoreDoctors(context, specialtyCode, !Boolean.FALSE.equals(includeWorkload));
+        Ranked ranked = rerankDoctors(context, candidates);
+        return write(() -> storeApplicationRecommendation(
+                application, departmentId, specialtyCode, includeWorkload, ranked));
     }
 
     public DoctorAssignment assign(String encounterId, String idempotencyKey, DoctorAssignmentRequest command) {
@@ -188,15 +219,65 @@ public class DoctorAssignmentService {
         return views;
     }
 
-    private List<DoctorCandidate> scoreDoctors(InpatientEncounterEntity encounter, String departmentId, String specialtyCode, boolean includeWorkload) {
+    private record DoctorScoreContext(
+            Long encounterId,
+            Long applicationId,
+            String departmentId,
+            String diagnosisName,
+            String diagnosisCode,
+            String severity,
+            String insuranceType,
+            String admissionType
+    ) {
+    }
+
+    private DoctorScoreContext encounterContext(InpatientEncounterEntity encounter, String departmentId) {
+        return new DoctorScoreContext(
+                encounter.getId(),
+                null,
+                departmentId,
+                encounter.getAdmissionDiagnosisName(),
+                encounter.getAdmissionDiagnosisCode(),
+                encounter.getSeverity(),
+                encounter.getInsuranceType(),
+                encounter.getAdmissionType()
+        );
+    }
+
+    private DoctorScoreContext applicationContext(InpatientApplicationEntity application, String departmentId) {
+        return new DoctorScoreContext(
+                null,
+                application.getId(),
+                departmentId,
+                application.getPreliminaryDiagnosisName(),
+                application.getPreliminaryDiagnosisCode(),
+                application.getSeverity(),
+                application.getInsuranceType(),
+                applicationAdmissionType(application.getSourceType())
+        );
+    }
+
+    private static String applicationAdmissionType(String sourceType) {
+        if (sourceType == null) {
+            return null;
+        }
+        return switch (sourceType.trim()) {
+            case "OUTPATIENT" -> "ELECTIVE";
+            case "EMERGENCY" -> "EMERGENCY";
+            case "INTERNAL" -> "TRANSFER";
+            default -> null;
+        };
+    }
+
+    private List<DoctorCandidate> scoreDoctors(DoctorScoreContext context, String specialtyCode, boolean includeWorkload) {
         StaffPort.PortPage<StaffPort.DoctorBrief> page = staffPort.searchDoctors(
-                new StaffPort.DoctorSearchQuery(null, List.of(departmentId), true, "DOCTOR", null, 1, 100));
+                new StaffPort.DoctorSearchQuery(null, List.of(context.departmentId()), true, "DOCTOR", null, 1, 100));
         List<DraftDoctor> drafts = new ArrayList<>();
         for (StaffPort.DoctorBrief doctor : page.items()) {
             if (doctor == null || doctor.doctorId() == null || !"ACTIVE".equals(doctor.status())) {
                 continue;
             }
-            drafts.add(scoreOne(encounter, doctor, departmentId, specialtyCode, includeWorkload));
+            drafts.add(scoreOne(context, doctor, specialtyCode, includeWorkload));
         }
         drafts.sort(Comparator.comparingInt(DraftDoctor::score).reversed()
                 .thenComparing(draft -> draft.doctor.doctorId(), Comparator.nullsLast(String::compareTo)));
@@ -208,8 +289,8 @@ public class DoctorAssignmentService {
         return List.copyOf(candidates);
     }
 
-    private DraftDoctor scoreOne(InpatientEncounterEntity encounter, StaffPort.DoctorBrief doctor, String departmentId, String specialtyCode, boolean includeWorkload) {
-        DraftDoctor draft = new DraftDoctor(doctor, departmentId);
+    private DraftDoctor scoreOne(DoctorScoreContext context, StaffPort.DoctorBrief doctor, String specialtyCode, boolean includeWorkload) {
+        DraftDoctor draft = new DraftDoctor(doctor, context.departmentId());
         List<String> matches = specialtyMatches(doctor, specialtyCode);
         draft.matches.addAll(matches);
         if (!matches.isEmpty()) {
@@ -227,8 +308,8 @@ public class DoctorAssignmentService {
             draft.reasons.add("职称" + doctor.title());
         }
         // 患者情况适配：危重优先高职称；自费/低报销且病情平稳优先低职称控费
-        String severity = encounter.getSeverity() == null ? "" : encounter.getSeverity();
-        String insurance = encounter.getInsuranceType() == null ? "" : encounter.getInsuranceType();
+        String severity = context.severity() == null ? "" : context.severity();
+        String insurance = context.insuranceType() == null ? "" : context.insuranceType();
         boolean critical = severity.contains("危") || severity.contains("重") || "CRITICAL".equalsIgnoreCase(severity) || "SEVERE".equalsIgnoreCase(severity);
         boolean selfPay = insurance.contains("自费") || "SELF_PAY".equalsIgnoreCase(insurance) || "SELF".equalsIgnoreCase(insurance);
         String title = doctor.title() == null ? "" : doctor.title();
@@ -284,21 +365,25 @@ public class DoctorAssignmentService {
         return count == null ? 0 : count.intValue();
     }
 
-    private Ranked rerankDoctors(InpatientEncounterEntity encounter, List<DoctorCandidate> candidates) {
+    private Ranked rerankDoctors(DoctorScoreContext context, List<DoctorCandidate> candidates) {
         if (candidates.isEmpty()) {
             return new Ranked(candidates, "RULE", null, null, new BigDecimal("0.550"));
         }
         try {
             ObjectNode input = objectMapper.createObjectNode();
-            input.put("encounterId", text(encounter.getId()));
+            if (context.encounterId() != null) {
+                input.put("encounterId", text(context.encounterId()));
+            } else if (context.applicationId() != null) {
+                input.put("applicationId", text(context.applicationId()));
+            }
             input.put("recommendationType", TYPE_DOCTOR);
             // 患者画像：诊断、病情严重度、医保/经济情况、入院类型——匹配要综合考虑
             ObjectNode patient = input.putObject("patient");
-            patient.put("diagnosisName", encounter.getAdmissionDiagnosisName());
-            patient.put("diagnosisCode", encounter.getAdmissionDiagnosisCode());
-            patient.put("severity", encounter.getSeverity());
-            patient.put("insuranceType", encounter.getInsuranceType());
-            patient.put("admissionType", encounter.getAdmissionType());
+            patient.put("diagnosisName", context.diagnosisName());
+            patient.put("diagnosisCode", context.diagnosisCode());
+            patient.put("severity", context.severity());
+            patient.put("insuranceType", context.insuranceType());
+            patient.put("admissionType", context.admissionType());
             var ids = input.putArray("candidateDoctorIds");
             var profiles = input.putArray("candidates");
             Set<String> allowed = new java.util.HashSet<>();
@@ -313,8 +398,11 @@ public class DoctorAssignmentService {
                 var matches = profile.putArray("specialtyMatch");
                 candidate.specialtyMatch().forEach(matches::add);
             }
+            String requestKey = context.encounterId() != null
+                    ? "doctor-" + context.encounterId()
+                    : "doctor-app-" + context.applicationId();
             AiPort.AiStructuredResponse response = aiPort.structured(new AiPort.AiStructuredRequest(
-                    "doctor-" + encounter.getId() + "-" + clock.millis(),
+                    requestKey + "-" + clock.millis(),
                     AiPort.InpatientAiScene.INPATIENT_DOCTOR_RANK,
                     "1",
                     input
@@ -393,6 +481,101 @@ public class DoctorAssignmentService {
         );
     }
 
+    private ApplicationRecommendation storeApplicationRecommendation(
+            InpatientApplicationEntity application,
+            String departmentId,
+            String specialtyCode,
+            Boolean includeWorkload,
+            Ranked ranked
+    ) {
+        LocalDateTime now = utcNow();
+        Long actorId = actorId(ActorContext.requireStaff());
+        ObjectNode input = objectMapper.createObjectNode();
+        input.put("applicationId", text(application.getId()));
+        input.put("departmentId", departmentId);
+        if (specialtyCode != null) {
+            input.put("specialtyCode", specialtyCode);
+        }
+        input.put("includeWorkload", !Boolean.FALSE.equals(includeWorkload));
+        AiRecommendationEntity entity = new AiRecommendationEntity();
+        entity.setVersion(0);
+        entity.setApplicationId(application.getId());
+        entity.setEncounterId(null);
+        entity.setRecommendationType(TYPE_DOCTOR);
+        entity.setStatus("GENERATED");
+        entity.setEngine(ranked.engine);
+        entity.setModelName(ranked.modelName);
+        entity.setPromptVersion(ranked.promptVersion);
+        entity.setInputSummaryJson(json(input));
+        entity.setCandidatesJson(json(ranked.candidates));
+        entity.setRecommendedJson(ranked.candidates.isEmpty() ? "{}" : json(ranked.candidates.get(0)));
+        entity.setExplanation("申请级医生推荐：按科室、专科和在管负荷排序，未直接写入医生分配");
+        entity.setExpiresAt(now.plusMinutes(30));
+        entity.setConfidence(ranked.confidence);
+        entity.setCreatedBy(actorId);
+        entity.setUpdatedBy(actorId);
+        recommendationMapper.insert(entity);
+        sqlSession.clearCache();
+        AiRecommendationEntity stored = recommendationMapper.selectById(entity.getId());
+        AiRecommendationEntity shown = stored == null ? entity : stored;
+        DoctorRecommendation recommendation = new DoctorRecommendation(
+                text(shown.getId()),
+                null,
+                ranked.candidates,
+                utc(shown.getExpiresAt()),
+                shown.getConfidence()
+        );
+        return new ApplicationRecommendation(recommendation, shown.getEngine());
+    }
+
+    /**
+     * 入院接收事务内指派医生：校验医生 ACTIVE 且属于住院记录收治科室，写 doctor_assignment(ACTIVE,
+     * source=AI_SUGGESTED/MANUAL, recommendation_id, workload_snapshot)，同步 encounter attending/resident，
+     * 并把申请级医生推荐（encounter_id=null && application_id=id）标记 ACCEPTED。
+     */
+    public DoctorAssignment assignForApplication(
+            long encounterId,
+            long doctorId,
+            String role,
+            String doctorRecommendationId,
+            long applicationId,
+            Long actorId
+    ) {
+        Long recommendationId = optionalId(doctorRecommendationId, "医生推荐编号");
+        return write(() -> {
+            sqlSession.clearCache();
+            InpatientEncounterEntity encounter = requireEncounter(encounterId);
+            StaffPort.DoctorBrief doctor = staffPort.getDoctor(text(doctorId), text(encounter.getAdmittingDepartmentId()));
+            if (doctor == null || !"ACTIVE".equals(doctor.status())) {
+                throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
+            }
+            if (recommendationId != null) {
+                requireUsableApplicationRecommendation(recommendationId, applicationId, TYPE_DOCTOR);
+            }
+            return assignInTransaction(encounterId, doctorId, role, recommendationId, null, actorId, applicationId);
+        });
+    }
+
+    /** 取消已接收 PRE_ADMISSION 申请时结束该 encounter 所有 ACTIVE 医生分配；与取消同一外层事务。 */
+    public void endActiveAssignmentsForEncounter(long encounterId, Long actorId, LocalDateTime now) {
+        write(() -> {
+            sqlSession.clearCache();
+            List<DoctorAssignmentEntity> active = assignmentMapper.selectList(new LambdaQueryWrapper<DoctorAssignmentEntity>()
+                    .eq(DoctorAssignmentEntity::getEncounterId, encounterId)
+                    .eq(DoctorAssignmentEntity::getStatus, "ACTIVE"));
+            for (DoctorAssignmentEntity assignment : active) {
+                assignment.setStatus("ENDED");
+                assignment.setEndedAt(now);
+                assignment.setUpdatedBy(actorId);
+                int rows = assignmentMapper.updateById(assignment);
+                if (rows != 1) {
+                    throw DomainExceptions.ConcurrencyConflictException.versionConflict("医生分配已被并发修改，请刷新后重试");
+                }
+            }
+            return Boolean.TRUE;
+        });
+    }
+
     private DoctorAssignment assignInTransaction(
             long encounterId,
             long doctorId,
@@ -400,6 +583,18 @@ public class DoctorAssignmentService {
             Long recommendationId,
             Integer workloadSnapshot,
             Long actorId
+    ) {
+        return assignInTransaction(encounterId, doctorId, role, recommendationId, workloadSnapshot, actorId, null);
+    }
+
+    private DoctorAssignment assignInTransaction(
+            long encounterId,
+            long doctorId,
+            String role,
+            Long recommendationId,
+            Integer workloadSnapshot,
+            Long actorId,
+            Long applicationId
     ) {
         sqlSession.clearCache();
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
@@ -461,11 +656,56 @@ public class DoctorAssignmentService {
             }
         }
         if (recommendationId != null) {
-            acceptRecommendation(recommendationId, encounterId, assignment.getId(), actorId, now);
+            if (applicationId != null) {
+                acceptApplicationRecommendation(recommendationId, applicationId, assignment.getId(), actorId, now);
+            } else {
+                acceptRecommendation(recommendationId, encounterId, assignment.getId(), actorId, now);
+            }
         }
         sqlSession.clearCache();
         DoctorAssignmentEntity stored = assignmentMapper.selectById(assignment.getId());
         return toAssignment(stored == null ? assignment : stored);
+    }
+
+    private void acceptApplicationRecommendation(
+            Long recommendationId,
+            long applicationId,
+            long resultId,
+            Long actorId,
+            LocalDateTime now
+    ) {
+        sqlSession.clearCache();
+        AiRecommendationEntity recommendation = requireUsableApplicationRecommendation(
+                recommendationId, applicationId, TYPE_DOCTOR);
+        recommendation.setStatus("ACCEPTED");
+        recommendation.setAcceptedResultId(resultId);
+        recommendation.setAcceptedBy(actorId);
+        recommendation.setAcceptedAt(now);
+        recommendation.setUpdatedBy(actorId);
+        int rows = recommendationMapper.updateById(recommendation);
+        if (rows != 1) {
+            throw DomainExceptions.ConcurrencyConflictException.versionConflict("推荐已被并发修改，请刷新后重试");
+        }
+    }
+
+    private AiRecommendationEntity requireUsableApplicationRecommendation(long id, long applicationId, String type) {
+        sqlSession.clearCache();
+        AiRecommendationEntity entity = recommendationMapper.selectById(id);
+        if (entity == null) {
+            throw new DomainExceptions.ResourceNotFoundException("推荐不存在");
+        }
+        if (entity.getEncounterId() != null
+                || !Objects.equals(entity.getApplicationId(), applicationId)
+                || !type.equals(entity.getRecommendationType())) {
+            throw new DomainExceptions.StateConflictException("推荐不属于当前申请");
+        }
+        if (!"GENERATED".equals(entity.getStatus())) {
+            throw new DomainExceptions.StateConflictException("推荐不可采纳");
+        }
+        if (entity.getExpiresAt() != null && !entity.getExpiresAt().isAfter(utcNow())) {
+            throw new DomainExceptions.StateConflictException("推荐已过期");
+        }
+        return entity;
     }
 
     private DoctorAssignment acceptInTransaction(long assignmentId, String comment, Long actorId, Long version) {

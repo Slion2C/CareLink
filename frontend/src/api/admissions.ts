@@ -66,6 +66,67 @@ export interface CreateAdmissionBody {
   insuranceType?: string
 }
 
+export interface TemporaryBedOptions {
+  allowed: boolean
+  overLimitRequiresChief: boolean
+}
+
+export interface PlacementRecommendationRequest {
+  specialtyCode?: string
+  preferCostEfficient?: boolean
+  includeWorkload?: boolean
+  roomTypePreferenceId?: string
+}
+
+export interface BedCandidate {
+  rank: number
+  bedId: string
+  bedCode: string
+  roomId: string
+  roomNo: string
+  wardId: string
+  roomType?: string | null
+  score: number
+  reasons: string[]
+  hardConstraints: string[]
+  estimatedDailyFee?: number | null
+}
+
+export interface DoctorCandidate {
+  rank: number
+  doctorId: string
+  doctorName: string
+  departmentId: string
+  title?: string | null
+  specialtyMatch: string[]
+  activePatientCount?: number | null
+  score: number
+  reasons: string[]
+}
+
+export interface PlacementRecommendation {
+  applicationId: string
+  bedRecommendationId: string
+  doctorRecommendationId: string
+  engine: string
+  bedCandidates: BedCandidate[]
+  doctorCandidates: DoctorCandidate[]
+  bedFull: boolean
+  temporaryBedOptions: TemporaryBedOptions
+  expiresAt?: string | null
+  generatedAt?: string | null
+}
+
+export interface AcceptApplicationBody {
+  targetWardId?: string
+  preferredBedId?: string
+  triageNote?: string
+  reserveBed?: boolean
+  attendingDoctorId?: string
+  bedRecommendationId?: string
+  doctorRecommendationId?: string
+}
+
 export interface AdmissionAcceptResult {
   applicationId: string
   applyNo: string
@@ -73,6 +134,12 @@ export interface AdmissionAcceptResult {
   inpatientNo: string
   encounterId: string
   encounterStatus: string
+  wardId?: string | null
+  roomId?: string | null
+  bedId?: string | null
+  bedAssignmentId?: string | null
+  attendingDoctorId?: string | null
+  doctorAssignmentId?: string | null
 }
 
 export function fetchApplications(query?: AdmissionQuery): Promise<PageResult<AdmissionApplication>> {
@@ -95,9 +162,21 @@ export function submitApplication(
   return apiPost<AdmissionApplication>(`/admission-applications/${applicationId}/submit`, { version }, idempotencyKey)
 }
 
+export function fetchPlacementRecommendations(
+  applicationId: string,
+  body?: PlacementRecommendationRequest,
+  idempotencyKey?: string,
+): Promise<PlacementRecommendation> {
+  return apiPost<PlacementRecommendation>(
+    `/admission-applications/${applicationId}/placement-recommendations`,
+    body ?? {},
+    idempotencyKey,
+  )
+}
+
 export function acceptApplication(
   applicationId: string,
-  body: { targetWardId?: string; preferredBedId?: string; triageNote?: string },
+  body: AcceptApplicationBody,
   idempotencyKey: string,
 ): Promise<AdmissionAcceptResult> {
   return apiPost<AdmissionAcceptResult>(`/admission-applications/${applicationId}/accept`, body, idempotencyKey)

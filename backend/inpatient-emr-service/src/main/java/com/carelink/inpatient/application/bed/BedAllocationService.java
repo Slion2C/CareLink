@@ -9,6 +9,7 @@ import com.carelink.inpatient.application.bed.BedModels.BedRecommendation;
 import com.carelink.inpatient.application.bed.BedModels.BedRecommendationRequest;
 import com.carelink.inpatient.application.bed.BedModels.ReasonRequest;
 import com.carelink.inpatient.application.bed.BedModels.TemporaryBedRequest;
+import com.carelink.inpatient.application.admission.AdmissionModels.TemporaryBedOptions;
 import com.carelink.inpatient.application.config.BedApprovalMarks;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.ConfigModels.BedView;
@@ -21,6 +22,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendation
 import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
@@ -171,10 +173,83 @@ public class BedAllocationService {
             requireActiveCareLevel(optionalId(safe.careLevelId(), "护理级别编号"));
             Long preferredType = optionalId(safe.roomTypePreferenceId(), "房型编号");
             requireActiveRoomType(preferredType);
-            List<BedCandidate> candidates = scoreBeds(encounter, gender, safe, preferredType);
+            ScoreContext context = new ScoreContext(
+                    encounter.getAdmittingDepartmentId(), gender, encounter.getId(), encounter.getWardId());
+            List<BedCandidate> candidates = scoreBeds(
+                    context,
+                    Boolean.TRUE.equals(safe.isolationRequired()),
+                    safe.isolationType(),
+                    Boolean.TRUE.equals(safe.preferCostEfficient()),
+                    preferredType);
             Ranked ranked = new Ranked(candidates, "RULE", null, null, new BigDecimal("0.550"));
             return write(() -> storeRecommendation(actor, encounter, safe, ranked));
         });
+    }
+
+    /**
+     * 申请级床位推荐：使用申请单字段与患者性别评分，写 ai_recommendation(application_id, encounter_id=null)，
+     * 不占用床位、不修改业务状态；事务由调用方或本方法 REQUIRED 事务保证。
+     */
+    public BedRecommendation recommendForApplication(
+            InpatientApplicationEntity application,
+            String roomTypePreferenceId,
+            Boolean preferCostEfficient
+    ) {
+        if (application == null || application.getId() == null) {
+            throw new DomainExceptions.ValidationException("住院申请不能为空");
+        }
+        requireActiveCareLevel(application.getExpectedCareLevelId());
+        Long preferred = optionalId(roomTypePreferenceId, "房型编号");
+        if (preferred == null) {
+            preferred = application.getPreferredRoomTypeId();
+        }
+        requireActiveRoomType(preferred);
+        String gender = applicationGender(application);
+        ScoreContext context = new ScoreContext(
+                application.getTargetDepartmentId(), gender, null, null);
+        Long effectivePreferred = preferred;
+        List<BedCandidate> candidates = scoreBeds(
+                context,
+                flag(application.getIsolationRequired()),
+                application.getIsolationType(),
+                Boolean.TRUE.equals(preferCostEfficient),
+                effectivePreferred);
+        Ranked ranked = new Ranked(candidates, "RULE", null, null, new BigDecimal("0.550"));
+        return write(() -> storeApplicationRecommendation(
+                application, roomTypePreferenceId, preferCostEfficient, effectivePreferred, ranked));
+    }
+
+    /** 无可用床位时的临时加床选项：按配置上限与拟收治科室是否存在启用病区/病房判断。 */
+    public TemporaryBedOptions temporaryBedOptions(Long departmentId) {
+        if (departmentId == null) {
+            return new TemporaryBedOptions(false, false);
+        }
+        List<WardEntity> wards = wardMapper.selectList(new LambdaQueryWrapper<WardEntity>()
+                .eq(WardEntity::getStatus, "ACTIVE")
+                .eq(WardEntity::getDepartmentId, departmentId));
+        if (wards.isEmpty()) {
+            return new TemporaryBedOptions(false, false);
+        }
+        List<Long> wardIds = wards.stream().map(WardEntity::getId).filter(Objects::nonNull).toList();
+        if (wardIds.isEmpty()) {
+            return new TemporaryBedOptions(false, false);
+        }
+        List<RoomEntity> rooms = roomMapper.selectList(new LambdaQueryWrapper<RoomEntity>()
+                .in(RoomEntity::getWardId, wardIds)
+                .eq(RoomEntity::getStatus, "ACTIVE"));
+        if (rooms.isEmpty()) {
+            return new TemporaryBedOptions(false, false);
+        }
+        int limit = tempBedLimit();
+        boolean hasCapacity = false;
+        for (WardEntity ward : wards) {
+            boolean wardHasRoom = rooms.stream().anyMatch(room -> Objects.equals(room.getWardId(), ward.getId()));
+            if (wardHasRoom && tempBedCount(ward.getId()) < limit) {
+                hasCapacity = true;
+                break;
+            }
+        }
+        return new TemporaryBedOptions(true, !hasCapacity);
     }
 
     public BedAssignment assign(String encounterId, String idempotencyKey, BedAssignmentRequest command) {
@@ -297,31 +372,40 @@ public class BedAllocationService {
         return open;
     }
 
+    private record ScoreContext(
+            Long departmentId,
+            String patientGender,
+            Long excludeEncounterId,
+            Long sameWardId
+    ) {
+    }
+
     private List<BedCandidate> scoreBeds(
-            InpatientEncounterEntity encounter,
-            String gender,
-            BedRecommendationRequest request,
+            ScoreContext context,
+            boolean isolationRequired,
+            String isolationType,
+            boolean preferCost,
             Long preferredType
     ) {
-        Map<Long, String> occupantGender = occupantGenderByRoom(encounter.getId());
+        Map<Long, String> occupantGender = occupantGenderByRoom(context.excludeEncounterId());
         List<DraftBed> drafts = new ArrayList<>();
-        for (BedEntity bed : availableBeds(encounter.getAdmittingDepartmentId(), null, null, false)) {
+        for (BedEntity bed : availableBeds(context.departmentId(), null, null, false)) {
             RoomEntity room = roomMapper.selectById(bed.getRoomId());
             WardEntity ward = room == null ? null : wardMapper.selectById(room.getWardId());
             if (room == null || ward == null || !"ACTIVE".equals(room.getStatus()) || !"ACTIVE".equals(ward.getStatus())) {
                 continue;
             }
-            if (!Objects.equals(ward.getDepartmentId(), encounter.getAdmittingDepartmentId())) {
+            if (!Objects.equals(ward.getDepartmentId(), context.departmentId())) {
                 continue;
             }
-            if (!genderAllows(gender, room, occupantGender)) {
+            if (!genderAllows(context.patientGender(), room, occupantGender)) {
                 continue;
             }
-            if (Boolean.TRUE.equals(request.isolationRequired()) && !isolationRoom(ward, room, request.isolationType())) {
+            if (isolationRequired && !isolationRoom(ward, room, isolationType)) {
                 continue;
             }
             RoomTypeEntity type = room.getRoomTypeId() == null ? null : roomTypeMapper.selectById(room.getRoomTypeId());
-            drafts.add(scoreOne(encounter, bed, room, type, preferredType, Boolean.TRUE.equals(request.preferCostEfficient())));
+            drafts.add(scoreOne(context, bed, room, type, preferredType, preferCost));
         }
         drafts.sort(Comparator.comparingInt(DraftBed::score).reversed()
                 .thenComparing(draft -> draft.bed.getBedNo(), Comparator.nullsLast(String::compareTo)));
@@ -334,7 +418,7 @@ public class BedAllocationService {
     }
 
     private DraftBed scoreOne(
-            InpatientEncounterEntity encounter,
+            ScoreContext context,
             BedEntity bed,
             RoomEntity room,
             RoomTypeEntity type,
@@ -363,7 +447,7 @@ public class BedAllocationService {
         } else {
             draft.reasons.add("临时加床");
         }
-        if (encounter.getWardId() != null && encounter.getWardId().equals(bed.getWardId())) {
+        if (context.sameWardId() != null && context.sameWardId().equals(bed.getWardId())) {
             draft.score += 15;
             draft.reasons.add("同病区");
         }
@@ -402,6 +486,56 @@ public class BedAllocationService {
         AiRecommendationEntity stored = recommendationMapper.selectById(entity.getId());
         AiRecommendationEntity shown = stored == null ? entity : stored;
         return toRecommendation(shown, ranked.candidates);
+    }
+
+    private BedRecommendation storeApplicationRecommendation(
+            InpatientApplicationEntity application,
+            String roomTypePreferenceId,
+            Boolean preferCostEfficient,
+            Long preferredType,
+            Ranked ranked
+    ) {
+        LocalDateTime now = utcNow();
+        Long actorId = actorId(ActorContext.requireStaff());
+        Map<String, Object> input = new java.util.LinkedHashMap<>();
+        input.put("applicationId", text(application.getId()));
+        input.put("departmentId", text(application.getTargetDepartmentId()));
+        input.put("roomTypePreferenceId", text(preferredType));
+        input.put("preferCostEfficient", Boolean.TRUE.equals(preferCostEfficient));
+        input.put("isolationRequired", flag(application.getIsolationRequired()));
+        if (application.getIsolationType() != null) {
+            input.put("isolationType", application.getIsolationType());
+        }
+        AiRecommendationEntity entity = new AiRecommendationEntity();
+        entity.setVersion(0);
+        entity.setApplicationId(application.getId());
+        entity.setEncounterId(null);
+        entity.setRecommendationType(TYPE_BED);
+        entity.setStatus("GENERATED");
+        entity.setEngine(ranked.engine);
+        entity.setModelName(ranked.modelName);
+        entity.setPromptVersion(ranked.promptVersion);
+        entity.setInputSummaryJson(json(input));
+        entity.setCandidatesJson(json(ranked.candidates));
+        entity.setRecommendedJson(ranked.candidates.isEmpty() ? "{}" : json(ranked.candidates.get(0)));
+        entity.setExplanation("申请级床位推荐：按性别、隔离和空床硬约束筛选后排序，未直接占用床位");
+        entity.setExpiresAt(now.plusMinutes(RECOMMENDATION_TTL.minutes));
+        entity.setConfidence(ranked.confidence);
+        entity.setCreatedBy(actorId);
+        entity.setUpdatedBy(actorId);
+        recommendationMapper.insert(entity);
+        sqlSession.clearCache();
+        AiRecommendationEntity stored = recommendationMapper.selectById(entity.getId());
+        AiRecommendationEntity shown = stored == null ? entity : stored;
+        return new BedRecommendation(
+                text(shown.getId()),
+                null,
+                shown.getEngine(),
+                ranked.candidates,
+                utc(shown.getExpiresAt()),
+                shown.getConfidence(),
+                utc(shown.getCreatedAt() == null ? now : shown.getCreatedAt())
+        );
     }
 
     private AssignPlan prepareAssign(
@@ -526,6 +660,157 @@ public class BedAllocationService {
         sqlSession.clearCache();
         BedAssignmentEntity stored = assignmentMapper.selectById(assignment.getId());
         return toAssignment(stored == null ? assignment : stored);
+    }
+
+    /**
+     * 入院接收事务内预留床位：锁定病区→encounter 后复核空床/性别/病区科室/超限加床权限，
+     * 更新 bed=RESERVED/current_encounter_id、写 bed_assignment(RESERVED, ADMISSION, recommendation_id)、
+     * 回填 encounter ward/room/bed，并把申请级推荐（encounter_id=null && application_id=id）标记 ACCEPTED。
+     */
+    public BedAssignment reserveForApplication(
+            long encounterId,
+            long bedId,
+            String bedRecommendationId,
+            long applicationId,
+            String reason
+    ) {
+        AuthenticatedActor actor = ActorContext.requireStaff();
+        Long recommendationId = optionalId(bedRecommendationId, "床位推荐编号");
+        String safeReason = optionalReason(reason);
+        Long actorId = requireActorId(actor);
+        return write(() -> {
+            sqlSession.clearCache();
+            InpatientEncounterEntity preview = encounterMapper.selectById(encounterId);
+            if (preview == null) {
+                throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
+            }
+            BedEntity previewBed = bedMapper.selectById(bedId);
+            if (previewBed == null) {
+                throw new DomainExceptions.ResourceNotFoundException("床位不存在");
+            }
+            lockWardThenEncounter(wardIds(preview, previewBed, heldAssignments(encounterId)), encounterId);
+            sqlSession.clearCache();
+            InpatientEncounterEntity encounter = requireOpenEncounter(encounterId);
+            BedEntity bed = requireBed(bedId);
+            if (!bedFree(bed)) {
+                throw DomainExceptions.ConcurrencyConflictException.bedConflict("床位已被占用");
+            }
+            requirePlacementStillOpen(encounter, bed);
+            boolean overflow = overflowBed(bed);
+            if (overflow && !ActorContext.requireStaff().hasRole(RoleCode.CHIEF)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("超上限加床只有主任医师可以分配");
+            }
+            if (recommendationId != null) {
+                requireUsableApplicationRecommendation(recommendationId, applicationId, TYPE_BED);
+            }
+            LocalDateTime now = utcNow();
+            List<BedAssignmentEntity> held = heldAssignments(encounterId);
+            if (!held.isEmpty()) {
+                throw new DomainExceptions.StateConflictException("患者已有预留或占用床位，转床请使用 TRANSFER");
+            }
+            bed.setStatus("RESERVED");
+            bed.setCurrentEncounterId(encounter.getId());
+            bed.setUpdatedBy(actorId);
+            occupyBed(bed);
+            BedAssignmentEntity assignment = new BedAssignmentEntity();
+            assignment.setVersion(0);
+            assignment.setEncounterId(encounter.getId());
+            assignment.setBedId(bed.getId());
+            assignment.setWardId(bed.getWardId());
+            assignment.setRoomId(bed.getRoomId());
+            assignment.setAssignmentType("ADMISSION");
+            assignment.setReason(safeReason);
+            assignment.setRecommendationId(recommendationId);
+            assignment.setAssignedBy(actorId);
+            assignment.setCreatedBy(actorId);
+            assignment.setUpdatedBy(actorId);
+            assignment.setStatus("RESERVED");
+            assignment.setReservedAt(now);
+            if (overflow) {
+                assignment.setApprovalLevel(APPROVAL_LEVEL_SECONDARY);
+                assignment.setSecondaryApprovedBy(actorId);
+                assignment.setSecondaryApprovedAt(now);
+            } else {
+                assignment.setApprovalLevel("HEAD_NURSE");
+            }
+            insertAssignment(assignment);
+            replaceEncounterBed(encounter, bed.getWardId(), bed.getRoomId(), bed.getId(), actorId, now);
+            if (recommendationId != null) {
+                acceptApplicationRecommendation(
+                        recommendationId, applicationId, TYPE_BED, assignment.getId(), actorId, now);
+            }
+            sqlSession.clearCache();
+            BedAssignmentEntity stored = assignmentMapper.selectById(assignment.getId());
+            return toAssignment(stored == null ? assignment : stored);
+        });
+    }
+
+    /** 取消已接收申请时释放该 PRE_ADMISSION encounter 持有的预留床位；与取消在同一外层事务内。 */
+    public void releaseForCancelledEncounter(long encounterId, Long actorId, String reason) {
+        write(() -> {
+            sqlSession.clearCache();
+            List<BedAssignmentEntity> heldPreview = heldAssignments(encounterId);
+            if (heldPreview.isEmpty()) {
+                return Boolean.TRUE;
+            }
+            InpatientEncounterEntity previewEncounter = encounterMapper.selectById(encounterId);
+            BedEntity firstBed = heldPreview.get(0).getBedId() == null
+                    ? null : bedMapper.selectById(heldPreview.get(0).getBedId());
+            if (previewEncounter != null) {
+                lockWardThenEncounter(wardIds(previewEncounter, firstBed, heldPreview), encounterId);
+            } else {
+                lockWards(wardIds(null, firstBed, heldPreview));
+            }
+            sqlSession.clearCache();
+            List<BedAssignmentEntity> held = heldAssignments(encounterId);
+            LocalDateTime now = utcNow();
+            String safeReason = reason == null || reason.isBlank() ? "取消入院申请释放预留床位" : reason;
+            for (BedAssignmentEntity assignment : held) {
+                releaseHeldBed(assignment, actorId, now, safeReason);
+            }
+            return Boolean.TRUE;
+        });
+    }
+
+    private void acceptApplicationRecommendation(
+            long recommendationId,
+            long applicationId,
+            String type,
+            long resultId,
+            Long actorId,
+            LocalDateTime now
+    ) {
+        sqlSession.clearCache();
+        AiRecommendationEntity recommendation = requireUsableApplicationRecommendation(recommendationId, applicationId, type);
+        recommendation.setStatus("ACCEPTED");
+        recommendation.setAcceptedResultId(resultId);
+        recommendation.setAcceptedBy(actorId);
+        recommendation.setAcceptedAt(now);
+        recommendation.setUpdatedBy(actorId);
+        int rows = recommendationMapper.updateById(recommendation);
+        if (rows != 1) {
+            throw DomainExceptions.ConcurrencyConflictException.versionConflict("推荐已被并发修改，请刷新后重试");
+        }
+    }
+
+    private AiRecommendationEntity requireUsableApplicationRecommendation(long id, long applicationId, String type) {
+        sqlSession.clearCache();
+        AiRecommendationEntity entity = recommendationMapper.selectById(id);
+        if (entity == null) {
+            throw new DomainExceptions.ResourceNotFoundException("推荐不存在");
+        }
+        if (entity.getEncounterId() != null
+                || !Objects.equals(entity.getApplicationId(), applicationId)
+                || !type.equals(entity.getRecommendationType())) {
+            throw new DomainExceptions.StateConflictException("推荐不属于当前申请");
+        }
+        if (!"GENERATED".equals(entity.getStatus())) {
+            throw new DomainExceptions.StateConflictException("推荐不可采纳");
+        }
+        if (entity.getExpiresAt() != null && !entity.getExpiresAt().isAfter(utcNow())) {
+            throw new DomainExceptions.StateConflictException("推荐已过期");
+        }
+        return entity;
     }
 
     private BedAssignment releaseInTransaction(long assignmentId, String reason, Long actorId, Long version) {
@@ -688,10 +973,10 @@ public class BedAllocationService {
                 .orderByDesc(BedAssignmentEntity::getId));
     }
 
-    private Map<Long, String> occupantGenderByRoom(long currentEncounterId) {
+    private Map<Long, String> occupantGenderByRoom(Long currentEncounterId) {
         List<BedEntity> occupied = bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
                 .isNotNull(BedEntity::getCurrentEncounterId)
-                .ne(BedEntity::getCurrentEncounterId, currentEncounterId));
+                .ne(currentEncounterId != null, BedEntity::getCurrentEncounterId, currentEncounterId));
         Map<Long, String> genders = new HashMap<>();
         Map<Long, String> patientGender = new HashMap<>();
         for (BedEntity bed : occupied) {
@@ -757,6 +1042,22 @@ public class BedAllocationService {
                         null,
                         text(encounter.getId()),
                         null
+                )
+        );
+        if (patient == null) {
+            throw new DomainExceptions.ResourceNotFoundException("患者不存在");
+        }
+        return patient.gender();
+    }
+
+    private String applicationGender(InpatientApplicationEntity application) {
+        PatientPort.PatientBasic patient = patientPort.getPatientBasic(
+                text(application.getPatientId()),
+                new PatientAccessContext(
+                        PatientAccessContext.PURPOSE_INPATIENT_APPLICATION,
+                        null,
+                        null,
+                        text(application.getSourceRegistrationId())
                 )
         );
         if (patient == null) {

@@ -1,7 +1,14 @@
 import { ref } from 'vue'
 import { ApiError } from '../api/client'
 import * as admissionApi from '../api/admissions'
-import type { AdmissionApplication, AdmissionQuery, CreateAdmissionBody } from '../api/admissions'
+import type {
+  AcceptApplicationBody,
+  AdmissionApplication,
+  AdmissionQuery,
+  CreateAdmissionBody,
+  PlacementRecommendation,
+  PlacementRecommendationRequest,
+} from '../api/admissions'
 
 function writeKey(prefix: string): string {
   const random = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}${Math.random()}`
@@ -22,6 +29,47 @@ export function useAdmissions() {
   const saving = ref(false)
   const errorMessage = ref('')
   const lastQuery = ref<AdmissionQuery | undefined>(undefined)
+  const recommendation = ref<PlacementRecommendation | null>(null)
+  const recommendationLoading = ref(false)
+  const recommendationError = ref('')
+  let recommendationSeq = 0
+
+  function resetRecommendation() {
+    recommendationSeq += 1
+    recommendation.value = null
+    recommendationLoading.value = false
+    recommendationError.value = ''
+  }
+
+  async function loadPlacementRecommendations(
+    applicationId: string,
+    body?: PlacementRecommendationRequest,
+    idempotencyKey?: string,
+  ): Promise<PlacementRecommendation | null> {
+    const seq = ++recommendationSeq
+    recommendationLoading.value = true
+    recommendationError.value = ''
+    try {
+      const result = await admissionApi.fetchPlacementRecommendations(applicationId, body, idempotencyKey)
+      if (seq !== recommendationSeq) {
+        return null
+      }
+      recommendation.value = result
+      return result
+    } catch (error) {
+      if (seq !== recommendationSeq) {
+        return null
+      }
+      const message = messageOf(error)
+      recommendationError.value = message
+      errorMessage.value = message
+      throw error
+    } finally {
+      if (seq === recommendationSeq) {
+        recommendationLoading.value = false
+      }
+    }
+  }
 
   async function loadApplications(query?: AdmissionQuery) {
     if (arguments.length > 0) {
@@ -85,7 +133,7 @@ export function useAdmissions() {
 
   async function accept(
     applicationId: string,
-    body: { targetWardId?: string; preferredBedId?: string; triageNote?: string },
+    body: AcceptApplicationBody,
     idempotencyKey?: string,
   ) {
     saving.value = true
@@ -147,6 +195,11 @@ export function useAdmissions() {
     saving,
     errorMessage,
     lastQuery,
+    recommendation,
+    recommendationLoading,
+    recommendationError,
+    loadPlacementRecommendations,
+    resetRecommendation,
     loadApplications,
     createDraft,
     submit,

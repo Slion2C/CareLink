@@ -5,8 +5,11 @@ import com.carelink.inpatient.application.admission.AdmissionModels.AcceptApplic
 import com.carelink.inpatient.application.admission.AdmissionModels.AdmissionAcceptResult;
 import com.carelink.inpatient.application.admission.AdmissionModels.AdmissionApplicationView;
 import com.carelink.inpatient.application.admission.AdmissionModels.CreateApplicationCommand;
+import com.carelink.inpatient.application.admission.AdmissionModels.PlacementRecommendation;
+import com.carelink.inpatient.application.admission.AdmissionModels.PlacementRecommendationRequest;
 import com.carelink.inpatient.application.admission.AdmissionModels.ReasonCommand;
 import com.carelink.inpatient.application.admission.AdmissionModels.VersionedActionCommand;
+import com.carelink.inpatient.application.admission.AdmissionPlacementService;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -24,9 +27,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdmissionApplicationController {
 
     private final AdmissionApplicationService applications;
+    private final AdmissionPlacementService placements;
 
-    public AdmissionApplicationController(AdmissionApplicationService applications) {
+    public AdmissionApplicationController(AdmissionApplicationService applications,
+                                          AdmissionPlacementService placements) {
         this.applications = applications;
+        this.placements = placements;
     }
 
     @PostMapping
@@ -65,6 +71,15 @@ public class AdmissionApplicationController {
             @RequestBody VersionedActionCommand command
     ) {
         return ApiResponse.ok(applications.submit(applicationId, idempotencyKey, command), TraceContext.currentTraceId());
+    }
+
+    @PostMapping("/{applicationId}/placement-recommendations")
+    public ApiResponse<PlacementRecommendation> placementRecommendations(
+            @PathVariable String applicationId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) PlacementRecommendationRequest command
+    ) {
+        return ApiResponse.ok(placements.recommend(applicationId, idempotencyKey, command), TraceContext.currentTraceId());
     }
 
     @PostMapping("/{applicationId}/accept")

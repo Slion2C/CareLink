@@ -9,7 +9,11 @@ import com.carelink.inpatient.application.admission.AdmissionModels.CreateApplic
 import com.carelink.inpatient.application.admission.AdmissionModels.ReasonCommand;
 import com.carelink.inpatient.application.admission.AdmissionModels.VersionedActionCommand;
 import com.carelink.inpatient.application.admission.AdmissionRules.InsuranceSnapshot;
+import com.carelink.inpatient.application.bed.BedAllocationService;
+import com.carelink.inpatient.application.bed.BedModels.BedAssignment;
 import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.doctor.DoctorAssignmentService;
+import com.carelink.inpatient.application.doctor.DoctorModels.DoctorAssignment;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
@@ -35,6 +39,7 @@ import com.carelink.inpatient.interfaces.rest.PageResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.session.SqlSession;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -64,9 +69,51 @@ public class AdmissionApplicationService {
     private final SqlSession sqlSession;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private final BedAllocationService bedAllocationService;
+    private final DoctorAssignmentService doctorAssignmentService;
     private final AtomicInteger sequences = new AtomicInteger();
     private final String nodeToken;
 
+    /** Spring 注入完整依赖（含申请接收时的床位预留/医生指派编排服务）。 */
+    @Autowired
+    public AdmissionApplicationService(
+            InpatientApplicationMapper applicationMapper,
+            InpatientEncounterMapper encounterMapper,
+            CareLevelMapper careLevelMapper,
+            RoomTypeMapper roomTypeMapper,
+            WardMapper wardMapper,
+            BedMapper bedMapper,
+            StaffPort staffPort,
+            PatientPort patientPort,
+            OutpatientPort outpatientPort,
+            IdempotencyGuard idempotencyGuard,
+            ObjectMapper objectMapper,
+            SqlSession sqlSession,
+            Clock clock,
+            PlatformTransactionManager transactionManager,
+            BedAllocationService bedAllocationService,
+            DoctorAssignmentService doctorAssignmentService
+    ) {
+        this.applicationMapper = applicationMapper;
+        this.encounterMapper = encounterMapper;
+        this.careLevelMapper = careLevelMapper;
+        this.roomTypeMapper = roomTypeMapper;
+        this.wardMapper = wardMapper;
+        this.bedMapper = bedMapper;
+        this.staffPort = staffPort;
+        this.patientPort = patientPort;
+        this.outpatientPort = outpatientPort;
+        this.idempotencyGuard = idempotencyGuard;
+        this.objectMapper = objectMapper;
+        this.sqlSession = sqlSession;
+        this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.bedAllocationService = bedAllocationService;
+        this.doctorAssignmentService = doctorAssignmentService;
+        this.nodeToken = AdmissionRules.nodeToken(new SecureRandom());
+    }
+
+    /** 兼容既有单元测试直接构造（旧 accept 路径不依赖床位/医生编排服务）。 */
     public AdmissionApplicationService(
             InpatientApplicationMapper applicationMapper,
             InpatientEncounterMapper encounterMapper,
@@ -83,21 +130,9 @@ public class AdmissionApplicationService {
             Clock clock,
             PlatformTransactionManager transactionManager
     ) {
-        this.applicationMapper = applicationMapper;
-        this.encounterMapper = encounterMapper;
-        this.careLevelMapper = careLevelMapper;
-        this.roomTypeMapper = roomTypeMapper;
-        this.wardMapper = wardMapper;
-        this.bedMapper = bedMapper;
-        this.staffPort = staffPort;
-        this.patientPort = patientPort;
-        this.outpatientPort = outpatientPort;
-        this.idempotencyGuard = idempotencyGuard;
-        this.objectMapper = objectMapper;
-        this.sqlSession = sqlSession;
-        this.clock = clock;
-        this.transactionTemplate = new TransactionTemplate(transactionManager);
-        this.nodeToken = AdmissionRules.nodeToken(new SecureRandom());
+        this(applicationMapper, encounterMapper, careLevelMapper, roomTypeMapper, wardMapper, bedMapper,
+                staffPort, patientPort, outpatientPort, idempotencyGuard, objectMapper, sqlSession, clock,
+                transactionManager, null, null);
     }
 
     public AdmissionApplicationView create(String idempotencyKey, CreateApplicationCommand command) {
@@ -180,16 +215,44 @@ public class AdmissionApplicationService {
     }
 
     public AdmissionAcceptResult accept(String applicationId, String idempotencyKey, AcceptApplicationCommand command) {
-        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.HEAD_NURSE);
         long id = AdmissionRules.requiredId(applicationId, "申请单编号");
         AcceptApplicationCommand safe = command == null ? new AcceptApplicationCommand(null, null, null) : command;
+        // 新安置路径（预留床位/指派医生/推荐）允许 HEAD_NURSE 或 CHIEF（超限加床仅 CHIEF 可由 reserve 校验放行）；
+        // 旧路径严格保持只允许 HEAD_NURSE。
+        boolean placementPath = Boolean.TRUE.equals(safe.reserveBed())
+                || AdmissionRules.blankToNull(safe.attendingDoctorId()) != null
+                || AdmissionRules.blankToNull(safe.bedRecommendationId()) != null
+                || AdmissionRules.blankToNull(safe.doctorRecommendationId()) != null;
+        AuthenticatedActor actor = placementPath
+                ? ActorContext.requireRole(RoleCode.HEAD_NURSE, RoleCode.CHIEF)
+                : ActorContext.requireRole(RoleCode.HEAD_NURSE);
         Long wardId = AdmissionRules.optionalId(safe.targetWardId(), "病区编号");
         Long bedId = AdmissionRules.optionalId(safe.preferredBedId(), "床位编号");
+        Long attendingDoctorId = AdmissionRules.optionalId(safe.attendingDoctorId(), "医生编号");
+        Long bedRecommendationId = AdmissionRules.optionalId(safe.bedRecommendationId(), "床位推荐编号");
+        Long doctorRecommendationId = AdmissionRules.optionalId(safe.doctorRecommendationId(), "医生推荐编号");
+        boolean reserveBed = Boolean.TRUE.equals(safe.reserveBed());
+        if (reserveBed) {
+            if (bedId == null) {
+                throw new DomainExceptions.ValidationException("预留床位必须同时指定有效床位（preferredBedId）");
+            }
+        }
+        if (bedRecommendationId != null && (!reserveBed || bedId == null)) {
+            throw new DomainExceptions.ValidationException("床位推荐编号必须与 reserveBed=true 及有效床位同时提供");
+        }
+        if (doctorRecommendationId != null && attendingDoctorId == null) {
+            throw new DomainExceptions.ValidationException("医生推荐编号必须与 attendingDoctorId 同时提供");
+        }
         return idempotencyGuard.execute(actor.userId(), "A-05:" + id, idempotencyKey, canonical(safe), () -> {
-            InpatientApplicationEntity entity = requireApplication(id);
-            requireStatus(entity, "SUBMITTED", "只有已提交的申请可以接收");
-            requirePlacement(entity.getTargetDepartmentId(), wardId, bedId);
-            return write(() -> acceptInTransaction(actor, entity, wardId, bedId));
+            if (!placementPath) {
+                // 旧路径：行为完全不变（preferredBedId 仅用于校验/取病区，不锁床）
+                InpatientApplicationEntity entity = requireApplication(id);
+                requireStatus(entity, "SUBMITTED", "只有已提交的申请可以接收");
+                requirePlacement(entity.getTargetDepartmentId(), wardId, bedId);
+                return write(() -> acceptInTransaction(actor, entity, wardId, bedId));
+            }
+            return write(() -> acceptWithPlacementInTransaction(
+                    actor, id, wardId, bedId, attendingDoctorId, bedRecommendationId, doctorRecommendationId, reserveBed));
         });
     }
 
@@ -307,6 +370,126 @@ public class AdmissionApplicationService {
         );
     }
 
+    /**
+     * 新接收路径（reserveBed=true 或传入医生/推荐字段）：同一事务内锁定申请→创建 PRE_ADMISSION encounter→
+     * 预留床位→指派医生→更新申请 ACCEPTED；任一步失败整笔回滚，application 仍 SUBMITTED 且无残留记录。
+     */
+    private AdmissionAcceptResult acceptWithPlacementInTransaction(
+            AuthenticatedActor actor,
+            long applicationId,
+            Long wardId,
+            Long bedId,
+            Long attendingDoctorId,
+            Long bedRecommendationId,
+            Long doctorRecommendationId,
+            boolean reserveBed
+    ) {
+        if (bedAllocationService == null || doctorAssignmentService == null) {
+            throw new IllegalStateException("住院安置编排服务未配置");
+        }
+        sqlSession.clearCache();
+        InpatientApplicationEntity application = applicationMapper.selectOne(
+                new LambdaQueryWrapper<InpatientApplicationEntity>()
+                        .eq(InpatientApplicationEntity::getId, applicationId)
+                        .last("FOR UPDATE"));
+        if (application == null) {
+            throw new DomainExceptions.ResourceNotFoundException("住院申请不存在");
+        }
+        requireStatus(application, "SUBMITTED", "只有已提交的申请可以接收");
+        Long live = encounterMapper.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
+                .eq(InpatientEncounterEntity::getApplicationId, application.getId())
+                .ne(InpatientEncounterEntity::getStatus, "CANCELLED"));
+        if (live != null && live > 0) {
+            throw new DomainExceptions.StateConflictException("该申请已生成住院记录");
+        }
+        Long resolvedWardId = null;
+        if (bedId != null || wardId != null) {
+            resolvedWardId = requirePlacement(application.getTargetDepartmentId(), wardId, bedId);
+        }
+        LocalDateTime now = AdmissionRules.utcNow(clock);
+        Long actorId = AdmissionRules.actorId(actor);
+        InpatientEncounterEntity encounter = new InpatientEncounterEntity();
+        encounter.setVersion(0);
+        encounter.setApplicationId(application.getId());
+        encounter.setPatientId(application.getPatientId());
+        encounter.setSourceVisitId(application.getSourceVisitId());
+        encounter.setAdmittingDepartmentId(application.getTargetDepartmentId());
+        encounter.setWardId(resolvedWardId);
+        encounter.setCareLevelId(application.getExpectedCareLevelId());
+        encounter.setAdmissionType(AdmissionRules.admissionType(application.getSourceType()));
+        encounter.setAdmissionDiagnosisCode(application.getPreliminaryDiagnosisCode());
+        encounter.setAdmissionDiagnosisName(application.getPreliminaryDiagnosisName());
+        encounter.setStatus("PRE_ADMISSION");
+        encounter.setInsuranceType(application.getInsuranceType());
+        encounter.setSeverity(application.getSeverity() == null ? "STABLE" : application.getSeverity());
+        encounter.setSourceRegistrationId(application.getSourceRegistrationId());
+        encounter.setCreatedBy(actorId);
+        encounter.setUpdatedBy(actorId);
+        AdmissionRules.insertRetryingNumber(
+                () -> {
+                    encounter.setId(null);
+                    encounter.setInpatientNo(AdmissionRules.inpatientNo(
+                            clock.instant(), nodeToken, sequences.incrementAndGet()));
+                },
+                () -> encounterMapper.insert(encounter),
+                encounter::getInpatientNo,
+                "住院号已存在",
+                "该申请已生成住院记录"
+        );
+
+        String finalWardId = AdmissionRules.text(resolvedWardId);
+        String finalRoomId = null;
+        String finalBedId = null;
+        String bedAssignmentId = null;
+        String doctorAssignmentId = null;
+        if (reserveBed && bedId != null) {
+            BedAssignment reservation = bedAllocationService.reserveForApplication(
+                    encounter.getId(),
+                    bedId,
+                    AdmissionRules.text(bedRecommendationId),
+                    application.getId(),
+                    "入院接收预留床位");
+            finalWardId = firstNonBlank(reservation.wardId(), finalWardId);
+            finalRoomId = reservation.roomId();
+            finalBedId = reservation.bedId();
+            bedAssignmentId = reservation.assignmentId();
+        }
+        if (attendingDoctorId != null) {
+            DoctorAssignment assignment = doctorAssignmentService.assignForApplication(
+                    encounter.getId(),
+                    attendingDoctorId,
+                    "ATTENDING",
+                    AdmissionRules.text(doctorRecommendationId),
+                    application.getId(),
+                    actorId);
+            doctorAssignmentId = assignment.assignmentId();
+        }
+        application.setStatus("ACCEPTED");
+        application.setCurrentEncounterId(encounter.getId());
+        application.setAcceptedAt(now);
+        application.setAcceptedBy(actorId);
+        application.setUpdatedBy(actorId);
+        touch(application);
+        return new AdmissionAcceptResult(
+                AdmissionRules.text(application.getId()),
+                application.getApplyNo(),
+                "ACCEPTED",
+                encounter.getInpatientNo(),
+                AdmissionRules.text(encounter.getId()),
+                "PRE_ADMISSION",
+                finalWardId,
+                finalRoomId,
+                finalBedId,
+                bedAssignmentId,
+                AdmissionRules.text(attendingDoctorId),
+                doctorAssignmentId
+        );
+    }
+
+    private static String firstNonBlank(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
     private AdmissionAcceptResult acceptInTransaction(
             AuthenticatedActor actor,
             InpatientApplicationEntity application,
@@ -389,10 +572,27 @@ public class AdmissionApplicationService {
             if (!"PRE_ADMISSION".equals(encounter.getStatus())) {
                 throw new DomainExceptions.StateConflictException("住院记录已不是预住院，不能取消");
             }
-            encounter.setStatus("CANCELLED");
-            encounter.setCloseReason(AdmissionRules.clip(reason, 255));
-            encounter.setUpdatedBy(AdmissionRules.actorId(actor));
-            PersistenceFailures.update(() -> encounterMapper.updateById(encounter), "住院记录更新冲突");
+            Long actorId = AdmissionRules.actorId(actor);
+            // 取消已接收申请时同步释放预留床位并结束 ACTIVE 医生分配，避免床位/医生关系泄漏（同一事务）。
+            if (bedAllocationService != null) {
+                bedAllocationService.releaseForCancelledEncounter(encounter.getId(), actorId, "取消入院申请释放预留床位");
+            }
+            if (doctorAssignmentService != null) {
+                doctorAssignmentService.endActiveAssignmentsForEncounter(
+                        encounter.getId(), actorId, AdmissionRules.utcNow(clock));
+            }
+            sqlSession.clearCache();
+            InpatientEncounterEntity current = encounterMapper.selectById(encounter.getId());
+            if (current == null) {
+                throw new DomainExceptions.ResourceNotFoundException("关联住院记录不存在");
+            }
+            if (!"PRE_ADMISSION".equals(current.getStatus())) {
+                throw new DomainExceptions.StateConflictException("住院记录已不是预住院，不能取消");
+            }
+            current.setStatus("CANCELLED");
+            current.setCloseReason(AdmissionRules.clip(reason, 255));
+            current.setUpdatedBy(actorId);
+            PersistenceFailures.update(() -> encounterMapper.updateById(current), "住院记录更新冲突");
         }
         return reload(entity.getId());
     }
