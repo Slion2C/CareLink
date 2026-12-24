@@ -26,7 +26,7 @@ public final class AiToolCatalog {
 
     private static final List<ToolDescriptor> TOOLS = List.of(
             tool("get_patient_context",
-                    "读取当前住院患者上下文（基本信息、住院号/状态/诊断、病区/房间/床位、科室、主管医护与过敏状态/过敏项）",
+                    "读取当前住院患者上下文：基本信息、住院号/状态/入院诊断、病区/房间/床位、科室、主管医护与过敏状态/过敏项，以及临床概览（最新生命体征-来源病历体格检查文本、近期病情变化/病历摘要、执行中有效医嘱与用药、检验检查条目与来源/是否核实、危急值）；生命体征非实时监护数据，未记录项明确提示",
                     "READ", false, List.of("encounterId"), List.of()),
             tool("get_outpatient_history",
                     "若住院记录关联来源挂号单，读取挂号单编号/状态/科室摘要；无来源返回空（不返回完整门诊病历）",
@@ -38,7 +38,7 @@ public final class AiToolCatalog {
                     "读取住院记录状态为 ACTIVE 的有效医嘱项目及执行计划统计（不含其他状态医嘱）",
                     "READ", false, List.of("encounterId"), List.of()),
             tool("get_diagnostic_results",
-                    "读取检验/检查结果条目、来源标签与是否已核实（不返回报告原文/数值）",
+                    "读取检验/检查结果条目、来源标签与是否已核实，并附当前住院记录最近危急值（项目、结果、参考范围、来源、状态）；不返回报告原文",
                     "READ", false, List.of("encounterId"), List.of()),
             tool("get_drug_info",
                     "读取药品知识提示（不替代过敏校验与药房相互作用校验；以实际实现为准）",

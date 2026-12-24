@@ -174,10 +174,12 @@ public class AssistantChatService {
                     "/orders");
         }));
         register(new ToolDef("patient_info",
-                "读取当前选中患者的基本信息、住院号、在院状态、入院诊断、病区/房间/床位位置、主管医护编号、过敏状态与过敏项；回答“住在哪个床位/哪个病区/住院号/什么诊断”等",
+                "读取当前选中患者的基本信息、住院号/在院状态、入院诊断、病区/房间/床位位置、主管医护编号、过敏状态与过敏项，并提供临床概览：最新生命体征（来源病历体格检查文本，非实时监护）、近期病情变化/病历摘要、当前执行中有效医嘱与用药、检验检查条目（含来源与是否核实）及危急值；仅返回已授权脱敏数据，未记录项明确提示，不替代床旁评估与医生判断",
                 PATIENT_READ_ROLES,
                 List.of("患者信息", "基本信息", "过敏信息", "过敏状态", "过敏史", "床位", "病区", "病房",
-                        "住在哪", "住哪", "哪个床", "床号", "住院号", "住院位置", "主管医生", "管床医生"),
+                        "住在哪", "住哪", "哪个床", "床号", "住院号", "住院位置", "主管医生", "管床医生",
+                        "生命体征", "体征", "体温", "血压", "心率", "脉搏", "呼吸", "血氧", "病情",
+                        "严重程度", "病情变化", "临床概览", "危急值"),
                 (actor, message, request) -> patientInfo(actor, message, request)));
         register(new ToolDef("patient_emr",
                 "读取当前选中患者最近 5 份非 VOID 电子病历（含住院与门诊，草稿/待签/已签名/已归档状态）的日期、类型、状态和脱敏摘要（每条最多 220 字）；完整病历需到电子病历页查看，不返回完整原文",
@@ -190,7 +192,7 @@ public class AssistantChatService {
                 List.of("有效医嘱", "当前医嘱", "医嘱", "用药", "执行单"),
                 (actor, message, request) -> patientActiveOrders(actor, message, request)));
         register(new ToolDef("patient_diagnostics",
-                "读取当前选中患者的检验/检查结果条目：项目名称、来源标签 sourceLabel、是否已核实 verified，并附未核实风险提示；不返回具体数值、参考范围或报告原文",
+                "读取当前选中患者的检验/检查结果条目：项目名称、来源标签 sourceLabel、是否已核实 verified，并附未核实风险提示；同时返回当前住院记录最近危急值记录（项目/结果/参考范围/来源/状态），不返回报告原文与数值计算结论（危急值原文除外）",
                 PATIENT_READ_ROLES,
                 List.of("检验检查", "检查结果", "检验结果", "检验", "检查", "化验"),
                 (actor, message, request) -> patientDiagnostics(actor, message, request)));
@@ -896,11 +898,161 @@ public class AssistantChatService {
                             .append("）");
                 }
             }
+            appendClinicalOverview(reply, data);
             return new ToolResult(
                     composePatientAnswer(actor, message, "patient_info", data, reply.toString()), null, null);
         } catch (RuntimeException ex) {
             return new ToolResult("无法读取该患者信息，请确认已选择当前有权限的患者。", null, null);
         }
+    }
+
+    private static void appendClinicalOverview(StringBuilder reply, Map<String, Object> data) {
+        Map<String, Object> overview = mapOf(data.get("clinicalOverview"));
+        Map<String, Object> vitalSigns = mapOf(overview.get("vitalSigns"));
+        Object availableRaw = vitalSigns.get("available");
+        boolean vitalAvailable = Boolean.TRUE.equals(availableRaw)
+                || "true".equalsIgnoreCase(String.valueOf(availableRaw));
+        String vitalText = textOf(vitalSigns.get("text"));
+        reply.append("\n- 生命体征：");
+        if (vitalAvailable && vitalText != null) {
+            reply.append(vitalText);
+            String recordTitle = textOf(vitalSigns.get("recordTitle"));
+            String recordDate = textOf(vitalSigns.get("recordDate"));
+            String note = textOf(vitalSigns.get("note"));
+            if (recordTitle != null || recordDate != null || note != null) {
+                reply.append("（来源：");
+                List<String> sourceParts = new ArrayList<>();
+                if (recordTitle != null) sourceParts.add(recordTitle);
+                if (recordDate != null) sourceParts.add(recordDate);
+                reply.append(String.join(" ", sourceParts));
+                if (note != null) {
+                    if (!sourceParts.isEmpty()) reply.append("；");
+                    reply.append(note);
+                }
+                reply.append("）");
+            }
+        } else {
+            reply.append("当前住院病历未记录生命体征/体格检查（非实时床旁监护）");
+        }
+
+        String progress = latestProgressText(overview);
+        reply.append("\n- 病情变化：").append(progress == null || progress.isBlank()
+                ? "暂无住院病程记录" : progress);
+
+        List<Map<String, Object>> medications = listOfMaps(overview.get("medications"));
+        reply.append("\n- 当前用药：");
+        if (medications.isEmpty()) {
+            reply.append("当前无执行中用药医嘱");
+        } else {
+            List<String> medParts = new ArrayList<>();
+            for (Map<String, Object> med : medications) {
+                String itemName = firstNonBlank(textOf(med.get("itemName")), "未命名药品");
+                String dosage = textOf(med.get("dosage"));
+                String dosageUnit = textOf(med.get("dosageUnit"));
+                String frequency = textOf(med.get("frequencyCode"));
+                String route = textOf(med.get("routeCode"));
+                List<String> details = new ArrayList<>();
+                if (dosage != null) {
+                    String normalizedDosage = dosage.toLowerCase(java.util.Locale.ROOT);
+                    String normalizedUnit = dosageUnit == null ? "" : dosageUnit.toLowerCase(java.util.Locale.ROOT);
+                    if (dosageUnit != null && !normalizedUnit.isEmpty() && !normalizedDosage.contains(normalizedUnit)) {
+                        details.add(dosage + " " + dosageUnit);
+                    } else {
+                        details.add(dosage);
+                    }
+                }
+                if (frequency != null) details.add(frequency);
+                if (route != null) details.add(route);
+                medParts.add(details.isEmpty() ? itemName : itemName + "（" + String.join("，", details) + "）");
+            }
+            reply.append(String.join("、", medParts));
+        }
+
+        Map<String, Object> diagnostics = mapOf(overview.get("diagnostics"));
+        List<Map<String, Object>> labs = listOfMaps(diagnostics.get("labs"));
+        List<Map<String, Object>> exams = listOfMaps(diagnostics.get("exams"));
+        reply.append("\n- 检验检查：");
+        if (labs.isEmpty() && exams.isEmpty()) {
+            reply.append("暂无检验检查结果");
+        } else {
+            if (!labs.isEmpty()) {
+                List<String> labParts = new ArrayList<>();
+                for (Map<String, Object> lab : labs) {
+                    labParts.add(diagnosticEntryText(lab, "未命名检验"));
+                }
+                reply.append("检验: ").append(String.join("、", labParts));
+            }
+            if (!exams.isEmpty()) {
+                List<String> examParts = new ArrayList<>();
+                for (Map<String, Object> exam : exams) {
+                    examParts.add(diagnosticEntryText(exam, "未命名检查"));
+                }
+                if (!labs.isEmpty()) reply.append("；");
+                reply.append("检查: ").append(String.join("、", examParts));
+            }
+            String note = textOf(diagnostics.get("note"));
+            if (note != null) {
+                reply.append("；").append(note);
+            }
+        }
+
+        List<Map<String, Object>> criticalValues = listOfMaps(overview.get("criticalValues"));
+        reply.append("\n- 危急值：");
+        if (criticalValues.isEmpty()) {
+            reply.append("暂无危急值记录");
+        } else {
+            List<String> alertParts = new ArrayList<>();
+            for (Map<String, Object> alert : criticalValues) {
+                String itemName = firstNonBlank(textOf(alert.get("itemName")), "未知危急项");
+                String valueText = firstNonBlank(textOf(alert.get("valueText")), "未知结果");
+                String refRange = textOf(alert.get("refRange"));
+                String sourceType = firstNonBlank(textOf(alert.get("sourceType")), "未知来源");
+                String status = firstNonBlank(textOf(alert.get("status")), "未知状态");
+                StringBuilder part = new StringBuilder(itemName).append(' ').append(valueText).append("（");
+                if (refRange != null) part.append("参考 ").append(refRange).append("；");
+                part.append(sourceType).append("；状态 ").append(status).append("）");
+                alertParts.add(part.toString());
+            }
+            reply.append(String.join("；", alertParts));
+        }
+    }
+
+    private static String diagnosticEntryText(Map<String, Object> entry, String fallbackName) {
+        String itemName = firstNonBlank(textOf(entry.get("itemName")), fallbackName);
+        String sourceLabel = firstNonBlank(textOf(entry.get("sourceLabel")), "未知来源");
+        String verified = verifiedLabel(entry.get("verified"));
+        return itemName + "（来源 " + sourceLabel + "，" + verified + "）";
+    }
+
+    private static String latestProgressText(Map<String, Object> overview) {
+        Map<String, Object> latestRecord = mapOf(overview.get("latestRecord"));
+        Map<String, Object> sections = mapOf(latestRecord.get("sections"));
+        for (Map.Entry<String, Object> entry : sections.entrySet()) {
+            String normalized = normalizeSectionKey(entry.getKey());
+            if (normalized.contains("chiefcomplaint") || normalized.contains("presentillness")
+                    || normalized.contains("主诉") || normalized.contains("病情变化")) {
+                String text = textOf(entry.getValue());
+                if (text != null) {
+                    return text.length() > 220 ? text.substring(0, 220) + "…" : text;
+                }
+            }
+        }
+        List<Map<String, Object>> recent = listOfMaps(overview.get("recentRecords"));
+        if (!recent.isEmpty()) {
+            String summary = textOf(recent.get(0).get("summary"));
+            if (summary != null) {
+                return summary.length() > 220 ? summary.substring(0, 220) + "…" : summary;
+            }
+        }
+        return null;
+    }
+
+    private static String normalizeSectionKey(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        return raw.trim().toLowerCase(java.util.Locale.ROOT)
+                .replace("_", "").replace("-", "").replace(" ", "");
     }
 
     private static String locationText(Map<String, Object> data) {
@@ -1030,6 +1182,22 @@ public class AssistantChatService {
             reply.append("风险提示：结果未标注为已核实，不能作为已确认检验结果。");
             if (note != null && !note.isBlank()) {
                 reply.append("（").append(note).append("）");
+            }
+            List<Map<String, Object>> criticalValues = listOfMaps(data.get("criticalValues"));
+            reply.append("\n- 危急值：");
+            if (criticalValues.isEmpty()) {
+                reply.append("暂无危急值记录");
+            } else {
+                for (Map<String, Object> alert : criticalValues) {
+                    String itemName = firstNonBlank(textOf(alert.get("itemName")), "未知危急项");
+                    String valueText = firstNonBlank(textOf(alert.get("valueText")), "未知结果");
+                    String refRange = textOf(alert.get("refRange"));
+                    String sourceType = firstNonBlank(textOf(alert.get("sourceType")), "未知来源");
+                    String status = firstNonBlank(textOf(alert.get("status")), "未知状态");
+                    reply.append("\n  - ").append(itemName).append(' ').append(valueText).append("（");
+                    if (refRange != null) reply.append("参考 ").append(refRange).append("；");
+                    reply.append(sourceType).append("；状态 ").append(status).append("）");
+                }
             }
             return new ToolResult(
                     composePatientAnswer(actor, message, "patient_diagnostics", data, reply.toString()), null, null);

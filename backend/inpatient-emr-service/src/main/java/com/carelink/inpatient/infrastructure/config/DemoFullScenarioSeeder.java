@@ -92,6 +92,7 @@ public class DemoFullScenarioSeeder {
         seedCriticalValues(now);
         seedDischargeAndCharges(today, now);
         seedEmrSamples(today, now);
+        seedCopdEmrSamples(today, now);
         seedConfigAndRag(wardId, now);
         seedExtraNursingTasks(today, now);
         seedOutpatientExtras(today, now);
@@ -793,7 +794,7 @@ public class DemoFullScenarioSeeder {
         // 所有危急值时间均相对当前时间生成，确保任意时刻启动/重置后基线语义一致
         upsertCriticalValue(
                 "CVA-DEMO-001", e1, "IP-DEMO-001", "501-01", "PACS",
-                "胸部CT提示肺动脉主干栓塞", "肺动脉主干充盈缺损", "无",
+                "胸部CT示肺栓塞", "肺动脉主干充盈缺损", "无",
                 now.minusHours(3), now.minusHours(2), "UNACKED", 1,
                 null, null, null, now
         );
@@ -1077,6 +1078,48 @@ public class DemoFullScenarioSeeder {
         upsertArchive(
                 "ARC-DEMO-10004-1", archived.recordId(), archived.versionId(),
                 archived.hash(), now.minusDays(2).plusHours(3), now
+        );
+    }
+
+    private void seedCopdEmrSamples(LocalDate today, LocalDateTime now) {
+        Long e2 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-002");
+        if (e2 == null) {
+            return;
+        }
+        upsertEmrRecord(
+                e2, 10005L, "EMR-DEMO-INP-10005-ADM", "ADMISSION", "TPL_ADMISSION",
+                "入院记录（COPD急性加重）", today.minusDays(1), 1,
+                "SIGNED", "SIGNED", "ON_TIME",
+                "入院24小时内完成", shanghaiAt(today.minusDays(1), 9, 0).plusHours(24),
+                null, now.minusDays(1), DEMO_DOCTOR_ID, null,
+                "SIGNED", List.of(
+                        new DemoSection("chiefComplaint", "主诉", "咳嗽、咳痰伴气促加重 3 天。"),
+                        new DemoSection("presentIllness", "现病史",
+                                "患者 3 天前受凉后咳嗽、咳黄痰，伴活动后气促明显加重，夜间不能平卧，无胸痛及咯血。"),
+                        new DemoSection("pastHistory", "既往史",
+                                "慢性阻塞性肺疾病病史 4 年，既往有青霉素过敏史；否认高血压、糖尿病。"),
+                        new DemoSection("physicalExam", "体格检查",
+                                "体温 37.8℃，脉搏 96 次/分，呼吸 24 次/分，血压 142/86 mmHg，SpO2 92%（鼻导管吸氧 2L/min），双肺呼吸音粗，可闻及散在哮鸣音。"),
+                        new DemoSection("diagnosis", "初步诊断", "慢性阻塞性肺疾病急性加重（J44.1）"),
+                        new DemoSection("treatmentPlan", "诊疗计划",
+                                "予吸入支气管舒张剂、控制性氧疗，完善血气分析、血常规、胸部影像及电解质检查。")
+                ), now
+        );
+        upsertEmrRecord(
+                e2, 10005L, "EMR-DEMO-INP-10005-ROUND", "DAILY_COURSE", "TPL_FIRST_COURSE",
+                "日常病程记录（入院第2天）", today, 1,
+                "SIGNED", "SIGNED", "ON_TIME",
+                "日常24小时内完成", now.plusHours(8),
+                null, now, DEMO_DOCTOR_ID, null,
+                "SIGNED", List.of(
+                        new DemoSection("chiefComplaint", "病情变化",
+                                "患者气促较入院时减轻，咳嗽、咳痰减少，夜间可平卧。"),
+                        new DemoSection("physicalExam", "体格检查",
+                                "体温 37.3℃，脉搏 88 次/分，呼吸 20 次/分，血压 132/80 mmHg，SpO2 95%（鼻导管吸氧 2L/min），双肺呼吸音粗，哮鸣音较前减少。"),
+                        new DemoSection("diagnosis", "目前诊断", "慢性阻塞性肺疾病急性加重（J44.1）"),
+                        new DemoSection("treatmentPlan", "诊疗计划",
+                                "继续吸入支气管舒张剂及控制性氧疗，复查血钾 6.8 mmol/L 报危急值，待复核并请上级医师评估。")
+                ), now
         );
     }
 

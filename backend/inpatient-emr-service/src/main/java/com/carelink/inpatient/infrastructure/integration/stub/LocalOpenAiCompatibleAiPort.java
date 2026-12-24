@@ -362,6 +362,9 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
             case EMR_CHAT -> prompt.append("本次任务为临床 AI 助手对话（EMR_CHAT）。")
                     .append("当输入包含 question 与 toolData 时，只回答 question 所问的问题，仅依据 toolData 组织简明扼要的中文回答，不要复述与问题无关的字段；")
                     .append("toolData 未包含的信息明确说明未找到或需核实，不得编造；allergyStatus 为 UNKNOWN 时不得说无过敏；verified=false 或来源为 PROTOTYPE_SAMPLE 时必须标注未核实。\n")
+                    .append("当 toolData 含 clinicalOverview（vitalSigns/latestRecord/recentRecords/activeOrders/medications/diagnostics/criticalValues）时，基于这些字段回答病情、严重程度、用药、检验等问题；")
+                    .append("未记录字段明确说明未记录，不得编造；PROTOTYPE_SAMPLE 或 verified=false 标注未核实；criticalValues 出现 UNACKED 时提示危急值待处理/需及时核实；")
+                    .append("严重程度判断需客观列出异常指标并建议结合床旁评估，不得给出确定性诊断。\n")
                     .append("当输入仅包含 message（无 question）时，按 message 的对话或摘要要求处理，不要破坏现有对话与摘要。\n")
                     .append("输出 JSON 格式：{\"reply\":\"...\",\"warnings\":[]}；\"reply\" 字段填写面向医生的最终回答正文，warnings 列出不确定性。");
             default -> prompt.append("请输出符合当前临床场景的结构化 JSON 对象。");

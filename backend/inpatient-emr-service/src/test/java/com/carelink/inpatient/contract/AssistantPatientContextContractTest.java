@@ -1,5 +1,6 @@
 package com.carelink.inpatient.contract;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -125,11 +127,12 @@ class AssistantPatientContextContractTest {
         assertThat(orderReply).contains("头孢曲松钠").contains("心内科会诊");
         assertThat(orderReply).doesNotContain("阿托伐他汀钙片").doesNotContain("布洛芬缓释胶囊");
 
-        // 5. 检验检查结果：保留演示桩来源标记与未核实提示
+        // 5. 检验检查结果：保留演示桩来源标记与未核实提示，并附当前危急值
         String diagRes = chat(attending, "查看检验检查结果", e1);
         assertThat(objectMapper.readTree(diagRes).path("data").path("toolUsed").asText()).isEqualTo("patient_diagnostics");
         String diagReply = objectMapper.readTree(diagRes).path("data").path("reply").asText();
-        assertThat(diagReply).contains("PROTOTYPE_SAMPLE").contains("未核实").contains("风险提示");
+        assertThat(diagReply).contains("PROTOTYPE_SAMPLE").contains("未核实").contains("风险提示")
+                .contains("危急值").contains("胸部CT示肺栓塞").contains("UNACKED");
 
         // 6. UNKNOWN 过敏不得显示为“过敏项：无”
         String pre = encounterId("IP-DEMO-PRE-001");
@@ -248,5 +251,86 @@ class AssistantPatientContextContractTest {
         String badReply = objectMapper.readTree(badRes).path("data").path("reply").asText();
         assertThat(badReply).contains("无法读取");
         assertThat(badReply).doesNotContain("头孢曲松钠");
+    }
+
+    @Test
+    @DisplayName("patient_info 提供临床概览：生命体征、病情变化、用药、检验检查与危急值，与工具描述一致")
+    void patientInfoIncludesClinicalOverviewForSeverityQuestion() throws Exception {
+        String attending = loginAttending();
+        String e2 = encounterId("IP-DEMO-002");
+
+        // 1. 受控工具描述必须如实说明可读取临床概览（生命体征/病情变化/用药/检验检查/危急值）
+        MvcResult toolsRes = mockMvc.perform(get("/internal/inpatient/v1/ai/tools")
+                        .header("Authorization", attending))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode tools = objectMapper.readTree(toolsRes.getResponse().getContentAsString()).path("data");
+        String contextDescription = null;
+        for (JsonNode tool : tools) {
+            if ("get_patient_context".equals(tool.path("name").asText())) {
+                contextDescription = tool.path("description").asText();
+            }
+        }
+        assertThat(contextDescription).isNotBlank()
+                .contains("生命体征")
+                .contains("病情变化")
+                .contains("用药")
+                .contains("危急值");
+
+        // 2. 受控工具返回 clinicalOverview：最新生命体征、近期病程、有效用药、检验检查（未核实）与危急值
+        MvcResult toolRes = mockMvc.perform(post("/internal/inpatient/v1/ai/tools/get_patient_context:execute")
+                        .header("Authorization", attending)
+                        .header("Idempotency-Key", "idem-clinical-overview-10005")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"encounterId\":\"" + e2 + "\",\"args\":{\"encounterId\":\"" + e2 + "\"}}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String toolBody = toolRes.getResponse().getContentAsString();
+        assertThat(toolBody).doesNotContain("周过敏");
+        JsonNode result = objectMapper.readTree(toolBody).path("data").path("result");
+        JsonNode overview = result.path("clinicalOverview");
+        assertThat(overview.path("vitalSigns").path("available").asBoolean()).isTrue();
+        assertThat(overview.path("vitalSigns").path("text").asText())
+                .contains("体温 37.3℃").contains("SpO2 95%");
+        assertThat(overview.path("vitalSigns").path("source").asText()).isEqualTo("EMR_PHYSICAL_EXAM");
+        assertThat(overview.path("latestRecord").path("sections").path("chiefComplaint").asText())
+                .contains("气促较入院时减轻");
+        assertThat(overview.path("recentRecords").size()).isGreaterThanOrEqualTo(2);
+        assertThat(overview.path("activeOrders").toString()).contains("异丙托溴铵");
+        assertThat(overview.path("medications").toString()).contains("异丙托溴铵");
+        assertThat(overview.path("diagnostics").toString()).contains("PROTOTYPE_SAMPLE").contains("false");
+        assertThat(overview.path("criticalValues").toString())
+                .contains("血钾").contains("6.8").contains("UNACKED");
+
+        // 2.1 检验检查工具同样返回危急值（与描述一致，避免“检验检查+危急值”问题答未提供）
+        MvcResult diagToolRes = mockMvc.perform(post("/internal/inpatient/v1/ai/tools/get_diagnostic_results:execute")
+                        .header("Authorization", attending)
+                        .header("Idempotency-Key", "idem-clinical-diag-critical-10005")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"encounterId\":\"" + e2 + "\",\"args\":{\"encounterId\":\"" + e2 + "\"}}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode diagResult = objectMapper.readTree(diagToolRes.getResponse().getContentAsString())
+                .path("data").path("result");
+        assertThat(diagResult.path("criticalValues").toString())
+                .contains("血钾").contains("6.8").contains("UNACKED");
+        String diagChatRes = chat(attending, "查看检验检查结果", e2);
+        assertThat(objectMapper.readTree(diagChatRes).path("data").path("toolUsed").asText())
+                .isEqualTo("patient_diagnostics");
+        assertThat(objectMapper.readTree(diagChatRes).path("data").path("reply").asText())
+                .contains("危急值").contains("血钾").contains("6.8").contains("UNACKED");
+
+        // 3. 对话问“病情严重程度”走 patient_info，模板兜底也必须给出完整临床概览且不泄露姓名
+        String severityRes = chat(attending, "患者10005病情严重程度如何", e2);
+        JsonNode severityData = objectMapper.readTree(severityRes).path("data");
+        assertThat(severityData.path("toolUsed").asText()).isEqualTo("patient_info");
+        String reply = severityData.path("reply").asText();
+        assertThat(reply)
+                .contains("生命体征").contains("体温 37.3℃").contains("SpO2 95%")
+                .contains("病情变化").contains("气促较入院时减轻")
+                .contains("当前用药").contains("异丙托溴铵")
+                .contains("检验检查").contains("PROTOTYPE_SAMPLE").contains("未核实")
+                .contains("危急值").contains("血钾").contains("6.8").contains("UNACKED")
+                .doesNotContain("周过敏");
     }
 }

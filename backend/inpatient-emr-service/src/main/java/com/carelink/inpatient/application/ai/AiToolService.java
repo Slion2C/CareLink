@@ -33,6 +33,7 @@ import com.carelink.inpatient.infrastructure.integration.port.PharmacyPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiToolCallEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.CriticalValueAlertEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
@@ -45,6 +46,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.CriticalValueAlertMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrConflictMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
@@ -108,6 +110,7 @@ public class AiToolService {
     private final RagKnowledgeService ragKnowledgeService;
     private final OrderExecutionPlanMapper planMapper;
     private final EmrConflictMapper conflictMapper;
+    private final CriticalValueAlertMapper criticalValueAlertMapper;
     private final Clock clock;
     private final IdempotencyGuard idempotencyGuard;
     private final AiWrites writes;
@@ -134,6 +137,7 @@ public class AiToolService {
             RagKnowledgeService ragKnowledgeService,
             OrderExecutionPlanMapper planMapper,
             EmrConflictMapper conflictMapper,
+            CriticalValueAlertMapper criticalValueAlertMapper,
             Clock clock,
             IdempotencyGuard idempotencyGuard,
             AiWrites writes
@@ -159,6 +163,7 @@ public class AiToolService {
         this.ragKnowledgeService = ragKnowledgeService;
         this.planMapper = planMapper;
         this.conflictMapper = conflictMapper;
+        this.criticalValueAlertMapper = criticalValueAlertMapper;
         this.clock = clock;
         this.idempotencyGuard = idempotencyGuard;
         this.writes = writes;
@@ -345,7 +350,248 @@ public class AiToolService {
         body.put("bedStatus", bed == null ? null : bed.getStatus());
         body.put("attendingDoctorId", EmrIds.text(encounter.getAttendingDoctorId()));
         body.put("primaryNurseId", EmrIds.text(encounter.getPrimaryNurseId()));
+        body.put("clinicalOverview", clinicalOverview(actor, encounter, secrets));
         return body;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> clinicalOverview(
+            AuthenticatedActor actor,
+            InpatientEncounterEntity encounter,
+            List<String> secrets
+    ) {
+        Map<String, Object> overview = new LinkedHashMap<>();
+        String encounterText = EmrIds.text(encounter.getId());
+        Map<String, Object> overviewArgs = new LinkedHashMap<>();
+        overviewArgs.put("encounterId", encounterText);
+        ToolExecuteRequest overviewCommand = new ToolExecuteRequest(encounterText, overviewArgs, null);
+
+        List<EmrRecordEntity> records;
+        try {
+            LambdaQueryWrapper<EmrRecordEntity> recordQuery = new LambdaQueryWrapper<EmrRecordEntity>()
+                    .eq(EmrRecordEntity::getEncounterId, encounter.getId())
+                    .ne(EmrRecordEntity::getStatus, "VOID")
+                    .orderByDesc(EmrRecordEntity::getRecordDate)
+                    .orderByDesc(EmrRecordEntity::getId)
+                    .last("LIMIT 5");
+            if (encounter.getPatientId() != null) {
+                recordQuery.eq(EmrRecordEntity::getPatientId, encounter.getPatientId());
+            }
+            records = recordMapper.selectList(recordQuery);
+        } catch (RuntimeException ex) {
+            records = List.of();
+        }
+
+        Map<String, Object> vitalSigns = new LinkedHashMap<>();
+        vitalSigns.put("available", false);
+        vitalSigns.put("text", null);
+        vitalSigns.put("recordTitle", null);
+        vitalSigns.put("recordDate", null);
+        vitalSigns.put("source", "EMR_PHYSICAL_EXAM");
+        vitalSigns.put("note", "当前住院病历未记录生命体征/体格检查");
+        boolean vitalFound = false;
+
+        Map<String, Object> latestRecord = null;
+        List<Map<String, Object>> recentRecords = new ArrayList<>();
+        for (int index = 0; index < records.size(); index++) {
+            EmrRecordEntity record = records.get(index);
+            EmrRecordVersionEntity version = null;
+            try {
+                if (record.getCurrentVersionId() != null) {
+                    version = versionMapper.selectById(record.getCurrentVersionId());
+                }
+                if (version == null) {
+                    version = versionMapper.selectOne(new LambdaQueryWrapper<EmrRecordVersionEntity>()
+                            .eq(EmrRecordVersionEntity::getRecordId, record.getId())
+                            .orderByDesc(EmrRecordVersionEntity::getVersionNo)
+                            .last("LIMIT 1"));
+                }
+            } catch (RuntimeException ignored) {
+                version = null;
+            }
+            Map<String, String> rawSections = structuredSections(version, secrets);
+            Map<String, String> sections = new LinkedHashMap<>();
+            for (Map.Entry<String, String> entry : rawSections.entrySet()) {
+                sections.put(entry.getKey(), clip(EmrRedactor.redact(entry.getValue(), secrets), 300));
+            }
+            String title = redactOrNull(record.getTitle(), secrets);
+            String titleText = title == null ? "" : title;
+            String dateText = record.getRecordDate() == null ? null : record.getRecordDate().toString();
+            String rawSummary = version != null && version.getPlainText() != null && !version.getPlainText().isBlank()
+                    ? version.getPlainText()
+                    : record.getTitle();
+            String summary = clip(EmrRedactor.redact(rawSummary == null ? "" : rawSummary, secrets), 220);
+
+            Map<String, Object> recent = new LinkedHashMap<>();
+            recent.put("recordId", EmrIds.text(record.getId()));
+            recent.put("recordType", record.getRecordType());
+            recent.put("title", titleText);
+            recent.put("recordDate", dateText);
+            recent.put("status", record.getStatus());
+            recent.put("summary", summary);
+            recentRecords.add(recent);
+
+            if (index == 0) {
+                latestRecord = new LinkedHashMap<>();
+                latestRecord.put("recordId", EmrIds.text(record.getId()));
+                latestRecord.put("recordType", record.getRecordType());
+                latestRecord.put("title", titleText);
+                latestRecord.put("recordDate", dateText);
+                latestRecord.put("status", record.getStatus());
+                latestRecord.put("sections", sections);
+            }
+            if (!vitalFound) {
+                for (Map.Entry<String, String> entry : sections.entrySet()) {
+                    String normalized = normalizeAlias(entry.getKey());
+                    if (normalized.contains("physicalexam")
+                            || normalized.contains("vitalsigns")
+                            || normalized.contains("生命体征")
+                            || normalized.contains("体格检查")) {
+                        Map<String, Object> vital = new LinkedHashMap<>();
+                        vital.put("available", true);
+                        vital.put("text", clip(EmrRedactor.redact(entry.getValue(), secrets), 500));
+                        vital.put("recordTitle", titleText);
+                        vital.put("recordDate", dateText);
+                        vital.put("source", "EMR_PHYSICAL_EXAM");
+                        vital.put("note", "来源于病历体格检查文本，非实时床旁监护数据");
+                        vitalSigns = vital;
+                        vitalFound = true;
+                        break;
+                    }
+                }
+            }
+        }
+        overview.put("vitalSigns", vitalSigns);
+        overview.put("latestRecord", latestRecord);
+        overview.put("recentRecords", recentRecords);
+
+        List<Map<String, Object>> activeOrderRows = new ArrayList<>();
+        try {
+            Map<String, Object> active = activeOrders(actor, overviewCommand);
+            Object ordersObject = active.get("orders");
+            if (ordersObject instanceof List<?> list) {
+                for (Object item : list) {
+                    if (!(item instanceof Map<?, ?> map)) {
+                        continue;
+                    }
+                    Map<String, Object> orderCopy = new LinkedHashMap<>();
+                    orderCopy.put("orderId", map.get("orderId"));
+                    orderCopy.put("orderType", map.get("orderType"));
+                    List<String> redactedItems = new ArrayList<>();
+                    Object itemsObject = map.get("items");
+                    if (itemsObject instanceof List<?> rawItems) {
+                        for (Object rawItem : rawItems) {
+                            if (rawItem != null) {
+                                redactedItems.add(EmrRedactor.redact(String.valueOf(rawItem), secrets));
+                            }
+                        }
+                    }
+                    orderCopy.put("items", redactedItems);
+                    orderCopy.put("executionPlans", map.get("executionPlans"));
+                    activeOrderRows.add(orderCopy);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            activeOrderRows = new ArrayList<>();
+        }
+        overview.put("activeOrders", activeOrderRows);
+
+        List<Map<String, Object>> medications = new ArrayList<>();
+        try {
+            List<InpatientOrderEntity> activeOrders = orderMapper.selectList(
+                    new LambdaQueryWrapper<InpatientOrderEntity>()
+                            .eq(InpatientOrderEntity::getEncounterId, encounter.getId())
+                            .eq(InpatientOrderEntity::getStatus, "ACTIVE"));
+            for (InpatientOrderEntity order : activeOrders) {
+                List<OrderItemEntity> items = orderItemMapper.selectList(
+                        new LambdaQueryWrapper<OrderItemEntity>()
+                                .eq(OrderItemEntity::getOrderId, order.getId())
+                                .eq(OrderItemEntity::getItemType, "DRUG"));
+                for (OrderItemEntity item : items) {
+                    String itemStatus = item.getStatus();
+                    if (itemStatus != null && !itemStatus.isBlank() && !"ACTIVE".equalsIgnoreCase(itemStatus)) {
+                        continue;
+                    }
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("orderType", order.getOrderType());
+                    row.put("itemName", redactOrNull(item.getItemName(), secrets));
+                    row.put("dosage", redactOrNull(item.getDosage(), secrets));
+                    row.put("dosageUnit", item.getDosageUnit());
+                    row.put("frequencyCode", item.getFrequencyCode());
+                    row.put("routeCode", item.getRouteCode());
+                    medications.add(row);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            medications = new ArrayList<>();
+        }
+        overview.put("medications", medications);
+
+        Map<String, Object> diagnostics = new LinkedHashMap<>();
+        try {
+            Map<String, Object> rawDiagnostics = diagnostics(actor, overviewCommand);
+            diagnostics.put("labs", redactedDiagnosticRows(rawDiagnostics.get("labs"), secrets));
+            diagnostics.put("exams", redactedDiagnosticRows(rawDiagnostics.get("exams"), secrets));
+            diagnostics.put("note", rawDiagnostics.get("note"));
+        } catch (RuntimeException ignored) {
+            diagnostics.put("labs", List.of());
+            diagnostics.put("exams", List.of());
+            diagnostics.put("note", "结果未标注为已核实，不能作为已确认检验结果");
+        }
+        overview.put("diagnostics", diagnostics);
+        overview.put("criticalValues", queryCriticalValues(encounter.getId(), secrets));
+        return overview;
+    }
+
+    private static List<Map<String, Object>> redactedDiagnosticRows(Object rawRows, List<String> secrets) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (!(rawRows instanceof List<?> list)) {
+            return rows;
+        }
+        for (Object raw : list) {
+            if (!(raw instanceof Map<?, ?> map)) {
+                continue;
+            }
+            Map<String, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String key = String.valueOf(entry.getKey());
+                Object value = entry.getValue();
+                if (("itemName".equals(key) || "sourceLabel".equals(key)) && value instanceof String textValue) {
+                    value = EmrRedactor.redact(textValue, secrets);
+                }
+                copy.put(key, value);
+            }
+            rows.add(copy);
+        }
+        return rows;
+    }
+
+    private List<Map<String, Object>> queryCriticalValues(long encounterId, List<String> secrets) {
+        List<Map<String, Object>> criticalValues = new ArrayList<>();
+        try {
+            List<CriticalValueAlertEntity> alerts = criticalValueAlertMapper.selectList(
+                    new LambdaQueryWrapper<CriticalValueAlertEntity>()
+                            .eq(CriticalValueAlertEntity::getEncounterId, encounterId)
+                            .orderByDesc(CriticalValueAlertEntity::getReportedAt)
+                            .orderByDesc(CriticalValueAlertEntity::getId)
+                            .last("LIMIT 5"));
+            for (CriticalValueAlertEntity alert : alerts) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("alertNo", alert.getAlertNo());
+                row.put("sourceType", alert.getSourceType());
+                row.put("itemName", redactOrNull(alert.getItemName(), secrets));
+                row.put("valueText", redactOrNull(alert.getValueText(), secrets));
+                row.put("refRange", redactOrNull(alert.getRefRange(), secrets));
+                row.put("status", alert.getStatus());
+                row.put("reportedAt", alert.getReportedAt() == null
+                        ? null
+                        : alert.getReportedAt().atOffset(java.time.ZoneOffset.UTC).toString());
+                criticalValues.add(row);
+            }
+        } catch (RuntimeException ignored) {
+            criticalValues = new ArrayList<>();
+        }
+        return criticalValues;
     }
 
     private static String redactOrNull(String value, List<String> secrets) {
@@ -416,7 +662,18 @@ public class AiToolService {
                     "verified", exam.verified()
             ));
         }
-        return Map.of("labs", labs, "exams", exams, "note", "结果未标注为已核实，不能写成检验通过");
+        List<String> secrets;
+        try {
+            secrets = secretNames(encounterId);
+        } catch (RuntimeException ignored) {
+            secrets = List.of();
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("labs", labs);
+        body.put("exams", exams);
+        body.put("note", "结果未标注为已核实，不能作为已确认检验结果");
+        body.put("criticalValues", queryCriticalValues(encounterId, secrets));
+        return body;
     }
 
     private RedactedBody emrHistory(AuthenticatedActor actor, Map<String, Object> args) {
