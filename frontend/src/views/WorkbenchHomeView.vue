@@ -267,7 +267,7 @@ async function loadCriticalAlerts() {
     return
   }
   const settled = await Promise.allSettled(
-    wardIds.map((wardId) => listCriticalValues(wardId, { status: 'PENDING' })),
+    wardIds.map((wardId) => listCriticalValues(wardId, { status: 'UNACKED' })),
   )
   if (seq !== criticalAlertSeq) {
     return

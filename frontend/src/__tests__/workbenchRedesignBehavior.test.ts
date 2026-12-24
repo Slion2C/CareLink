@@ -519,7 +519,7 @@ describe('Inpatient workbench redesign behavior', () => {
     await vi.waitFor(() => {
       expect(bindings.workbench.encounters.value).toHaveLength(1)
       expect(bindings.workbench.wardBeds.value).toHaveLength(2)
-      expect(criticalSpy).toHaveBeenCalledWith('2001', { status: 'PENDING' })
+      expect(criticalSpy).toHaveBeenCalledWith('2001', { status: 'UNACKED' })
     })
 
     expect(admissionSpy).toHaveBeenCalledTimes(1)
@@ -557,7 +557,7 @@ describe('Inpatient workbench redesign behavior', () => {
     const bindings = mounted.bindings
     await vi.waitFor(() => {
       expect(bindings.criticalAlerts.value).toBe(1)
-      expect(criticalSpy).toHaveBeenCalledWith('2001', { status: 'PENDING' })
+      expect(criticalSpy).toHaveBeenCalledWith('2001', { status: 'UNACKED' })
     })
 
     const html = await renderWorkbenchReplay(bindings, pinia)

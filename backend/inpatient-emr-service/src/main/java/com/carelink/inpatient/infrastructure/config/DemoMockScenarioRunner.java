@@ -89,6 +89,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
     private final EmrRecordVersionMapper emrRecordVersionMapper;
     private final EmrTemplateMapper emrTemplateMapper;
     private final ExecutionTaskMapper executionTaskMapper;
+    private final DemoFullScenarioSeeder fullScenarioSeeder;
     private final ObjectMapper objectMapper;
 
     public DemoMockScenarioRunner(
@@ -110,6 +111,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             EmrRecordVersionMapper emrRecordVersionMapper,
             EmrTemplateMapper emrTemplateMapper,
             ExecutionTaskMapper executionTaskMapper,
+            DemoFullScenarioSeeder fullScenarioSeeder,
             ObjectMapper objectMapper
     ) {
         this.self = self;
@@ -130,6 +132,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         this.emrRecordVersionMapper = emrRecordVersionMapper;
         this.emrTemplateMapper = emrTemplateMapper;
         this.executionTaskMapper = executionTaskMapper;
+        this.fullScenarioSeeder = fullScenarioSeeder;
         this.objectMapper = objectMapper;
     }
 
@@ -145,23 +148,20 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
     @Transactional
     public void seedDemoScenarios() {
         demoSeedRunner.seed();
-        stubOutpatientPort.seedLocalDemoQueue(today());
-        seedDemoExamCatalog();
-        seedAllergyProfiles();
-        seedDemoInpatient();
-        seedDemoNursing();
-        seedDemoInpatientEmrRecords();
-        seedDemoHistoricalEmrRecords();
+        seedDemoScenarioBaseline();
     }
 
     @Transactional
     public void resetDemoQueue() {
-        stubOutpatientPort.seedLocalDemoQueue(today());
-        seedDemoNursing();
+        resetDemoScenarios();
     }
 
     @Transactional
     public void resetDemoScenarios() {
+        seedDemoScenarioBaseline();
+    }
+
+    private void seedDemoScenarioBaseline() {
         stubOutpatientPort.seedLocalDemoQueue(today());
         seedDemoExamCatalog();
         seedAllergyProfiles();
@@ -169,6 +169,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         seedDemoNursing();
         seedDemoInpatientEmrRecords();
         seedDemoHistoricalEmrRecords();
+        fullScenarioSeeder.seedAll();
     }
 
     /**
@@ -867,11 +868,15 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
                 .set(BedEntity::getUpdatedBy, DEMO_ACTOR_ID)
                 .set(BedEntity::getUpdatedAt, now));
 
-        Long activeAssignments = bedAssignmentMapper.selectCount(
+        // 按业务自然键（住院记录 + 床位 + ADMISSION）查重，禁止按 ACTIVE 状态计数导致释放后重置重复插入
+        BedAssignmentEntity existingAssignment = bedAssignmentMapper.selectOne(
                 new LambdaQueryWrapper<BedAssignmentEntity>()
                         .eq(BedAssignmentEntity::getEncounterId, encounter.getId())
-                        .eq(BedAssignmentEntity::getStatus, "ACTIVE"));
-        if (activeAssignments == null || activeAssignments == 0L) {
+                        .eq(BedAssignmentEntity::getBedId, bed.getId())
+                        .eq(BedAssignmentEntity::getAssignmentType, "ADMISSION")
+                        .orderByAsc(BedAssignmentEntity::getId)
+                        .last("LIMIT 1"));
+        if (existingAssignment == null) {
             BedAssignmentEntity assignment = new BedAssignmentEntity();
             assignment.setVersion(0);
             assignment.setEncounterId(encounter.getId());
@@ -883,7 +888,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             assignment.setReason("本地演示预置在院患者");
             assignment.setAssignedBy(DEMO_NURSE_ID);
             assignment.setReservedAt(now);
-            assignment.setStartedAt(now);
+            assignment.setStartedAt(encounter.getAdmissionTime() == null ? now : encounter.getAdmissionTime());
             assignment.setApprovalLevel("HEAD_NURSE");
             assignment.setCreatedBy(DEMO_NURSE_ID);
             assignment.setUpdatedBy(DEMO_NURSE_ID);
