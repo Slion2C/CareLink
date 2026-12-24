@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { apiGet, apiPost } from '@/api/client'
 import { fetchEmrPatients, type EmrPatientBox } from '@/api/emr'
 import { useAuthStore } from '@/stores/auth'
@@ -22,8 +22,24 @@ const sessions = ref<SessionInfo[]>([])
 const sessionId = ref('')
 const pendingAction = ref<AssistantAction | null>(null)
 const patients = ref<EmrPatientBox[]>([])
+const panelRef = ref<HTMLElement | null>(null)
+const panelPosition = ref<{ left: number; top: number } | null>(loadStoredPosition())
+const dragging = ref(false)
 const selectedEncounterId = ref(sessionStorage.getItem('ai-assistant-patient') || '')
 let chatSeq = 0
+let dragState: { offsetX: number; offsetY: number; width: number; height: number } | null = null
+let moveHandler: ((event: PointerEvent) => void) | null = null
+let endHandler: ((event: PointerEvent) => void) | null = null
+let resizeHandler: (() => void) | null = null
+const panelStyle = computed(() => {
+  if (panelPosition.value === null) return {}
+  return {
+    left: `${panelPosition.value.left}px`,
+    top: `${panelPosition.value.top}px`,
+    right: 'auto',
+    bottom: 'auto',
+  }
+})
 const selectedPatient = computed(
   () => patients.value.find((item) => item.encounterId === selectedEncounterId.value) || null,
 )
@@ -48,13 +64,149 @@ const quickPrompts = [
   '青霉素过敏能用头孢吗',
 ]
 
+function loadStoredPosition(): { left: number; top: number } | null {
+  try {
+    const raw = sessionStorage.getItem('ai-assistant-position')
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { left?: unknown; top?: unknown }
+    if (
+      parsed
+      && typeof parsed.left === 'number'
+      && typeof parsed.top === 'number'
+      && Number.isFinite(parsed.left)
+      && Number.isFinite(parsed.top)
+      && parsed.left >= 0
+      && parsed.top >= 0
+    ) {
+      return { left: parsed.left, top: parsed.top }
+    }
+  } catch {
+    // 非法持久化内容忽略，回退默认右下角定位
+  }
+  return null
+}
+
+function viewportSize() {
+  const width = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280
+  const height = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 800
+  return { width, height }
+}
+
+function panelSizeForViewport(expandedNow: boolean, vw: number, vh: number) {
+  if (expandedNow) {
+    return {
+      width: Math.max(0, Math.min(1040, vw - 48)),
+      height: Math.max(0, vh - 48),
+    }
+  }
+  return {
+    width: Math.max(0, Math.min(520, vw - 32)),
+    height: Math.max(0, Math.min(760, vh - 104)),
+  }
+}
+
+function clampedPosition(left: number, top: number, width: number, height: number) {
+  const viewport = viewportSize()
+  return {
+    left: Math.round(Math.min(Math.max(0, left), Math.max(0, viewport.width - width))),
+    top: Math.round(Math.min(Math.max(0, top), Math.max(0, viewport.height - height))),
+  }
+}
+
+function persistPosition(position: { left: number; top: number }) {
+  panelPosition.value = position
+  sessionStorage.setItem('ai-assistant-position', JSON.stringify(position))
+}
+
+function clampPositionToViewport() {
+  if (panelPosition.value === null) return
+  const viewport = viewportSize()
+  const size = panelSizeForViewport(expanded.value, viewport.width, viewport.height)
+  const next = clampedPosition(panelPosition.value.left, panelPosition.value.top, size.width, size.height)
+  persistPosition(next)
+}
+
+function onDragStart(event: PointerEvent) {
+  if (!event) return
+  if (typeof event.button === 'number' && event.button !== 0) return
+  if (typeof window !== 'undefined' && window.innerWidth <= 720) return
+  const target = event.target as { closest?: (selector: string) => unknown } | null
+  if (target?.closest?.('button, a, input, textarea, select, .el-select, .el-dropdown, .el-input, .el-button, [data-no-drag]')) {
+    return
+  }
+  event.preventDefault?.()
+  const viewport = viewportSize()
+  const rect = panelRef.value?.getBoundingClientRect?.()
+  const fallback = panelSizeForViewport(expanded.value, viewport.width, viewport.height)
+  const left = rect && Number.isFinite(rect.left) ? rect.left : viewport.width - fallback.width - 24
+  const top = rect && Number.isFinite(rect.top) ? rect.top : viewport.height - fallback.height - 24
+  const width = rect && Number.isFinite(rect.width) && rect.width > 0 ? rect.width : fallback.width
+  const height = rect && Number.isFinite(rect.height) && rect.height > 0 ? rect.height : fallback.height
+  dragState = {
+    offsetX: event.clientX - left,
+    offsetY: event.clientY - top,
+    width,
+    height,
+  }
+  dragging.value = true
+  moveHandler = (moveEvent: PointerEvent) => {
+    if (!dragState) return
+    const next = clampedPosition(
+      moveEvent.clientX - dragState.offsetX,
+      moveEvent.clientY - dragState.offsetY,
+      dragState.width,
+      dragState.height,
+    )
+    persistPosition(next)
+  }
+  endHandler = () => {
+    stopDragging()
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pointermove', moveHandler)
+    window.addEventListener('pointerup', endHandler)
+    window.addEventListener('pointercancel', endHandler)
+  }
+}
+
+function stopDragging() {
+  dragging.value = false
+  dragState = null
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    if (moveHandler) window.removeEventListener('pointermove', moveHandler)
+    if (endHandler) {
+      window.removeEventListener('pointerup', endHandler)
+      window.removeEventListener('pointercancel', endHandler)
+    }
+  }
+  moveHandler = null
+  endHandler = null
+}
+
+function resetPanelPosition() {
+  panelPosition.value = null
+  sessionStorage.removeItem('ai-assistant-position')
+}
+
 onMounted(async () => {
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    resizeHandler = () => clampPositionToViewport()
+    window.addEventListener('resize', resizeHandler)
+  }
   await loadPatients()
   const savedSession = sessionStorage.getItem('ai-assistant-session') || ''
   if (open.value) {
     await loadSessions()
     if (savedSession) await switchSession(savedSession)
   }
+})
+
+onBeforeUnmount(() => {
+  stopDragging()
+  if (resizeHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('resize', resizeHandler)
+  }
+  resizeHandler = null
 })
 
 async function loadPatients() {
@@ -135,6 +287,12 @@ function toggleOpen() {
 function toggleExpanded() {
   expanded.value = !expanded.value
   sessionStorage.setItem('ai-assistant-expanded', expanded.value ? '1' : '0')
+  if (panelPosition.value !== null) {
+    const viewport = viewportSize()
+    const size = panelSizeForViewport(expanded.value, viewport.width, viewport.height)
+    const next = clampedPosition(panelPosition.value.left, panelPosition.value.top, size.width, size.height)
+    persistPosition(next)
+  }
 }
 
 async function runAction() {
@@ -210,9 +368,18 @@ async function send() {
     <span>AI 助手</span>
     <span class="ai-fab__dot" aria-hidden="true"></span>
   </button>
-  <section v-if="open" class="ai-panel" :class="{ 'is-expanded': expanded }" role="dialog" aria-label="AI 临床助手" :aria-modal="false">
-    <header class="ai-panel__head">
-      <div class="ai-brand">
+  <section
+    v-if="open"
+    ref="panelRef"
+    class="ai-panel"
+    :class="{ 'is-expanded': expanded, 'is-dragging': dragging }"
+    :style="panelStyle"
+    role="dialog"
+    aria-label="AI 临床助手"
+    :aria-modal="false"
+  >
+    <header class="ai-panel__head" @pointerdown="onDragStart">
+      <div class="ai-brand" title="按住标题栏可拖动浮窗，双击还原位置" @dblclick="resetPanelPosition">
         <span class="ai-brand__icon" aria-hidden="true">✚</span>
         <div class="ai-brand__text">
           <strong>AI 临床助手</strong>
@@ -404,6 +571,21 @@ async function send() {
   padding: 14px 18px;
   border-bottom: 1px solid #e7eef3;
   background: linear-gradient(180deg, #ffffff 0%, #f7fbf9 100%);
+  cursor: grab;
+  touch-action: none;
+}
+.ai-panel.is-dragging {
+  user-select: none;
+}
+.ai-panel.is-dragging .ai-panel__head {
+  cursor: grabbing;
+}
+.ai-panel.is-dragging .ai-panel__body {
+  user-select: none;
+}
+.ai-panel__head .ai-history-select,
+.ai-panel__head button {
+  cursor: pointer;
 }
 .ai-brand {
   display: flex;
@@ -771,6 +953,10 @@ async function send() {
   .ai-panel,
   .ai-panel.is-expanded {
     inset: 8px;
+    left: 8px !important;
+    top: 8px !important;
+    right: 8px !important;
+    bottom: 8px !important;
     width: calc(100vw - 16px);
     height: calc(100vh - 16px);
     height: calc(100dvh - 16px);

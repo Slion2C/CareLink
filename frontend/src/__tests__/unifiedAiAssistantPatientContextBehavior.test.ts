@@ -93,6 +93,22 @@ function captureAssistant() {
   }
 }
 
+function installDragEnv(width: number, height: number) {
+  const handlers: Record<string, (event: any) => void> = {}
+  const fakeWindow = {
+    innerWidth: width,
+    innerHeight: height,
+    addEventListener: vi.fn((type: string, fn: (event: any) => void) => {
+      handlers[type] = fn
+    }),
+    removeEventListener: vi.fn((type: string) => {
+      delete handlers[type]
+    }),
+  }
+  vi.stubGlobal('window', fakeWindow)
+  return { fakeWindow, handlers }
+}
+
 function deferred<T>() {
   let resolve: (value: T) => void = () => undefined
   const promise = new Promise<T>((done) => { resolve = done })
@@ -191,6 +207,112 @@ describe('Unified AI Assistant patient context behavior', () => {
     bindings.toggleExpanded()
     expect(bindings.expanded.value).toBe(true)
     expect(storage.getItem('ai-assistant-expanded')).toBe('1')
+    unmount()
+  })
+
+  it('drags the floating panel by its header within viewport bounds and persists position', () => {
+    const { handlers } = installDragEnv(1280, 800)
+    const { bindings, unmount } = captureAssistant()
+    expect(bindings.panelPosition.value).toBeNull()
+    expect(bindings.panelStyle.value).toEqual({})
+    bindings.panelRef.value = {
+      getBoundingClientRect: () => ({ left: 736, top: 16, width: 520, height: 760 }),
+    }
+    const start = {
+      button: 0,
+      clientX: 800,
+      clientY: 40,
+      pointerId: 1,
+      target: { closest: () => null },
+      preventDefault: vi.fn(),
+    }
+    bindings.onDragStart(start)
+    expect(start.preventDefault).toHaveBeenCalled()
+    expect(typeof handlers.pointermove).toBe('function')
+
+    handlers.pointermove({ clientX: 300, clientY: 50, pointerId: 1 })
+    expect(bindings.panelPosition.value).toEqual({ left: 236, top: 26 })
+    expect(JSON.parse(storage.getItem('ai-assistant-position') || '{}')).toEqual({ left: 236, top: 26 })
+    expect(bindings.panelStyle.value).toMatchObject({
+      left: '236px',
+      top: '26px',
+      right: 'auto',
+      bottom: 'auto',
+    })
+
+    handlers.pointermove({ clientX: -5000, clientY: -5000, pointerId: 1 })
+    expect(bindings.panelPosition.value).toEqual({ left: 0, top: 0 })
+    handlers.pointermove({ clientX: 5000, clientY: 5000, pointerId: 1 })
+    expect(bindings.panelPosition.value).toEqual({ left: 760, top: 40 })
+
+    handlers.pointerup({ pointerId: 1 })
+    expect(handlers.pointermove).toBeUndefined()
+    expect(handlers.pointerup).toBeUndefined()
+
+    bindings.resetPanelPosition()
+    expect(bindings.panelPosition.value).toBeNull()
+    expect(bindings.panelStyle.value).toEqual({})
+    expect(storage.getItem('ai-assistant-position')).toBeNull()
+    unmount()
+  })
+
+  it('restores persisted drag position and ignores invalid stored positions', () => {
+    storage.setItem('ai-assistant-position', JSON.stringify({ left: 120, top: 64 }))
+    const first = captureAssistant()
+    expect(first.bindings.panelPosition.value).toEqual({ left: 120, top: 64 })
+    expect(first.bindings.panelStyle.value).toMatchObject({ left: '120px', top: '64px' })
+    first.unmount()
+
+    storage.setItem('ai-assistant-position', '{bad json')
+    const second = captureAssistant()
+    expect(second.bindings.panelPosition.value).toBeNull()
+    expect(second.bindings.panelStyle.value).toEqual({})
+    second.unmount()
+  })
+
+  it('ignores drag starts from header controls and on narrow viewports', () => {
+    const { handlers } = installDragEnv(1280, 800)
+    const { bindings, unmount } = captureAssistant()
+    bindings.panelRef.value = {
+      getBoundingClientRect: () => ({ left: 736, top: 16, width: 520, height: 760 }),
+    }
+    const controlEvent = {
+      button: 0,
+      clientX: 900,
+      clientY: 40,
+      pointerId: 1,
+      target: { closest: (selector: string) => (selector.includes('button') ? {} : null) },
+      preventDefault: vi.fn(),
+    }
+    bindings.onDragStart(controlEvent)
+    expect(controlEvent.preventDefault).not.toHaveBeenCalled()
+    expect(handlers.pointermove).toBeUndefined()
+
+    const narrow = installDragEnv(390, 844)
+    const headerEvent = {
+      button: 0,
+      clientX: 200,
+      clientY: 40,
+      pointerId: 1,
+      target: { closest: () => null },
+      preventDefault: vi.fn(),
+    }
+    bindings.onDragStart(headerEvent)
+    expect(headerEvent.preventDefault).not.toHaveBeenCalled()
+    expect(narrow.handlers.pointermove).toBeUndefined()
+    expect(bindings.panelPosition.value).toBeNull()
+    unmount()
+  })
+
+  it('clamps dragged position back into viewport when expanding the panel', () => {
+    installDragEnv(1280, 800)
+    storage.setItem('ai-assistant-position', JSON.stringify({ left: 700, top: 40 }))
+    const { bindings, unmount } = captureAssistant()
+    expect(bindings.panelPosition.value).toEqual({ left: 700, top: 40 })
+    bindings.expanded.value = false
+    bindings.toggleExpanded()
+    expect(bindings.expanded.value).toBe(true)
+    expect(bindings.panelPosition.value).toEqual({ left: 240, top: 40 })
     unmount()
   })
 
