@@ -32,7 +32,7 @@ class FlywaySchemaMigrationTest {
                         "WHERE TABLE_SCHEMA = SCHEMA() AND LOWER(TABLE_NAME) <> 'flyway_schema_history'",
                 String.class
         );
-        assertThat(tables).hasSize(48);
+        assertThat(tables).hasSize(50);
         assertThat(tables).contains(
                 "ward", "room_type", "room", "bed", "care_level",
                 "inpatient_application", "inpatient_encounter", "bed_assignment", "doctor_assignment", "ai_recommendation",

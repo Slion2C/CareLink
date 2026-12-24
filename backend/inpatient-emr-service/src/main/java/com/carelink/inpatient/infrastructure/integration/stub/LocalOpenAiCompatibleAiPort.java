@@ -51,6 +51,63 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
         this.objectMapper = objectMapper;
     }
 
+    /**
+     * 原生 Function Calling 协议：
+     * 请求带 tools[{type:function,function:{name,description,parameters}}] + tool_choice=auto，
+     * 模型返回 choices[0].message.tool_calls[0].function.{name,arguments}。
+     */
+    @Override
+    public AiToolCallResponse toolCall(AiToolCallRequest request) {
+        String apiKey = requireApiKey();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("model", modelName());
+        payload.put("temperature", 0);
+        payload.put("tool_choice", "auto");
+        List<Map<String, Object>> tools = new ArrayList<>();
+        for (AiToolDefinition tool : request.tools()) {
+            Map<String, Object> function = new LinkedHashMap<>();
+            function.put("name", tool.name());
+            function.put("description", tool.description());
+            function.put("parameters", tool.parametersSchema());
+            tools.add(Map.of("type", "function", "function", function));
+        }
+        payload.put("tools", tools);
+        payload.put("messages", List.of(
+                Map.of("role", "system", "content", "你是医疗平台助手。根据用户消息语义决定是否调用工具；不需要工具时直接回复。"),
+                Map.of("role", "user", "content", request.userMessage())));
+        String requestJson;
+        try {
+            requestJson = objectMapper.writeValueAsString(payload);
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ExternalServiceException("工具调用请求构造失败");
+        }
+        long timeoutMs = properties.getTimeoutMs() <= 0 ? 25000L : properties.getTimeoutMs();
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(timeoutMs)).build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofMillis(timeoutMs));
+        String rawResponse = RestClient.builder().requestFactory(requestFactory).build().post()
+                .uri(URI.create(endpointUrl()))
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(requestJson)
+                .retrieve()
+                .body(String.class);
+        try {
+            JsonNode root = objectMapper.readTree(rawResponse);
+            JsonNode message = root.path("choices").path(0).path("message");
+            JsonNode toolCalls = message.path("tool_calls");
+            if (!toolCalls.isArray() || toolCalls.isEmpty()) {
+                return new AiToolCallResponse(null, null, modelName());
+            }
+            JsonNode function = toolCalls.path(0).path("function");
+            String name = function.path("name").asText("");
+            JsonNode arguments = objectMapper.readTree(function.path("arguments").asText("{}"));
+            return new AiToolCallResponse(name.isBlank() ? null : name, arguments, modelName());
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ExternalServiceException("工具调用响应解析失败");
+        }
+    }
+
     @Override
     public AiStructuredResponse structured(AiStructuredRequest request) {
         String requestId = request == null ? null : request.requestId();

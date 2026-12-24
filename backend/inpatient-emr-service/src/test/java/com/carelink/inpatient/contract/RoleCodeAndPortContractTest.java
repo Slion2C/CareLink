@@ -71,7 +71,7 @@ class RoleCodeAndPortContractTest {
     }
 
     @Test
-    @DisplayName("AI 住院场景必须完整定义 7 个联合设计 sceneCode")
+    @DisplayName("AI 住院场景必须完整定义 8 个联合设计 sceneCode")
     void inpatientAiScenesMustMatchJointContract() {
         assertThat(AiPort.InpatientAiScene.values())
                 .extracting(Enum::name)
@@ -82,6 +82,7 @@ class RoleCodeAndPortContractTest {
                         "PATHWAY_RECOMMEND",
                         "ORDER_REVIEW",
                         "HANDOVER_SUMMARY",
+                        "NURSE_TASK_ASSIGN",
                         "EMR_CHAT"
                 );
     }

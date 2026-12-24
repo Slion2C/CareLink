@@ -18,6 +18,25 @@ public interface AiPort {
     AiStructuredResponse structured(AiStructuredRequest request);
 
     /**
+     * 原生 Function Calling：请求带 tools 定义，模型返回 tool_calls。
+     * 默认实现表示当前适配器不支持，调用方降级规则路由。
+     */
+    default AiToolCallResponse toolCall(AiToolCallRequest request) {
+        return null;
+    }
+
+    record AiToolDefinition(String name, String description, JsonNode parametersSchema) {
+    }
+
+    record AiToolCallRequest(String requestId, InpatientAiScene sceneCode, String userMessage,
+                             List<AiToolDefinition> tools) {
+    }
+
+    /** toolName 为空表示模型决定不调用工具。 */
+    record AiToolCallResponse(String toolName, JsonNode arguments, String modelVersion) {
+    }
+
+    /**
      * 联合设计冻结的 7 个住院 sceneCode。未注册场景不得调用。
      */
     enum InpatientAiScene {

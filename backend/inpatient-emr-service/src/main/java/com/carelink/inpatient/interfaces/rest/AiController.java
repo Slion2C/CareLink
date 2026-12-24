@@ -60,6 +60,18 @@ public class AiController {
         return ApiResponse.ok(assistantChat.openSession(sessionId), TraceContext.currentTraceId());
     }
 
+    @GetMapping("/ai/assistant/audit")
+    public ApiResponse<java.util.List<AssistantChatService.AuditEntry>> assistantAudit(
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "50") int limit
+    ) {
+        return ApiResponse.ok(assistantChat.auditLog(limit), TraceContext.currentTraceId());
+    }
+
+    @GetMapping("/ai/assistant/memory")
+    public ApiResponse<java.util.List<String>> assistantMemory() {
+        return ApiResponse.ok(assistantChat.longTermMemory(), TraceContext.currentTraceId());
+    }
+
     @PostMapping("/encounters/{encounterId}/ai/emr-generations")
     public ResponseEntity<ApiResponse<GenerationTask>> generate(
             @PathVariable String encounterId,

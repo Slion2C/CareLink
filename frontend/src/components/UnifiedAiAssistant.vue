@@ -1,20 +1,32 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { apiGet, apiPost } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
+import { useRouter } from 'vue-router'
 
 interface Turn { role: string; text: string }
-interface ChatReply { reply: string; toolUsed?: string | null; history: Turn[]; sessionId: string }
+interface AssistantAction { type: string; navigateTo: string; label: string; payload: Record<string, string> }
+interface ChatReply { reply: string; toolUsed?: string | null; history: Turn[]; sessionId: string; navigateTo?: string | null; action?: AssistantAction | null }
 interface SessionInfo { sessionId: string; title: string; turnCount: number }
 
 const auth = useAuthStore()
-const open = ref(false)
+const router = useRouter()
+const open = ref(sessionStorage.getItem('ai-assistant-open') === '1')
 const input = ref('')
 const loading = ref(false)
 const turns = ref<Turn[]>([])
 const bodyRef = ref<HTMLElement | null>(null)
 const sessions = ref<SessionInfo[]>([])
 const sessionId = ref('')
+const pendingAction = ref<AssistantAction | null>(null)
+
+onMounted(async () => {
+  const savedSession = sessionStorage.getItem('ai-assistant-session') || ''
+  if (open.value) {
+    await loadSessions()
+    if (savedSession) await switchSession(savedSession)
+  }
+})
 
 async function loadSessions() {
   try {
@@ -38,6 +50,20 @@ function newSession() {
   turns.value = []
 }
 
+function toggleOpen() {
+  open.value = !open.value
+  sessionStorage.setItem('ai-assistant-open', open.value ? '1' : '0')
+  if (open.value) void loadSessions()
+}
+
+async function runAction() {
+  if (!pendingAction.value) return
+  sessionStorage.setItem('ai-pending-prefill', JSON.stringify(pendingAction.value))
+  const target = pendingAction.value.navigateTo
+  pendingAction.value = null
+  await router.push(target)
+}
+
 async function scrollBottom() {
   await nextTick()
   if (bodyRef.value) bodyRef.value.scrollTop = bodyRef.value.scrollHeight
@@ -55,7 +81,12 @@ async function send() {
     const wardId = /^\d+$/.test(rawWard) ? rawWard : undefined
     const result = await apiPost<ChatReply>('/ai/assistant/chat', { message, wardId, sessionId: sessionId.value || undefined }, `assistant-${Date.now()}`)
     sessionId.value = result.sessionId
+    sessionStorage.setItem('ai-assistant-session', result.sessionId)
     void loadSessions()
+    pendingAction.value = result.action ?? null
+    if (result.navigateTo) {
+      await router.push(result.navigateTo)
+    }
     turns.value = result.history.length ? result.history : [...turns.value, { role: 'assistant', text: result.reply }]
   } catch {
     turns.value.push({ role: 'assistant', text: '助手暂时不可用，请稍后重试。' })
@@ -68,7 +99,7 @@ async function send() {
 </script>
 
 <template>
-  <button class="ai-fab" type="button" @click="open = !open; if (open) loadSessions()">AI 助手</button>
+  <button class="ai-fab" type="button" @click="toggleOpen">AI 助手</button>
   <section v-if="open" class="ai-panel">
     <header class="ai-panel__head">
       <strong>AI 助手</strong>
@@ -84,6 +115,7 @@ async function send() {
         {{ turn.text }}
       </div>
       <div v-if="loading" class="ai-msg assistant">思考中…</div>
+      <button v-if="pendingAction" class="ai-action-btn" type="button" @click="runAction">{{ pendingAction.label }}</button>
     </div>
     <footer class="ai-panel__foot">
       <el-input v-model="input" placeholder="输入问题，回车发送" @keyup.enter="send" />
@@ -103,5 +135,7 @@ async function send() {
 .ai-msg { max-width: 85%; padding: 10px 12px; border-radius: 12px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
 .ai-msg.user { align-self: flex-end; background: #dcf2e3; }
 .ai-msg.assistant { align-self: flex-start; background: #f1f5f9; }
+.ai-action-btn { align-self: flex-start; border: 1px solid #2e9e5b; background: #e8f7ee; color: #14532d; border-radius: 999px; padding: 8px 14px; cursor: pointer; font-size: 13px; }
+.ai-action-btn:hover { background: #d3f0dd; }
 .ai-panel__foot { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #eef2f5; }
 </style>

@@ -43,11 +43,22 @@ const reason = ref('')
 const patientKeyword = ref('')
 const wardFilter = ref('')
 const openingEncounterId = ref<string | null>(null)
-const batchText = ref('')
+const batchText = ref(sessionStorage.getItem('ai-pending-prefill') ? '' : '')
 const batchParsing = ref(false)
 const batchConfirming = ref(false)
 const batchIntent = ref<IntentResult | null>(null)
 const batchSelected = ref<string[]>([])
+function consumeAiPrefill() {
+  const raw = sessionStorage.getItem('ai-pending-prefill')
+  if (!raw) return
+  try {
+    const action = JSON.parse(raw)
+    if (action?.payload?.form !== 'batch-orders') return
+    sessionStorage.removeItem('ai-pending-prefill')
+    batchText.value = action.payload.batchText || ''
+  } catch { /* 忽略 */ }
+}
+
 async function parseBatch() {
   if (!selectedEncounter.value) return
   batchParsing.value = true
@@ -452,6 +463,7 @@ function actions(order: Order) {
   )
 }
 
+onMounted(() => { consumeAiPrefill() })
 onMounted(async () => {
   try {
     await orders.loadEncounters()

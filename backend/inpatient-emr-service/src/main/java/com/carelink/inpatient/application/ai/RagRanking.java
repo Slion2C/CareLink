@@ -159,8 +159,9 @@ public final class RagRanking {
                 matched++;
             }
         }
-        // 以查询覆盖率计分，长文档不被稀释；标签精确命中（过敏原/药名）加权
-        double overlap = matched / (double) queryTokens.size();
+        // 双向覆盖取高：查询覆盖率防长文档稀释，文档覆盖率保短规范召回；标签精确命中加权
+        double overlap = Math.max(matched / (double) queryTokens.size(),
+                matched / (double) docTokens.size());
         if (doc.tags() != null) {
             for (String tag : doc.tags()) {
                 if (tag != null && tag.length() >= 2 && queryTokens.contains(tag)) {

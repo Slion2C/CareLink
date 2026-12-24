@@ -32,7 +32,6 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
             "/api/inpatient/v1/health",
             "/api/inpatient/v1/demo-auth/**",
             "/api/inpatient/v1/outpatient-visits/**",
-            "/api/inpatient/v1/admission-applications",
             "/api/inpatient/v1/admission-applications/*/submit",
             "/api/inpatient/v1/exam-orders/**",
             "/api/inpatient/v1/exam-requests/**",
@@ -41,6 +40,7 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
             "/api/inpatient/v1/patients/*/allergies/**",
             "/api/inpatient/v1/consultations/*/ai/emr-generations",
             "/api/inpatient/v1/ai/emr-generations/**",
+            "/api/inpatient/v1/ai/assistant/**",
             "/api/inpatient/v1/emr-records/**",
             "/api/inpatient/v1/emr-conflicts/**",
             "/api/inpatient/v1/emr-exports/**",
@@ -100,6 +100,10 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
     }
 
     private boolean outpatientAllowed(String method, String path) {
+        // 门诊收住院：只允许创建入院申请，不允许查看住院申请列表
+        if ("POST".equalsIgnoreCase(method) && "/api/inpatient/v1/admission-applications".equals(path)) {
+            return true;
+        }
         if ("GET".equalsIgnoreCase(method)
                 && (CONFIG_EMR_TEMPLATES.equals(path)
                 || EMR_PATIENTS.equals(path)

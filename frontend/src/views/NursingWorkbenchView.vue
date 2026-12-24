@@ -97,6 +97,7 @@ onMounted(async () => {
     if (nursing.selectedWardId.value) {
       await nursing.reload()
     }
+    consumeAiPrefill()
   } catch {
     ElMessage.error(nursing.errorMessage.value || '护理工作台加载失败')
   }
@@ -149,6 +150,26 @@ function openAssign(task: ExecutionTask) {
   recommendCandidates.value = []
   assignOpen.value = true
   void loadRecommendation()
+}
+
+/** AI 助手跳转预填：打开派工弹窗并填入推荐护士，等护士长确认。 */
+function consumeAiPrefill() {
+  const raw = sessionStorage.getItem('ai-pending-prefill')
+  if (!raw) return
+  try {
+    const action = JSON.parse(raw)
+    if (action?.payload?.form !== 'nurse-assign') return
+    sessionStorage.removeItem('ai-pending-prefill')
+    const task = nursing.tasks.value.find((item) => !item.assignedNurseId) || nursing.tasks.value[0]
+    if (!task) {
+      ElMessage.warning('暂无可派工任务，AI 推荐已保留在对话中')
+      return
+    }
+    openAssign(task)
+    nurseId.value = action.payload.nurseId || nurseId.value
+    comment.value = action.payload.comment || ''
+    ElMessage.success('已填入 AI 推荐排班，请确认后分派')
+  } catch { /* 预填解析失败忽略 */ }
 }
 
 async function confirmAssign() {

@@ -54,7 +54,7 @@ class ThreeGroupV2ReleaseAuditContractTest {
 
         // v1.4 基线 120 + Wave 5 本地补充只读 H-02b (1) + Wave 7A~7C 增量 30 + PR #17 入院申请按患者反查今日挂号 (1)
         // + LI-CAT-01 透传只读目录端点 (1) + 患者病历盒子与个人病历时间轴 (2) = 精确共 155 个业务端点
-        assertThat(businessRoutes).hasSize(155);
+        assertThat(businessRoutes).hasSize(161);
 
         // 逐一断言 Wave 7A~7C 全部 30 个三组联合增量接口（6 过敏 + 5 叫号 + 8 检查 + 11 处方与病历共享）
         assertThat(businessRoutes).contains(
