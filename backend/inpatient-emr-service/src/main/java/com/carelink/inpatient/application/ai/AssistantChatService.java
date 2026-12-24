@@ -178,22 +178,22 @@ public class AssistantChatService {
                 PATIENT_READ_ROLES,
                 List.of("患者信息", "基本信息", "过敏信息", "过敏状态", "过敏史", "床位", "病区", "病房",
                         "住在哪", "住哪", "哪个床", "床号", "住院号", "住院位置", "主管医生", "管床医生"),
-                (actor, message, request) -> patientInfo(request)));
+                (actor, message, request) -> patientInfo(actor, message, request)));
         register(new ToolDef("patient_emr",
                 "读取当前选中患者最近 5 份非 VOID 电子病历（含住院与门诊，草稿/待签/已签名/已归档状态）的日期、类型、状态和脱敏摘要（每条最多 220 字）；完整病历需到电子病历页查看，不返回完整原文",
                 PATIENT_READ_ROLES,
                 List.of("病历摘要", "病历", "病史", "病程", "入院记录", "既往史"),
-                (actor, message, request) -> patientEmrSummary(request)));
+                (actor, message, request) -> patientEmrSummary(actor, message, request)));
         register(new ToolDef("patient_orders",
                 "读取当前选中患者状态为 ACTIVE（执行中）的医嘱：医嘱类型、项目名称、执行计划总数与各状态计数；不包含草稿、待校对、已驳回、已停止、已完成、已取消医嘱",
                 PATIENT_READ_ROLES,
                 List.of("有效医嘱", "当前医嘱", "医嘱", "用药", "执行单"),
-                (actor, message, request) -> patientActiveOrders(request)));
+                (actor, message, request) -> patientActiveOrders(actor, message, request)));
         register(new ToolDef("patient_diagnostics",
                 "读取当前选中患者的检验/检查结果条目：项目名称、来源标签 sourceLabel、是否已核实 verified，并附未核实风险提示；不返回具体数值、参考范围或报告原文",
                 PATIENT_READ_ROLES,
                 List.of("检验检查", "检查结果", "检验结果", "检验", "检查", "化验"),
-                (actor, message, request) -> patientDiagnostics(request)));
+                (actor, message, request) -> patientDiagnostics(actor, message, request)));
         register(new ToolDef("nurse_assignment_recommendation",
                 "仅护士长可用；根据当前病区候选护士待执行任务数、已完成数与工作量点数推荐承接新派工的护士及理由，返回跳转护理工作台并预填派工的动作（form=nurse-assign、nurseId、nurseName、comment）；需护士长在弹窗确认后才生效；无候选时明确提示暂无数据",
                 Set.of(RoleCode.HEAD_NURSE), List.of("派工", "分配", "派给谁", "排班"), (actor, message, request) -> {
@@ -833,7 +833,7 @@ public class AssistantChatService {
     // 患者上下文只读工具（复用 AiToolService，统一审计/脱敏/权限校验）
     // ---------------------------------------------------------------------
 
-    private ToolResult patientInfo(ChatRequest request) {
+    private ToolResult patientInfo(AuthenticatedActor actor, String message, ChatRequest request) {
         String encounterId = selectedEncounterId(request);
         if (encounterId == null) {
             return new ToolResult(NO_PATIENT_SELECTED, null, null);
@@ -896,7 +896,8 @@ public class AssistantChatService {
                             .append("）");
                 }
             }
-            return new ToolResult(reply.toString(), null, null);
+            return new ToolResult(
+                    composePatientAnswer(actor, message, "patient_info", data, reply.toString()), null, null);
         } catch (RuntimeException ex) {
             return new ToolResult("无法读取该患者信息，请确认已选择当前有权限的患者。", null, null);
         }
@@ -928,7 +929,7 @@ public class AssistantChatService {
         return ward + " / " + room + " / " + bed;
     }
 
-    private ToolResult patientEmrSummary(ChatRequest request) {
+    private ToolResult patientEmrSummary(AuthenticatedActor actor, String message, ChatRequest request) {
         String encounterId = selectedEncounterId(request);
         if (encounterId == null) {
             return new ToolResult(NO_PATIENT_SELECTED, null, null);
@@ -956,13 +957,14 @@ public class AssistantChatService {
                 }
             }
             reply.append("仅展示脱敏摘要，完整内容请到电子病历页查看。");
-            return new ToolResult(reply.toString(), null, null);
+            return new ToolResult(
+                    composePatientAnswer(actor, message, "patient_emr", data, reply.toString()), null, null);
         } catch (RuntimeException ex) {
             return new ToolResult("无法读取该患者病历摘要，请确认已选择当前有权限的患者。", null, null);
         }
     }
 
-    private ToolResult patientActiveOrders(ChatRequest request) {
+    private ToolResult patientActiveOrders(AuthenticatedActor actor, String message, ChatRequest request) {
         String encounterId = selectedEncounterId(request);
         if (encounterId == null) {
             return new ToolResult(NO_PATIENT_SELECTED, null, null);
@@ -993,13 +995,14 @@ public class AssistantChatService {
                     reply.append('\n');
                 }
             }
-            return new ToolResult(reply.toString().trim(), null, null);
+            return new ToolResult(
+                    composePatientAnswer(actor, message, "patient_orders", data, reply.toString().trim()), null, null);
         } catch (RuntimeException ex) {
             return new ToolResult("无法读取该患者当前有效医嘱，请确认已选择当前有权限的患者。", null, null);
         }
     }
 
-    private ToolResult patientDiagnostics(ChatRequest request) {
+    private ToolResult patientDiagnostics(AuthenticatedActor actor, String message, ChatRequest request) {
         String encounterId = selectedEncounterId(request);
         if (encounterId == null) {
             return new ToolResult(NO_PATIENT_SELECTED, null, null);
@@ -1028,9 +1031,37 @@ public class AssistantChatService {
             if (note != null && !note.isBlank()) {
                 reply.append("（").append(note).append("）");
             }
-            return new ToolResult(reply.toString(), null, null);
+            return new ToolResult(
+                    composePatientAnswer(actor, message, "patient_diagnostics", data, reply.toString()), null, null);
         } catch (RuntimeException ex) {
             return new ToolResult("无法读取该患者检验检查结果，请确认已选择当前有权限的患者。", null, null);
+        }
+    }
+
+    private String composePatientAnswer(
+            AuthenticatedActor actor,
+            String message,
+            String toolName,
+            Map<String, Object> data,
+            String fallback
+    ) {
+        try {
+            ObjectNode input = objectMapper.createObjectNode();
+            input.put("question", message == null ? "" : message);
+            input.put("toolName", toolName);
+            input.set("toolData", objectMapper.valueToTree(data));
+            AiPort.AiStructuredResponse response = aiPort.structured(new AiPort.AiStructuredRequest(
+                    TraceContext.currentTraceId(), AiPort.InpatientAiScene.EMR_CHAT, "1", input));
+            if (response == null || response.output() == null) {
+                return fallback;
+            }
+            String composed = structuredModelText(response.output());
+            if (composed.isBlank() || composed.contains("STUB")) {
+                return fallback;
+            }
+            return composed;
+        } catch (RuntimeException ex) {
+            return fallback;
         }
     }
 

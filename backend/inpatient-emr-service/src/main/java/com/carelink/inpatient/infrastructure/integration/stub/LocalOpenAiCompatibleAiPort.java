@@ -359,9 +359,11 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
                     .append("输出 JSON：{\"ranking\":[{\"doctorId\":\"候选ID\",\"reason\":\"匹配理由\"}],\"warnings\":[]}，只能使用输入 candidates 中的 doctorId。");
             case HANDOVER_SUMMARY -> prompt.append("本次任务为交班汇总（HANDOVER_SUMMARY）。输出 JSON 格式：{\"items\":[{\"encounterId\":\"...\",\"recommendation\":\"...\"}]}");
             case NURSE_TASK_ASSIGN -> prompt.append("本次任务为护士派工推荐（NURSE_TASK_ASSIGN）。根据候选护士待执行任务数、已完成数与工作量点数，结合任务描述排序：优先待执行少、工作量低者，避免过载，兼顾公平。只能使用输入候选 nurseId。输出 JSON：{\"ranking\":[{\"nurseId\":\"...\",\"reason\":\"...\"}],\"warnings\":[]}");
-            case EMR_CHAT -> prompt.append("本次任务为临床 AI 助手对话（EMR_CHAT）。请基于输入上下文用中文回答医生问题，")
-                    .append("输出 JSON 格式：{\"reply\":\"...\",\"warnings\":[]}。")
-                    .append("\"reply\" 字段填写面向医生的回答正文；信息不足时在 \"reply\" 中明确说明，并在 warnings 中列出不确定性，严禁编造。");
+            case EMR_CHAT -> prompt.append("本次任务为临床 AI 助手对话（EMR_CHAT）。")
+                    .append("当输入包含 question 与 toolData 时，只回答 question 所问的问题，仅依据 toolData 组织简明扼要的中文回答，不要复述与问题无关的字段；")
+                    .append("toolData 未包含的信息明确说明未找到或需核实，不得编造；allergyStatus 为 UNKNOWN 时不得说无过敏；verified=false 或来源为 PROTOTYPE_SAMPLE 时必须标注未核实。\n")
+                    .append("当输入仅包含 message（无 question）时，按 message 的对话或摘要要求处理，不要破坏现有对话与摘要。\n")
+                    .append("输出 JSON 格式：{\"reply\":\"...\",\"warnings\":[]}；\"reply\" 字段填写面向医生的最终回答正文，warnings 列出不确定性。");
             default -> prompt.append("请输出符合当前临床场景的结构化 JSON 对象。");
         }
         return prompt.toString();
