@@ -113,6 +113,84 @@ export function clampEmrBookPage(index: number, total: number): number {
   return Math.min(normalized, maxIndex)
 }
 
+export interface EmrRecordSeqScope {
+  encounterId?: string | null
+  registrationId?: string | null
+  recordType?: string | null
+  recordDate?: string | null
+}
+
+export interface EmrRecordSeqCandidate {
+  encounterId?: string | null
+  registrationId?: string | null
+  recordType?: string | null
+  recordDate?: string | null
+  recordSeq?: number | null
+}
+
+/** 支持直接传病历记录（editor.store.records）或时间轴条目（timeline 的 { record }）。 */
+export type EmrRecordSeqSource =
+  | EmrRecordSeqCandidate
+  | { record?: EmrRecordSeqCandidate | null }
+  | null
+  | undefined
+
+function normalizeRecordSeq(value: number | null | undefined): number {
+  const seq = Number(value)
+  return Number.isFinite(seq) && seq > 0 ? Math.floor(seq) : 1
+}
+
+/**
+ * 同日同类型病历的下一 recordSeq：
+ * 扫描多个来源（timelineStation.timeline 与 editor.store.records 等）中同 encounterId（住院）
+ * 或同 registrationId（门诊）、同 recordType、同 recordDate 的记录，取最大正整数 recordSeq
+ * （缺省视为 1）并返回 max + 1；无匹配记录返回 1。
+ * 后端缺省 recordSeq=1，同日同类型重复序号会触发唯一冲突，故新建时须自动递增。
+ */
+export function nextRecordSeqFor(
+  scope: EmrRecordSeqScope,
+  ...sources: ReadonlyArray<readonly EmrRecordSeqSource[] | null | undefined>
+): number {
+  const encounterId = String(scope.encounterId ?? '').trim()
+  const registrationId = String(scope.registrationId ?? '').trim()
+  const recordType = String(scope.recordType ?? '').trim()
+  const recordDate = String(scope.recordDate ?? '').trim()
+  if (!recordType || !recordDate) {
+    return 1
+  }
+  let maxSeq = 0
+  for (const source of sources) {
+    if (!source) {
+      continue
+    }
+    for (const entry of source) {
+      if (!entry) {
+        continue
+      }
+      const record: EmrRecordSeqCandidate = 'record' in entry
+        ? (entry.record ?? {})
+        : (entry as EmrRecordSeqCandidate)
+      const sameScope = encounterId
+        ? String(record.encounterId ?? '').trim() === encounterId
+        : (registrationId ? String(record.registrationId ?? '').trim() === registrationId : false)
+      if (!sameScope) {
+        continue
+      }
+      if (String(record.recordType ?? '').trim() !== recordType) {
+        continue
+      }
+      if (String(record.recordDate ?? '').trim() !== recordDate) {
+        continue
+      }
+      const seq = normalizeRecordSeq(record.recordSeq)
+      if (seq > maxSeq) {
+        maxSeq = seq
+      }
+    }
+  }
+  return maxSeq > 0 ? maxSeq + 1 : 1
+}
+
 export function filterEmrPatientBoxes(
   patients: readonly EmrPatientBox[],
   keyword: string | null | undefined,

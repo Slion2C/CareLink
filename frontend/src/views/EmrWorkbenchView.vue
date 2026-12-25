@@ -17,15 +17,30 @@ import {
   clampEmrBookPage,
   emrCategoryLabel,
   filterEmrPatientBoxes,
+  nextRecordSeqFor,
   recordStatusLabel,
 } from '@/components/emr/emrPatientTimeline'
 import { safeMessage } from '@/composables/clinicalAsync'
+import { useAllergy } from '@/composables/useAllergy'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useAiAssistantStore } from '@/stores/aiAssistant'
 import { useAuthStore } from '@/stores/auth'
 
 const { canEditEmr, canUseAiAssistant } = useRolePermissions()
+const { canSignInpatientEmr, canReviewAllergy } = useRolePermissions()
 const auth = useAuthStore()
+/** ALG-02 登记过敏史权限：沿用 canReviewAllergy（医生 + 护士/护士长，非 ADMIN/QC_OFFICER，与后端 requireClinical 一致）。 */
+const canCreateAllergy = computed(() => canReviewAllergy.value)
+/** ALG-03 复核过敏史权限：仅医生 DOCTOR/RESIDENT/ATTENDING/CHIEF 且非 ADMIN（与后端 review 的 isDoctor 一致）。 */
+const canConfirmAllergy = computed(() => {
+  const roles = auth.roles ?? []
+  if (roles.includes('ADMIN')) {
+    return false
+  }
+  return roles.some((role) => (
+    role === 'DOCTOR' || role === 'RESIDENT' || role === 'ATTENDING' || role === 'CHIEF'
+  ))
+})
 const lockedTrack = computed(() => auth.isOutpatientWorkspace
   ? 'OUTPATIENT'
   : auth.isInpatientWorkspace
@@ -39,8 +54,16 @@ const pageTitle = computed(() => {
 const route = useRoute()
 const router = useRouter()
 const routeEncounterId = () => (typeof route.query.encounterId === 'string' ? route.query.encounterId : '')
+const routeRecordId = () => {
+  const value = route.query.recordId
+  const raw = Array.isArray(value) ? value[0] : value
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+const focusedRecordId = computed(() => routeRecordId())
 const editor = useEmrEditor()
 const timelineStation = useEmrPatientTimeline(routeEncounterId)
+const allergyStation = useAllergy()
+const bookRef = ref<InstanceType<typeof EmrRecordBook> | null>(null)
 const assistant = useAiAssistantStore()
 const templateId = ref('')
 const title = ref('')
@@ -283,6 +306,12 @@ async function createRecord() {
   }
   const previousRecordId = editor.store.current?.recordId ?? ''
   try {
+    let recordScope = {
+      encounterId: '',
+      registrationId: editor.store.registrationId,
+      recordType: template.recordType,
+      recordDate: recordDate.value,
+    }
     if (editor.store.category === 'INPATIENT') {
       const box = timelineStation.patients.value.find((item) => item.encounterId === createEncounterId.value)
       if (!box) {
@@ -294,17 +323,28 @@ async function createRecord() {
         || timelineStation.selectedPatientId.value !== box.patientId) {
         await selectPatientBox(box)
       }
+      recordScope = {
+        encounterId: box.encounterId,
+        registrationId: '',
+        recordType: template.recordType,
+        recordDate: recordDate.value,
+      }
     }
+    // 同日同类型病历自动递增 recordSeq（后端缺省 1，会在同日同类型第二条时触发唯一冲突）
+    const recordSeq = nextRecordSeqFor(recordScope, timelineStation.timeline.value, editor.store.records)
     await editor.createRecord({
       templateId: template.templateId,
       recordType: template.recordType,
       title: title.value.trim(),
       recordDate: recordDate.value,
+      recordSeq,
       creationSource: 'MANUAL',
       patientId: patientId.value.trim(),
     })
     if (editor.store.current && editor.store.current.recordId !== previousRecordId) {
       createDialogOpen.value = false
+      // 创建成功后同步刷新病历书时间轴与患者列表（含最近病历/数量）
+      await refreshTimelineAndPatients()
     }
   } catch (error) {
     safeMessage('error', error instanceof Error ? error.message : '新建病历失败')
@@ -356,6 +396,145 @@ async function exportRecord() {
     await editor.exportCurrent(exportFormat.value)
   } catch (error) {
     safeMessage('error', error instanceof Error ? error.message : '导出失败')
+  }
+}
+
+interface InlineAllergyDraft {
+  allergenName: string
+  allergyType: string
+  severity: string
+  reaction: string
+}
+
+/**
+ * ALG-01～05 过敏史实际协议值（后端 AllergyService）：
+ * - purpose 仅接受 INPATIENT_RECORD（带 encounterId）/ NURSING / OUTPATIENT / INPATIENT_APPLICATION；
+ * - 复核决定 DECISIONS = CONFIRMED / EXCLUDED / PENDING / NONE_KNOWN
+ *   （确认无已知过敏 = NONE_KNOWN 且 allergyId 为空；确认待核条目 = CONFIRMED + allergyId）。
+ */
+const ALLERGY_PURPOSE = 'INPATIENT_RECORD'
+const ALLERGY_REVIEW_CONFIRM_NONE_KNOWN = 'NONE_KNOWN'
+const ALLERGY_REVIEW_CONFIRM_ITEM = 'CONFIRMED'
+
+function currentAllergyContext() {
+  const box = timelineStation.selectedPatient.value
+  const profile = timelineStation.allergyProfile.value
+  if (!box || !profile) {
+    return null
+  }
+  return { box, profile }
+}
+
+async function refreshTimelineAndPatients() {
+  await timelineStation.refreshSelected()
+  await timelineStation.loadPatients()
+}
+
+/**
+ * 第 1 页内联核实/登记过敏史后立即刷新时间轴与患者列表，
+ * 让第 1 页过敏状态、顶部患者卡片标签与目录红色预警同步更新/消除。
+ */
+async function confirmNoneKnownAllergy() {
+  // ALG-03 复核仅医生可调用（与后端 isDoctor 一致），护士/护士长不触发写接口
+  if (!canConfirmAllergy.value || allergyStation.submitting.value) {
+    return
+  }
+  const context = currentAllergyContext()
+  if (!context) {
+    return
+  }
+  const patientId = context.box.patientId
+  try {
+    // ALG-03 复核契约：decision=NONE_KNOWN 时 allergyId 必须为空
+    await allergyStation.reviewAllergy(patientId, {
+      version: context.profile.version,
+      decision: ALLERGY_REVIEW_CONFIRM_NONE_KNOWN,
+      allergyId: null,
+      purpose: ALLERGY_PURPOSE,
+      encounterId: context.box.encounterId,
+    })
+    if (timelineStation.selectedPatient.value?.patientId !== patientId) {
+      return
+    }
+    safeMessage('success', '已确认无已知过敏')
+    await refreshTimelineAndPatients()
+  } catch (error) {
+    if (timelineStation.selectedPatient.value?.patientId !== patientId) {
+      return
+    }
+    safeMessage('error', error instanceof Error ? error.message : '过敏史核实失败')
+    await refreshTimelineAndPatients()
+  }
+}
+
+async function confirmAllergyItem(allergyId: string) {
+  // ALG-03 复核仅医生可调用（与后端 isDoctor 一致），护士/护士长不触发写接口
+  if (!canConfirmAllergy.value || allergyStation.submitting.value) {
+    return
+  }
+  const context = currentAllergyContext()
+  if (!context || !allergyId) {
+    return
+  }
+  const patientId = context.box.patientId
+  try {
+    // ALG-03 复核契约：确认待核过敏条目 decision=CONFIRMED + allergyId
+    await allergyStation.reviewAllergy(patientId, {
+      version: context.profile.version,
+      decision: ALLERGY_REVIEW_CONFIRM_ITEM,
+      allergyId,
+      purpose: ALLERGY_PURPOSE,
+      encounterId: context.box.encounterId,
+    })
+    if (timelineStation.selectedPatient.value?.patientId !== patientId) {
+      return
+    }
+    safeMessage('success', '已确认该过敏条目')
+    await refreshTimelineAndPatients()
+  } catch (error) {
+    if (timelineStation.selectedPatient.value?.patientId !== patientId) {
+      return
+    }
+    safeMessage('error', error instanceof Error ? error.message : '过敏条目确认失败')
+    await refreshTimelineAndPatients()
+  }
+}
+
+async function createAllergyInline(payload: InlineAllergyDraft) {
+  // ALG-02 登记对医生与护理开放（与后端 create 的 requireClinical 一致）
+  if (!canCreateAllergy.value || allergyStation.submitting.value) {
+    return
+  }
+  const context = currentAllergyContext()
+  if (!context) {
+    return
+  }
+  const allergenName = payload.allergenName.trim()
+  if (!allergenName) {
+    safeMessage('warning', '请填写过敏原名称')
+    return
+  }
+  const patientId = context.box.patientId
+  try {
+    await allergyStation.createAllergy(patientId, {
+      allergyType: payload.allergyType || 'DRUG',
+      allergenName,
+      reaction: payload.reaction.trim() || null,
+      severity: payload.severity || 'MODERATE',
+      purpose: ALLERGY_PURPOSE,
+      encounterId: context.box.encounterId,
+    })
+    if (timelineStation.selectedPatient.value?.patientId !== patientId) {
+      return
+    }
+    safeMessage('success', '过敏史已登记')
+    bookRef.value?.closeAllergyForm?.()
+    await refreshTimelineAndPatients()
+  } catch (error) {
+    if (timelineStation.selectedPatient.value?.patientId !== patientId) {
+      return
+    }
+    safeMessage('error', error instanceof Error ? error.message : '过敏史登记失败')
   }
 }
 </script>
@@ -479,6 +658,7 @@ async function exportRecord() {
         </div>
         <EmrRecordBook
           v-if="timelineStation.selectedPatient.value && bookPages.length"
+          ref="bookRef"
           :patient="timelineStation.selectedPatient.value"
           :pages="bookPages"
           :page-index="bookPageIndex"
@@ -487,9 +667,18 @@ async function exportRecord() {
           :allergy-error="timelineStation.allergyError.value"
           :can-open-record="canOpenTimelineRecord"
           :readonly-hint="timelineReadonlyHint"
+          :focus-record-id="focusedRecordId"
+          :highlight-pending-sign="canSignInpatientEmr"
+          :can-create-allergy="canCreateAllergy"
+          :can-confirm-allergy="canConfirmAllergy"
+          :can-review-allergy="canReviewAllergy"
+          :allergy-submitting="allergyStation.submitting.value"
           @update:page-index="bookPageIndex = $event"
           @open-record="openTimelineRecord"
           @retry-allergy="timelineStation.refreshSelected()"
+          @confirm-none-known="confirmNoneKnownAllergy"
+          @create-allergy="createAllergyInline"
+          @confirm-allergy-item="confirmAllergyItem"
         />
       </section>
 

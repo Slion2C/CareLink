@@ -11,7 +11,7 @@ const LABELS: Record<string, string> = {
   PENDING_VERIFY: '待护士校对', RETURNED_ORDER: '已驳回',
   PENDING: '待处理', UNACKED: '未签收', ACKED: '已签收', CLOSED: '已关闭',
   IN_HOSPITAL: '在院', PRE_ADMISSION: '预住院', DISCHARGED: '已出院',
-  DAILY_COURSE: '日常病程记录', FIRST_COURSE: '首次病程记录', ADMISSION: '入院记录',
+  DAILY_COURSE: '日常病程记录', FIRST_COURSE: '首次病程记录', ADMISSION: '入院记录', WARD_ROUND: '查房记录',
   OUTPATIENT: '门诊病历', INPATIENT: '住院病历', PROFILE: '患者档案',
   DRUG: '药品费', ORDER_ITEM: '医嘱项目费', BED: '床位费', NURSING: '护理费', EXAM: '检查费', LAB: '检验费',
   IMPROVED: '好转出院', CURED: '治愈出院', TRANSFERRED: '转院', DECEASED: '死亡', AGAINST_ADVICE: '自动出院',

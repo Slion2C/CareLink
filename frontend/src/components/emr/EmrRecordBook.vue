@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { allergySeverityLabel, allergyTypeLabel, fmtDateTime, labelOf } from '@/utils/labels'
-import { computed, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import type { EmrPatientBox, EmrTimelineItem } from '../../api/emr'
 import type { AllergyProfileView } from '../../api/allergy'
 import {
@@ -11,7 +11,7 @@ import {
   type EmrBookPage,
 } from './emrPatientTimeline'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   patient: EmrPatientBox
   pages: EmrBookPage[]
   pageIndex: number
@@ -20,12 +20,37 @@ const props = defineProps<{
   allergyError: string
   canOpenRecord: (item: EmrTimelineItem) => boolean
   readonlyHint?: (item: EmrTimelineItem) => string
-}>()
+  /** AI 精准直达：目标病历 recordId（异步加载完成后自动翻到对应页）。 */
+  focusRecordId?: string | null
+  /** 当前角色具备住院病历审签权限时，对 PENDING_SIGN 病历页签显示待审签预警。 */
+  highlightPendingSign?: boolean
+  /** ALG-02 登记过敏史权限：医生 + 护士/护士长（后端 create 的 requireClinical）；缺省回退 canReviewAllergy 兼容旧调用。 */
+  canCreateAllergy?: boolean
+  /** ALG-03 复核过敏史权限：仅医生 DOCTOR/RESIDENT/ATTENDING/CHIEF 且非 ADMIN（后端 review 仅医生）；缺省回退 canReviewAllergy 兼容旧调用。 */
+  canConfirmAllergy?: boolean
+  /** @deprecated 兼容旧门控参数：未显式传 canCreateAllergy / canConfirmAllergy 时作为兜底。 */
+  canReviewAllergy?: boolean
+  /** 过敏史核实/登记提交中（禁用重复提交）。 */
+  allergySubmitting?: boolean
+}>(), {
+  // 显式默认 undefined：避免 Vue Boolean prop 缺省被强制转成 false 后吞掉旧 canReviewAllergy 兜底
+  canCreateAllergy: undefined,
+  canConfirmAllergy: undefined,
+  canReviewAllergy: undefined,
+})
 
 const emit = defineEmits<{
   (e: 'update:pageIndex', index: number): void
   (e: 'open-record', item: EmrTimelineItem): void
   (e: 'retry-allergy'): void
+  (e: 'confirm-none-known'): void
+  (e: 'confirm-allergy-item', allergyId: string): void
+  (e: 'create-allergy', payload: {
+    allergenName: string
+    allergyType: string
+    severity: string
+    reaction: string
+  }): void
 }>()
 
 const currentIndex = computed(() => clampEmrBookPage(props.pageIndex, props.pages.length))
@@ -35,6 +60,183 @@ const currentItem = computed<EmrTimelineItem | null>(() => (
   currentPage.value?.kind === 'RECORD' ? currentPage.value.item : null
 ))
 const turnDirection = ref<'next' | 'prev'>('next')
+
+interface TocAlert {
+  danger: boolean
+  label: string
+}
+
+/**
+ * 目录页签红色预警（优先级：退回待改 > 已超时 > 待审签）：
+ * - 质控退回：status === 'RETURNED_QC' 或 reviewStage === 'RETURNED_QC'（后端退回样本常保持 status=DRAFT）；
+ * - 超时缺陷：未签/未归档（非 SIGNED/ARCHIVED）且 qcStatus === 'OVERDUE'；
+ * - 待审签：PENDING_SIGN 且当前角色具备审签权限；
+ * - 第 1 页：过敏史未核实 / 未获取。
+ */
+function isReturnedQcRecord(record: { status?: string | null; reviewStage?: string | null }): boolean {
+  return record.status === 'RETURNED_QC' || record.reviewStage === 'RETURNED_QC'
+}
+
+function resolveTocAlert(page: EmrBookPage): TocAlert {
+  if (page.kind === 'PROFILE') {
+    if (props.allergyProfile?.allergyStatus === 'UNKNOWN') {
+      return { danger: true, label: '未核实' }
+    }
+    if (props.allergyError) {
+      return { danger: true, label: '未获取' }
+    }
+    return { danger: false, label: '' }
+  }
+  const record = page.item?.record
+  if (!record) {
+    return { danger: false, label: '' }
+  }
+  if (isReturnedQcRecord(record)) {
+    return { danger: true, label: '退回待改' }
+  }
+  const finalized = record.status === 'SIGNED' || record.status === 'ARCHIVED'
+  if (!finalized && record.qcStatus === 'OVERDUE') {
+    return { danger: true, label: '已超时' }
+  }
+  if (record.status === 'PENDING_SIGN' && props.highlightPendingSign) {
+    return { danger: true, label: '待审签' }
+  }
+  return { danger: false, label: '' }
+}
+
+const tocAlerts = computed<TocAlert[]>(() => props.pages.map((page) => resolveTocAlert(page)))
+
+/** 当前病历页若为质控退回且带退回原因，则正文顶部醒目展示原因（仅退回，不用于普通超时）。 */
+const currentQcReturnReason = computed(() => {
+  const record = currentItem.value?.record
+  if (!record || !isReturnedQcRecord(record)) {
+    return ''
+  }
+  return String(record.qcReturnReason ?? '').trim()
+})
+
+const pendingAllergyItems = computed(() => (
+  (props.allergyProfile?.items ?? []).filter((item) => item.status === 'PENDING')
+))
+
+/** 与后端 ALG-02（登记，临床含护理）/ ALG-03（复核，仅医生）权限边界对齐；旧调用仅传 canReviewAllergy 时回退兜底。 */
+const allowCreateAllergy = computed(() => Boolean(props.canCreateAllergy ?? props.canReviewAllergy))
+const allowConfirmAllergy = computed(() => Boolean(props.canConfirmAllergy ?? props.canReviewAllergy))
+
+/**
+ * 「确认无已知过敏」仅在 UNKNOWN 且不存在 PENDING / CONFIRMED 过敏条目时展示：
+ * 后端 ALG-03 NONE_KNOWN 要求无待核或已确认条目，否则必返回 409。
+ */
+const showConfirmNoneKnown = computed(() => (
+  allowConfirmAllergy.value
+  && props.allergyProfile?.allergyStatus === 'UNKNOWN'
+  && pendingAllergyItems.value.length === 0
+  && !(props.allergyProfile?.items ?? []).some((item) => item.status === 'CONFIRMED')
+))
+
+const allergyFormOpen = ref(false)
+const allergyForm = reactive({
+  allergenName: '',
+  allergyType: 'DRUG',
+  severity: 'MODERATE',
+  reaction: '',
+})
+const allergyFormError = ref('')
+
+function toggleAllergyForm() {
+  allergyFormOpen.value = !allergyFormOpen.value
+  allergyFormError.value = ''
+}
+
+function closeAllergyForm() {
+  allergyFormOpen.value = false
+  allergyFormError.value = ''
+}
+
+function resetAllergyForm() {
+  allergyForm.allergenName = ''
+  allergyForm.allergyType = 'DRUG'
+  allergyForm.severity = 'MODERATE'
+  allergyForm.reaction = ''
+  allergyFormError.value = ''
+  allergyFormOpen.value = false
+}
+
+function submitAllergyForm() {
+  const allergenName = allergyForm.allergenName.trim()
+  if (!allergenName) {
+    allergyFormError.value = '请填写过敏原名称'
+    return
+  }
+  allergyFormError.value = ''
+  emit('create-allergy', {
+    allergenName,
+    allergyType: allergyForm.allergyType || 'DRUG',
+    severity: allergyForm.severity || 'MODERATE',
+    reaction: allergyForm.reaction.trim(),
+  })
+}
+
+watch(() => props.patient.patientId, () => {
+  resetAllergyForm()
+})
+
+watch(allowCreateAllergy, (allowed) => {
+  if (!allowed) {
+    closeAllergyForm()
+  }
+})
+
+let locatedFocusKey = ''
+
+/**
+ * AI 直达定位：focusRecordId 非空且当前 pages 中命中对应病历时翻到该页。
+ * 同一 focus + 患者只主动定位一次，用户手动翻页或普通刷新后不再强行拉回；
+ * 新的 focusRecordId 到达或切换患者后允许重新定位。
+ */
+function locateFocusedRecord() {
+  const focusRecordId = String(props.focusRecordId ?? '').trim()
+  if (!focusRecordId) {
+    locatedFocusKey = ''
+    return
+  }
+  const contextKey = `${props.patient.patientId}:${focusRecordId}`
+  if (locatedFocusKey === contextKey) {
+    return
+  }
+  const targetIndex = props.pages.findIndex(
+    (page) => page.kind === 'RECORD' && page.item?.record.recordId === focusRecordId,
+  )
+  if (targetIndex < 0) {
+    return
+  }
+  locatedFocusKey = contextKey
+  if (targetIndex !== currentIndex.value) {
+    goTo(targetIndex)
+  }
+}
+
+watch(
+  () => [props.focusRecordId, props.patient.patientId] as const,
+  () => {
+    locatedFocusKey = ''
+  },
+  { flush: 'sync' },
+)
+
+watch(
+  () => [props.focusRecordId, props.patient.patientId, props.pages] as const,
+  () => {
+    locateFocusedRecord()
+  },
+  { flush: 'post' },
+)
+
+onMounted(() => {
+  locateFocusedRecord()
+})
+
+defineExpose({ closeAllergyForm, resetAllergyForm })
 
 function goTo(index: number) {
   const target = clampEmrBookPage(index, props.pages.length)
@@ -90,10 +292,17 @@ function handleKeydown(event: KeyboardEvent) {
           :key="page.key"
           type="button"
           class="emr-book__toc-item"
-          :class="{ active: index === currentIndex }"
+          :class="{ active: index === currentIndex, 'is-danger': tocAlerts[index]?.danger }"
+          :aria-current="index === currentIndex ? 'page' : undefined"
+          :aria-pressed="index === currentIndex"
+          :data-alert="tocAlerts[index]?.danger ? tocAlerts[index]?.label : undefined"
           @click="goTo(index)"
         >
-          {{ index + 1 }}. {{ page.title }}
+          <span class="emr-book__toc-title">{{ index + 1 }}. {{ page.title }}</span>
+          <span v-if="tocAlerts[index]?.danger" class="emr-book__toc-alert">
+            <span class="emr-book__toc-alert-dot" aria-hidden="true"></span>
+            {{ tocAlerts[index]?.label }}
+          </span>
         </button>
       </nav>
       <div class="emr-book__pager" aria-live="polite">
@@ -197,10 +406,133 @@ function handleKeydown(event: KeyboardEvent) {
                   </template>
                   <p v-else class="emr-book__state">过敏史未获取</p>
                 </template>
+
+                <div
+                  v-if="(allowCreateAllergy || allowConfirmAllergy) && allergyProfile"
+                  class="emr-book__allergy-actions"
+                >
+                  <div class="emr-book__allergy-action-row">
+                    <el-button
+                      v-if="showConfirmNoneKnown"
+                      type="primary"
+                      size="small"
+                      :loading="allergySubmitting"
+                      :disabled="allergySubmitting"
+                      @click="emit('confirm-none-known')"
+                    >
+                      确认无已知过敏
+                    </el-button>
+                    <el-button
+                      v-if="allowCreateAllergy"
+                      size="small"
+                      :disabled="allergySubmitting"
+                      @click="toggleAllergyForm"
+                    >
+                      {{ allergyFormOpen ? '收起登记过敏史' : '登记过敏史' }}
+                    </el-button>
+                  </div>
+
+                  <template v-if="allowConfirmAllergy">
+                    <div
+                      v-for="pending in pendingAllergyItems"
+                      :key="`pending-${pending.allergyId}`"
+                      class="emr-book__allergy-pending"
+                    >
+                      <span class="emr-book__allergy-pending-text">
+                        <span>
+                          待确认过敏条目：<strong>{{ pending.allergenName }}</strong>
+                        </span>
+                        <span>{{ allergyTypeLabel(pending.allergyType) }} · {{ allergySeverityLabel(pending.severity) }}</span>
+                      </span>
+                      <el-button
+                        size="small"
+                        type="danger"
+                        plain
+                        :disabled="allergySubmitting"
+                        @click="emit('confirm-allergy-item', pending.allergyId)"
+                      >
+                        确认该过敏条目
+                      </el-button>
+                    </div>
+                  </template>
+
+                  <form
+                    v-if="allowCreateAllergy && allergyFormOpen"
+                    class="emr-book__allergy-form"
+                    @submit.prevent="submitAllergyForm"
+                  >
+                    <p class="emr-book__allergy-form-title">登记过敏史（住院）</p>
+                    <div class="emr-book__allergy-form-grid">
+                      <label class="emr-book__allergy-field">
+                        <span>过敏原名称（必填）</span>
+                        <el-input
+                          v-model="allergyForm.allergenName"
+                          size="small"
+                          maxlength="128"
+                          placeholder="如：青霉素"
+                        />
+                      </label>
+                      <label class="emr-book__allergy-field">
+                        <span>类型</span>
+                        <el-select v-model="allergyForm.allergyType" size="small">
+                          <el-option label="药物" value="DRUG" />
+                          <el-option label="食物" value="FOOD" />
+                          <el-option label="其他" value="OTHER" />
+                        </el-select>
+                      </label>
+                      <label class="emr-book__allergy-field">
+                        <span>严重程度</span>
+                        <el-select v-model="allergyForm.severity" size="small">
+                          <el-option label="轻度" value="MILD" />
+                          <el-option label="中度" value="MODERATE" />
+                          <el-option label="重度" value="SEVERE" />
+                        </el-select>
+                      </label>
+                      <label class="emr-book__allergy-field">
+                        <span>不良反应（可选）</span>
+                        <el-input
+                          v-model="allergyForm.reaction"
+                          size="small"
+                          maxlength="500"
+                          placeholder="如：皮疹、呼吸困难"
+                        />
+                      </label>
+                    </div>
+                    <p v-if="allergyFormError" class="emr-book__allergy-form-error" role="alert">
+                      {{ allergyFormError }}
+                    </p>
+                    <div class="emr-book__allergy-action-row">
+                      <el-button
+                        size="small"
+                        type="primary"
+                        :disabled="allergySubmitting"
+                        @click="submitAllergyForm"
+                      >
+                        提交过敏史
+                      </el-button>
+                      <el-button
+                        size="small"
+                        :disabled="allergySubmitting"
+                        @click="closeAllergyForm"
+                      >
+                        取消
+                      </el-button>
+                    </div>
+                  </form>
+                </div>
               </section>
             </template>
 
             <template v-else-if="currentPage.kind === 'RECORD' && currentItem">
+              <el-alert
+                v-if="currentQcReturnReason"
+                class="emr-book__qc-return-alert"
+                type="error"
+                show-icon
+                :closable="false"
+                :title="`质控退回原因：${currentQcReturnReason}`"
+              />
+
               <div class="emr-book__record-meta">
                 <span class="emr-book__record-date">{{ currentItem.record.recordDate || '日期未填写' }}</span>
                 <el-tag
@@ -332,17 +664,25 @@ function handleKeydown(event: KeyboardEvent) {
 
 .emr-book__toc-item {
   flex: 0 0 auto;
-  max-width: 220px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 260px;
   padding: 5px 9px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface);
   color: var(--muted);
   font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.emr-book__toc-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
 }
 
 .emr-book__toc-item:hover {
@@ -354,6 +694,69 @@ function handleKeydown(event: KeyboardEvent) {
   border-color: var(--accent);
   background: var(--accent);
   color: #fff;
+}
+
+/* 危急/问题页签标红预警：红色边框 + 浅红底 + 预警圆点/徽章（随问题处理自动消除） */
+.emr-book__toc-item.is-danger {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.emr-book__toc-item.is-danger:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.emr-book__toc-item.is-danger.active {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--surface);
+}
+
+.emr-book__toc-alert {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--danger);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.emr-book__toc-item.is-danger.active .emr-book__toc-alert {
+  background: color-mix(in oklch, var(--surface) 24%, transparent);
+  color: var(--surface);
+}
+
+.emr-book__toc-alert-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: emr-book-alert-pulse 1.6s ease-in-out infinite;
+}
+
+.emr-book__toc-item.is-danger.active .emr-book__toc-alert-dot {
+  background: var(--surface);
+}
+
+@keyframes emr-book-alert-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.4;
+    transform: scale(0.75);
+  }
 }
 
 .emr-book__pager {
@@ -585,6 +988,85 @@ function handleKeydown(event: KeyboardEvent) {
   font-weight: 600;
 }
 
+.emr-book__allergy-actions {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed color-mix(in oklch, var(--warning) 25%, var(--border));
+}
+
+.emr-book__allergy-action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.emr-book__allergy-pending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in oklch, var(--warning) 35%, var(--border));
+  border-radius: 8px;
+  background: var(--warning-soft);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.emr-book__allergy-pending-text {
+  display: grid;
+  gap: 2px;
+}
+
+.emr-book__allergy-pending-text span:last-child {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.emr-book__allergy-form {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid color-mix(in oklch, var(--warning) 25%, var(--border));
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.emr-book__allergy-form-title {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.emr-book__allergy-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.emr-book__allergy-field {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.emr-book__allergy-form-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.emr-book__qc-return-alert {
+  margin-bottom: 12px;
+}
+
 .emr-book__record-meta {
   display: flex;
   align-items: center;
@@ -708,6 +1190,33 @@ function handleKeydown(event: KeyboardEvent) {
 
   .emr-book__profile {
     grid-template-columns: 1fr;
+  }
+
+  .emr-book__allergy-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .emr-book__toc-item,
+  .emr-book__turn {
+    transition: none;
+  }
+
+  .emr-book__toc-alert-dot {
+    animation: none;
+  }
+
+  .emr-book__toc-item:hover,
+  .emr-book__turn:hover:not(:disabled) {
+    transform: none;
+  }
+
+  .flip-next-enter-active,
+  .flip-next-leave-active,
+  .flip-prev-enter-active,
+  .flip-prev-leave-active {
+    transition: none;
   }
 }
 </style>
