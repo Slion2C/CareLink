@@ -173,73 +173,83 @@ function shiftLabel(code: string): string {
 
 <template>
   <AppShell title="危急值与交接班">
-    <div class="safety__toolbar">
-      <el-select
-        :model-value="selectedWardId"
-        placeholder="选择病区"
-        style="width: 240px"
-        @change="changeWard"
-      >
-        <el-option
-          v-for="ward in visibleWards"
-          :key="ward.wardId"
-          :label="`${ward.wardName} ${ward.wardCode}`"
-          :value="ward.wardId"
-        />
-      </el-select>
-    </div>
+    <section class="safety__hero">
+      <div class="safety__toolbar">
+        <div class="safety__ward">
+          <span class="eyebrow">CRITICAL VALUE &amp; HANDOVER</span>
+          <el-select
+            :model-value="selectedWardId"
+            placeholder="选择病区"
+            class="safety__ward-select"
+            @change="changeWard"
+          >
+            <el-option
+              v-for="ward in visibleWards"
+              :key="ward.wardId"
+              :label="`${ward.wardName} ${ward.wardCode}`"
+              :value="ward.wardId"
+            />
+          </el-select>
+        </div>
+        <span class="safety__refresh-hint">签收与交接数据按当前病区实时加载</span>
+      </div>
+
+      <div class="safety__banner" :class="{ 'is-alert': unackedCount > 0 }">
+        <div class="safety__banner-main">
+          <strong>{{ unackedCount > 0 ? `有 ${unackedCount} 条危急值未签收` : '当前无未签收危急值' }}</strong>
+          <span>{{ escalatedCount > 0 ? `其中 ${escalatedCount} 条已超时升级，请立即处置` : '危急值上报后需在处置截止前签收并记录处置' }}</span>
+        </div>
+        <div class="safety__banner-stats">
+          <span>未签收 <b class="calm-mono">{{ unackedCount }}</b></span>
+          <span>已升级 <b class="calm-mono">{{ escalatedCount }}</b></span>
+          <span>已闭环 <b class="calm-mono">{{ closedCount }}</b></span>
+        </div>
+      </div>
+    </section>
 
     <el-alert
       v-if="safety.errorMessage.value"
+      class="safety__alert"
       :title="safety.errorMessage.value"
       type="error"
       show-icon
       :closable="false"
-      style="margin-bottom: 12px"
     />
 
     <el-alert
       v-if="lastAcked"
+      class="safety__alert"
       type="success"
       show-icon
       :closable="false"
-      style="margin-bottom: 12px"
     >
       <template #title>
-        危急值 {{ lastAcked.alertNo }} 已签收，自动生成病程草稿
-        <el-tag v-if="lastAcked.linkedEmrRecordId" type="success" size="small" style="margin-left: 8px">已生成病程草稿</el-tag>
-        <el-button
-          v-if="lastAcked.linkedEmrRecordId"
-          link
-          type="primary"
-          style="margin-left: 8px"
-          @click="openEmrDraft(lastAcked)"
-        >
-          查看病程草稿
-        </el-button>
+        <span class="safety__acked-text">
+          危急值 {{ lastAcked.alertNo }} 已签收，自动生成病程草稿
+          <el-tag v-if="lastAcked.linkedEmrRecordId" type="success" size="small" class="safety__inline-tag">已生成病程草稿</el-tag>
+          <el-button
+            v-if="lastAcked.linkedEmrRecordId"
+            link
+            type="primary"
+            class="safety__inline-action"
+            @click="openEmrDraft(lastAcked)"
+          >
+            查看病程草稿
+          </el-button>
+        </span>
       </template>
     </el-alert>
 
-    <div class="safety__banner" :class="{ 'is-alert': unackedCount > 0 }">
-      <div class="safety__banner-main">
-        <strong>{{ unackedCount > 0 ? `有 ${unackedCount} 条危急值未签收` : '当前无未签收危急值' }}</strong>
-        <span>{{ escalatedCount > 0 ? `其中 ${escalatedCount} 条已超时升级，请立即处置` : '危急值上报后需在处置截止前签收并记录处置' }}</span>
-      </div>
-      <div class="safety__banner-stats">
-        <span>未签收 <b>{{ unackedCount }}</b></span>
-        <span>已升级 <b>{{ escalatedCount }}</b></span>
-        <span>已闭环 <b>{{ closedCount }}</b></span>
-      </div>
-    </div>
-    <el-tabs v-model="activeTab">
+    <section class="section-card safety__tabs-card">
+      <el-tabs v-model="activeTab" class="safety__tabs">
       <el-tab-pane label="危急值队列与处置" name="critical">
         <div class="safety__filters">
-          <el-select v-model="criticalFilter.status" clearable placeholder="状态" style="width: 140px" @change="reloadAlerts">
+          <el-select v-model="criticalFilter.status" clearable placeholder="状态" class="safety__filter-status" @change="reloadAlerts">
             <el-option label="待签收" value="UNACKED" />
             <el-option label="已签收" value="ACKED" />
             <el-option label="已闭环" value="CLOSED" />
           </el-select>
-          <el-select v-model="criticalFilter.sourceType" clearable placeholder="来源" style="width: 130px" @change="reloadAlerts">
+          <el-select v-model="criticalFilter.sourceType" clearable placeholder="来源" class="safety__filter-source" @change="reloadAlerts">
             <el-option label="检验" value="LIS" />
             <el-option label="影像" value="PACS" />
           </el-select>
@@ -252,7 +262,7 @@ function shiftLabel(code: string): string {
           <el-table-column label="危急值项目" min-width="190">
             <template #default="{ row }">
               <span>{{ row.itemName }}</span>
-              <div class="safety__value">{{ row.valueText }}</div>
+              <div class="safety__value calm-mono">{{ row.valueText }}</div>
               <div v-if="row.refRange" class="safety__muted">参考范围：{{ row.refRange }}</div>
             </template>
           </el-table-column>
@@ -260,8 +270,10 @@ function shiftLabel(code: string): string {
           <el-table-column label="处置截止" min-width="160"><template #default="{ row }">{{ fmtDateTime(row.deadlineAt) }}</template></el-table-column>
           <el-table-column label="状态" width="120">
             <template #default="{ row }">
-              <el-tag :type="statusTagType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
-              <el-tag v-if="row.escalated" type="danger" size="small" style="margin-left: 4px">已升级</el-tag>
+              <span class="safety__status-group">
+                <el-tag :type="statusTagType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+                <el-tag v-if="row.escalated" type="danger" size="small">已升级</el-tag>
+              </span>
             </template>
           </el-table-column>
           <el-table-column label="处置记录" min-width="180">
@@ -288,7 +300,7 @@ function shiftLabel(code: string): string {
 
       <el-tab-pane label="SBAR 班次交接班" name="handover">
         <div class="safety__filters">
-          <el-select v-model="shiftCode" style="width: 130px" @change="reloadHandover">
+          <el-select v-model="shiftCode" class="safety__filter-shift" @change="reloadHandover">
             <el-option label="白班" value="DAY" />
             <el-option label="小夜班" value="EVENING" />
             <el-option label="大夜班" value="NIGHT" />
@@ -298,6 +310,7 @@ function shiftLabel(code: string): string {
             type="date"
             value-format="YYYY-MM-DD"
             placeholder="业务日期"
+            class="safety__filter-date"
             @change="reloadHandover"
           />
           <el-button type="primary" @click="reloadHandover">重新生成</el-button>
@@ -322,7 +335,9 @@ function shiftLabel(code: string): string {
             >
               <template #header>
                 <div class="safety__card-head">
-                  <strong>{{ item.bedCode ? `${item.bedCode}床` : '床位待定' }} · {{ item.patientName || '姓名未记录' }} · {{ item.inpatientNo }}</strong>
+                  <strong class="safety__patient-title">
+                    {{ item.bedCode ? `${item.bedCode}床` : '床位待定' }} · {{ item.patientName || '姓名未记录' }} · <span class="calm-mono">{{ item.inpatientNo }}</span>
+                  </strong>
                   <div class="safety__tags">
                     <el-tag
                       v-for="flag in item.highRiskFlags"
@@ -346,45 +361,50 @@ function shiftLabel(code: string): string {
               </template>
               <div class="sbar">
                 <div class="sbar__row">
-                  <span class="sbar__label">S 现状</span>
-                  <span :class="{ 'safety__warning-text': isAllergyWarningText(item.situation) }">
+                  <span class="sbar__label sbar__label--s">S 现状</span>
+                  <span class="sbar__text" :class="{ 'safety__warning-text': isAllergyWarningText(item.situation) }">
                     {{ sanitizeDisplayText(item.situation) }}
                   </span>
                 </div>
                 <div class="sbar__row">
-                  <span class="sbar__label">B 背景</span>
-                  <span :class="{ 'safety__warning-text': isAllergyWarningText(item.background) }">
+                  <span class="sbar__label sbar__label--b">B 背景</span>
+                  <span class="sbar__text" :class="{ 'safety__warning-text': isAllergyWarningText(item.background) }">
                     {{ sanitizeDisplayText(item.background) }}
                   </span>
                 </div>
                 <div class="sbar__row">
-                  <span class="sbar__label">A 评估</span>
-                  <span>{{ sanitizeDisplayText(item.assessment) }}</span>
+                  <span class="sbar__label sbar__label--a">A 评估</span>
+                  <span class="sbar__text">{{ sanitizeDisplayText(item.assessment) }}</span>
                 </div>
                 <div class="sbar__row">
-                  <span class="sbar__label">R 建议</span>
-                  <span>{{ sanitizeDisplayText(item.recommendation) }}</span>
+                  <span class="sbar__label sbar__label--r">R 建议</span>
+                  <span class="sbar__text">{{ sanitizeDisplayText(item.recommendation) }}</span>
                 </div>
               </div>
               <div class="safety__section">
                 <span class="safety__section-title">待办任务</span>
-                <el-tag v-for="task in item.pendingTasks" :key="task" type="warning" size="small" style="margin: 2px 4px 2px 0">
-                  {{ sanitizeDisplayText(task) }}
-                </el-tag>
-                <span v-if="item.pendingTasks.length === 0" class="safety__muted">无</span>
+                <div class="safety__section-tags">
+                  <el-tag v-for="task in item.pendingTasks" :key="task" type="warning" size="small">
+                    {{ sanitizeDisplayText(task) }}
+                  </el-tag>
+                  <span v-if="item.pendingTasks.length === 0" class="safety__muted">无</span>
+                </div>
               </div>
               <div class="safety__section">
                 <span class="safety__section-title">告警</span>
-                <el-tag v-for="alert in item.alerts" :key="alert" type="danger" size="small" style="margin: 2px 4px 2px 0">
-                  {{ sanitizeDisplayText(alert) }}
-                </el-tag>
-                <span v-if="item.alerts.length === 0" class="safety__muted">无</span>
+                <div class="safety__section-tags">
+                  <el-tag v-for="alert in item.alerts" :key="alert" type="danger" size="small">
+                    {{ sanitizeDisplayText(alert) }}
+                  </el-tag>
+                  <span v-if="item.alerts.length === 0" class="safety__muted">无</span>
+                </div>
               </div>
             </el-card>
           </template>
         </div>
       </el-tab-pane>
     </el-tabs>
+    </section>
 
     <el-dialog v-model="ackDialogOpen" title="危急值签收处置" width="500px">
       <el-form label-position="top">
@@ -424,6 +444,12 @@ function shiftLabel(code: string): string {
 </template>
 
 <style scoped>
+.safety__hero {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
 .safety__toolbar,
 .safety__filters,
 .safety__summary,
@@ -435,15 +461,137 @@ function shiftLabel(code: string): string {
   gap: 8px;
 }
 
-.safety__toolbar,
-.safety__filters,
+.safety__toolbar {
+  justify-content: space-between;
+}
+
+.safety__ward {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.safety__ward-select {
+  width: 240px;
+}
+
+.safety__refresh-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.safety__banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--success-soft);
+  border: 1px solid color-mix(in oklch, var(--success) 25%, var(--border));
+}
+
+.safety__banner.is-alert {
+  background: var(--danger-soft);
+  border-color: color-mix(in oklch, var(--danger) 32%, var(--border));
+}
+
+.safety__banner-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.safety__banner-main strong {
+  display: block;
+  font-size: 17px;
+  color: var(--fg);
+  line-height: 1.35;
+}
+
+.safety__banner.is-alert .safety__banner-main strong {
+  color: var(--danger);
+}
+
+.safety__banner-main span {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.safety__banner-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.safety__banner-stats b {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  color: var(--fg);
+}
+
+.safety__alert {
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+}
+
+.safety__acked-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.safety__inline-tag,
+.safety__inline-action {
+  margin-left: 0;
+}
+
+.safety__tabs-card {
+  padding: 4px 0 8px;
+}
+
+.safety__tabs :deep(.el-tabs__header) {
+  margin: 0 0 14px;
+  padding: 0 20px;
+}
+
+.safety__tabs :deep(.el-tabs__content) {
+  padding: 0 20px;
+}
+
+.safety__filters {
+  margin-bottom: 14px;
+}
+
+.safety__filter-status {
+  width: 140px;
+}
+
+.safety__filter-source,
+.safety__filter-shift {
+  width: 130px;
+}
+
 .safety__summary {
   margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--bg));
 }
 
 .safety__value {
   font-weight: 600;
   color: var(--danger);
+  font-size: 15px;
 }
 
 .safety__muted {
@@ -451,49 +599,195 @@ function shiftLabel(code: string): string {
   font-size: 12px;
 }
 
+.safety__status-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
 .safety__card {
-  margin-bottom: 12px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-lg);
+}
+
+.safety__card :deep(.el-card__header) {
+  background: var(--surface-subtle, var(--bg));
+}
+
+.safety__patient-title {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.safety__tags {
+  gap: 6px;
 }
 
 .sbar {
   display: grid;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 0;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface);
 }
 
 .sbar__row {
   display: grid;
-  grid-template-columns: 72px 1fr;
-  gap: 8px;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 10px 12px;
   line-height: 1.6;
+  border-bottom: 1px solid var(--border);
+}
+
+.sbar__row:last-child {
+  border-bottom: none;
 }
 
 .sbar__label {
-  font-weight: 650;
-  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.sbar__label--b {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.sbar__label--a {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.sbar__label--r {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.sbar__text {
+  min-width: 0;
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.6;
+  word-break: break-word;
 }
 
 .safety__warning-text {
   color: var(--danger);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .safety__section {
-  margin-top: 6px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
 }
 
 .safety__section-title {
-  display: inline-block;
-  min-width: 72px;
-  font-weight: 650;
+  flex: 0 0 auto;
+  min-width: 60px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
+  line-height: 24px;
 }
 
-.safety__banner { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:16px 20px; margin-bottom:16px; border-radius:14px; background:#eef7f0; border:1px solid #cfe6d4; }
-.safety__banner.is-alert { background:#fdf0ef; border-color:#f3c2bd; }
-.safety__banner-main strong { display:block; font-size:17px; }
-.safety__banner.is-alert .safety__banner-main strong { color:#b3261e; }
-.safety__banner-main span { color:#5f6b62; font-size:13px; }
-.safety__banner-stats { display:flex; gap:18px; font-size:13px; color:#5f6b62; }
-.safety__banner-stats b { font-size:20px; color:#1c2b21; }
+.safety__section-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.safety__tabs :deep(.el-button:focus-visible),
+.safety__toolbar :deep(.el-select__wrapper):focus-within,
+:deep(.el-dialog .el-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 768px) {
+  .safety__toolbar {
+    align-items: flex-start;
+  }
+
+  .safety__ward,
+  .safety__ward-select {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .safety__banner {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 14px 16px;
+  }
+
+  .safety__banner-stats {
+    gap: 8px 14px;
+  }
+
+  .safety__tabs :deep(.el-tabs__header),
+  .safety__tabs :deep(.el-tabs__content) {
+    padding: 0 12px;
+  }
+
+  .safety__filters :deep(.el-select),
+  .safety__filters :deep(.el-date-editor) {
+    flex: 1 1 140px;
+    width: auto !important;
+    min-width: 0;
+  }
+
+  .safety__filters :deep(.el-button) {
+    flex: 1 1 auto;
+    margin-left: 0;
+  }
+
+  .sbar__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 10px;
+  }
+
+  .sbar__label {
+    justify-self: start;
+  }
+
+  .safety__section {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .safety__section-title {
+    line-height: 1.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .safety__tabs :deep(.el-tabs__item) {
+    transition: none;
+  }
+}
 </style>

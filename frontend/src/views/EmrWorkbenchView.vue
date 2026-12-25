@@ -99,6 +99,20 @@ watch(() => route.query.encounterId, async (value) => {
     }
   }
 })
+// 同患者新建草稿后 AI 跳转 /emr?encounterId=E&recordId=R：刷新时间轴/病历本以显示刚创建的新草稿
+watch(() => route.query.recordId, async (value, oldValue) => {
+  const recordId = typeof value === 'string' ? value.trim() : ''
+  const previousRecordId = typeof oldValue === 'string' ? oldValue.trim() : ''
+  if (!recordId || recordId === previousRecordId) return
+  const currentEncounterId = routeEncounterId().trim()
+    || timelineStation.selectedPatient.value?.encounterId
+    || ''
+  if (!currentEncounterId) return
+  if (await timelineStation.selectEncounter(currentEncounterId)) {
+    syncSelectedPatientContext()
+    await timelineStation.refreshSelected()
+  }
+})
 
 onMounted(async () => {
   try {
@@ -623,7 +637,7 @@ async function exportRecord() {
 .emr-page { display: grid; gap: 14px; }
 .emr-header {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
-  padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius-lg);
   background: var(--surface); box-shadow: var(--shadow-sm);
 }
 .eyebrow { color: var(--accent); font: 600 10px/1.2 var(--font-mono); letter-spacing: .08em; }
@@ -632,7 +646,7 @@ async function exportRecord() {
 .emr-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .emr-editor { display: grid; gap: 14px; min-width: 0; }
 .card {
-  padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg);
   background: var(--surface); box-shadow: var(--shadow-sm);
 }
 .card h3 { margin: 0 0 12px; font-size: 13px; }
@@ -652,13 +666,21 @@ async function exportRecord() {
 }
 .action-spacer { flex: 1; }
 .diff-row { display: flex; gap: 8px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
-.conflict { margin-bottom: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.conflict {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in oklch, var(--warning) 28%, var(--border));
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--fg);
+}
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .section-head h3 { margin: 0; }
 .section-head-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 1; flex-wrap: wrap; }
 .section-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .patient-search-input { width: min(280px, 100%); }
-.patient-search-count { color: var(--muted); font: 600 11px/1.2 var(--font-mono); white-space: nowrap; }
+.patient-search-count { color: var(--muted); font: 600 11px/1.2 var(--font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .patient-search-empty { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .state-text, .empty-hint { margin: 0; color: var(--muted); font-size: 12px; padding: 12px 0; }
 .patient-box-grid {
@@ -666,14 +688,28 @@ async function exportRecord() {
 }
 .emr-patient-box {
   display: grid; gap: 6px; padding: 12px; text-align: left; cursor: pointer;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg);
-  transition: border-color .15s ease, background .15s ease;
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); color: var(--fg);
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
 }
-.emr-patient-box:hover { border-color: var(--accent); }
+.emr-patient-box:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.emr-patient-box:active { transform: translateY(0.5px); }
+.emr-patient-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
 .emr-patient-box.active { border-color: var(--accent); background: var(--accent-soft); }
 .box-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .box-head strong { font-size: 13px; }
-.box-no { color: var(--muted); font: 600 10px/1.2 var(--font-mono); }
+.box-no { color: var(--muted); font: 600 10px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; }
 .box-line { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .box-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .box-latest {
@@ -684,8 +720,24 @@ async function exportRecord() {
 .box-latest-meta { color: var(--muted); }
 .patient-detail { display: grid; gap: 12px; }
 .timeline-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.emr-page :deep(.el-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
 @media (max-width: 720px) {
+  .emr-header { padding: 14px; align-items: flex-start; }
+  .card { padding: 14px; }
   .section-head-tools { width: 100%; justify-content: flex-start; }
   .patient-search-input { width: 100%; }
+  .patient-box-grid { grid-template-columns: 1fr; }
+  .record-meta { flex-direction: column; }
+  .action-bar { gap: 6px; }
+  .action-spacer { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .emr-patient-box { transition: none; }
+  .emr-patient-box:hover,
+  .emr-patient-box:active { transform: none; }
 }
 </style>

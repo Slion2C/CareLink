@@ -868,7 +868,14 @@ interface LayoutRoom {
 </template>
 
 <style scoped>
-.config-card { background: var(--surface, #fff); border: 1px solid var(--border, #e3e8e4); border-radius: 16px; padding: 8px 20px 20px; box-shadow: 0 2px 10px rgba(20,83,45,.05); }
+.config-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 8px 20px 20px;
+  box-shadow: var(--shadow-sm);
+}
+
 .hint,
 .room {
   margin-bottom: 12px;
@@ -876,6 +883,8 @@ interface LayoutRoom {
 
 .hint {
   color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .room,
@@ -895,11 +904,106 @@ interface LayoutRoom {
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--bg));
+}
+
+.room__head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.bed {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface);
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.bed:hover {
+  border-color: color-mix(in oklch, var(--accent) 40%, var(--border));
+  box-shadow: var(--shadow-sm);
 }
 
 .items {
   display: grid;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+.items__head {
+  justify-content: space-between;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.items__row {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.items__row :deep(.el-input),
+.items__row :deep(.el-select),
+.room__head :deep(.el-input),
+.room__head :deep(.el-select),
+.bed :deep(.el-input),
+.bed :deep(.el-select) {
+  min-width: 0;
+}
+
+.config-card :deep(.el-button:focus-visible),
+:deep(.el-drawer .el-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.config-card :deep(.el-table) {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 768px) {
+  .config-card {
+    padding: 8px 12px 16px;
+  }
+
+  .room__head,
+  .bed,
+  .items__row {
+    gap: 8px;
+  }
+
+  .room__head :deep(.el-input),
+  .room__head :deep(.el-select),
+  .bed :deep(.el-input),
+  .bed :deep(.el-select),
+  .items__row :deep(.el-input:not(.el-input--textarea)),
+  .items__row :deep(.el-select),
+  .items__row :deep(.el-input-number) {
+    width: 100% !important;
+    flex: 1 1 100%;
+  }
+
+  .items__row :deep(.el-textarea) {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bed {
+    transition: none;
+  }
 }
 </style>

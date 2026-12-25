@@ -50,25 +50,214 @@
   --el-box-shadow-light: 0 1px 4px rgba(0, 0, 0, 0.05);
 }
 
+/* ═══ Buttons：扁平、轻触反馈、清晰键盘焦点，无霓虹外发光 ═══ */
+.el-button {
+  border-radius: var(--radius-md);
+  transition:
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
 .el-button--primary {
   --el-button-hover-bg-color: var(--accent-hover);
   border-radius: var(--radius-md);
 }
 
-.el-button {
-  border-radius: var(--radius-md);
+.el-button:hover:not(:disabled) {
+  transform: translateY(-0.5px);
 }
 
+.el-button:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.el-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+/* ═══ Inputs / Selects：柔和圆角与统一焦点环 ═══ */
 .el-input__wrapper,
 .el-textarea__inner,
 .el-select__wrapper {
   border-radius: 8px;
+  transition: box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out);
 }
 
+.el-input__wrapper:focus-within,
+.el-textarea__inner:focus,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--accent) inset, var(--focus-ring);
+}
+
+/* ═══ Cards：扁平 1px 描边、清晰标题底线 ═══ */
 .el-card {
   --el-card-border-color: var(--border);
   --el-card-border-radius: var(--radius-lg);
   --el-card-padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.el-card__header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+/* ═══ Tables：浅微青表头、柔和行悬停、等宽数字列 ═══ */
+.el-table {
+  --el-table-header-bg-color: var(--fg-soft);
+  --el-table-row-hover-bg-color: var(--accent-light);
+  --el-table-border-color: var(--border);
+  --el-table-text-color: var(--fg);
+  --el-table-header-text-color: var(--muted);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.el-table th.el-table__cell {
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.el-table .el-table__cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.el-table__body tr:hover > td.el-table__cell {
+  background: var(--accent-light);
+}
+
+/* ═══ Tags：柔和高可读语义色与半粗字重 ═══ */
+.el-tag {
+  border-radius: 999px;
+  font-weight: 500;
+  border-color: transparent;
+  line-height: 1.4;
+}
+
+.el-tag--success {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.el-tag--warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.el-tag--danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.el-tag--info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+/* ═══ Drawers / Dialogs：统一圆角、柔和阴影、清晰标题底线 ═══ */
+.el-drawer {
+  --el-drawer-border-radius: var(--radius-lg);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.el-drawer__header {
+  margin-bottom: 0;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.el-drawer__body {
+  padding: 16px 20px 20px;
+}
+
+.el-dialog {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.el-dialog__header {
+  margin-right: 0;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.el-dialog__body {
+  padding: 16px 20px 20px;
+}
+
+.el-dialog__footer {
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* ═══ Tabs：干净激活指示条与舒适标签间距 ═══ */
+.el-tabs__header {
+  margin-bottom: 16px;
+}
+
+.el-tabs__item {
+  padding: 0 14px;
+  transition: color var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.el-tabs__item.is-active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.el-tabs__active-bar {
+  height: 2px;
+  border-radius: 999px;
+  background-color: var(--accent);
+}
+
+/* ═══ Descriptions / Alerts：柔和统一圆角与低眩光提示 ═══ */
+.el-descriptions {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.el-alert {
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+}
+
+.el-alert--success.is-light {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.el-alert--warning.is-light {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.el-alert--error.is-light {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.el-alert--info.is-light {
+  background: var(--info-soft);
+  color: var(--info);
 }
 
 .dark {

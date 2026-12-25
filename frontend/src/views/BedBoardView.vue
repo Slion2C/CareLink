@@ -964,7 +964,13 @@ async function executeAddBedTransfer() {
   box-shadow: var(--shadow-sm);
 }
 
-.summary { color: var(--muted); font-size: 13px; margin: 0 0 10px; padding: 0 2px; }
+.summary {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 10px;
+  padding: 0 2px;
+  font-variant-numeric: tabular-nums;
+}
 .state-hint {
   width: 100%;
   margin: 0;
@@ -999,10 +1005,11 @@ async function executeAddBedTransfer() {
   background: var(--fg-soft);
   color: var(--muted);
 }
-.bed--available { border-color: #67c23a; background: #f0f9eb; }
-.bed--occupied { border-color: #f56c6c; background: #fef0f0; }
-.bed--reserved { border-color: #e6a23c; background: #fdf6ec; }
-.bed--cleaning, .bed--maintenance { border-color: #909399; background: #f4f4f5; }
+.bed--available { border-color: var(--success); background: var(--success-soft); }
+.bed--occupied { border-color: var(--danger); background: var(--danger-soft); }
+.bed--reserved { border-color: var(--warning); background: var(--warning-soft); }
+.bed--cleaning,
+.bed--maintenance { border-color: var(--muted); background: var(--fg-soft); }
 .rooms {
   display: flex;
   flex-direction: column;
@@ -1024,14 +1031,37 @@ async function executeAddBedTransfer() {
   text-align: left;
   background: var(--surface);
   border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.bed:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.bed:active {
+  transform: translateY(0.5px);
+}
+
+.bed:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 .bed--hot {
-  border-color: var(--accent, #0b6);
+  border-color: var(--accent);
 }
 
 .bed--on {
-  outline: 2px solid var(--accent, #0b6);
+  outline: 2px solid var(--accent);
+  box-shadow: var(--focus-ring);
 }
 
 .hint,
@@ -1083,6 +1113,26 @@ async function executeAddBedTransfer() {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   cursor: pointer;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.candidate-card:hover:not(.disabled) {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.candidate-card:active:not(.disabled) {
+  transform: translateY(0.5px);
+}
+
+.candidate-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 .candidate-card.active {
@@ -1108,7 +1158,10 @@ async function executeAddBedTransfer() {
   border-radius: 999px;
   background: var(--fg-soft);
   color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
+  font-weight: 600;
 }
 
 .candidate-radio {
@@ -1119,12 +1172,13 @@ async function executeAddBedTransfer() {
   margin: 6px 0 0;
   color: var(--muted);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
-.fee-up { color: var(--danger); }
-.fee-down { color: var(--success); }
+.fee-up { color: var(--danger); font-variant-numeric: tabular-nums; }
+.fee-down { color: var(--success); font-variant-numeric: tabular-nums; }
 .fee-flat,
-.fee-unknown { color: var(--muted); }
+.fee-unknown { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .candidate-reasons {
   margin: 6px 0 0;
@@ -1217,10 +1271,37 @@ async function executeAddBedTransfer() {
   color: var(--danger);
 }
 
+.bed-detail :deep(.el-button:focus-visible),
+.panel :deep(.el-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
 @media (max-width: 900px) {
   .bed-detail { width: 100%; }
-.layout {
+  .layout {
     grid-template-columns: 1fr;
+  }
+  .transfer-rec-head,
+  .candidate-list,
+  .transfer-reason,
+  .add-bed-section {
+    max-width: 100%;
+  }
+  .panel {
+    padding: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bed,
+  .candidate-card {
+    transition: none;
+  }
+  .bed:active,
+  .candidate-card:active:not(.disabled) {
+    transform: none;
   }
 }
 </style>

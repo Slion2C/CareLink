@@ -274,6 +274,7 @@ function switchWorkstation(path: string) {
   grid-template-columns: var(--sidebar-w, 240px) minmax(0, 1fr);
   transition: grid-template-columns 0.22s ease;
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--bg);
 }
 
@@ -284,10 +285,11 @@ function switchWorkstation(path: string) {
 .shell__side {
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: linear-gradient(180deg, var(--surface) 0%, var(--surface-subtle, var(--surface)) 100%);
   border-right: 1px solid var(--border);
   box-shadow: var(--sidebar-shadow, none);
   min-width: 0;
+  min-height: 100dvh;
 }
 
 .shell__brand {
@@ -297,6 +299,7 @@ function switchWorkstation(path: string) {
   gap: 10px;
   padding: 0 16px;
   border-bottom: 1px solid var(--border);
+  background: var(--surface);
   flex-shrink: 0;
 }
 
@@ -351,6 +354,20 @@ function switchWorkstation(path: string) {
   border-radius: 8px;
   color: var(--sidebar-fg, var(--fg));
   font: 500 14px/1 var(--font-body);
+  transition:
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.shell__menu :deep(.el-menu-item):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.shell__menu :deep(.el-menu-item:active) {
+  transform: translateY(0.5px);
 }
 
 .shell__menu-icon {
@@ -430,20 +447,35 @@ function switchWorkstation(path: string) {
 
 .shell__demo {
   margin-top: auto;
-  padding: 12px;
+  padding: 10px 12px 12px;
   border-top: 1px solid var(--border);
+  background: color-mix(in oklch, var(--surface-subtle, var(--surface)) 76%, transparent);
 }
 
 .shell__demo p {
   margin: 0 0 8px;
   font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   color: var(--muted);
 }
 
 .shell__demo-grid {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
+}
+
+.shell__demo-grid :deep(.el-button) {
+  margin-left: 0;
+  padding: 5px 6px;
+  font-size: 11px;
+}
+
+.shell__demo-grid :deep(.el-button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 .shell__demo-error {
@@ -455,6 +487,7 @@ function switchWorkstation(path: string) {
   flex-direction: column;
   min-width: 0;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .shell__top {
@@ -502,6 +535,16 @@ function switchWorkstation(path: string) {
   border-color: var(--accent);
 }
 
+.shell__sidebar-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.shell__sidebar-toggle:active {
+  transform: translateY(0.5px);
+}
+
 .shell__sidebar-toggle-icon {
   font-size: 18px;
   line-height: 1;
@@ -509,40 +552,66 @@ function switchWorkstation(path: string) {
 
 .shell__top h1 {
   margin: 0;
-  font: 600 16px/1 var(--font-display);
+  font: 600 16px/1.3 var(--font-display);
   color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .shell__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--muted);
   font-size: 11px;
   white-space: nowrap;
 }
 
+.shell__crumb::before {
+  content: '·';
+  color: var(--muted);
+  opacity: 0.55;
+}
+
 .shell__user {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+
+.shell__user :deep(.el-button) {
+  border-radius: 8px;
+  transition: background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.shell__user :deep(.el-button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 .shell__doctor {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-left: 12px;
-  border-left: 1px solid var(--border);
+  padding: 4px 12px 4px 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--fg-soft);
 }
 
 .shell__avatar {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--accent);
+  color: #fff;
   font: 600 13px/1 var(--font-display);
 }
 

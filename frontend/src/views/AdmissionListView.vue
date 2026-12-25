@@ -556,19 +556,32 @@ async function cancel(row: AdmissionApplication) {
 
 <template>
   <AppShell title="入院申请与接收">
-    <div class="toolbar">
-      <el-input v-model="keyword" placeholder="申请号 / 诊断 / 理由" clearable @keyup.enter="reload" />
-      <el-button @click="reload">搜索</el-button>
-      <el-button v-if="canCreateAdmission" type="primary" @click="openCreate">新建申请</el-button>
-    </div>
-    <p class="scope-hint">
-      {{ canAcceptAdmission
-        ? (isHeadNurse
-          ? '护士长：接收/拒收已提交申请，可按推荐预留床位并指派医生；无床位时可仅接收稍后分床。'
-          : '主任医师：可按安置推荐确认接收（含超限临时加床二次审批）；拒收由护士长操作。')
-        : '医生：新建并提交入院申请；接收与分床由护士长完成。' }}
-    </p>
+    <section class="section-card admission__context">
+      <div class="admission__context-body">
+        <div class="admission__context-main">
+          <span class="eyebrow">ADMISSION INTAKE</span>
+          <p class="scope-hint">
+            {{ canAcceptAdmission
+              ? (isHeadNurse
+                ? '护士长：接收/拒收已提交申请，可按推荐预留床位并指派医生；无床位时可仅接收稍后分床。'
+                : '主任医师：可按安置推荐确认接收（含超限临时加床二次审批）；拒收由护士长操作。')
+              : '医生：新建并提交入院申请；接收与分床由护士长完成。' }}
+          </p>
+          <span class="admission__count calm-mono">共 {{ admissions.applications.value.length }} 条申请</span>
+        </div>
+        <div class="toolbar">
+          <el-input v-model="keyword" placeholder="申请号 / 诊断 / 理由" clearable @keyup.enter="reload" />
+          <el-button @click="reload">搜索</el-button>
+          <el-button v-if="canCreateAdmission" type="primary" @click="openCreate">新建申请</el-button>
+        </div>
+      </div>
+    </section>
     <p v-if="admissions.errorMessage.value" class="error">{{ admissions.errorMessage.value }}</p>
+    <section class="section-card admission__queue">
+      <div class="section-title">
+        <span>入院申请队列</span>
+        <span class="calm-mono admission__badge">{{ admissions.applications.value.length }}</span>
+      </div>
     <el-table v-loading="admissions.loading.value" :data="admissions.applications.value" row-key="applicationId">
       <el-table-column type="expand">
         <template #default="{ row }">
@@ -648,12 +661,13 @@ async function cancel(row: AdmissionApplication) {
         </template>
       </el-table-column>
     </el-table>
+    </section>
 
     <el-dialog v-model="drawerOpen" title="新建入院申请" width="720px" align-center>
       <el-form label-position="top" class="create-form">
-        <el-form-item label="患者编号" required><el-input v-model="draft.patientId" placeholder="如 10002" style="width: 180px" @change="autoFillRegistration" /></el-form-item>
+        <el-form-item label="患者编号" required><el-input v-model="draft.patientId" placeholder="如 10002" @change="autoFillRegistration" /></el-form-item>
         <el-form-item label="来源">
-          <el-select v-model="draft.sourceType" style="width: 160px">
+          <el-select v-model="draft.sourceType">
             <el-option label="门诊" value="OUTPATIENT" />
             <el-option label="急诊" value="EMERGENCY" />
             <el-option label="院内转入" value="INTERNAL" />
@@ -661,24 +675,24 @@ async function cancel(row: AdmissionApplication) {
           </el-select>
         </el-form-item>
         <el-form-item v-if="draft.sourceType === 'OUTPATIENT'" label="门诊挂号单号（自动带入）">
-          <el-input v-model="draft.sourceRegistrationId" placeholder="门诊挂号单号" style="width: 220px" />
+          <el-input v-model="draft.sourceRegistrationId" placeholder="门诊挂号单号" />
         </el-form-item>
         <template v-else>
           <el-form-item label="绿通"><el-switch v-model="draft.greenChannel" /></el-form-item>
           <el-form-item label="资料待补"><el-switch v-model="draft.missingInfoFlag" /></el-form-item>
         </template>
         <el-form-item label="拟收治科室" required>
-          <el-select v-model="draft.targetDepartmentId" style="width: 200px">
+          <el-select v-model="draft.targetDepartmentId">
             <el-option label="心内科" value="1001" />
             <el-option label="呼吸科" value="1002" />
             <el-option label="检验科" value="1003" />
           </el-select>
         </el-form-item>
-        <el-form-item label="申请科室（自动）"><el-input v-model="draft.applicantDepartmentId" disabled style="width: 200px" /></el-form-item>
+        <el-form-item label="申请科室（自动）"><el-input v-model="draft.applicantDepartmentId" disabled /></el-form-item>
         <el-form-item label="入院理由" required class="full"><el-input v-model="draft.admissionReason" type="textarea" :rows="3" placeholder="症状、病程、为什么需要住院治疗" /></el-form-item>
-        <el-form-item label="初步诊断"><el-input v-model="draft.preliminaryDiagnosisName" placeholder="如 社区获得性肺炎" style="width: 260px" /></el-form-item>
+        <el-form-item label="初步诊断"><el-input v-model="draft.preliminaryDiagnosisName" placeholder="如 社区获得性肺炎" /></el-form-item>
         <el-form-item label="医保类型">
-          <el-select v-model="draft.insuranceType" clearable placeholder="未知请留空" style="width: 180px">
+          <el-select v-model="draft.insuranceType" clearable placeholder="未知请留空">
             <el-option label="职工医保" value="EMPLOYEE_MI" />
             <el-option label="居民医保" value="RESIDENT_MI" />
             <el-option label="自费" value="SELF_PAY" />
@@ -865,10 +879,24 @@ async function cancel(row: AdmissionApplication) {
     </el-dialog>
 
     <el-dialog v-model="resultOpen" title="已生成住院号" width="460px">
-      <p>住院号 {{ accepted?.inpatientNo }}</p>
-      <p v-if="accepted?.bedLabel">已预留床位：{{ accepted.bedLabel }}</p>
-      <p v-if="accepted?.doctorLabel">已指派医生：{{ accepted.doctorLabel }}</p>
-      <p v-if="accepted?.residentLabel">已指派住院医师：{{ accepted.residentLabel }}</p>
+      <div class="result-summary">
+        <div class="result-summary__row">
+          <span class="result-summary__label">住院号</span>
+          <span class="result-summary__value calm-mono">{{ accepted?.inpatientNo }}</span>
+        </div>
+        <div v-if="accepted?.bedLabel" class="result-summary__row">
+          <span class="result-summary__label">已预留床位</span>
+          <span class="result-summary__value">{{ accepted.bedLabel }}</span>
+        </div>
+        <div v-if="accepted?.doctorLabel" class="result-summary__row">
+          <span class="result-summary__label">已指派医生</span>
+          <span class="result-summary__value">{{ accepted.doctorLabel }}</span>
+        </div>
+        <div v-if="accepted?.residentLabel" class="result-summary__row">
+          <span class="result-summary__label">已指派住院医师</span>
+          <span class="result-summary__value">{{ accepted.residentLabel }}</span>
+        </div>
+      </div>
       <template #footer>
         <el-button @click="resultOpen = false">关闭</el-button>
         <el-button @click="goEmr">查看病历</el-button>
@@ -879,58 +907,372 @@ async function cancel(row: AdmissionApplication) {
 </template>
 
 <style scoped>
-.create-form { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; }
-.create-form .full, .create-form .form-actions { grid-column: 1 / -1; }
-.form-actions { display: flex; justify-content: flex-end; gap: 12px; }
-.detail { display: grid; gap: 14px; padding: 8px 16px; }
-.scope-hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.admission__context-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px 20px;
+}
+
+.admission__context-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.admission__count,
+.admission__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.section-title {
+  justify-content: space-between;
+}
+
+.admission__queue :deep(.el-table) {
+  border-radius: 0;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  margin: 0;
 }
 
 .toolbar .el-input {
   width: 220px;
 }
 
+.toolbar :deep(.el-input__wrapper),
+.toolbar :deep(.el-button) {
+  border-radius: var(--radius-md);
+}
+
+.toolbar :deep(.el-button:focus-visible),
+.form-actions :deep(.el-button:focus-visible),
+.admission__queue :deep(.el-button:focus-visible),
+:deep(.el-dialog .el-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.create-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 20px;
+  row-gap: 2px;
+}
+
+.create-form .full,
+.create-form .form-actions {
+  grid-column: 1 / -1;
+}
+
+.create-form :deep(.el-form-item__content) {
+  min-width: 0;
+}
+
+.create-form :deep(.el-input),
+.create-form :deep(.el-select),
+.create-form :deep(.el-textarea) {
+  width: 100%;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.detail {
+  display: grid;
+  gap: 14px;
+  padding: 16px 20px;
+  background: var(--surface-subtle, var(--bg));
+  border-radius: var(--radius-md);
+}
+
+.detail :deep(.el-descriptions) {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.scope-hint {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+  margin: 0;
+}
+
 .hint,
 .error {
   margin: 6px 0 0;
   font-size: 12px;
+  color: var(--muted);
 }
 
 .error {
   color: var(--danger);
+  margin: 0 0 12px;
 }
 
-.accept-body { display: grid; gap: 14px; }
-.recommend-section { display: grid; gap: 8px; }
-.recommend-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.recommend-head h4 { margin: 0; font-size: 14px; color: var(--fg); }
-.doctor-head { margin-top: 6px; }
-.candidate-list { display: grid; gap: 8px; }
+.accept-body {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.recommend-section {
+  display: grid;
+  gap: 8px;
+}
+
+.recommend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.recommend-head h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.doctor-head {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.candidate-list {
+  display: grid;
+  gap: 8px;
+}
+
 .candidate-card {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--fg);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
 }
-.candidate-card:hover { border-color: var(--accent); }
-.candidate-card.active { border-color: var(--accent); background: var(--accent-soft); }
-.candidate-rank { flex-shrink: 0; color: var(--accent); font-weight: 700; font-size: 12px; }
-.candidate-main { display: grid; gap: 4px; min-width: 0; }
-.candidate-meta { color: var(--muted); font-size: 12px; }
-.candidate-reasons { color: var(--fg); font-size: 12px; line-height: 1.5; }
-.accept-manual { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.warning-text { color: var(--danger); }
+
+.candidate-card:hover:not(:disabled) {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+
+.candidate-card:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.candidate-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.candidate-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.candidate-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.candidate-rank {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.candidate-card.active .candidate-rank {
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.candidate-main {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.candidate-main strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.candidate-meta {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
+}
+
+.candidate-reasons {
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.accept-manual {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.accept-manual > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.accept-manual :deep(.el-input) {
+  width: 100%;
+}
+
+.warning-text {
+  color: var(--danger);
+}
+
+.result-summary {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.result-summary__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.result-summary__row:last-child {
+  border-bottom: none;
+}
+
+.result-summary__label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.result-summary__value {
+  min-width: 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+}
+
+@media (max-width: 768px) {
+  .admission__context-body {
+    padding: 14px 16px;
+    align-items: flex-start;
+  }
+
+  .toolbar {
+    width: 100%;
+  }
+
+  .toolbar .el-input {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .toolbar :deep(.el-button) {
+    flex: 1 1 auto;
+    margin-left: 0;
+  }
+
+  .create-form,
+  .accept-manual {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .detail {
+    padding: 12px;
+  }
+
+  .detail :deep(.el-descriptions) {
+    overflow-x: auto;
+  }
+
+  .candidate-card {
+    padding: 10px 12px;
+  }
+
+  .form-actions :deep(.el-button) {
+    flex: 1 1 auto;
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .candidate-card {
+    transition: none;
+  }
+
+  .candidate-card:hover:not(:disabled) {
+    transform: none;
+  }
+}
 </style>

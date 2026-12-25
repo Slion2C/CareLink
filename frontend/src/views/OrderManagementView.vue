@@ -1128,8 +1128,9 @@ async function confirmReject() {
   margin-bottom: 14px;
   padding: 14px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .patient-cards-head {
@@ -1172,14 +1173,30 @@ async function confirmReject() {
   gap: 6px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--bg);
+  color: var(--fg);
   cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
 }
 
 .patient-card-item:hover {
   border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.patient-card-item:active {
+  transform: translateY(0.5px);
+}
+
+.patient-card-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 .patient-card-item.is-selected {
@@ -1203,6 +1220,8 @@ async function confirmReject() {
 
 .patient-card-no {
   color: var(--fg);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 13px;
   font-weight: 700;
   overflow: hidden;
@@ -1231,6 +1250,7 @@ async function confirmReject() {
   justify-content: space-between;
   gap: 8px;
   margin-top: 2px;
+  font-variant-numeric: tabular-nums;
 }
 
 .patient-cards-empty {
@@ -1242,30 +1262,67 @@ async function confirmReject() {
 }
 
 .muted { color: var(--muted); font-size: 13px; }
+
 .patient-banner {
-  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-  padding: 14px 18px; margin-bottom: 16px; border-radius: 12px;
-  background: linear-gradient(90deg, #ecf5ff, #f0f9eb); border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(90deg, var(--accent-soft), var(--success-soft));
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
 }
+
 .groups { display: grid; gap: 20px; }
 .group h3 { margin: 0 0 10px; }
 .group h3 small { color: var(--muted); font-weight: 400; }
+
 .order-card {
-  display: flex; align-items: center; gap: 16px;
-  padding: 14px 18px; margin-bottom: 10px; border-radius: 12px;
-  background: var(--surface); border: 1px solid var(--border); border-left: 5px solid #909399;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--muted);
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
 }
-.order-card.is-active { border-left-color: #67c23a; }
-.order-card.is-pending_verify { border-left-color: #e6a23c; }
-.order-card.is-returned { border-left-color: #f56c6c; }
-.order-card.is-stopped, .order-card.is-cancelled, .order-card.is-completed { opacity: .65; }
-.order-main { flex: 1; display: grid; gap: 4px; }
-.order-actions { display: flex; gap: 4px; }
+
+.order-card:hover {
+  box-shadow: var(--shadow-sm);
+}
+
+.order-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.order-card.is-active { border-left-color: var(--success); }
+.order-card.is-pending_verify { border-left-color: var(--warning); }
+.order-card.is-returned { border-left-color: var(--danger); }
+.order-card.is-stopped,
+.order-card.is-cancelled,
+.order-card.is-completed { opacity: .65; }
+
+.order-main { flex: 1; display: grid; gap: 4px; min-width: 0; }
+.order-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .empty { color: var(--muted); text-align: center; padding: 40px 0; }
-.reject { color: #f56c6c; font-size: 13px; }
+.reject { color: var(--danger); font-size: 13px; }
+
 .orders__ai {
   padding: 16px;
   border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 
@@ -1278,7 +1335,9 @@ async function confirmReject() {
   margin: 8px 0;
   padding: 8px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--bg));
+  font-variant-numeric: tabular-nums;
 }
 
 .batch-draft-segment {
@@ -1300,6 +1359,7 @@ async function confirmReject() {
   align-items: center;
   gap: 6px;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .batch-draft-price {
@@ -1308,6 +1368,7 @@ async function confirmReject() {
   gap: 6px;
   font-size: 13px;
   flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .batch-draft-summary {
@@ -1321,6 +1382,7 @@ async function confirmReject() {
 .preview {
   margin-top: 12px;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .order-name-field {
@@ -1348,8 +1410,8 @@ async function confirmReject() {
   overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px);
-  box-shadow: var(--shadow-md, 0 8px 24px rgba(15, 23, 42, 0.12));
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
 }
 
 .suggestion-item {
@@ -1357,19 +1419,28 @@ async function confirmReject() {
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm, 6px);
   cursor: pointer;
   line-height: 1.3;
+  transition:
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out);
 }
 
 .suggestion-item:hover,
 .suggestion-item.active {
-  background: var(--accent-soft, rgba(13, 122, 95, 0.12));
-  color: var(--accent, #0d7a5f);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.suggestion-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: var(--focus-ring);
 }
 
 .suggestion-type {
-  color: var(--accent, #0d7a5f);
+  color: var(--accent);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
@@ -1384,6 +1455,7 @@ async function confirmReject() {
   color: var(--muted);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .suggestion-meta {
@@ -1391,6 +1463,7 @@ async function confirmReject() {
   color: var(--muted);
   font-size: 11px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .completion-hint {
@@ -1413,7 +1486,7 @@ async function confirmReject() {
 }
 
 .completion-preview {
-  color: var(--accent, #0d7a5f);
+  color: var(--accent);
 }
 
 .route-field {
@@ -1421,6 +1494,13 @@ async function confirmReject() {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.orders :deep(.el-button:focus-visible),
+.orders__toolbar :deep(.el-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 @media (max-width: 960px) {
@@ -1432,6 +1512,29 @@ async function confirmReject() {
 @media (max-width: 640px) {
   .patient-card-grid {
     grid-template-columns: 1fr;
+  }
+
+  .order-card {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+
+  .order-actions {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .patient-card-item,
+  .order-card,
+  .suggestion-item {
+    transition: none;
+  }
+
+  .patient-card-item:active {
+    transform: none;
   }
 }
 </style>

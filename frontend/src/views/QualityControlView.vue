@@ -353,7 +353,7 @@ function rowLevel(row: QcRow): QcLevel {
 <style scoped>
 .qc-page { display: grid; gap: 12px; }
 .card {
-  padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md);
+  padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg);
   background: var(--surface); box-shadow: var(--shadow-sm);
 }
 .eyebrow { color: var(--muted); font: 600 10px/1.2 var(--font-mono); letter-spacing: .08em; }
@@ -362,16 +362,29 @@ function rowLevel(row: QcRow): QcLevel {
 .overview-sub { margin: 0; color: var(--muted); font-size: 12px; }
 .rate-block { min-width: min(280px, 100%); flex: 1; max-width: 360px; }
 .rate-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
-.rate-line strong { color: var(--accent); font-size: 24px; }
+.rate-line strong { color: var(--accent); font-size: 24px; font-variant-numeric: tabular-nums; }
 .progress-track { height: 8px; margin-top: 6px; border-radius: 999px; background: var(--fg-soft); overflow: hidden; }
-.progress-fill { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--success)); transition: width .25s ease; }
+.progress-fill { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--success)); transition: width var(--duration-base, 220ms) var(--ease-out, ease-out); }
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; }
 .kpi-card {
-  display: grid; gap: 3px; padding: 10px 12px; border: 1px solid var(--border);
-  border-radius: 10px; background: var(--bg);
+  display: grid; gap: 3px; padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--bg));
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+.kpi-card:hover {
+  border-color: color-mix(in oklch, var(--accent) 40%, var(--border));
+  box-shadow: var(--shadow-sm);
+}
+.kpi-card:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 .kpi-card span { color: var(--muted); font-size: 11px; }
-.kpi-card strong { font-size: 20px; }
+.kpi-card strong { font-size: 20px; font-variant-numeric: tabular-nums; }
 .kpi-card small { color: var(--muted); font-size: 10px; }
 .danger-text { color: var(--danger); }
 .warning-text { color: var(--warning); }
@@ -382,7 +395,7 @@ function rowLevel(row: QcRow): QcLevel {
 .legend-item.is-warning::before { background: var(--warning); }
 .legend-item.is-defect::before { background: var(--danger); }
 .distribution-bar { display: flex; height: 10px; margin-top: 8px; border-radius: 999px; overflow: hidden; background: var(--fg-soft); }
-.distribution-segment { height: 100%; transition: width .25s ease; }
+.distribution-segment { height: 100%; transition: width var(--duration-base, 220ms) var(--ease-out, ease-out); }
 .distribution-segment.is-ok { background: var(--success); }
 .distribution-segment.is-warning { background: var(--warning); }
 .distribution-segment.is-defect { background: var(--danger); }
@@ -390,12 +403,22 @@ function rowLevel(row: QcRow): QcLevel {
 .level-pill {
   display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; cursor: pointer;
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 12px;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out);
 }
 .level-pill:hover { border-color: var(--accent); color: var(--fg); }
+.level-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
 .level-pill.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .match-label { color: var(--muted); font-size: 12px; }
-.qc-table { border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; background: var(--surface); }
+.qc-table { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); }
 .cell-stack { display: grid; gap: 2px; min-width: 0; }
 .cell-sub { color: var(--muted); font-size: 11px; line-height: 1.45; word-break: break-word; }
 .gate-badge {
@@ -411,8 +434,24 @@ function rowLevel(row: QcRow): QcLevel {
 .defect-tag.is-warning { background: var(--warning-soft); color: var(--warning); }
 .empty-state { display: grid; gap: 4px; padding: 18px 0; color: var(--muted); font-size: 12px; text-align: center; }
 .return-target { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+.qc-page :deep(.el-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
 @media (max-width: 720px) {
+  .card { padding: 14px; }
   .overview-head { flex-direction: column; }
   .rate-block { max-width: none; width: 100%; }
+  .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+  .qc-table { overflow-x: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill,
+  .distribution-segment,
+  .level-pill,
+  .kpi-card {
+    transition: none;
+  }
 }
 </style>

@@ -928,7 +928,7 @@ const { wardLabel, loadWardNames } = useWardNames()
 }
 
 .discharge-card {
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
 }
 
 .card-head {
@@ -974,14 +974,24 @@ const { wardLabel, loadWardNames } = useWardNames()
   gap: 6px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--bg);
+  color: var(--fg);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
 }
 
 .patient-card-item:hover {
   border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.patient-card-item:active {
+  transform: translateY(0.5px);
 }
 
 .patient-card-item.is-selected {
@@ -998,6 +1008,7 @@ const { wardLabel, loadWardNames } = useWardNames()
 .patient-card-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 .patient-card-top {
@@ -1011,6 +1022,7 @@ const { wardLabel, loadWardNames } = useWardNames()
   min-width: 0;
   color: var(--fg);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1041,7 +1053,7 @@ const { wardLabel, loadWardNames } = useWardNames()
   margin: 0;
   padding: 18px 8px;
   border: 1px dashed var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--bg);
   color: var(--muted);
   font-size: 12px;
@@ -1050,7 +1062,7 @@ const { wardLabel, loadWardNames } = useWardNames()
 
 .meta {
   font-size: 12px;
-  color: var(--muted, #6b7280);
+  color: var(--muted);
 }
 
 .summary-grid {
@@ -1060,12 +1072,13 @@ const { wardLabel, loadWardNames } = useWardNames()
 }
 
 .summary-card {
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 
 .summary-label {
   font-size: 12px;
-  color: var(--muted, #6b7280);
+  color: var(--muted);
   margin-bottom: 6px;
 }
 
@@ -1073,6 +1086,8 @@ const { wardLabel, loadWardNames } = useWardNames()
   font-size: 22px;
   font-weight: 700;
   margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
 }
 
 .summary-tags {
@@ -1084,9 +1099,10 @@ const { wardLabel, loadWardNames } = useWardNames()
 
 .summary-foot {
   font-size: 12px;
-  color: var(--muted, #6b7280);
+  color: var(--muted);
   line-height: 1.6;
   word-break: break-all;
+  font-variant-numeric: tabular-nums;
 }
 
 .summary-value-text {
@@ -1094,7 +1110,7 @@ const { wardLabel, loadWardNames } = useWardNames()
 }
 
 .summary-card-warning {
-  border-color: var(--el-color-warning-light-5, #f3d19e);
+  border-color: color-mix(in oklch, var(--warning) 35%, var(--border));
 }
 
 .split-breakdown-grid {
@@ -1113,14 +1129,15 @@ const { wardLabel, loadWardNames } = useWardNames()
   height: 5px;
   margin-top: 4px;
   border-radius: 3px;
-  background: var(--accent-soft, #e5e7eb);
+  background: var(--accent-soft);
   overflow: hidden;
 }
 
 .daily-bar {
   height: 100%;
   border-radius: 3px;
-  background: var(--accent, #409eff);
+  background: var(--accent);
+  transition: width var(--duration-base, 220ms) var(--ease-out, ease-out);
 }
 
 .charge-status-tags {
@@ -1142,11 +1159,22 @@ const { wardLabel, loadWardNames } = useWardNames()
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--bg));
+  font-variant-numeric: tabular-nums;
 }
 
 .gate-title {
   min-width: 240px;
   font-size: 13px;
+}
+
+.discharge-page :deep(.el-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 @media (max-width: 1080px) {
@@ -1167,6 +1195,26 @@ const { wardLabel, loadWardNames } = useWardNames()
   .patient-card-filters :deep(.el-input),
   .patient-card-filters :deep(.el-select) {
     width: 100% !important;
+  }
+
+  .summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .gate-title {
+    min-width: 0;
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .patient-card-item,
+  .daily-bar {
+    transition: none;
+  }
+
+  .patient-card-item:active {
+    transform: none;
   }
 }
 </style>

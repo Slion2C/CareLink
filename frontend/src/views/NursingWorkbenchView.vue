@@ -257,11 +257,17 @@ async function confirmSkip() {
 
 <template>
   <AppShell title="护理任务与工作量">
+    <section class="section-card nursing__filters-card">
+      <div class="section-title">
+        <span>病区与班次筛选</span>
+        <span class="eyebrow">NURSING QUEUE</span>
+      </div>
+      <div class="section-body">
     <div class="nursing__toolbar">
       <el-select
         :model-value="nursing.selectedWardId.value"
         placeholder="选择病区"
-        style="width: 220px"
+        class="nursing__ward-select"
         @change="changeWard"
       >
         <el-option
@@ -276,14 +282,15 @@ async function confirmSkip() {
         type="date"
         value-format="YYYY-MM-DD"
         placeholder="业务日期"
+        class="nursing__date-picker"
         @change="applyFilter"
       />
-      <el-select v-model="nursing.filters.shiftCode" clearable placeholder="班次" style="width: 120px" @change="applyFilter">
+      <el-select v-model="nursing.filters.shiftCode" clearable placeholder="班次" class="nursing__shift-select" @change="applyFilter">
         <el-option label="白班" value="DAY" />
         <el-option label="小夜" value="EVENING" />
         <el-option label="大夜" value="NIGHT" />
       </el-select>
-      <el-select v-model="nursing.filters.status" clearable placeholder="状态" style="width: 140px" @change="applyFilter">
+      <el-select v-model="nursing.filters.status" clearable placeholder="状态" class="nursing__status-select" @change="applyFilter">
         <el-option label="待分派" value="PENDING" />
         <el-option label="已分派" value="ASSIGNED" />
         <el-option label="执行中" value="IN_PROGRESS" />
@@ -298,28 +305,43 @@ async function confirmSkip() {
         v-if="!selfOnly"
         v-model="nursing.filters.nurseId"
         placeholder="责任护士编号"
-        style="width: 160px"
+        class="nursing__nurse-input"
         @change="applyFilter"
       />
       <span v-if="selfOnly" class="nursing__scope-hint">仅显示本人任务与工作量</span>
     </div>
-    <el-alert v-if="nursing.errorMessage.value" :title="nursing.errorMessage.value" type="error" show-icon />
+      </div>
+    </section>
+    <el-alert v-if="nursing.errorMessage.value" class="nursing__alert" :title="nursing.errorMessage.value" type="error" show-icon :closable="false" />
     <CareAssessmentPanel
       v-if="canManageCareAssessment"
       :ward-id="nursing.selectedWardId.value"
       @tasks-created="applyFilter"
     />
-    <NurseWorkloadChart :rows="nursing.workloads.value" />
-    <el-table v-loading="nursing.loading.value" :data="nursing.workloads.value" :row-key="workloadRowKey" class="nursing__stats">
-      <el-table-column prop="nurseName" label="护士" />
-      <el-table-column label="班次" width="100"><template #default="{ row }">{{ labelOf(row.shiftCode) }}</template></el-table-column>
-      <el-table-column prop="taskTotal" label="总数" width="80" />
-      <el-table-column prop="taskCompleted" label="已完成" width="90" />
-      <el-table-column prop="taskPending" label="待执行" width="90" />
-      <el-table-column prop="taskSkipped" label="已跳过" width="90" />
-      <el-table-column prop="workloadPoints" label="点数" width="90" />
-    </el-table>
-    <el-table v-loading="nursing.loading.value" :data="nursing.tasks.value" row-key="taskId">
+    <section class="section-card nursing__workload-card">
+      <div class="section-title">
+        <span>班次工作量概览</span>
+        <span class="calm-mono nursing__badge">{{ nursing.workloads.value.length }}</span>
+      </div>
+      <div class="section-body nursing__workload-body">
+        <NurseWorkloadChart :rows="nursing.workloads.value" />
+        <el-table v-loading="nursing.loading.value" :data="nursing.workloads.value" :row-key="workloadRowKey" class="nursing__stats">
+          <el-table-column prop="nurseName" label="护士" />
+          <el-table-column label="班次" width="100"><template #default="{ row }">{{ labelOf(row.shiftCode) }}</template></el-table-column>
+          <el-table-column prop="taskTotal" label="总数" width="80" />
+          <el-table-column prop="taskCompleted" label="已完成" width="90" />
+          <el-table-column prop="taskPending" label="待执行" width="90" />
+          <el-table-column prop="taskSkipped" label="已跳过" width="90" />
+          <el-table-column prop="workloadPoints" label="点数" width="90" />
+        </el-table>
+      </div>
+    </section>
+    <section class="section-card nursing__tasks-card">
+      <div class="section-title">
+        <span>护理任务执行队列</span>
+        <span class="calm-mono nursing__badge">{{ nursing.tasks.value.length }}</span>
+      </div>
+      <el-table v-loading="nursing.loading.value" :data="nursing.tasks.value" row-key="taskId" class="nursing__tasks-table">
       <el-table-column label="计划时间" min-width="160"><template #default="{ row }">{{ fmtDateTime(row.plannedAt) }}</template></el-table-column>
       <el-table-column prop="title" label="任务" min-width="180" />
       <el-table-column label="状态" width="110"><template #default="{ row }"><el-tag size="small" :type="row.status === 'COMPLETED' ? 'success' : row.status === 'IN_PROGRESS' ? 'warning' : row.status === 'SKIPPED' ? 'info' : 'primary'">{{ labelOf(row.status) }}</el-tag></template></el-table-column>
@@ -339,6 +361,7 @@ async function confirmSkip() {
         </template>
       </el-table-column>
     </el-table>
+    </section>
 
     <el-dialog v-model="assignOpen" title="分派护理任务" width="520px">
       <el-form label-width="96px">
@@ -407,11 +430,11 @@ async function confirmSkip() {
 
     <el-dialog v-model="skipOpen" title="跳过任务" width="420px">
       <el-alert
+        class="nursing__dialog-alert"
         title="跳过后该任务已记账的费用将自动退回，可在费用明细中核对。"
         type="info"
         :closable="false"
         show-icon
-        style="margin-bottom: 12px"
       />
       <el-input v-model="skipReason" type="textarea" maxlength="500" placeholder="跳过原因必填" />
       <template #footer>
@@ -423,28 +446,187 @@ async function confirmSkip() {
 </template>
 
 <style scoped>
+.nursing__filters-card .section-body {
+  padding: 14px 16px;
+}
+
 .nursing__toolbar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  margin: 0;
 }
 
-.nursing__stats {
-  margin: 12px 0;
+.nursing__ward-select {
+  width: 220px;
+}
+
+.nursing__shift-select {
+  width: 120px;
+}
+
+.nursing__status-select {
+  width: 140px;
+}
+
+.nursing__nurse-input {
+  width: 160px;
 }
 
 .nursing__scope-hint {
   align-self: center;
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.5;
 }
-</style>
 
-<style scoped>
-.assign-recommend { display: grid; gap: 8px; width: 100%; min-height: 40px; }
-.assign-recommend__empty { margin: 0; color: #64748b; font-size: 13px; }
-.assign-recommend__item { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border: 1px solid #dbe4ea; border-radius: 10px; background: #fff; cursor: pointer; }
-.assign-recommend__item span { color: #64748b; font-size: 12px; }
-.assign-recommend__item.is-active { border-color: #2e9e5b; background: #f0faf3; }
+.nursing__alert,
+.nursing__dialog-alert {
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+}
+
+.nursing__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.nursing__workload-body {
+  display: grid;
+  gap: 12px;
+}
+
+.nursing__stats {
+  margin: 0;
+}
+
+.nursing__tasks-table {
+  width: 100%;
+}
+
+.nursing__toolbar :deep(.el-select__wrapper),
+.nursing__toolbar :deep(.el-input__wrapper) {
+  border-radius: var(--radius-md);
+}
+
+.nursing__tasks-table :deep(.el-button:focus-visible),
+.nursing__toolbar :deep(.el-input__wrapper):focus-within,
+.nursing__workload-card :deep(.el-button:focus-visible),
+:deep(.el-dialog .el-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.assign-recommend {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+}
+
+.assign-recommend__empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.assign-recommend__item {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.assign-recommend__item:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.assign-recommend__item:active {
+  transform: translateY(0.5px);
+}
+
+.assign-recommend__item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.assign-recommend__item strong {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.assign-recommend__item span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.assign-recommend__item.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+@media (max-width: 768px) {
+  .nursing__filters-card .section-body {
+    padding: 12px;
+  }
+
+  .nursing__toolbar {
+    gap: 8px;
+  }
+
+  .nursing__ward-select,
+  .nursing__nurse-input,
+  .nursing__date-picker {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .nursing__shift-select,
+  .nursing__status-select {
+    flex: 1 1 140px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .nursing__workload-body {
+    overflow-x: auto;
+  }
+
+  .nursing__tasks-card :deep(.el-table) {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assign-recommend__item {
+    transition: none;
+  }
+
+  .assign-recommend__item:active {
+    transform: none;
+  }
+}
 </style>
