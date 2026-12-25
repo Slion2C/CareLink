@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { labelOf } from '@/utils/labels'
-import { modelDisplayLabel } from '@/api/ai'
-import { useAiAssistant, templatesForConsultationTrack, type Order } from '@/composables/useAiAssistant'
+import { useAiAssistant, modelDisplayLabel, templatesForConsultationTrack, type Order } from '@/composables/useAiAssistant'
 import { safeMessage } from '@/composables/clinicalAsync'
 import { useEmrEditorStore } from '@/stores/emrEditor'
 

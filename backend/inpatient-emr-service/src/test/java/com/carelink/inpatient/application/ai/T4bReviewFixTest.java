@@ -622,7 +622,7 @@ class T4bReviewFixTest {
                         .content("{\"orderId\":\"" + draftOrderId + "\",\"focus\":\"过敏\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.recommendationType", is("ORDER_PRE_REVIEW")))
-                .andExpect(jsonPath("$.data.engine", is("HYBRID")))
+                .andExpect(jsonPath("$.data.engine", is("RULE")))
                 .andExpect(jsonPath("$.data.orderId", is(draftOrderId)))
                 .andReturn();
         assertThat(review.getResponse().getContentAsString()).contains("青霉素");

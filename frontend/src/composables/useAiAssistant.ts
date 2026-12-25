@@ -20,6 +20,7 @@ import {
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
 
 export type { Order }
+export { modelDisplayLabel } from '../api/ai'
 export { requireInpatientEncounterId, inpatientAiBlockMessage, rejectIntentBody, templatesForConsultationTrack }
 
 const POLL_LIMIT = 30

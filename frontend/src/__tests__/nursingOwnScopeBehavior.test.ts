@@ -39,7 +39,7 @@ describe('Nursing own scope behavior', () => {
       '{ immediate: true }',
       '仅显示本人任务与工作量',
       'v-model="nursing.filters.nurseId"',
-      'placeholder="责任护士 ID"',
+      'placeholder="责任护士编号"',
       'class="nursing__scope-hint"',
       'NurseWorkloadChart',
       'nursing.workloads.value',
@@ -67,7 +67,7 @@ describe('Nursing own scope behavior', () => {
     }
     expect(view).toContain('import { computed, onMounted, ref, watch } from \'vue\'')
     expect(view).toMatch(/import \{[^}]*isSelfOnlyNursingScope[^}]*\} from '@\/composables\/useNursing'/)
-    expect(view).toMatch(/v-if="!selfOnly"[\s\S]{0,400}责任护士 ID/)
+    expect(view).toMatch(/v-if="!selfOnly"[\s\S]{0,400}责任护士编号/)
     expect(view).toMatch(/watch\(\s*selfOnly[\s\S]{0,240}nursing\.filters\.nurseId/)
     expect(view).toContain('.nursing__scope-hint')
     expect(view).toContain('color: var(--muted)')
