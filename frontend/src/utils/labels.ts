@@ -3,6 +3,12 @@ const LABELS: Record<string, string> = {
   DRAFT: '草稿', SIGNED: '已签名', ARCHIVED: '已归档', RETURNED: '已退回',
   RESIDENT_DRAFT: '住院医师草稿',
   ASSIGNED: '待执行', IN_PROGRESS: '执行中', COMPLETED: '已完成', SKIPPED: '已跳过',
+  // 执行计划 / 护理任务状态（Phase 5）
+  TASK_CREATED: '已生成任务', EXECUTED: '已执行', DELAYED: '已延迟',
+  PARTIAL: '部分完成', PATIENT_REFUSED: '患者拒绝',
+  STOPPED: '已停止', SUBMITTED: '已提交', SETTLED: '已结算', EXPIRED: '已过期',
+  RESERVED: '已预约', VISITED: '已就诊', DONE: '已完成', AVAILABLE: '空闲',
+  PENDING_VERIFY: '待护士校对', RETURNED_ORDER: '已驳回',
   PENDING: '待处理', UNACKED: '未签收', ACKED: '已签收', CLOSED: '已关闭',
   IN_HOSPITAL: '在院', PRE_ADMISSION: '预住院', DISCHARGED: '已出院',
   DAILY_COURSE: '日常病程记录', FIRST_COURSE: '首次病程记录', ADMISSION: '入院记录',
@@ -44,6 +50,27 @@ const LABELS: Record<string, string> = {
   DROPLET: '飞沫隔离', AIRBORNE: '空气隔离',
   CHECKED_IN: '已签到', REVIEWED: '已审方', WAIT_PAY: '待缴费', REJECTED: '已驳回',
   LEGACY: '历史旧方', MAINTENANCE: '维护中', CLEANING: '清洁中', OCCUPIED: '已占用', FREE: '空闲',
+  // 房型
+  SINGLE: '单人间', DOUBLE: '双人间', TRIPLE: '三人间', QUAD: '四人间', SUITE: '套房', STANDARD: '标准间',
+  // 医保类型 / 费用拆分状态（issue #22）
+  EMPLOYEE_MI: '职工医保', RESIDENT_MI: '居民医保', SELF_PAY: '自费',
+  COMMERCIAL: '商业保险', CROSS_PROVINCE: '异地医保',
+  SPLIT: '已拆分', PENDING_INSURANCE: '待确认',
+  // 费用分类（与 DRUG/BED/NURSING/EXAM/LAB 等既有映射共用）
+  TREATMENT: '治疗费', CONSULT: '会诊费', CONSULTATION: '诊查费', SURGERY: '手术费',
+  ANESTHESIA: '麻醉费', MATERIAL: '材料费', BLOOD: '输血费', OXYGEN: '吸氧费',
+  REHAB: '康复费', REHABILITATION: '康复费', TCM: '中药费',
+  BED_DAILY: '床位费', NURSING_DAILY: '护理费',
+  // 护理分期 / 服务推荐分类（issue #23；NURSING/TREATMENT 在通用表是费用语境，
+  // 服务分类必须走下方 SERVICE_CATEGORY_LABELS，不可直接用 labelOf）
+  EARLY: '初期', PROGRESSIVE: '进展期', LATE: '晚期',
+  MONITORING: '监测', EDUCATION: '宣教',
+  // 医嘱频次 / 执行周期（Phase 5；与后端频次码一致，英文码不裸露上 UI）
+  QD: '每日一次（QD）', BID: '每日两次（BID）', TID: '每日三次（TID）',
+  QID: '每日四次（QID）', QOD: '隔日一次（QOD）',
+  Q4H: '每4小时一次（Q4H）', Q6H: '每6小时一次（Q6H）',
+  Q8H: '每8小时一次（Q8H）', Q12H: '每12小时一次（Q12H）',
+  QN: '每晚一次（QN）', ONCE: '仅一次', DAILY: '每日一次（QD）',
 }
 export function labelOf(value?: string | null): string {
   if (!value) return '—'
@@ -52,10 +79,134 @@ export function labelOf(value?: string | null): string {
   // 未映射的英文状态码不直接上 UI，统一兜底中文；非状态码文本（如中文名）原样返回
   return /^[A-Z][A-Z0-9_]*$/.test(value) ? '未知状态' : value
 }
+
+/**
+ * 医嘱频次中文名（Phase 5）：与后端频次码一致，
+ * 含 Q4H/Q6H/Q8H/Q12H/QN；未知编码兜底中文，英文码不上 UI。
+ * 医嘱页 FREQUENCY_OPTIONS 的 value 集合须与本表键集合一致（有测试锁定）。
+ */
+export const FREQUENCY_LABELS: Record<string, string> = {
+  QD: '每日一次（QD）',
+  BID: '每日两次（BID）',
+  TID: '每日三次（TID）',
+  QOD: '隔日一次（QOD）',
+  Q4H: '每4小时一次（Q4H）',
+  Q6H: '每6小时一次（Q6H）',
+  Q8H: '每8小时一次（Q8H）',
+  Q12H: '每12小时一次（Q12H）',
+  QN: '每晚一次（QN）',
+}
+export function frequencyLabel(value?: string | null): string {
+  const code = value?.trim().toUpperCase()
+  if (!code) return '—'
+  if (FREQUENCY_LABELS[code]) return FREQUENCY_LABELS[code]
+  // 执行周期码 ONCE/DAILY 等走通用表；其余未知英文码兜底中文
+  const mapped = labelOf(code)
+  return mapped === '未知状态' ? '未知频次' : mapped
+}
+/** 医保类型中文名；未知/缺失返回「未知」，不默认成自费。 */
+export const INSURANCE_TYPE_LABELS: Record<string, string> = {
+  EMPLOYEE_MI: '职工医保',
+  RESIDENT_MI: '居民医保',
+  SELF_PAY: '自费',
+  COMMERCIAL: '商业保险',
+  CROSS_PROVINCE: '异地医保',
+}
+export function insuranceTypeLabel(value?: string | null): string {
+  if (!value) return '未知'
+  return INSURANCE_TYPE_LABELS[value] ?? '未知'
+}
+
+/**
+ * 费用分类中文名：后端 categoryLabel 优先；缺失时按分类编码映射。
+ * OTHER 在通用 LABELS 中是「其他过敏」，费用语境必须覆盖为「其他费用」。
+ */
+export const CHARGE_CATEGORY_LABELS: Record<string, string> = {
+  BED: '床位费', BED_DAILY: '床位费',
+  NURSING: '护理费', NURSING_DAILY: '护理费',
+  DRUG: '药品费', EXAM: '检查费', LAB: '检验费',
+  ORDER_ITEM: '医嘱项目费', TREATMENT: '治疗费',
+  CONSULT: '会诊费', CONSULTATION: '诊查费',
+  SURGERY: '手术费', ANESTHESIA: '麻醉费',
+  MATERIAL: '材料费', BLOOD: '输血费', OXYGEN: '吸氧费',
+  REHAB: '康复费', REHABILITATION: '康复费', TCM: '中药费',
+  OTHER: '其他费用',
+}
+export function chargeCategoryLabel(
+  category?: string | null,
+  categoryLabel?: string | null,
+  fallbackSourceType?: string | null,
+): string {
+  const provided = categoryLabel?.trim()
+  // 后端给的中文标签优先；若误传英文编码则走本地映射，英文码不上 UI
+  if (provided && !/^[A-Z][A-Z0-9_]*$/.test(provided)) return provided
+  const code = category?.trim() || provided || ''
+  if (code && CHARGE_CATEGORY_LABELS[code]) return CHARGE_CATEGORY_LABELS[code]
+  if (code) {
+    const mapped = labelOf(code)
+    if (mapped !== '未知状态' && mapped !== '—') return mapped
+  }
+  const source = fallbackSourceType?.trim()
+  if (source && CHARGE_CATEGORY_LABELS[source]) return CHARGE_CATEGORY_LABELS[source]
+  if (source) {
+    const mapped = labelOf(source)
+    if (mapped !== '未知状态' && mapped !== '—') return mapped
+  }
+  return '其他费用'
+}
+
+/** 病情分期中文名（issue #23）；未知编码兜底中文，英文码不上 UI。 */
+export const CARE_STAGE_LABELS: Record<string, string> = {
+  EARLY: '初期',
+  PROGRESSIVE: '进展期',
+  LATE: '晚期',
+}
+export function careStageLabel(value?: string | null): string {
+  if (!value) return '未评估'
+  return CARE_STAGE_LABELS[value] ?? '未知分期'
+}
+
+/**
+ * 推荐服务分类中文名（issue #23）。
+ * NURSING/TREATMENT 在通用 LABELS 中是「护理费/治疗费」费用语境，
+ * 服务分类语境必须用本表覆盖为「护理/治疗」。
+ */
+export const SERVICE_CATEGORY_LABELS: Record<string, string> = {
+  NURSING: '护理',
+  TREATMENT: '治疗',
+  MONITORING: '监测',
+  EDUCATION: '宣教',
+}
+export function serviceCategoryLabel(value?: string | null): string {
+  if (!value) return '其他服务'
+  return SERVICE_CATEGORY_LABELS[value] ?? '其他服务'
+}
+
+/** 服务推荐排序来源中文名：智能排序（AI 异序）/ 规则排序（含 AI 同序）/ 无候选。 */
+export const RECOMMENDATION_ENGINE_LABELS: Record<string, string> = {
+  HYBRID: '智能排序',
+  RULE: '规则排序',
+  NONE: '无候选',
+}
+export function recommendationEngineLabel(value?: string | null): string {
+  if (!value) return '规则排序'
+  return RECOMMENDATION_ENGINE_LABELS[value] ?? '规则排序'
+}
+
+const SHANGHAI_FORMAT = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hour12: false,
+})
+
+/** 时间统一按 Asia/Shanghai 显示（后端 UTC 存储），不依赖浏览器本地时区。 */
 export function fmtDateTime(value?: string | null): string {
   if (!value) return '—'
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return value.replace('T', ' ').slice(0, 16)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const parts = Object.fromEntries(
+    SHANGHAI_FORMAT.formatToParts(d).map((part) => [part.type, part.value]),
+  )
+  const hour = parts.hour === '24' ? '00' : parts.hour
+  return `${parts.year}-${parts.month}-${parts.day} ${hour}:${parts.minute}`
 }

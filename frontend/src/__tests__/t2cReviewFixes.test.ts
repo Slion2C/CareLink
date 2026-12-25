@@ -67,7 +67,7 @@ describe('T2C review fixes', () => {
         {
           rank: 1,
           doctorId: '3003',
-          doctorName: '主治医生丙',
+          doctorName: '张志强',
           departmentId: '1001',
           specialtyMatch: ['CARD'],
           activePatientCount: 4,
@@ -80,7 +80,7 @@ describe('T2C review fixes', () => {
       assignmentId: 'das-1',
       encounterId: '9001',
       doctorId: '3003',
-      doctorName: '主治医生丙',
+      doctorName: '张志强',
       role: 'ATTENDING',
       status: 'ACTIVE',
       version: 1,

@@ -60,13 +60,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 @Service
 public class DoctorIntentService {
 
-    private static final Pattern DRUG = Pattern.compile("开立(.+?)(?:临时医嘱|长期医嘱|医嘱|$)");
     private static final Set<String> OPEN = Set.of("PRE_ADMISSION", "IN_HOSPITAL", "PENDING_DISCHARGE");
     private static final Set<String> ACTION_TYPES = Set.of(
             "APPLY_PATHWAY", "CREATE_ORDER_DRAFT", "GENERATE_EMR", "PREPARE_DISCHARGE", "QUERY");
@@ -279,7 +276,10 @@ public class DoctorIntentService {
             DoctorIntentEntity intent,
             IntentAction action
     ) {
-        String itemName = String.valueOf(action.parameters().getOrDefault("itemName", "未命名医嘱项"));
+        // 落草稿前再剥一次途径前缀（overrides 可能带回「口服阿司匹林」），保证名称与目录价一致。
+        String rawItemName = String.valueOf(action.parameters().getOrDefault("itemName", "未命名医嘱项"));
+        String strippedItemName = OrderDraftTextParser.stripRoutePrefix(rawItemName);
+        String itemName = strippedItemName.isBlank() ? rawItemName : strippedItemName;
         String orderType = String.valueOf(action.parameters().getOrDefault("orderType", "STAT"));
         InpatientOrderEntity order = new InpatientOrderEntity();
         order.setVersion(0);
@@ -300,13 +300,27 @@ public class DoctorIntentService {
         item.setVersion(0);
         item.setOrderId(order.getId());
         item.setItemType(String.valueOf(action.parameters().getOrDefault("itemType", "DRUG")));
-        item.setItemCode(itemCode(itemName));
+        // Phase 5 修复：草稿按价格目录回填单价/单位/编码，手动改价（overrides）优先；
+        // 匹配不到保留 0，前端草稿卡已提示未匹配价格。校对计费按回填价生成，不再全 ¥0。
+        OrderItemPriceCatalog.Entry catalog = OrderItemPriceCatalog.match(itemName);
+        String catalogCode = textParam(action.parameters().get("itemCode"));
+        item.setItemCode(!catalogCode.isBlank() ? clip(catalogCode, 64)
+                : catalog != null ? catalog.itemCode() : itemCode(itemName));
         item.setItemName(clip(itemName, 255));
         item.setQuantity(BigDecimal.ONE);
-        String route = String.valueOf(action.parameters().getOrDefault("routeCode", ""));
+        BigDecimal manualPrice = priceParam(action.parameters().get("unitPrice"));
+        item.setUnitPrice(manualPrice != null ? manualPrice
+                : catalog != null ? catalog.unitPrice() : BigDecimal.ZERO);
+        String unit = textParam(action.parameters().get("unit"));
+        item.setUnit(!unit.isBlank() ? clip(unit, 16) : catalog != null ? catalog.unit() : null);
+        String route = normalizeRoute(String.valueOf(action.parameters().getOrDefault("routeCode", "")));
+        if (route.isBlank()) route = OrderDraftTextParser.routeCodeOf(rawItemName);
         if (!route.isBlank()) item.setRouteCode(route);
-        String freq = String.valueOf(action.parameters().getOrDefault("frequencyCode", ""));
+        // Phase 5：频次/疗程只进草稿字段，医生确认后走现有提交校对拆解；非法值剔除不落库。
+        String freq = OrderDraftTextParser.validFrequency(action.parameters().get("frequencyCode"));
         if (!freq.isBlank()) item.setFrequencyCode(freq);
+        Integer durationDays = OrderDraftTextParser.validDurationDays(action.parameters().get("durationDays"));
+        if (durationDays != null) item.setDurationDays(durationDays);
         item.setStatus("ACTIVE");
         item.setHighRisk(0);
         item.setSkinTestRequired(0);
@@ -377,7 +391,7 @@ public class DoctorIntentService {
             parsed.put("contextRecordId", contextRecordId);
         }
         row.setParsedJson(writes.json(parsed));
-        row.setModelName(modelName == null || modelName.isBlank() ? "stub" : modelName.trim());
+        row.setModelName(AiModelNames.normalize(modelName));
         row.setPromptVersion("1");
         row.setExpiresAt(writes.now().plusMinutes(30));
         row.setCreatedBy(EmrIds.actorId(actor));
@@ -405,22 +419,25 @@ public class DoctorIntentService {
     }
 
     private static String resolveModelName(AiStructuredResponse ai) {
-        String version = ai == null ? null : ai.modelVersion();
-        return version == null || version.isBlank() ? "stub" : version.trim();
+        return AiModelNames.normalize(ai == null ? null : ai.modelVersion());
     }
 
     private List<IntentAction> mergeActions(List<IntentAction> rules, AiStructuredResponse ai, List<String> secrets) {
         List<IntentAction> merged = new ArrayList<>(rules);
         JsonNode output = ai == null ? null : ai.output();
         if (output == null || !output.path("actions").isArray()) {
-            return merged;
+            return dedupeOrderDrafts(merged);
         }
         int index = merged.size() + 1;
         for (JsonNode node : output.path("actions")) {
             String type = node.path("type").asText("");
             String aiItem = node.path("parameters").path("itemName").asText("");
-            if (!ACTION_TYPES.contains(type) || merged.stream().anyMatch(action -> type.equals(action.type())
-                    && aiItem.equals(String.valueOf(action.parameters().getOrDefault("itemName", ""))))) {
+            // 医嘱草稿不在此按原名精确去重：规则与 AI 命名常不一致（「阿司匹林」vs
+            // 「口服阿司匹林」/「阿司匹林肠溶片」），统一交给 dedupeOrderDrafts 按
+            // 规范化名称/目录编码合并；非医嘱动作仍按类型+项目名精确去重。
+            if (!ACTION_TYPES.contains(type) || (!"CREATE_ORDER_DRAFT".equals(type)
+                    && merged.stream().anyMatch(action -> type.equals(action.type())
+                    && aiItem.equals(String.valueOf(action.parameters().getOrDefault("itemName", "")))))) {
                 continue;
             }
             String label = EmrRedactor.redact(node.path("label").asText(type), secrets);
@@ -429,9 +446,12 @@ public class DoctorIntentService {
                 node.path("parameters").fields().forEachRemaining(entry ->
                         parameters.put(entry.getKey(), EmrRedactor.redact(entry.getValue().asText(""), secrets)));
             }
+            if ("CREATE_ORDER_DRAFT".equals(type)) {
+                enrichPrice(parameters);
+            }
             merged.add(action(index++, type, label.isBlank() ? type : label, label, parameters));
         }
-        return merged;
+        return dedupeOrderDrafts(merged);
     }
 
     private IntentAction applyOverrides(IntentAction action, JsonNode overrides) {
@@ -463,19 +483,22 @@ public class DoctorIntentService {
         }
         // 一段文字自动分块：按句号/分号/换行/顿号+动词切分，每块一条医嘱任务
         for (String segment : splitSegments(utterance)) {
-            if (!(segment.contains("医嘱") || segment.contains("开立") || segment.contains("给予")
-                    || segment.contains("口服") || segment.contains("静脉") || segment.contains("肌注")
-                    || segment.contains("雾化") || segment.contains("检查") || segment.contains("复查"))) {
+            if (!OrderDraftTextParser.looksLikeOrder(segment)) {
                 continue;
             }
-            String orderType = segment.contains("长期") ? "LONG" : segment.contains("备用") ? "PRN" : "STAT";
+            OrderDraftTextParser.ParsedDraft draft = OrderDraftTextParser.parse(segment);
+            String orderType = draft.orderType();
             Map<String, Object> parameters = new LinkedHashMap<>();
-            parameters.put("itemName", segmentItemName(segment));
+            parameters.put("itemName", draft.itemName());
             parameters.put("orderType", orderType);
-            parameters.put("itemType", segment.contains("检查") || segment.contains("复查") ? "EXAM" : "DRUG");
-            parameters.put("routeCode", routeOf(segment));
-            parameters.put("frequencyCode", frequencyOf(segment));
+            parameters.put("itemType", draft.itemType());
+            parameters.put("routeCode", draft.routeCode());
+            parameters.put("frequencyCode", draft.frequencyCode());
+            if (draft.durationDays() != null) {
+                parameters.put("durationDays", draft.durationDays());
+            }
             parameters.put("segment", clip(segment, 120));
+            enrichPrice(parameters);
             String typeLabel = "LONG".equals(orderType) ? "长期" : "PRN".equals(orderType) ? "备用" : "临时";
             actions.add(action(index++, "CREATE_ORDER_DRAFT",
                     "开立" + typeLabel + "医嘱：" + parameters.get("itemName"), segment, parameters));
@@ -518,51 +541,6 @@ public class DoctorIntentService {
             }
         }
         return segments.isEmpty() ? List.of(utterance) : segments;
-    }
-
-    private static String segmentItemName(String segment) {
-        String name = drugName(segment);
-        if (!"未命名医嘱项".equals(name)) {
-            return name;
-        }
-        String cleaned = segment.replaceAll("^(请|麻烦)?(开立|给予|加用|使用)", "")
-                .replaceAll("(静脉滴注|静脉注射|静滴|静推|口服|肌注|皮下注射|雾化吸入).*$", "")
-                .replaceAll("(每日一次|每日两次|每日三次|每8小时|每12小时).*$", "")
-                .replaceAll("(长期|临时|备用)?医嘱.*$", "")
-                .replaceAll("[，,].*$", "")
-                .trim();
-        return cleaned.isEmpty() ? "未命名医嘱项" : clip(cleaned, 60);
-    }
-
-    private static String routeOf(String segment) {
-        if (segment.contains("口服")) return "PO";
-        if (segment.contains("静脉滴注") || segment.contains("静滴")) return "IV";
-        if (segment.contains("静脉注射") || segment.contains("静推")) return "IVP";
-        if (segment.contains("肌注")) return "IM";
-        if (segment.contains("皮下")) return "SC";
-        if (segment.contains("雾化")) return "INH";
-        return "";
-    }
-
-    private static String frequencyOf(String segment) {
-        String upper = segment.toUpperCase(Locale.ROOT);
-        if (upper.contains("BID") || segment.contains("每日两次")) return "BID";
-        if (upper.contains("TID") || segment.contains("每日三次")) return "TID";
-        if (upper.contains("Q8H") || segment.contains("每8小时")) return "Q8H";
-        if (upper.contains("Q12H") || segment.contains("每12小时")) return "Q12H";
-        if (upper.contains("QD") || segment.contains("每日一次")) return "QD";
-        return "";
-    }
-
-    private static String drugName(String utterance) {
-        Matcher matcher = DRUG.matcher(utterance);
-        if (matcher.find()) {
-            String name = matcher.group(1).replaceAll("[与和并].*$", "").trim();
-            if (!name.isEmpty()) {
-                return clip(name.replaceAll("(静脉滴注|静脉注射|静滴|静推|口服|肌注|皮下注射|雾化吸入).*$", "").replaceAll("(每日一次|每日两次|每日三次|每8小时|每12小时).*$", "").trim(), 255);
-            }
-        }
-        return "未命名医嘱项";
     }
 
     private List<IntentAction> readActions(String parsed) {
@@ -668,6 +646,233 @@ public class DoctorIntentService {
             case "PREPARE_DISCHARGE" -> "仅保留出院准备草案，未办理出院";
             default -> "仅返回查询摘要，未改写业务数据";
         };
+    }
+
+    /**
+     * 批量医嘱草稿去重合并（规则解析 + 真实模型重复拆分的兜底）。
+     *
+     * <p>判定规则：两条 CREATE_ORDER_DRAFT 同时满足以下两条才算同一条医嘱、合并为一：
+     * <ol>
+     *   <li>身份相同：目录/参数 itemCode 相同，或规范化项目名相同
+     *       （剥途径前缀/后缀、去剂量尾巴与空白标点，如「口服阿司匹林」「阿司匹林肠溶片」
+     *       经目录编码 XY-ASP102 判同，「阿司匹林100mg」「阿司匹林」经规范化名判同）；</li>
+     *   <li>区分字段无冲突：频次、剂量（dosage/dose/specification 参数或名称内嵌规格）、
+     *       数量、途径、项目类型——双方都有值且不同即确属两条（如阿司匹林 QD 与 BID、
+     *       100mg 与 50mg、静推与肌注），不合并；一方缺失则合并并补齐。</li>
+     * </ol>
+     * orderType/疗程不作区分字段：规则解析常把「每日一次」判临时、AI 判长期，属同一条
+     * 的口径差异，合并时长期优先、疗程取有值一方。合并保留有价/信息更全的一条
+     * （目录价优先，其次频次/疗程/途径/编码等完整度），零价重复条目被丢弃，
+     * 其独有字段（频次/疗程/途径等）补入保留条目，证据片段取并集。
+     * 非医嘱动作原样保留、顺序不变；合并结果占首次出现的位置。
+     */
+    public static List<IntentAction> dedupeOrderDrafts(List<IntentAction> actions) {
+        List<IntentAction> result = new ArrayList<>();
+        for (IntentAction action : actions) {
+            if (!"CREATE_ORDER_DRAFT".equals(action.type())) {
+                result.add(action);
+                continue;
+            }
+            // 拷贝参数再回填价格/剥途径前缀，不改调用方传入的 Map。
+            Map<String, Object> parameters = new LinkedHashMap<>(
+                    action.parameters() == null ? Map.of() : action.parameters());
+            enrichPrice(parameters);
+            IntentAction draft = new IntentAction(action.actionId(), action.type(), action.label(),
+                    action.confidence(), action.requiresConfirmation(), action.evidence(), parameters);
+            int existingIndex = -1;
+            for (int i = 0; i < result.size(); i++) {
+                if ("CREATE_ORDER_DRAFT".equals(result.get(i).type())
+                        && isSameOrderDraft(result.get(i), draft)) {
+                    existingIndex = i;
+                    break;
+                }
+            }
+            if (existingIndex < 0) {
+                result.add(draft);
+            } else {
+                result.set(existingIndex, mergeDrafts(result.get(existingIndex), draft));
+            }
+        }
+        return result;
+    }
+
+    private static boolean isSameOrderDraft(IntentAction left, IntentAction right) {
+        if (!sameDraftIdentity(left.parameters(), right.parameters())) {
+            return false;
+        }
+        return !conflicts(normalizedFrequency(left.parameters()), normalizedFrequency(right.parameters()))
+                && !conflicts(dosageOf(left.parameters()), dosageOf(right.parameters()))
+                && !conflicts(quantityOf(left.parameters()), quantityOf(right.parameters()))
+                && !conflicts(normalizeRoute(textParam(left.parameters().get("routeCode"))),
+                        normalizeRoute(textParam(right.parameters().get("routeCode"))))
+                && !conflicts(textParam(left.parameters().get("itemType")).toUpperCase(Locale.ROOT),
+                        textParam(right.parameters().get("itemType")).toUpperCase(Locale.ROOT));
+    }
+
+    private static boolean sameDraftIdentity(Map<String, Object> left, Map<String, Object> right) {
+        String leftCode = identityCode(left);
+        String rightCode = identityCode(right);
+        if (!leftCode.isBlank() && leftCode.equalsIgnoreCase(rightCode)) {
+            return true;
+        }
+        String leftName = OrderDraftTextParser.normalizeItemName(textParam(left.get("itemName")));
+        String rightName = OrderDraftTextParser.normalizeItemName(textParam(right.get("itemName")));
+        return !leftName.isEmpty() && leftName.equals(rightName);
+    }
+
+    /** 身份编码：目录匹配编码优先（enrichPrice 已回填），其次 AI/参数自带编码。 */
+    private static String identityCode(Map<String, Object> parameters) {
+        OrderItemPriceCatalog.Entry catalog =
+                OrderItemPriceCatalog.match(textParam(parameters.get("itemName")));
+        return catalog != null ? catalog.itemCode() : textParam(parameters.get("itemCode"));
+    }
+
+    private static boolean conflicts(String left, String right) {
+        return !left.isBlank() && !right.isBlank() && !left.equals(right);
+    }
+
+    private static String normalizedFrequency(Map<String, Object> parameters) {
+        String frequency = OrderDraftTextParser.validFrequency(parameters.get("frequencyCode"));
+        return "DAILY".equals(frequency) ? "QD" : frequency;
+    }
+
+    private static String dosageOf(Map<String, Object> parameters) {
+        for (String key : List.of("dosage", "dose", "specification", "spec")) {
+            String value = textParam(parameters.get(key))
+                    .replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+            if (!value.isBlank()) {
+                return value;
+            }
+        }
+        return OrderDraftTextParser.dosageSignature(textParam(parameters.get("itemName")));
+    }
+
+    private static String quantityOf(Map<String, Object> parameters) {
+        String value = textParam(parameters.get("quantity"));
+        if (value.isBlank()) {
+            return "";
+        }
+        try {
+            return new BigDecimal(value).stripTrailingZeros().toPlainString();
+        } catch (NumberFormatException ex) {
+            return value.toLowerCase(Locale.ROOT);
+        }
+    }
+
+    /** 合并两条重复草稿：有价/信息更全者胜出，败者独有字段补入胜者。 */
+    private static IntentAction mergeDrafts(IntentAction left, IntentAction right) {
+        boolean rightWins = draftScore(right.parameters()) > draftScore(left.parameters());
+        IntentAction winner = rightWins ? right : left;
+        IntentAction loser = rightWins ? left : right;
+        Map<String, Object> parameters = new LinkedHashMap<>(winner.parameters());
+        for (String key : List.of("frequencyCode", "durationDays", "routeCode", "itemCode",
+                "unit", "unitPrice", "priceMatched", "dosage", "segment", "itemType", "orderType")) {
+            if (isBlankValue(parameters.get(key)) && !isBlankValue(loser.parameters().get(key))) {
+                parameters.put(key, loser.parameters().get(key));
+            }
+        }
+        // 长期口径比规则默认的临时更具体；备用（PRN）不被长期覆盖。
+        if ("LONG".equals(textParam(loser.parameters().get("orderType")))
+                && "STAT".equals(textParam(parameters.get("orderType")))) {
+            parameters.put("orderType", "LONG");
+        }
+        String itemName = OrderDraftTextParser.stripRoutePrefix(textParam(parameters.get("itemName")));
+        if (!itemName.isBlank()) {
+            parameters.put("itemName", itemName);
+        }
+        enrichPrice(parameters);
+        LinkedHashSet<String> evidence = new LinkedHashSet<>();
+        if (winner.evidence() != null) evidence.addAll(winner.evidence());
+        if (loser.evidence() != null) evidence.addAll(loser.evidence());
+        String orderType = textParam(parameters.get("orderType"));
+        String typeLabel = "LONG".equals(orderType) ? "长期" : "PRN".equals(orderType) ? "备用" : "临时";
+        return new IntentAction(winner.actionId(), winner.type(),
+                "开立" + typeLabel + "医嘱：" + textParam(parameters.get("itemName")),
+                Math.max(winner.confidence(), loser.confidence()),
+                winner.requiresConfirmation() || loser.requiresConfirmation(),
+                List.copyOf(evidence), parameters);
+    }
+
+    /** 完整度评分：有价最重要，其次频次/疗程/途径/编码/剂量等字段齐全程度。 */
+    private static int draftScore(Map<String, Object> parameters) {
+        int score = 0;
+        BigDecimal price = priceParam(parameters.get("unitPrice"));
+        if (price != null && price.signum() > 0) score += 100;
+        if (Boolean.TRUE.equals(parameters.get("priceMatched"))) score += 10;
+        if (!normalizedFrequency(parameters).isBlank()) score += 5;
+        if (OrderDraftTextParser.validDurationDays(parameters.get("durationDays")) != null) score += 5;
+        if (!textParam(parameters.get("routeCode")).isBlank()) score += 3;
+        if (!textParam(parameters.get("itemCode")).isBlank()) score += 3;
+        if (!dosageOf(parameters).isBlank()) score += 3;
+        if (!textParam(parameters.get("unit")).isBlank()) score += 2;
+        if ("LONG".equals(textParam(parameters.get("orderType")))) score += 2;
+        if (!textParam(parameters.get("segment")).isBlank()) score += 1;
+        return score;
+    }
+
+    private static boolean isBlankValue(Object value) {
+        if (value == null || Boolean.FALSE.equals(value)) {
+            return true;
+        }
+        if (value instanceof Number number) {
+            return number.doubleValue() == 0d;
+        }
+        return String.valueOf(value).isBlank() || "0".equals(String.valueOf(value).trim());
+    }
+
+    /**
+     * 草稿参数回填目录价：匹配到带 unitPrice/unit/itemCode/priceMatched=true，否则 priceMatched=false。
+     * 项目名先剥途径前缀（AI 偶把「口服阿司匹林」整名返回），途径字段优先取原名途径词、
+     * 其次已有 routeCode、最后目录默认途径，保证剥名后 routeCode 仍正确填充。
+     */
+    private static void enrichPrice(Map<String, Object> parameters) {
+        String rawName = String.valueOf(parameters.getOrDefault("itemName", ""));
+        String itemName = OrderDraftTextParser.stripRoutePrefix(rawName);
+        if (!itemName.isBlank()) {
+            parameters.put("itemName", itemName);
+        }
+        String route = textParam(parameters.get("routeCode"));
+        if (route.isBlank()) {
+            route = OrderDraftTextParser.routeCodeOf(rawName);
+        }
+        OrderItemPriceCatalog.Entry catalog = OrderItemPriceCatalog.match(itemName);
+        if (catalog == null) {
+            // 目录未匹配但已有手动/AI 单价时保留有价标记，避免合并后误报零价。
+            BigDecimal existingPrice = priceParam(parameters.get("unitPrice"));
+            parameters.put("priceMatched", existingPrice != null && existingPrice.signum() > 0);
+            if (!route.isBlank()) {
+                parameters.put("routeCode", normalizeRoute(route));
+            }
+            return;
+        }
+        parameters.put("priceMatched", true);
+        parameters.put("unitPrice", catalog.unitPrice());
+        parameters.put("unit", catalog.unit());
+        parameters.put("itemCode", catalog.itemCode());
+        parameters.put("routeCode", route.isBlank() ? catalog.routeCode() : normalizeRoute(route));
+    }
+
+    /** 输液/静滴统一静脉滴注 IVGTT；AI 旧口径 IV 归一化，避免误标静脉注射。 */
+    private static String normalizeRoute(String route) {
+        String trimmed = route == null ? "" : route.trim().toUpperCase(Locale.ROOT);
+        return "IV".equals(trimmed) ? "IVGTT" : trimmed;
+    }
+
+    private static String textParam(Object raw) {
+        return raw == null ? "" : String.valueOf(raw).trim();
+    }
+
+    /** 手动单价解析：非负数才采纳，非法/负数返回 null 走目录价。 */
+    private static BigDecimal priceParam(Object raw) {
+        if (raw == null || String.valueOf(raw).isBlank()) {
+            return null;
+        }
+        try {
+            BigDecimal price = new BigDecimal(String.valueOf(raw).trim());
+            return price.signum() >= 0 ? price : null;
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private static String itemCode(String name) {

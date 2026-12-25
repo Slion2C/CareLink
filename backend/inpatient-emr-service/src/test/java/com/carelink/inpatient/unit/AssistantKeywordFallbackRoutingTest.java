@@ -2,6 +2,7 @@ package com.carelink.inpatient.unit;
 
 import com.carelink.inpatient.application.ai.AiToolService;
 import com.carelink.inpatient.application.ai.AssistantChatService;
+import com.carelink.inpatient.application.discharge.ChargeService;
 import com.carelink.inpatient.application.ai.RagKnowledgeService;
 import com.carelink.inpatient.application.emr.EmrCommandService;
 import com.carelink.inpatient.application.emr.EmrQueryService;
@@ -49,7 +50,8 @@ class AssistantKeywordFallbackRoutingTest {
                 mock(EmrQueryService.class),
                 mock(NursingQueryService.class),
                 mock(NursingCommandService.class),
-                mock(EmrCommandService.class));
+                mock(EmrCommandService.class),
+                mock(ChargeService.class));
         AuthenticatedActor attendant = new AuthenticatedActor(
                 "3001", "attending_w1", Set.of(RoleCode.ATTENDING), Set.of("W01"), "D01", "JWT");
         SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(attendant));

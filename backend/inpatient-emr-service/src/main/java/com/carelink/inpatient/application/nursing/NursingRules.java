@@ -27,7 +27,8 @@ final class NursingRules {
     static final Set<String> SUBMITTABLE = Set.of("PENDING", "ASSIGNED", "IN_PROGRESS", "DELAYED");
     static final Set<String> COMPLETE_STATUSES = Set.of("COMPLETED", "PARTIAL", "PATIENT_REFUSED", "DELAYED");
     static final Set<String> TERMINAL_PLANS = Set.of("EXECUTED", "SKIPPED", "CANCELLED");
-    static final Set<String> REFUNDABLE = Set.of("UNBILLED", "SUBMITTED");
+    /** Phase 5：仅未提交费用可作废退费，已提交/已结算不自动退（ChargeVoidPolicy）。 */
+    static final Set<String> REFUNDABLE = Set.of("UNBILLED");
 
     private NursingRules() {
     }

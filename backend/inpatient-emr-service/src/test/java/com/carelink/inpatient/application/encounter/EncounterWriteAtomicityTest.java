@@ -8,6 +8,7 @@ import com.carelink.inpatient.infrastructure.config.BedProperties;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
@@ -78,6 +79,7 @@ class EncounterWriteAtomicityTest {
     @Autowired private Clock clock;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private BedProperties bedProperties;
+    @Autowired private AiRecommendationMapper recommendationMapper;
 
     @AfterEach
     void cleanup() {
@@ -169,7 +171,7 @@ class EncounterWriteAtomicityTest {
         runAsHeadNurse(() -> assertThatThrownBy(() -> local.transfer(
                 Long.toString(prepared.encounterId),
                 "idem-t2c-xfer-fail",
-                new TransferEncounterRequest(null, prepared.wardId, null, Long.toString(prepared.bed2Id), "模拟失败", version)
+                new TransferEncounterRequest(null, prepared.wardId, null, Long.toString(prepared.bed2Id), "模拟失败", version, null, null)
         )).isInstanceOf(IllegalStateException.class).hasMessage("模拟转床写入失败"));
         assertThat(bedStatus(prepared.bed1Id)).isEqualTo("OCCUPIED");
         assertThat(bedStatus(prepared.bed2Id)).isEqualTo("AVAILABLE");
@@ -272,7 +274,8 @@ class EncounterWriteAtomicityTest {
                 clock,
                 transactionManager,
                 jdbcTemplate,
-                bedProperties
+                bedProperties,
+                recommendationMapper
         );
     }
 

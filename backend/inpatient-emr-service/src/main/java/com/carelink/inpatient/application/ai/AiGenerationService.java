@@ -1028,7 +1028,7 @@ public class AiGenerationService {
         row.setInstruction(clip(instruction, 4000));
         row.setRequestedBy(actor.doctorId());
         row.setPromptVersion("1");
-        row.setModelName("stub");
+        row.setModelName(null); // 排队中模型未定，完成后以响应 modelVersion 回填，不预标模拟
         row.setStatus("QUEUED");
         row.setProgressStage("CONTEXT");
         row.setProgressPercent(10);
@@ -1349,7 +1349,7 @@ public class AiGenerationService {
         row.setInstruction(clip(instruction, 4000));
         row.setRequestedBy(actor.doctorId());
         row.setPromptVersion("1");
-        row.setModelName("stub");
+        row.setModelName(null); // 排队中模型未定，完成后以响应 modelVersion 回填，不预标模拟
         row.setStatus("QUEUED");
         row.setProgressStage("CONTEXT");
         row.setProgressPercent(10);
@@ -1563,6 +1563,6 @@ public class AiGenerationService {
     }
 
     private static String normalizeModelName(String raw) {
-        return raw == null || raw.isBlank() ? "stub" : raw.trim();
+        return AiModelNames.normalize(raw);
     }
 }

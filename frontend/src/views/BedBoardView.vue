@@ -9,9 +9,26 @@ import {
   resolveBedBoardEncounterId,
   resolveBedBoardOperations,
 } from '@/components/beds/bedBoardOperations'
-import { useBedBoard } from '@/composables/useBedBoard'
+import {
+  addBedOptionFeeHint,
+  standardFeeForRoom,
+  tempBedFeeHint,
+  useBedBoard,
+  type AddBedOptionFee,
+} from '@/composables/useBedBoard'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import type { BedResource } from '@/api/config'
+import type { TransferAddBedOption, TransferCandidate } from '@/api/beds'
+import {
+  addBedOptionDisabledHint,
+  doctorTitleLabel,
+  formatDailyFee,
+  formatFeeDelta,
+  isAddBedOptionDisabled,
+  transferEngineLabel,
+  transferScopeLabel,
+} from '@/components/beds/transferRecommendation'
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import { emptyWriteKey, resetWriteKey, stableWriteKey } from '@/utils/stableWriteKey'
 
 const route = useRoute()
@@ -27,11 +44,31 @@ const tempOpen = ref(false)
 const tempRoomId = ref('')
 const tempBedCode = ref('')
 const tempReason = ref('')
+const tempDailyFee = ref<number | null>(null)
 const recommendKey = reactive(emptyWriteKey())
 const assignKey = reactive(emptyWriteKey())
 const releaseKey = reactive(emptyWriteKey())
 const transferKey = reactive(emptyWriteKey())
 const tempKey = reactive(emptyWriteKey())
+// 调配建议弹窗状态
+const transferRecOpen = ref(false)
+const transferRecLoading = ref(false)
+const transferRecError = ref('')
+const preferCostEfficient = ref(false)
+const selectedCandidateBedId = ref('')
+const expandedDoctorBedId = ref('')
+const selectedDoctorId = ref('')
+const transferRecReason = ref('')
+const selectedAddBedKey = ref('')
+const addBedCode = ref('')
+const addBedReason = ref('')
+const addBedDailyFee = ref<number | null>(null)
+// 加床已创建但转入失败时复用已建临时床，避免重试重复建床
+const createdAddBed = ref<{ fingerprint: string; bedId: string } | null>(null)
+const transferRecKey = reactive(emptyWriteKey())
+const confirmTransferKey = reactive(emptyWriteKey())
+const addBedCreateKey = reactive(emptyWriteKey())
+const addBedTransferKey = reactive(emptyWriteKey())
 
 const statusOptions = ['', 'AVAILABLE', 'RESERVED', 'OCCUPIED', 'CLEANING', 'MAINTENANCE']
 const STATUS_LABELS: Record<string, string> = {
@@ -106,6 +143,42 @@ const bedOperations = computed(() => resolveBedBoardOperations(selectedBed.value
 }))
 const transferTargetOptions = computed(() => board.beds.value.filter((bed) =>
   canTransferToTargetBed(bed, selectedBed.value?.bedId)))
+const occupiedBedSelected = computed(() =>
+  selectedBed.value?.status === 'OCCUPIED' && Boolean(selectedBed.value?.currentEncounterId))
+const canOpenTransferRecommend = computed(() => occupiedBedSelected.value && canManageBed.value)
+const currentWardFull = computed(() =>
+  board.beds.value.length > 0 && !board.beds.value.some((bed) => bed.status === 'AVAILABLE'))
+const transferRecommendation = computed(() => board.transferRecommendation.value)
+const selectedCandidate = computed<TransferCandidate | null>(() =>
+  transferRecommendation.value?.candidates.find((item) => item.bedId === selectedCandidateBedId.value) ?? null)
+const addBedKeyOf = (option: TransferAddBedOption) => `${option.wardId}:${option.roomId}`
+const selectedAddBedOption = computed<TransferAddBedOption | null>(() =>
+  transferRecommendation.value?.addBedOptions.find((item) => addBedKeyOf(item) === selectedAddBedKey.value) ?? null)
+const canConfirmTransfer = computed(() =>
+  Boolean(selectedCandidate.value) && Boolean(transferRecReason.value.trim()) && !board.saving.value)
+const canExecuteAddBed = computed(() => {
+  const option = selectedAddBedOption.value
+  if (!option || isAddBedOptionDisabled(option, canApproveOverflowBed.value)) return false
+  return Boolean(addBedCode.value.trim()) && Boolean(addBedReason.value.trim()) && !board.saving.value
+})
+// 临时加床日费提示：拟收日费与该病房标准床差价，未填提示回退标准价。
+const tempFeeHint = computed(() =>
+  tempBedFeeHint(tempDailyFee.value, standardFeeForRoom(board.beds.value, tempRoomId.value.trim())))
+const addBedFeeHint = computed(() => {
+  const option = selectedAddBedOption.value
+  if (!option) return ''
+  return addBedOptionFeeHint(
+    option as AddBedOptionFee,
+    addBedDailyFee.value,
+    transferRecommendation.value?.currentDailyFee ?? selectedBed.value?.dailyFee ?? null,
+  )
+})
+/** 加床方案卡片日费行：后端透出拟收日费时展示与标准床差价。 */
+function optionFeeText(option: TransferAddBedOption): string | null {
+  const fee = option as AddBedOptionFee
+  if (fee.estimatedDailyFee == null && fee.standardDailyFee == null) return null
+  return addBedOptionFeeHint(fee, null, transferRecommendation.value?.currentDailyFee ?? null)
+}
 
 watch(() => board.beds.value, (beds) => {
   const current = selectedBed.value
@@ -338,7 +411,12 @@ async function createTemp() {
   if (!roomId || !bedCode || !reason) {
     return
   }
-  const payload = { roomId, bedCode, reason }
+  const payload = {
+    roomId,
+    bedCode,
+    reason,
+    ...(tempDailyFee.value != null ? { dailyFee: tempDailyFee.value } : {}),
+  }
   const key = stableWriteKey(tempKey, { wardId: board.selectedWardId.value, ...payload })
   try {
     await board.createTempBed(payload, key)
@@ -347,6 +425,180 @@ async function createTemp() {
     ElMessage.success('临时加床已创建')
   } catch {
     ElMessage.error(board.errorMessage.value || '加床失败')
+  }
+}
+
+async function fetchTransferRecommend() {
+  const encounterId = selectedBed.value?.currentEncounterId ?? ''
+  if (!encounterId) {
+    transferRecError.value = '当前床位缺少占用患者信息，请重新选择床位'
+    return
+  }
+  const body = { preferCostEfficient: preferCostEfficient.value, includeAddBed: true }
+  const key = stableWriteKey(transferRecKey, { encounterId, ...body })
+  transferRecLoading.value = true
+  transferRecError.value = ''
+  try {
+    const result = await board.runTransferRecommend(encounterId, body, key)
+    resetWriteKey(transferRecKey)
+    // 刷新后旧选择可能已失效：候选不在新列表中则清空选择与医生转交
+    if (!result.candidates.some((item) => item.bedId === selectedCandidateBedId.value)) {
+      selectedCandidateBedId.value = ''
+      selectedDoctorId.value = ''
+      expandedDoctorBedId.value = ''
+    }
+    if (!result.addBedOptions.some((item) => addBedKeyOf(item) === selectedAddBedKey.value)) {
+      selectedAddBedKey.value = ''
+    }
+  } catch {
+    transferRecError.value = board.errorMessage.value || '调配建议获取失败'
+  } finally {
+    transferRecLoading.value = false
+  }
+}
+
+async function openTransferRecommend() {
+  if (!canOpenTransferRecommend.value) {
+    return
+  }
+  selectedCandidateBedId.value = ''
+  expandedDoctorBedId.value = ''
+  selectedDoctorId.value = ''
+  transferRecReason.value = ''
+  selectedAddBedKey.value = ''
+  addBedCode.value = ''
+  addBedReason.value = ''
+  addBedDailyFee.value = null
+  createdAddBed.value = null
+  transferRecOpen.value = true
+  await fetchTransferRecommend()
+}
+
+function pickCandidate(candidate: TransferCandidate) {
+  if (selectedCandidateBedId.value !== candidate.bedId) {
+    selectedCandidateBedId.value = candidate.bedId
+    selectedDoctorId.value = ''
+    // 收起其他候选的医生列表，避免把旧候选的医生误带到新候选调配
+    if (expandedDoctorBedId.value !== candidate.bedId) {
+      expandedDoctorBedId.value = ''
+    }
+  }
+}
+
+function toggleDoctorCandidates(candidate: TransferCandidate) {
+  pickCandidate(candidate)
+  expandedDoctorBedId.value = expandedDoctorBedId.value === candidate.bedId ? '' : candidate.bedId
+}
+
+function transferEncounterVersion(): number | null {
+  const encounter = selectedBedEncounter.value ?? selectedEncounter.value
+  if (!encounter || encounter.encounterId !== selectedBed.value?.currentEncounterId) {
+    ElMessage.warning('患者信息已变化，请关闭弹窗刷新后重试')
+    return null
+  }
+  return encounter.version
+}
+
+async function handleTransferConflict() {
+  if (board.lastErrorCode.value !== 50006) {
+    return false
+  }
+  await refreshAfterConflict()
+  selectedCandidateBedId.value = ''
+  selectedDoctorId.value = ''
+  await fetchTransferRecommend()
+  return true
+}
+
+async function confirmTransferCandidate() {
+  const candidate = selectedCandidate.value
+  const encounterId = selectedBed.value?.currentEncounterId ?? ''
+  if (!candidate || !encounterId) {
+    ElMessage.warning('请先选择调配目标床位')
+    return
+  }
+  const reason = requireText(transferRecReason.value, '调配原因')
+  const version = transferEncounterVersion()
+  if (!reason || version == null) {
+    return
+  }
+  const payload = {
+    targetDepartmentId: candidate.departmentId,
+    targetWardId: candidate.wardId,
+    targetBedId: candidate.bedId,
+    reason,
+    version,
+    targetAttendingDoctorId: selectedDoctorId.value || undefined,
+    recommendationId: transferRecommendation.value?.recommendationId,
+  }
+  const key = stableWriteKey(confirmTransferKey, { encounterId, ...payload })
+  try {
+    await board.confirmTransfer(encounterId, payload, key)
+    resetWriteKey(confirmTransferKey)
+    transferRecOpen.value = false
+    ElMessage.success(`调配完成：已转入 ${candidate.wardName} ${candidate.bedCode} 床`)
+  } catch {
+    const conflict = await handleTransferConflict()
+    ElMessage.error(conflict
+      ? '床位状态已变化，已刷新调配建议，请重新选择'
+      : board.errorMessage.value || '调配失败')
+  }
+}
+
+async function executeAddBedTransfer() {
+  const option = selectedAddBedOption.value
+  const encounterId = selectedBed.value?.currentEncounterId ?? ''
+  if (!option || !encounterId) {
+    ElMessage.warning('请先选择可加床的病房')
+    return
+  }
+  if (isAddBedOptionDisabled(option, canApproveOverflowBed.value)) {
+    ElMessage.warning(addBedOptionDisabledHint(option, canApproveOverflowBed.value))
+    return
+  }
+  const bedCode = requireText(addBedCode.value, '床位号', 32)
+  const reason = requireText(addBedReason.value, '加床原因')
+  const version = transferEncounterVersion()
+  if (!bedCode || !reason || version == null) {
+    return
+  }
+  const createPayload = {
+    roomId: option.roomId,
+    bedCode,
+    reason,
+    ...(addBedDailyFee.value != null ? { dailyFee: addBedDailyFee.value } : {}),
+  }
+  const fingerprint = JSON.stringify({ wardId: option.wardId, ...createPayload })
+  try {
+    let targetBedId = createdAddBed.value?.fingerprint === fingerprint
+      ? createdAddBed.value.bedId
+      : ''
+    if (!targetBedId) {
+      const createKey = stableWriteKey(addBedCreateKey, { wardId: option.wardId, ...createPayload })
+      const created = await board.createTempBedInWard(option.wardId, createPayload, createKey)
+      resetWriteKey(addBedCreateKey)
+      targetBedId = created.bedId
+      createdAddBed.value = { fingerprint, bedId: targetBedId }
+    }
+    const payload = {
+      targetDepartmentId: option.departmentId,
+      targetWardId: option.wardId,
+      targetBedId,
+      reason: transferRecReason.value.trim() || reason,
+      version,
+      recommendationId: transferRecommendation.value?.recommendationId,
+    }
+    const transferKeyValue = stableWriteKey(addBedTransferKey, { encounterId, ...payload })
+    await board.confirmTransfer(encounterId, payload, transferKeyValue)
+    resetWriteKey(addBedTransferKey)
+    createdAddBed.value = null
+    transferRecOpen.value = false
+    ElMessage.success(`加床调配完成：已转入 ${option.wardName} ${bedCode} 床`)
+  } catch {
+    const conflict = await handleTransferConflict()
+    ElMessage.error(conflict
+      ? '床位状态已变化，已刷新调配建议，请重新选择'
+      : board.errorMessage.value || '加床调配失败')
   }
 }
 </script>
@@ -392,7 +644,7 @@ async function createTemp() {
             <el-descriptions-item label="状态">{{ STATUS_LABELS[selectedBed.status] || selectedBed.status }}</el-descriptions-item>
             <el-descriptions-item label="病房">{{ selectedBed.roomNo || selectedBed.roomId }}</el-descriptions-item>
             <el-descriptions-item label="床型">{{ selectedBed.isAddedBed ? '临时加床' : '正式床' }}</el-descriptions-item>
-            <el-descriptions-item v-if="selectedBed.dailyFee" label="日费用">¥{{ selectedBed.dailyFee }}</el-descriptions-item>
+            <el-descriptions-item v-if="selectedBed.dailyFee != null" :label="selectedBed.isAddedBed ? '临时床日费' : '日费用'">¥{{ selectedBed.dailyFee }}/日</el-descriptions-item>
             <el-descriptions-item v-if="selectedBed.isLocked" label="锁床">{{ selectedBed.lockReason || '已锁定' }}</el-descriptions-item>
             <template v-if="selectedBedEncounter">
               <el-descriptions-item label="患者">{{ selectedBedEncounter.patientId }}</el-descriptions-item>
@@ -401,7 +653,7 @@ async function createTemp() {
               <el-descriptions-item label="责任医生">{{ selectedBedEncounter.attendingDoctorId || '未分配' }}</el-descriptions-item>
               <el-descriptions-item label="住院医师">{{ selectedBedEncounter.residentDoctorId || '未分配' }}</el-descriptions-item>
               <el-descriptions-item label="责任护士">{{ selectedBedEncounter.primaryNurseId || '未分配' }}</el-descriptions-item>
-              <el-descriptions-item label="入院时间">{{ selectedBedEncounter.admissionTime?.replace('T', ' ').slice(0, 16) || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="入院时间">{{ fmtDateTime(selectedBedEncounter.admissionTime) }}</el-descriptions-item>
               <el-descriptions-item label="预计出院">{{ selectedBedEncounter.expectedDischargeDate || '—' }}</el-descriptions-item>
             </template>
             <el-descriptions-item v-else label="占用">无患者</el-descriptions-item>
@@ -409,6 +661,24 @@ async function createTemp() {
         </template>
         <h3>操作</h3>
         <p class="state-hint" :class="`phase-${bedOperations.phase.toLowerCase()}`">{{ bedOperations.hint }}</p>
+        <template v-if="canOpenTransferRecommend">
+          <el-alert
+            v-if="currentWardFull"
+            type="warning"
+            show-icon
+            :closable="false"
+            title="当前病区已无空床，可查看跨病区调配与加床建议"
+            class="full-ward-alert"
+          />
+          <el-button
+            :type="currentWardFull ? 'primary' : 'default'"
+            :plain="!currentWardFull"
+            :loading="transferRecLoading"
+            :disabled="board.saving.value"
+            class="transfer-rec-button"
+            @click="openTransferRecommend"
+          >调配建议</el-button>
+        </template>
         <template v-if="!selectedBed || selectedBed.status === 'AVAILABLE'">
           <el-select v-model="selectedEncounterId" placeholder="待分床 / 在院患者" filterable>
             <el-option
@@ -457,6 +727,15 @@ async function createTemp() {
       <el-input v-model="tempRoomId" placeholder="病房编号" />
       <el-input v-model="tempBedCode" placeholder="床位号" />
       <el-input v-model="tempReason" placeholder="加床原因" />
+      <el-input-number
+        v-model="tempDailyFee"
+        :min="0"
+        :precision="2"
+        :controls="false"
+        placeholder="临时床日费（元/日，可空）"
+        style="width: 100%"
+      />
+      <p class="hint">{{ tempFeeHint }}</p>
       <template #footer>
         <el-button
           type="primary"
@@ -464,6 +743,176 @@ async function createTemp() {
           :disabled="board.saving.value"
           @click="createTemp"
         >创建</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="transferRecOpen" title="调配建议" width="min(920px, 94vw)" class="transfer-rec-dialog">
+      <div class="transfer-rec-head">
+        <div class="transfer-rec-current">
+          <span>当前病区：{{ transferRecommendation?.currentWardName || selectedWard?.wardName || '—' }}</span>
+          <span>当前日费：{{ formatDailyFee(transferRecommendation?.currentDailyFee ?? selectedBed?.dailyFee) }}</span>
+          <span v-if="transferRecommendation && transferRecommendation.engine !== 'NONE'">排序来源：{{ transferEngineLabel(transferRecommendation.engine) }}</span>
+          <span v-if="transferRecommendation?.expiresAt">建议有效期至 {{ fmtDateTime(transferRecommendation.expiresAt) }}</span>
+        </div>
+        <label class="cost-switch">
+          <span>费用优先</span>
+          <el-switch v-model="preferCostEfficient" :disabled="transferRecLoading" @change="fetchTransferRecommend" />
+        </label>
+      </div>
+      <p v-if="transferRecLoading" class="hint">正在生成调配建议，请稍候…</p>
+      <el-alert
+        v-else-if="transferRecError"
+        type="error"
+        show-icon
+        :closable="false"
+        :title="`调配建议获取失败：${transferRecError}`"
+      >
+        <template #default>
+          <el-button size="small" @click="fetchTransferRecommend">重试</el-button>
+        </template>
+      </el-alert>
+      <template v-else-if="transferRecommendation">
+        <div v-if="transferRecommendation.candidates.length" class="candidate-list">
+          <article
+            v-for="candidate in transferRecommendation.candidates"
+            :key="candidate.bedId"
+            class="candidate-card"
+            :class="{ active: selectedCandidateBedId === candidate.bedId }"
+            @click="pickCandidate(candidate)"
+          >
+            <div class="candidate-top">
+              <span class="candidate-rank">推荐 {{ candidate.rank }}</span>
+              <strong>{{ candidate.bedCode }} 床 · {{ candidate.wardName }} · {{ candidate.roomNo }} 房</strong>
+              <el-tag size="small" :type="candidate.sameWard ? 'success' : candidate.sameDepartment ? 'primary' : 'warning'">
+                {{ transferScopeLabel(candidate) }}
+              </el-tag>
+              <el-tag v-if="candidate.requiresChiefApproval" size="small" type="danger">超限需主任医师审批</el-tag>
+              <el-radio
+                :model-value="selectedCandidateBedId"
+                :value="candidate.bedId"
+                class="candidate-radio"
+                @change="pickCandidate(candidate)"
+              >选中</el-radio>
+            </div>
+            <p class="candidate-meta">
+              {{ candidate.roomType ? labelOf(candidate.roomType) : '标准房型' }}
+              · 日费 {{ formatDailyFee(candidate.estimatedDailyFee) }}
+              · <span :class="`fee-delta fee-${formatFeeDelta(candidate, transferRecommendation.currentDailyFee).tone}`">
+                {{ formatFeeDelta(candidate, transferRecommendation.currentDailyFee).text }}
+              </span>
+            </p>
+            <ul v-if="candidate.reasons?.length" class="candidate-reasons">
+              <li v-for="reason in candidate.reasons" :key="reason">{{ reason }}</li>
+            </ul>
+            <div class="doctor-area" @click.stop>
+              <el-button size="small" link type="primary" @click="toggleDoctorCandidates(candidate)">
+                {{ expandedDoctorBedId === candidate.bedId ? '收起目标责任医生' : '选择目标责任医生（可选）' }}
+              </el-button>
+              <span v-if="selectedCandidateBedId === candidate.bedId && selectedDoctorId" class="hint">
+                已选转交医生
+              </span>
+              <div v-if="expandedDoctorBedId === candidate.bedId" class="doctor-list">
+                <el-radio-group v-model="selectedDoctorId" class="doctor-radio-group">
+                  <el-radio value="">不转交（保留现责任医生）</el-radio>
+                  <el-radio
+                    v-for="doctor in candidate.doctorCandidates"
+                    :key="doctor.doctorId"
+                    :value="doctor.doctorId"
+                    class="doctor-option"
+                  >
+                    <span class="doctor-main">
+                      {{ doctor.doctorName }} · {{ doctorTitleLabel(doctor.title) }}
+                      · 在管患者 {{ doctor.activePatientCount ?? '—' }} 人
+                    </span>
+                    <span v-if="doctor.specialtyMatch?.length" class="doctor-sub">
+                      专科匹配：{{ doctor.specialtyMatch.join('、') }}
+                    </span>
+                    <span v-if="doctor.reasons?.length" class="doctor-sub">{{ doctor.reasons.join('；') }}</span>
+                  </el-radio>
+                </el-radio-group>
+                <p v-if="!candidate.doctorCandidates?.length" class="hint">该病区暂无推荐医生，可不转交直接调配。</p>
+              </div>
+            </div>
+          </article>
+        </div>
+        <el-alert
+          v-else
+          type="warning"
+          show-icon
+          :closable="false"
+          title="暂无可调配的空床，可考虑下方加床方案"
+        />
+        <div class="transfer-reason">
+          <label class="hint">调配原因（必填）</label>
+          <el-input v-model="transferRecReason" placeholder="请填写调配原因，如：病情需要转入专科病区" />
+          <p v-if="selectedCandidate && !transferRecReason.trim()" class="hint warning-text">
+            填写调配原因后可确认调配
+          </p>
+        </div>
+        <section class="add-bed-section">
+          <h4>加床方案</h4>
+          <template v-if="transferRecommendation.addBedOptions.length">
+            <div class="candidate-list">
+              <article
+                v-for="option in transferRecommendation.addBedOptions"
+                :key="addBedKeyOf(option)"
+                class="candidate-card add-bed-card"
+                :class="{
+                  active: selectedAddBedKey === addBedKeyOf(option),
+                  disabled: isAddBedOptionDisabled(option, canApproveOverflowBed),
+                }"
+                @click="!isAddBedOptionDisabled(option, canApproveOverflowBed) && (selectedAddBedKey = addBedKeyOf(option))"
+              >
+                <div class="candidate-top">
+                  <strong>{{ option.wardName }} · {{ option.roomNo }} 房</strong>
+                  <el-tag size="small" :type="option.canAdd ? 'success' : 'info'">
+                    {{ option.canAdd ? '可加床' : '不可加床' }}
+                  </el-tag>
+                  <el-tag v-if="option.requiresChiefApproval" size="small" type="danger">超上限需主任医师审批</el-tag>
+                </div>
+                <p v-if="option.reason" class="candidate-meta">{{ option.reason }}</p>
+                <p v-if="optionFeeText(option)" class="candidate-meta">{{ optionFeeText(option) }}</p>
+                <p v-if="addBedOptionDisabledHint(option, canApproveOverflowBed)" class="hint warning-text">
+                  {{ addBedOptionDisabledHint(option, canApproveOverflowBed) }}
+                </p>
+              </article>
+            </div>
+            <div v-if="selectedAddBedOption" class="add-bed-form">
+              <el-input v-model="addBedCode" placeholder="新加床位号（必填）" />
+              <el-input v-model="addBedReason" placeholder="加床原因（必填）" />
+              <el-input-number
+                v-model="addBedDailyFee"
+                :min="0"
+                :precision="2"
+                :controls="false"
+                placeholder="加床日费（元/日，可空）"
+                style="width: 100%"
+              />
+              <p class="hint">{{ addBedFeeHint }}</p>
+              <el-button
+                type="primary"
+                plain
+                :loading="board.saving.value"
+                :disabled="!canExecuteAddBed"
+                @click="executeAddBedTransfer"
+              >创建临时床并转入</el-button>
+            </div>
+          </template>
+          <p v-else class="hint">暂无可加床的病房。</p>
+        </section>
+      </template>
+      <template #footer>
+        <div class="transfer-rec-footer">
+          <span class="hint audit-hint">本次调配将记录推荐编号与操作人，调配原因与目标床位一并留痕。</span>
+          <span class="footer-actions">
+            <el-button @click="transferRecOpen = false">取消</el-button>
+            <el-button
+              type="primary"
+              :loading="board.saving.value"
+              :disabled="!canConfirmTransfer"
+              @click="confirmTransferCandidate"
+            >确认调配</el-button>
+          </span>
+        </div>
       </template>
     </el-dialog>
   </AppShell>
@@ -588,6 +1037,180 @@ async function createTemp() {
 .hint,
 .error {
   font-size: 12px;
+}
+
+.full-ward-alert,
+.transfer-rec-button {
+  width: 100%;
+}
+
+.transfer-rec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 780px;
+  margin: 0 auto 12px;
+}
+
+.transfer-rec-current {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.cost-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.candidate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+.candidate-card {
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+
+.candidate-card.active {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+  background: var(--accent-soft);
+}
+
+.candidate-card.disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.candidate-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.candidate-rank {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.candidate-radio {
+  margin-left: auto;
+}
+
+.candidate-meta {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.fee-up { color: var(--danger); }
+.fee-down { color: var(--success); }
+.fee-flat,
+.fee-unknown { color: var(--muted); }
+
+.candidate-reasons {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.doctor-area {
+  margin-top: 8px;
+}
+
+.doctor-list {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+
+.doctor-radio-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.doctor-option {
+  height: auto;
+  white-space: normal;
+}
+
+.doctor-main {
+  display: block;
+}
+
+.doctor-sub {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.transfer-reason,
+.add-bed-section {
+  max-width: 780px;
+  margin: 14px auto 0;
+}
+
+.transfer-reason {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.add-bed-section h4 {
+  margin: 0 0 10px;
+}
+
+.add-bed-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.warning-text {
+  color: var(--warning);
+}
+
+.transfer-rec-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.audit-hint {
+  color: var(--muted);
+  text-align: left;
+}
+
+.footer-actions {
+  display: inline-flex;
+  gap: 8px;
 }
 
 .error {

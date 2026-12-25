@@ -25,8 +25,8 @@ public class StubAiPort implements AiPort {
     public Flux<AiStreamEvent> chatStream(AiChatRequest request) {
         requireRequest(request == null ? null : request.requestId(), request == null ? null : request.sceneCode());
         return Flux.just(
-                new AiStreamEvent("delta", request.requestId(), "", null, null, null),
-                new AiStreamEvent("done", request.requestId(), null, "stop", null, null)
+                new AiStreamEvent("delta", request.requestId(), "", null, null, null, "stub"),
+                new AiStreamEvent("done", request.requestId(), null, "stop", null, null, "stub")
         );
     }
 

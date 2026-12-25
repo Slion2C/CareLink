@@ -57,6 +57,10 @@ export interface TransferEncounterBody {
   targetBedId?: string
   reason: string
   version: number
+  /** 调配时可选转交的目标责任医生；不传表示不转交 */
+  targetAttendingDoctorId?: string
+  /** 本次调配依据的推荐编号，用于操作审计留痕 */
+  recommendationId?: string
 }
 
 export interface TimelineEvent {

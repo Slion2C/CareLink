@@ -2,13 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { apiGet, apiPost, apiStream } from '@/api/client'
 import { fetchEmrPatients, type EmrPatientBox } from '@/api/emr'
+import { formatDurationSeconds, modelDisplayLabel } from '@/api/ai'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
 
-interface Step { tool: string; argsSummary: string; resultSummary: string; durationMs: number }
-interface Turn { role: string; text: string; steps?: Step[]; cotOpen?: boolean }
+interface Step { tool: string; argsSummary: string; resultSummary: string; durationMs: number | string }
+interface Turn { role: string; text: string; steps?: Step[]; cotOpen?: boolean; modelName?: string | null }
 interface AssistantAction { type: string; navigateTo: string; label: string; payload: Record<string, string>; confirmToken?: string | null; confirmSummary?: string | null }
-interface ChatReply { reply: string; toolUsed?: string | null; history: Turn[]; sessionId: string; navigateTo?: string | null; action?: AssistantAction | null; encounterId?: string | null; steps?: Step[] }
+interface ChatReply { reply: string; toolUsed?: string | null; history: Turn[]; sessionId: string; navigateTo?: string | null; action?: AssistantAction | null; encounterId?: string | null; steps?: Step[]; modelName?: string | null }
 interface SessionInfo { sessionId: string; title: string; turnCount: number; encounterId?: string | null }
 
 const auth = useAuthStore()
@@ -58,7 +59,7 @@ const patientHint = computed(() => {
 })
 const TOOL_LABELS: Record<string, string> = {
   navigate: '跳转页面', patient_info: '查询患者信息', patient_emr: '读取病历摘要',
-  patient_orders: '查询有效医嘱', patient_diagnostics: '查询检验检查',
+  patient_orders: '查询有效医嘱', patient_diagnostics: '查询检验检查', patient_charges: '查询费用',
   search_rag_knowledge: '检索知识库', nurse_assignment_recommendation: '派工推荐',
   prefill_admission: '预填入院申请', prefill_orders: '预填医嘱',
   prefill_discharge: '出院定位', prefill_qc_return: '预填质控退回',
@@ -71,7 +72,8 @@ const ARG_LABELS: Record<string, string> = {
 const ARG_VALUE_LABELS: Record<string, string> = {
   location: '床位位置', allergy: '过敏', vitals: '生命体征', diagnosis: '诊断',
   staff: '主管医护', medications: '用药', diagnostics: '检验检查', critical: '危急值',
-  progress: '病情变化', orders: '医嘱', beds: '床位', emr: '病历', nursing: '护理',
+  progress: '病情变化', total: '费用总额', self_pay: '自付金额', reimbursable: '可报销金额',
+  pending: '待确认拆分', categories: '费用分类', orders: '医嘱', beds: '床位', emr: '病历', nursing: '护理',
   handover: '交接班', discharge: '出院', qc: '质控', admissions: '入院',
   consultation: '问诊', outpatient: '门诊', config: '配置', profile: '个人信息', home: '首页',
 }
@@ -99,7 +101,10 @@ function withPatientContextQuery(target: string, encounterId: string) {
   return `${withoutHash}${separator}encounterId=${encodeURIComponent(encounterId)}${hash}`
 }
 function cotSeconds(turn: Turn) {
-  return ((turn.steps || []).reduce((sum, s) => sum + s.durationMs, 0) / 1000).toFixed(1)
+  return formatDurationSeconds((turn.steps || []).reduce((sum, s) => sum + (Number(s.durationMs) || 0), 0))
+}
+function stepSeconds(step: Step) {
+  return formatDurationSeconds(step.durationMs)
 }
 function toggleCot(turn: Turn) { turn.cotOpen = !turn.cotOpen }
 const quickPrompts = [
@@ -454,9 +459,10 @@ async function send() {
       await router.push(target)
     }
     turns.value = finalResult.history.length ? finalResult.history : [...turns.value.slice(0, -1), { role: 'assistant', text: finalResult.reply }]
-    if (finalResult.steps?.length) {
-      const last = [...turns.value].reverse().find((t) => t.role === 'assistant')
-      if (last) last.steps = finalResult.steps
+    const lastAssistant = [...turns.value].reverse().find((t) => t.role === 'assistant')
+    if (lastAssistant) {
+      if (finalResult.steps?.length) lastAssistant.steps = finalResult.steps
+      if (finalResult.modelName) lastAssistant.modelName = finalResult.modelName
     }
   } catch {
     if (contextSeq !== chatSeq || requestEncounterId !== selectedEncounterId.value) return
@@ -585,11 +591,12 @@ async function send() {
               <div v-for="(step, si) in turn.steps" :key="si" class="ai-step">
                 <span class="ai-step__tool">{{ toolLabel(step.tool) }}</span>
                 <span v-if="step.argsSummary" class="ai-step__args">（{{ argsLabel(step.argsSummary) }}）</span>
-                <span class="ai-step__time">{{ (step.durationMs / 1000).toFixed(1) }}s</span>
+                <span class="ai-step__time">{{ stepSeconds(step) }}s</span>
                 <div class="ai-step__result">{{ step.resultSummary }}</div>
               </div>
             </div>
           </div>
+          <div v-if="turn.role === 'assistant' && turn.modelName" class="ai-model-badge">模型 {{ modelDisplayLabel(turn.modelName) }}</div>
           <span v-if="turn.text">{{ turn.text }}</span>
           <span v-else-if="loading && index === turns.length - 1" class="ai-thinking">正在思考<span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>
         </div>
@@ -1001,6 +1008,7 @@ async function send() {
   border-top-right-radius: 4px;
 }
 .ai-cot { margin-bottom: 8px; }
+.ai-model-badge { margin-bottom: 4px; font-size: 11px; color: #94a3b8; }
 .ai-cot__toggle { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; cursor: pointer; font-size: 12px; color: #94a3b8; }
 .ai-cot__toggle:hover { color: #64748b; }
 .ai-cot__chevron { display: inline-block; transition: transform .15s ease; font-size: 14px; line-height: 1; }

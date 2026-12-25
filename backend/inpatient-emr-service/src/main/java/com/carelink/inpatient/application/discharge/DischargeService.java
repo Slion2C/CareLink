@@ -46,6 +46,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -61,6 +62,7 @@ public class DischargeService {
     private final BedMapper bedMapper;
     private final BedAssignmentMapper assignmentMapper;
     private final BillingPort billingPort;
+    private final InsuranceSplitService insuranceSplit;
     private final IdempotencyGuard idempotencyGuard;
     private final ObjectMapper objectMapper;
     private final SqlSession sqlSession;
@@ -77,6 +79,7 @@ public class DischargeService {
             BedMapper bedMapper,
             BedAssignmentMapper assignmentMapper,
             BillingPort billingPort,
+            InsuranceSplitService insuranceSplit,
             IdempotencyGuard idempotencyGuard,
             ObjectMapper objectMapper,
             SqlSession sqlSession,
@@ -92,6 +95,7 @@ public class DischargeService {
         this.bedMapper = bedMapper;
         this.assignmentMapper = assignmentMapper;
         this.billingPort = billingPort;
+        this.insuranceSplit = insuranceSplit;
         this.idempotencyGuard = idempotencyGuard;
         this.objectMapper = objectMapper;
         this.sqlSession = sqlSession;
@@ -148,27 +152,76 @@ public class DischargeService {
         }
         return idempotencyGuard.execute(actor.userId(), "discharge.complete", idempotencyKey, json(body), () -> {
             InpatientDischargeEntity current = dischargeMapper.selectById(discharge.getId());
+            if (current == null) {
+                throw new DomainExceptions.ResourceNotFoundException("出院流程不存在");
+            }
             InpatientEncounterEntity currentEncounter = encounterMapper.selectById(current.getEncounterId());
+            if (currentEncounter == null) {
+                throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
+            }
+            if (DischargeRules.COMPLETED.equals(current.getStatus())
+                    || DischargeRules.CANCELLED.equals(current.getStatus())) {
+                throw new DomainExceptions.StateConflictException("出院流程已结束");
+            }
+            // 门禁缺项一次性按实际状态列全：未结算、未缴费、小结未签字分别提示，
+            // 不再用「零费用尚未结清 / 实付复核未通过」等笼统文案冒充具体缺项。
+            List<String> issues = new ArrayList<>();
+            String summaryIssue = summaryGateIssue(current.getEncounterId());
+            if (summaryIssue != null) {
+                issues.add(summaryIssue);
+            }
+            Long openOrders = orderMapper.selectCount(new LambdaQueryWrapper<InpatientOrderEntity>()
+                    .eq(InpatientOrderEntity::getEncounterId, current.getEncounterId())
+                    .in(InpatientOrderEntity::getStatus, "PENDING_VERIFY", "ACTIVE"));
+            if (openOrders != null && openOrders > 0) {
+                issues.add("仍有 " + openOrders + " 条未停止的住院医嘱，请先停止医嘱");
+            }
+            List<InpatientChargeItemEntity> charges = chargeMapper.selectList(
+                    new LambdaQueryWrapper<InpatientChargeItemEntity>()
+                            .eq(InpatientChargeItemEntity::getEncounterId, current.getEncounterId()));
+            long unbilled = charges.stream()
+                    .filter(charge -> DischargeRules.UNBILLED.equals(charge.getStatus())).count();
+            long refundPending = charges.stream()
+                    .filter(charge -> DischargeRules.REFUND_PENDING.equals(charge.getStatus())).count();
+            long submitted = charges.stream()
+                    .filter(charge -> DischargeRules.SUBMITTED.equals(charge.getStatus())).count();
+            if (refundPending > 0) {
+                issues.add("仍有 " + refundPending + " 项费用退款处理中，请等待退款确认");
+            }
             BigDecimal amount = current.getSettlementAmount() == null
                     ? BigDecimal.ZERO.setScale(2) : DischargeRules.money(current.getSettlementAmount());
-            boolean positive = amount.signum() > 0
-                    || (current.getPayOrderNo() != null && !current.getPayOrderNo().isBlank());
+            boolean hasSettlementNo = current.getSettlementNo() != null && !current.getSettlementNo().isBlank();
+            boolean hasPayOrderNo = current.getPayOrderNo() != null && !current.getPayOrderNo().isBlank();
             PayOrderStatusView payment = null;
-            if (positive) {
-                if (current.getSettlementNo() == null || current.getSettlementNo().isBlank()
-                        || current.getPayOrderNo() == null || current.getPayOrderNo().isBlank()) {
-                    throw new DomainExceptions.StateConflictException("非零结算必须已有批次号和缴费单号");
+            if (unbilled > 0) {
+                issues.add("仍有 " + unbilled + " 项费用未结算（尚未提交结算批次），请先提交结算");
+            } else if (!hasSettlementNo) {
+                issues.add("费用尚未提交结算批次（零费用也需提交确认结清），请先提交结算");
+            } else if (amount.signum() < 0) {
+                issues.add("结算金额异常，请核实结算批次");
+            } else if (amount.signum() > 0 && !hasPayOrderNo) {
+                issues.add("费用已提交结算但缴费单尚未生成（无缴费单号），请先核实结算建单后再完成出院");
+            } else if (amount.signum() == 0 && !hasPayOrderNo) {
+                if (!DischargeRules.SETTLED.equals(current.getSettlementStatus())) {
+                    issues.add("零费用结算尚未确认结清，请先提交结算确认");
+                } else if (submitted > 0) {
+                    issues.add("零费用出院仍有 " + submitted + " 项已提交未结清的费用，请先核实费用状态");
                 }
+            } else {
+                // 已结算且已有缴费单：服务端重新核验实付（PAY-C02），未缴费与金额/归属不符分别提示。
                 payment = callBilling(() -> billingPort.queryPayOrder(current.getPayOrderNo()));
                 if (payment == null) {
-                    throw new DomainExceptions.StateConflictException("公共缴费实付复核未通过，不能完成出院");
+                    issues.add("费用已结算但缴费状态未确认（公共缴费实付复核未通过），请核实缴费后再完成出院");
+                } else {
+                    String paymentIssue = paymentGateIssue(payment, currentEncounter, current);
+                    if (paymentIssue != null) {
+                        issues.add(paymentIssue);
+                    }
                 }
-                assertPaid(payment, currentEncounter, current);
-            } else if (amount.signum() != 0
-                    || current.getSettlementNo() == null || current.getSettlementNo().isBlank()
-                    || !DischargeRules.SETTLED.equals(current.getSettlementStatus())
-                    || (current.getPayOrderNo() != null && !current.getPayOrderNo().isBlank())) {
-                throw new DomainExceptions.StateConflictException("零费用出院尚未结清");
+            }
+            if (!issues.isEmpty()) {
+                throw new DomainExceptions.StateConflictException(
+                        "不能完成出院：" + String.join("；", issues));
             }
             PayOrderStatusView checked = payment;
             return transactionTemplate.execute(tx -> completeLocked(current.getId(), actor, checked));
@@ -289,14 +342,25 @@ public class DischargeService {
             }
         }
         List<InpatientChargeItemEntity> charges = chargeMapper.selectByEncounterForUpdate(encounter.getId());
-        for (InpatientChargeItemEntity charge : charges) {
-            if (DischargeRules.UNBILLED.equals(charge.getStatus()) || DischargeRules.REFUND_PENDING.equals(charge.getStatus())) {
-                throw new DomainExceptions.StateConflictException("仍有未结算或退款处理中的费用，不能完成出院");
+        long unbilledLocked = charges.stream()
+                .filter(charge -> DischargeRules.UNBILLED.equals(charge.getStatus())).count();
+        long refundPendingLocked = charges.stream()
+                .filter(charge -> DischargeRules.REFUND_PENDING.equals(charge.getStatus())).count();
+        if (unbilledLocked > 0 || refundPendingLocked > 0) {
+            List<String> lockedIssues = new ArrayList<>();
+            if (unbilledLocked > 0) {
+                lockedIssues.add("仍有 " + unbilledLocked + " 项费用未结算（尚未提交结算批次），请先提交结算");
             }
+            if (refundPendingLocked > 0) {
+                lockedIssues.add("仍有 " + refundPendingLocked + " 项费用退款处理中，请等待退款确认");
+            }
+            throw new DomainExceptions.StateConflictException(
+                    "不能完成出院：" + String.join("；", lockedIssues));
         }
         EmrRecordEntity summary = latestDischargeSummary(encounter.getId());
         if (summary == null) {
-            throw new DomainExceptions.StateConflictException("完成出院前必须有已签名或已归档的出院小结");
+            String summaryIssue = summaryGateIssue(encounter.getId());
+            throw new DomainExceptions.StateConflictException("不能完成出院：" + summaryIssue);
         }
         Long openOrders = orderMapper.selectCount(new LambdaQueryWrapper<InpatientOrderEntity>()
                 .eq(InpatientOrderEntity::getEncounterId, encounter.getId())
@@ -310,7 +374,7 @@ public class DischargeService {
                 && (discharge.getPayOrderNo() == null || discharge.getPayOrderNo().isBlank());
         if (zero) {
             if (!DischargeRules.SETTLED.equals(discharge.getSettlementStatus())) {
-                throw new DomainExceptions.StateConflictException("零费用出院必须已标记结清");
+                throw new DomainExceptions.StateConflictException("零费用结算尚未确认结清，请先提交结算确认");
             }
             for (InpatientChargeItemEntity charge : charges) {
                 if (DischargeRules.SUBMITTED.equals(charge.getStatus())) {
@@ -482,6 +546,9 @@ public class DischargeService {
                     && DischargeRules.REFUND_PENDING.equals(charge.getStatus())) {
                 charge.setStatus(DischargeRules.VOID);
                 charge.setVoidReason(reason);
+                // 退款作废与 ChargeService 作废同口径：拆分列清零标 VOID 后落库，
+                // 避免作废行残留自付/报销金额污染展示与汇总。
+                insuranceSplit.applyVoid(charge);
                 charge.setUpdatedBy(actorId);
                 touch(charge);
             }
@@ -494,19 +561,71 @@ public class DischargeService {
         return toView(dischargeMapper.selectById(discharge.getId()));
     }
 
-    private void assertPaid(PayOrderStatusView payment, InpatientEncounterEntity encounter, InpatientDischargeEntity discharge) {
-        BigDecimal expected = discharge.getSettlementAmount() == null
-                ? BigDecimal.ZERO.setScale(2) : DischargeRules.money(discharge.getSettlementAmount());
+    /**
+     * 缴费门禁缺项：未缴费、缴费单归属不符、金额不符分别提示；全部满足返回 null。
+     */
+    private String paymentGateIssue(PayOrderStatusView payment, InpatientEncounterEntity encounter,
+                                    InpatientDischargeEntity discharge) {
+        if ("PENDING_PAYMENT".equals(payment.status())) {
+            return "费用已结算但未缴费（缴费单待付款），请患者或授权代办完成缴费后再完成出院";
+        }
+        if (!"PAID".equals(payment.status())) {
+            return "费用已结算但未缴费（缴费单" + payStatusLabel(payment.status()) + "），请核实缴费后再完成出院";
+        }
         if (!BillingPort.BIZ_TYPE_INPATIENT_SETTLEMENT.equals(payment.bizType())
                 || !Objects.equals(payment.bizOrderNo(), discharge.getSettlementNo())
-                || !Objects.equals(payment.patientId(), text(encounter.getPatientId()))
-                || payment.amount() == null
+                || !Objects.equals(payment.patientId(), text(encounter.getPatientId()))) {
+            return "缴费单与本次出院结算不一致，请核实缴费单归属后再完成出院";
+        }
+        BigDecimal expected = discharge.getSettlementAmount() == null
+                ? BigDecimal.ZERO.setScale(2) : DischargeRules.money(discharge.getSettlementAmount());
+        if (payment.amount() == null
                 || DischargeRules.money(payment.amount()).compareTo(expected) != 0
                 || payment.paidAmount() == null
-                || DischargeRules.money(payment.paidAmount()).compareTo(expected) != 0
-                || !"PAID".equals(payment.status())) {
-            throw new DomainExceptions.StateConflictException("公共缴费实付复核未通过，不能完成出院");
+                || DischargeRules.money(payment.paidAmount()).compareTo(expected) != 0) {
+            String paid = payment.paidAmount() == null ? "未确认"
+                    : "¥" + DischargeRules.money(payment.paidAmount()).toPlainString();
+            return "缴费金额与结算金额不一致（应缴 ¥" + expected.toPlainString()
+                    + "，实付 " + paid + "），请核实缴费后再完成出院";
         }
+        return null;
+    }
+
+    private String payStatusLabel(String status) {
+        if (status == null) {
+            return "状态未确认";
+        }
+        return switch (status) {
+            case "PENDING_PAYMENT" -> "待付款";
+            case "PAID" -> "已付款";
+            case "REFUNDED" -> "已退款";
+            case "CLOSED" -> "已关闭";
+            default -> "状态未确认";
+        };
+    }
+
+    /**
+     * 出院小结门禁缺项：未签字与尚未创建分别提示；已签名/归档返回 null。
+     */
+    private String summaryGateIssue(long encounterId) {
+        List<EmrRecordEntity> rows = emrRecordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getEncounterId, encounterId)
+                .eq(EmrRecordEntity::getRecordType, "DISCHARGE"));
+        String unsignedStatus = null;
+        for (EmrRecordEntity row : rows) {
+            if ("SIGNED".equals(row.getStatus()) || "ARCHIVED".equals(row.getStatus())) {
+                return null;
+            }
+            if (unsignedStatus == null
+                    && ("DRAFT".equals(row.getStatus()) || "PENDING_SIGN".equals(row.getStatus()))) {
+                unsignedStatus = row.getStatus();
+            }
+        }
+        if (unsignedStatus != null) {
+            return "出院小结未签字（当前" + ("PENDING_SIGN".equals(unsignedStatus) ? "待签名" : "草稿")
+                    + "），请先完成签字或归档";
+        }
+        return "尚未创建出院小结，请先创建出院小结并签字";
     }
 
     private void assertCancelVersion(InpatientDischargeEntity discharge, Integer version) {

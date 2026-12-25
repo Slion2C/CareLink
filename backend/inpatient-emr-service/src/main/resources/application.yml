@@ -80,6 +80,11 @@ carelink:
     enabled: ${CARELINK_SEED_ENABLED:false}
   bed:
     ward-temp-bed-limit: ${CARELINK_BED_WARD_TEMP_BED_LIMIT:2}
+  insurance:
+    reimbursement:
+      # 职工/居民医保报销比例（0~1），不可报销项目全额自付；商业/异地/未知医保拆分待确认
+      employee-rate: ${CARELINK_INSURANCE_EMPLOYEE_RATE:0.80}
+      resident-rate: ${CARELINK_INSURANCE_RESIDENT_RATE:0.60}
   emr:
     signature-secret: ${CARELINK_EMR_SIGNATURE_SECRET:}
   local-ai:

@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import { apiGet, apiPost } from '@/api/client'
+import { formatDurationSeconds } from '@/api/ai'
 import { useAuthStore } from '@/stores/auth'
 
 interface AuditEntry {
@@ -24,7 +25,7 @@ const editingText = ref('')
 
 const TOOL_LABELS: Record<string, string> = {
   navigate: '跳转页面', patient_info: '查询患者信息', patient_emr: '读取病历摘要',
-  patient_orders: '查询有效医嘱', patient_diagnostics: '查询检验检查',
+  patient_orders: '查询有效医嘱', patient_diagnostics: '查询检验检查', patient_charges: '查询费用',
   search_rag_knowledge: '检索知识库', nurse_assignment_recommendation: '派工推荐',
   prefill_admission: '预填入院申请', prefill_orders: '预填医嘱',
   prefill_discharge: '出院定位', prefill_qc_return: '预填质控退回',
@@ -129,7 +130,7 @@ onMounted(reload)
         <div v-for="(item, index) in audits" :key="index" class="audit-row">
           <span class="audit-tool">{{ TOOL_LABELS[item.toolName] || item.toolName || '对话' }}</span>
           <span class="audit-msg">{{ item.message }}</span>
-          <span class="audit-meta">{{ formatTime(item.startedAt) }}<template v-if="item.durationMs != null"> · {{ (item.durationMs / 1000).toFixed(1) }}s</template></span>
+          <span class="audit-meta">{{ formatTime(item.startedAt) }}<template v-if="item.durationMs != null"> · {{ formatDurationSeconds(item.durationMs) }}s</template></span>
         </div>
       </section>
     </div>

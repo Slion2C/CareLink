@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import { fmtDateTime, labelOf } from '@/utils/labels'
 import NurseWorkloadChart from '@/components/NurseWorkloadChart.vue'
+import CareAssessmentPanel from '@/components/nursing/CareAssessmentPanel.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useNursing, type ExecutionTask } from '@/composables/useNursing'
 import { isSelfOnlyNursingScope, nursingActionVisibility, visibleWards, workloadRowKey } from '@/composables/useNursing'
@@ -12,7 +13,7 @@ import { useRolePermissions } from '@/composables/useRolePermissions'
 
 const nursing = useNursing()
 const auth = useAuthStore()
-const { canAssignNursingTasks, canExecuteNursingTasks } = useRolePermissions()
+const { canAssignNursingTasks, canExecuteNursingTasks, canManageCareAssessment } = useRolePermissions()
 const wardOptions = computed(() => visibleWards(nursing.wards.value, auth.wardIds))
 const selfOnly = computed(() => isSelfOnlyNursingScope({
   canAssignNursingTasks: canAssignNursingTasks.value,
@@ -77,6 +78,8 @@ function actions(task: ExecutionTask) {
       canCheckInOutpatientOrder: false,
       canReviewAllergy: false,
       canViewAllergy: false,
+      canManageCareAssessment: false,
+      canDoctorServiceRecommendation: false,
     },
     task.status,
   )
@@ -245,7 +248,7 @@ async function confirmSkip() {
   try {
     await nursing.skipTask(activeTask.value, skipReason.value.trim())
     skipOpen.value = false
-    ElMessage.success('已跳过任务')
+    ElMessage.success('已跳过任务，相关费用将自动退回')
   } catch {
     ElMessage.error(nursing.errorMessage.value || '跳过失败')
   }
@@ -301,6 +304,11 @@ async function confirmSkip() {
       <span v-if="selfOnly" class="nursing__scope-hint">仅显示本人任务与工作量</span>
     </div>
     <el-alert v-if="nursing.errorMessage.value" :title="nursing.errorMessage.value" type="error" show-icon />
+    <CareAssessmentPanel
+      v-if="canManageCareAssessment"
+      :ward-id="nursing.selectedWardId.value"
+      @tasks-created="applyFilter"
+    />
     <NurseWorkloadChart :rows="nursing.workloads.value" />
     <el-table v-loading="nursing.loading.value" :data="nursing.workloads.value" :row-key="workloadRowKey" class="nursing__stats">
       <el-table-column prop="nurseName" label="护士" />
@@ -398,6 +406,13 @@ async function confirmSkip() {
     </el-dialog>
 
     <el-dialog v-model="skipOpen" title="跳过任务" width="420px">
+      <el-alert
+        title="跳过后该任务已记账的费用将自动退回，可在费用明细中核对。"
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+      />
       <el-input v-model="skipReason" type="textarea" maxlength="500" placeholder="跳过原因必填" />
       <template #footer>
         <el-button @click="skipOpen = false">取消</el-button>

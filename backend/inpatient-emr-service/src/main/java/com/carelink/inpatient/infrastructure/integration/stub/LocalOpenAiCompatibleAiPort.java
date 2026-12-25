@@ -119,18 +119,21 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
                 .body(String.class);
         try {
             JsonNode root = objectMapper.readTree(rawResponse);
+            // 与 structured 一致：优先响应 model 字段，缺失才回退配置模型名
+            String responseModel = root.path("model").asText("");
+            String modelVersion = responseModel.isBlank() ? modelName() : responseModel.trim();
             JsonNode message = root.path("choices").path(0).path("message");
             JsonNode toolCalls = message.path("tool_calls");
             if (!toolCalls.isArray() || toolCalls.isEmpty()) {
                 String content = message.path("content").asText("");
-                return new AiToolCallResponse(null, null, modelName(),
+                return new AiToolCallResponse(null, null, modelVersion,
                         content.isBlank() ? null : content, null);
             }
             JsonNode function = toolCalls.path(0).path("function");
             String name = function.path("name").asText("");
             JsonNode arguments = objectMapper.readTree(function.path("arguments").asText("{}"));
             String callId = toolCalls.path(0).path("id").asText("");
-            return new AiToolCallResponse(name.isBlank() ? null : name, arguments, modelName(),
+            return new AiToolCallResponse(name.isBlank() ? null : name, arguments, modelVersion,
                     null, callId.isBlank() ? null : callId);
         } catch (JsonProcessingException ex) {
             throw new DomainExceptions.ExternalServiceException("工具调用响应解析失败");
@@ -302,7 +305,7 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
                             String data = trimmed.substring(5).trim();
                             if (data.isEmpty()) return;
                             if ("[DONE]".equals(data)) {
-                                sink.next(new AiStreamEvent("done", requestId, null, "stop", null, traceId));
+                                sink.next(new AiStreamEvent("done", requestId, null, "stop", null, traceId, modelName()));
                                 return;
                             }
                             try {
@@ -310,7 +313,9 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
                                 String delta = node.path("choices").path(0).path("delta")
                                         .path("content").asText("");
                                 if (!delta.isEmpty()) {
-                                    sink.next(new AiStreamEvent("delta", requestId, delta, null, null, traceId));
+                                    String chunkModel = node.path("model").asText("");
+                                    sink.next(new AiStreamEvent("delta", requestId, delta, null, null, traceId,
+                                            chunkModel.isBlank() ? modelName() : chunkModel.trim()));
                                 }
                             } catch (JsonProcessingException ignored) {
                             }
@@ -419,7 +424,7 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
             case DOCTOR_INTENT -> prompt.append("本次任务为医生意图解析（DOCTOR_INTENT）：把医生一段话拆成多个独立任务，一条医嘱一个动作，不要合并、不要遗漏。\n")
                     .append("输出 JSON：{\"actions\":[{\"type\":\"动作类型\",\"label\":\"中文任务名\",\"parameters\":{}}],\"warnings\":[]}\n")
                     .append("type 只能取五种：CREATE_ORDER_DRAFT（开医嘱）、APPLY_PATHWAY（临床路径）、GENERATE_EMR（起草病历）、PREPARE_DISCHARGE（准备出院）、QUERY（查询）。\n")
-                    .append("CREATE_ORDER_DRAFT 的 parameters 必须含：itemName（项目名，不带途径频次）、orderType（LONG长期/STAT临时/PRN备用）、itemType（DRUG药品/EXAM检查/LAB检验）、routeCode（PO口服/IV静脉滴注/IVP静脉注射/IM肌注/SC皮下/INH雾化，未提及留空）、frequencyCode（QD每日一次/BID每日两次/TID每日三次/Q8H/Q12H，未提及留空）、segment（原文片段）。\n")
+                    .append("CREATE_ORDER_DRAFT 的 parameters 必须含：itemName（项目名，不带途径频次）、orderType（LONG长期/STAT临时/PRN备用）、itemType（DRUG药品/EXAM检查/LAB检验）、routeCode（PO口服/IVGTT静脉滴注/IVP静脉注射/IM肌注/SC皮下/INH雾化，未提及留空）、frequencyCode（QD每日一次/BID每日两次/TID每日三次/QOD隔日/Q4H/Q6H/Q8H/Q12H/QN每晚，未提及留空）、durationDays（疗程天数整数，如输液5天填5，未提及留空）、segment（原文片段）。\n")
                     .append("示例输入 utterance=\"开立头孢曲松钠静脉滴注每日一次长期医嘱；口服阿司匹林每日一次长期医嘱；复查血常规临时医嘱\"\n")
                     .append("示例输出：{\"actions\":[{\"type\":\"CREATE_ORDER_DRAFT\",\"label\":\"开立长期医嘱：头孢曲松钠\",\"parameters\":{\"itemName\":\"头孢曲松钠\",\"orderType\":\"LONG\",\"itemType\":\"DRUG\",\"routeCode\":\"IV\",\"frequencyCode\":\"QD\",\"segment\":\"开立头孢曲松钠静脉滴注每日一次长期医嘱\"}},{\"type\":\"CREATE_ORDER_DRAFT\",\"label\":\"开立长期医嘱：阿司匹林\",\"parameters\":{\"itemName\":\"阿司匹林\",\"orderType\":\"LONG\",\"itemType\":\"DRUG\",\"routeCode\":\"PO\",\"frequencyCode\":\"QD\",\"segment\":\"口服阿司匹林每日一次长期医嘱\"}},{\"type\":\"CREATE_ORDER_DRAFT\",\"label\":\"开立临时医嘱：血常规\",\"parameters\":{\"itemName\":\"血常规\",\"orderType\":\"STAT\",\"itemType\":\"LAB\",\"routeCode\":\"\",\"frequencyCode\":\"\",\"segment\":\"复查血常规临时医嘱\"}}],\"warnings\":[]}\n")
                     .append("原文没提到的剂量、途径、频次不要编造，留空并在 warnings 说明。");

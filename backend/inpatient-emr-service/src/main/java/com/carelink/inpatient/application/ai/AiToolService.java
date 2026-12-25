@@ -10,6 +10,7 @@ import com.carelink.inpatient.application.ai.AiModels.ToolExecutionResult;
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
+import com.carelink.inpatient.application.nursing.CareLevelAssessmentService;
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveEmrRequest;
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveProposal;
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveResult;
@@ -33,6 +34,8 @@ import com.carelink.inpatient.infrastructure.integration.port.PharmacyPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiToolCallEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelAssessmentEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CriticalValueAlertEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
@@ -48,6 +51,8 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper
 import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CriticalValueAlertMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelAssessmentMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrConflictMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
@@ -71,6 +76,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -111,6 +117,8 @@ public class AiToolService {
     private final OrderExecutionPlanMapper planMapper;
     private final EmrConflictMapper conflictMapper;
     private final CriticalValueAlertMapper criticalValueAlertMapper;
+    private final CareLevelMapper careLevelMapper;
+    private final CareLevelAssessmentMapper careLevelAssessmentMapper;
     private final Clock clock;
     private final IdempotencyGuard idempotencyGuard;
     private final AiWrites writes;
@@ -138,6 +146,8 @@ public class AiToolService {
             OrderExecutionPlanMapper planMapper,
             EmrConflictMapper conflictMapper,
             CriticalValueAlertMapper criticalValueAlertMapper,
+            CareLevelMapper careLevelMapper,
+            CareLevelAssessmentMapper careLevelAssessmentMapper,
             Clock clock,
             IdempotencyGuard idempotencyGuard,
             AiWrites writes
@@ -164,6 +174,8 @@ public class AiToolService {
         this.planMapper = planMapper;
         this.conflictMapper = conflictMapper;
         this.criticalValueAlertMapper = criticalValueAlertMapper;
+        this.careLevelMapper = careLevelMapper;
+        this.careLevelAssessmentMapper = careLevelAssessmentMapper;
         this.clock = clock;
         this.idempotencyGuard = idempotencyGuard;
         this.writes = writes;
@@ -365,8 +377,133 @@ public class AiToolService {
         body.put("bedStatus", bed == null ? null : bed.getStatus());
         body.put("attendingDoctorId", EmrIds.text(encounter.getAttendingDoctorId()));
         body.put("primaryNurseId", EmrIds.text(encounter.getPrimaryNurseId()));
+        // 主管医护姓名供助手回答展示（内部编号不进回答）；解析失败返回 null 不阻断
+        body.put("attendingDoctorName", attendingDoctorName(encounter));
+        body.put("primaryNurseName", primaryNurseName(encounter));
+        body.put("careLevel", careLevelContext(encounter));
         body.put("clinicalOverview", clinicalOverview(actor, encounter, secrets));
         return body;
+    }
+
+    /** 主管医生姓名经 StaffPort 医生档案解析（doctorId + 科室），失败返回 null 不阻断。 */
+    private String attendingDoctorName(InpatientEncounterEntity encounter) {
+        if (encounter.getAttendingDoctorId() == null) {
+            return null;
+        }
+        try {
+            StaffPort.DoctorBrief doctor = staffPort.getDoctor(
+                    EmrIds.text(encounter.getAttendingDoctorId()),
+                    EmrIds.text(encounter.getAdmittingDepartmentId()));
+            return doctor == null || doctor.doctorName() == null || doctor.doctorName().isBlank()
+                    ? null : doctor.doctorName();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /** 责任护士姓名经 StaffPort 护士档案解析（nurseId），失败返回 null 不阻断。 */
+    private String primaryNurseName(InpatientEncounterEntity encounter) {
+        if (encounter.getPrimaryNurseId() == null) {
+            return null;
+        }
+        try {
+            StaffPort.NurseBrief nurse = staffPort.getNurse(EmrIds.text(encounter.getPrimaryNurseId()));
+            return nurse == null || nurse.nurseName() == null || nurse.nurseName().isBlank()
+                    ? null : nurse.nurseName();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * 护理级别/分期：当前级别取已生效最新评估（复用 CareLevelAssessmentService
+     * latestEffectiveOnOrBefore 同口径，effectiveDate 不晚于业务日期），未来评估只在
+     * pendingEffective 中标注待生效、绝不当当前级别；无已生效评估时回退 encounter
+     * 当前级别并以 assessed=false 注明未评估分期，不虚构分期/生效日期/评估人。
+     * 调用方已做 scoped 病区权限校验。
+     */
+    private Map<String, Object> careLevelContext(InpatientEncounterEntity encounter) {
+        Map<String, Object> careLevel = new LinkedHashMap<>();
+        List<CareLevelAssessmentEntity> history = careLevelAssessmentMapper.selectList(
+                new LambdaQueryWrapper<CareLevelAssessmentEntity>()
+                        .eq(CareLevelAssessmentEntity::getEncounterId, encounter.getId())
+                        .orderByDesc(CareLevelAssessmentEntity::getEffectiveDate)
+                        .orderByDesc(CareLevelAssessmentEntity::getAssessedAt)
+                        .orderByDesc(CareLevelAssessmentEntity::getId));
+        LocalDate today = LocalDate.now(clock.withZone(CareLevelAssessmentService.BUSINESS_ZONE));
+        CareLevelAssessmentEntity latest =
+                CareLevelAssessmentService.latestEffectiveOnOrBefore(history, today);
+        CareLevelAssessmentEntity pending =
+                CareLevelAssessmentService.nextPending(history, today);
+        if (latest != null) {
+            careLevel.put("assessed", true);
+            careLevel.put("careLevelId", EmrIds.text(latest.getCareLevelId()));
+            careLevel.put("careLevelName", careLevelName(latest.getCareLevelId()));
+            careLevel.put("stage", latest.getStage());
+            careLevel.put("stageLabel", careStageLabel(latest.getStage()));
+            careLevel.put("effectiveDate",
+                    latest.getEffectiveDate() == null ? null : latest.getEffectiveDate().toString());
+            careLevel.put("assessorId", EmrIds.text(latest.getAssessorId()));
+            careLevel.put("assessorName", assessorName(latest.getAssessorId()));
+        } else {
+            careLevel.put("assessed", false);
+            careLevel.put("careLevelId", EmrIds.text(encounter.getCareLevelId()));
+            careLevel.put("careLevelName", careLevelName(encounter.getCareLevelId()));
+            careLevel.put("stage", null);
+            careLevel.put("stageLabel", null);
+            careLevel.put("effectiveDate", null);
+            careLevel.put("assessorId", null);
+            careLevel.put("assessorName", null);
+        }
+        if (pending != null) {
+            Map<String, Object> pendingEffective = new LinkedHashMap<>();
+            pendingEffective.put("careLevelName", careLevelName(pending.getCareLevelId()));
+            pendingEffective.put("stageLabel", careStageLabel(pending.getStage()));
+            pendingEffective.put("effectiveDate",
+                    pending.getEffectiveDate() == null ? null : pending.getEffectiveDate().toString());
+            pendingEffective.put("note", "待生效，尚未变更当前护理级别");
+            careLevel.put("pendingEffective", pendingEffective);
+        }
+        return careLevel;
+    }
+
+    private String careLevelName(Long careLevelId) {
+        if (careLevelId == null) {
+            return null;
+        }
+        CareLevelEntity level = careLevelMapper.selectById(careLevelId);
+        return level == null ? null : level.getLevelName();
+    }
+
+    /** 分期中文与前端 labels 一致：EARLY 初期 / PROGRESSIVE 进展期 / LATE 晚期。 */
+    private static String careStageLabel(String stage) {
+        if (stage == null) {
+            return null;
+        }
+        return switch (stage.trim().toUpperCase(Locale.ROOT)) {
+            case "EARLY" -> "初期";
+            case "PROGRESSIVE" -> "进展期";
+            case "LATE" -> "晚期";
+            default -> null;
+        };
+    }
+
+    /** 评估人姓名经 StaffPort 护士档案解析（userId -> nurseId -> 姓名），失败返回 null 不阻断。 */
+    private String assessorName(Long assessorUserId) {
+        if (assessorUserId == null) {
+            return null;
+        }
+        try {
+            StaffPort.NurseIdentity identity = staffPort.getNurseByUser(Long.toString(assessorUserId));
+            if (identity == null || identity.nurseId() == null) {
+                return null;
+            }
+            StaffPort.NurseBrief nurse = staffPort.getNurse(identity.nurseId());
+            return nurse == null || nurse.nurseName() == null || nurse.nurseName().isBlank()
+                    ? null : nurse.nurseName();
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -929,7 +1066,8 @@ public class AiToolService {
                 if (safetyViolation == null) {
                     suggested = redactedDraft;
                     synthesisMode = "AI_FUNCTION_CALLING";
-                    modelVersion = response.modelVersion();
+                    modelVersion = AiModelNames.isDegraded(response.modelVersion())
+                            ? null : AiModelNames.normalize(response.modelVersion());
                     degradedReason = null;
                     aiSucceeded = true;
                 } else {

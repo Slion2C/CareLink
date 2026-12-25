@@ -112,7 +112,7 @@ class NursingCommandRulesTest {
     }
 
     @Test
-    @DisplayName("患者拒绝后计划跳过，未结算费用改为待退费")
+    @DisplayName("患者拒绝后计划跳过，未结算费用作废退费（Phase 5）")
     void patientRefusedSkipsPlanAndMarksRefund() throws Exception {
         Prepared prepared = prepare("REFU", false, true);
         mockMvc.perform(post("/api/inpatient/v1/nursing-tasks/" + prepared.taskId + "/complete")
@@ -126,7 +126,7 @@ class NursingCommandRulesTest {
         assertThat(text(
                 "SELECT status FROM inpatient_charge_item WHERE source_type = 'ORDER_ITEM' AND source_id = ?",
                 prepared.planKey
-        )).isEqualTo("REFUND_PENDING");
+        )).isEqualTo("VOID");
         assertThat(count(
                 "SELECT COUNT(*) FROM inpatient_charge_item WHERE source_type = 'ORDER_ITEM' AND source_id = ?",
                 prepared.planKey

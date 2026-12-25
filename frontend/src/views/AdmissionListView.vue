@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { fmtDateTime } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
@@ -33,7 +34,7 @@ function flowStep(status: string) {
   return idx >= 0 ? idx : FLOW_STEPS.length
 }
 function fmtTime(v?: string | null) {
-  return v ? v.replace('T', ' ').slice(0, 16) : '—'
+  return fmtDateTime(v)
 }
 const router = useRouter()
 const admissions = useAdmissions()

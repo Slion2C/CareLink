@@ -211,7 +211,7 @@ class NursingTaskLifecycleAndWorkloadContractTest {
     }
 
     @Test
-    @DisplayName("E-01~E-06：队列查询、护士长派工（拦截门诊护士/普通护士）、本人防越权开始、完成与跳过联动医嘱和费用 REFUND_PENDING、工作量幂等重算")
+    @DisplayName("E-01~E-06：队列查询、护士长派工（拦截门诊护士/普通护士）、本人防越权开始、完成与跳过联动医嘱和费用 VOID（Phase 5 未执行不收费）、工作量幂等重算")
     void nursingTaskQueueAssignStartCompleteSkipAndIdempotentWorkload() throws Exception {
         SetupContext ctx = createVerifiedOrderWithTwoTasks("LIFE");
         String headNurse = tokenFor("2010", RoleCode.HEAD_NURSE, Set.of(ctx.wardId()));
@@ -353,7 +353,7 @@ class NursingTaskLifecycleAndWorkloadContractTest {
                 "SELECT status FROM inpatient_order WHERE id = ?", String.class, Long.parseLong(ctx.orderId()));
         assertThat(orderStatusMid).isEqualTo("ACTIVE");
 
-        // 5. E-05 跳过任务 2 -> 计划 SKIPPED，对应费用 REFUND_PENDING（不删账），医嘱自动推进 COMPLETED
+        // 5. E-05 跳过任务 2 -> 计划 SKIPPED，对应费用 VOID（Phase 5 未执行不收费）（不删账），医嘱自动推进 COMPLETED
         mockMvc.perform(post("/api/inpatient/v1/nursing-tasks/" + task2Id + "/skip")
                         .header("Authorization", nurse4012)
                         .header("Idempotency-Key", "idem-e05-skip-2")
@@ -370,7 +370,7 @@ class NursingTaskLifecycleAndWorkloadContractTest {
         String charge2Status = jdbcTemplate.queryForObject(
                 "SELECT status FROM inpatient_charge_item WHERE source_type = 'ORDER_ITEM' AND source_id = ?",
                 String.class, Long.parseLong(task2PlanId));
-        assertThat(charge2Status).isEqualTo("REFUND_PENDING");
+        assertThat(charge2Status).isEqualTo("VOID");
 
         String orderStatusFinal = jdbcTemplate.queryForObject(
                 "SELECT status FROM inpatient_order WHERE id = ?", String.class, Long.parseLong(ctx.orderId()));

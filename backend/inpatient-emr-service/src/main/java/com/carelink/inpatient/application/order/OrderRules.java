@@ -51,7 +51,12 @@ final class OrderRules {
     static final Set<String> KEPT_PLAN_STATUSES = Set.of(EXECUTED, SKIPPED, CANCELLED);
     static final Set<String> OPEN_PLAN_STATUSES = Set.of(PENDING, TASK_CREATED);
     static final Set<String> CANCELLABLE_TASK_STATUSES = Set.of(PENDING, ASSIGNED, DELAYED);
-    static final Set<String> REFUNDABLE_CHARGE_STATUSES = Set.of(UNBILLED, SUBMITTED);
+    /** Phase 5：未提交费用作废退费；已提交/已结算不自动退（见 ChargeVoidPolicy）。 */
+    static final Set<String> REFUNDABLE_CHARGE_STATUSES = Set.of(UNBILLED);
+    static final String VOID = "VOID";
+    /** 长期医嘱允许频次，与 OrderFrequencyPlanner.schedule 一一对应。 */
+    static final Set<String> FREQUENCY_CODES = Set.of(
+            "QD", "DAILY", "BID", "TID", "QOD", "Q4H", "Q6H", "Q8H", "Q12H", "QN");
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.BASIC_ISO_DATE;
     private static final BigDecimal QTY_ZERO = new BigDecimal("0.000");

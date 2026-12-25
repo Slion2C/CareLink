@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { fmtDateTime } from '@/utils/labels'
 import { ElMessage } from 'element-plus'
 import type { AllergyItemView } from '@/api/allergy'
 import type { AllergyStation } from '@/composables/useAllergy'
@@ -383,7 +384,7 @@ async function loadHistoryPage(page: number) {
         <el-table-column prop="action" label="动作" width="160" />
         <el-table-column prop="actorUserId" label="操作人" width="120" />
         <el-table-column prop="reason" label="原因" />
-        <el-table-column prop="createdAt" label="时间" width="210" />
+        <el-table-column label="时间" width="160"><template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template></el-table-column>
       </el-table>
       <el-pagination
         style="margin-top: 8px"

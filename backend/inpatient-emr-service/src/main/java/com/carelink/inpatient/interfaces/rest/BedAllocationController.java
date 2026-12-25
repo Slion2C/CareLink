@@ -7,6 +7,9 @@ import com.carelink.inpatient.application.bed.BedModels.BedRecommendation;
 import com.carelink.inpatient.application.bed.BedModels.BedRecommendationRequest;
 import com.carelink.inpatient.application.bed.BedModels.ReasonRequest;
 import com.carelink.inpatient.application.bed.BedModels.TemporaryBedRequest;
+import com.carelink.inpatient.application.bed.BedModels.TransferRecommendation;
+import com.carelink.inpatient.application.bed.BedModels.TransferRecommendationRequest;
+import com.carelink.inpatient.application.bed.TransferRecommendationService;
 import com.carelink.inpatient.application.config.ConfigModels.BedView;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import org.springframework.http.HttpStatus;
@@ -25,9 +28,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class BedAllocationController {
 
     private final BedAllocationService beds;
+    private final TransferRecommendationService transferRecommendations;
 
-    public BedAllocationController(BedAllocationService beds) {
+    public BedAllocationController(BedAllocationService beds, TransferRecommendationService transferRecommendations) {
         this.beds = beds;
+        this.transferRecommendations = transferRecommendations;
     }
 
     @GetMapping("/bed-availability")
@@ -53,6 +58,17 @@ public class BedAllocationController {
             @RequestBody(required = false) BedRecommendationRequest command
     ) {
         return ApiResponse.ok(beds.recommend(encounterId, idempotencyKey, command), TraceContext.currentTraceId());
+    }
+
+    @PostMapping("/encounters/{encounterId}/transfer-recommendations")
+    public ApiResponse<TransferRecommendation> transferRecommendations(
+            @PathVariable String encounterId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) TransferRecommendationRequest command
+    ) {
+        return ApiResponse.ok(
+                transferRecommendations.recommend(encounterId, idempotencyKey, command),
+                TraceContext.currentTraceId());
     }
 
     @PostMapping("/encounters/{encounterId}/bed-assignments")

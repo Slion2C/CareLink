@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.admission.AdmissionRules;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.discharge.ChargeVoidPolicy;
 import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
 import com.carelink.inpatient.application.nursing.NursingModels.TaskAssignRequest;
 import com.carelink.inpatient.application.nursing.NursingModels.TaskCompleteRequest;
@@ -423,15 +424,19 @@ public class NursingCommandService {
         maybeCompleteOrder(plan.getOrderId(), actor);
     }
 
+    /**
+     * Phase 5：跳过/拒绝一次执行退该次费用（未执行不收费）。
+     * UNBILLED 作废（VOID，不删行）；已提交/已结算不自动退、仅记录。延迟不走这里、不退费。
+     */
     private void refund(Long planId, AuthenticatedActor actor) {
         List<InpatientChargeItemEntity> charges = chargeMapper.selectList(new LambdaQueryWrapper<InpatientChargeItemEntity>()
                 .eq(InpatientChargeItemEntity::getSourceType, "ORDER_ITEM")
-                .eq(InpatientChargeItemEntity::getSourceId, planId)
-                .in(InpatientChargeItemEntity::getStatus, NursingRules.REFUNDABLE));
+                .eq(InpatientChargeItemEntity::getSourceId, planId));
         for (InpatientChargeItemEntity charge : charges) {
-            charge.setStatus("REFUND_PENDING");
-            charge.setUpdatedBy(NursingRules.actorId(actor));
-            touchCharge(charge);
+            if (ChargeVoidPolicy.apply(charge, "护理任务跳过未执行，作废该次费用",
+                    NursingRules.actorId(actor)) != ChargeVoidPolicy.Outcome.UNCHANGED) {
+                touchCharge(charge);
+            }
         }
     }
 

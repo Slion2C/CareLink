@@ -55,12 +55,12 @@ public class StubStaffPort implements StaffPort {
             case "U-NURSE-INP" -> new UserBrief(userId, "李护士", "ACTIVE");
             case "U-NURSE-BOTH" -> new UserBrief(userId, "赵护士", "ACTIVE");
             case "U-NURSE-OUT" -> new UserBrief(userId, "门诊护士", "ACTIVE");
-            case "2001" -> new UserBrief(userId, "住院医生甲", "ACTIVE");
-            case "2002" -> new UserBrief(userId, "住院医生乙", "ACTIVE");
-            case "2003" -> new UserBrief(userId, "主治医生丙", "ACTIVE");
-            case "2004" -> new UserBrief(userId, "主任医师", "ACTIVE");
-            case "2005" -> new UserBrief(userId, "检查医生", "ACTIVE");
-            case "2006" -> new UserBrief(userId, "药师", "ACTIVE");
+            case "2001" -> new UserBrief(userId, "王建军", "ACTIVE");
+            case "2002" -> new UserBrief(userId, "李晓梅", "ACTIVE");
+            case "2003" -> new UserBrief(userId, "张志强", "ACTIVE");
+            case "2004" -> new UserBrief(userId, "刘国栋", "ACTIVE");
+            case "2005" -> new UserBrief(userId, "陈慧", "ACTIVE");
+            case "2006" -> new UserBrief(userId, "赵敏", "ACTIVE");
             case "2010" -> new UserBrief(userId, "护士长", "ACTIVE");
             case "2011" -> new UserBrief(userId, "护士", "ACTIVE");
             case "2012" -> new UserBrief(userId, "住院护士", "ACTIVE");
@@ -308,7 +308,7 @@ public class StubStaffPort implements StaffPort {
 
     private static DoctorBrief doctor3001() {
         return new DoctorBrief(
-                "3001", "住院医生甲", "RESIDENT", "心血管", List.of("心内"), "ACTIVE",
+                "3001", "王建军", "RESIDENT", "心血管", List.of("心内"), "ACTIVE",
                 List.of(new DoctorDepartment("1001", "心内科", true, true), new DoctorDepartment("1002", "呼吸内科", false, false), new DoctorDepartment("1003", "检验科", false, false)),
                 "2001", "EMP-3001"
         );
@@ -316,7 +316,7 @@ public class StubStaffPort implements StaffPort {
 
     private static DoctorBrief doctor3002() {
         return new DoctorBrief(
-                "3002", "住院医生乙", "RESIDENT", "呼吸", List.of("呼吸"), "ACTIVE",
+                "3002", "李晓梅", "RESIDENT", "呼吸", List.of("呼吸"), "ACTIVE",
                 List.of(new DoctorDepartment("1002", "呼吸内科", true, true)),
                 "2002", "EMP-3002"
         );
@@ -324,7 +324,7 @@ public class StubStaffPort implements StaffPort {
 
     private static DoctorBrief doctor3003() {
         return new DoctorBrief(
-                "3003", "主治医生丙", "ATTENDING", "心血管", List.of("心内", "冠脉"), "ACTIVE",
+                "3003", "张志强", "ATTENDING", "心血管", List.of("心内", "冠脉"), "ACTIVE",
                 List.of(new DoctorDepartment("1001", "心内科", true, true)),
                 "2003", "EMP-3003"
         );
@@ -332,7 +332,7 @@ public class StubStaffPort implements StaffPort {
 
     private static DoctorBrief doctor3004() {
         return new DoctorBrief(
-                "3004", "主任医师", "CHIEF", "心血管", List.of("心内", "危重"), "ACTIVE",
+                "3004", "刘国栋", "CHIEF", "心血管", List.of("心内", "危重"), "ACTIVE",
                 List.of(new DoctorDepartment("1001", "心内科", true, true)),
                 "2004", "EMP-3004"
         );
@@ -340,7 +340,7 @@ public class StubStaffPort implements StaffPort {
 
     private static DoctorBrief doctor3005() {
         return new DoctorBrief(
-                "3005", "检查医生", "EXAM_DOCTOR", "检验", List.of("检验"), "ACTIVE",
+                "3005", "陈慧", "EXAM_DOCTOR", "检验", List.of("检验"), "ACTIVE",
                 List.of(new DoctorDepartment("1003", "检验科", true, false)),
                 "2005", "EMP-3005"
         );
@@ -348,7 +348,7 @@ public class StubStaffPort implements StaffPort {
 
     private static DoctorBrief doctor3006() {
         return new DoctorBrief(
-                "3006", "药师", "PHARMACIST", "药学", List.of("药房"), "ACTIVE",
+                "3006", "赵敏", "PHARMACIST", "药学", List.of("药房"), "ACTIVE",
                 List.of(new DoctorDepartment("1004", "药房", true, false)),
                 "2006", "EMP-3006"
         );

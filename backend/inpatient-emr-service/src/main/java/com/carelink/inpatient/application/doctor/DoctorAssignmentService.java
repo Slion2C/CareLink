@@ -148,6 +148,22 @@ public class DoctorAssignmentService {
                 application, departmentId, specialtyCode, includeWorkload, ranked));
     }
 
+    /**
+     * 目标科室医生候选（Phase 2 调配推荐复用）：只评分排序返回 topN，不写 ai_recommendation、不落 doctor_assignment。
+     */
+    public List<DoctorCandidate> candidatesForDepartment(
+            InpatientEncounterEntity encounter,
+            String departmentId,
+            int limit
+    ) {
+        if (encounter == null || departmentId == null || departmentId.isBlank() || limit < 1) {
+            return List.of();
+        }
+        DoctorScoreContext context = encounterContext(encounter, departmentId.trim());
+        List<DoctorCandidate> candidates = scoreDoctors(context, null, true);
+        return candidates.size() <= limit ? candidates : List.copyOf(candidates.subList(0, limit));
+    }
+
     public DoctorAssignment assign(String encounterId, String idempotencyKey, DoctorAssignmentRequest command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.HEAD_NURSE, RoleCode.CHIEF, RoleCode.ATTENDING);
         long id = requiredId(encounterId, "住院记录编号");
@@ -269,6 +285,19 @@ public class DoctorAssignmentService {
         };
     }
 
+
+    /** 职称码转中文展示，未知职称不暴露英文码。 */
+    private static String titleLabel(String title) {
+        return switch (title == null ? "" : title) {
+            case "CHIEF" -> "主任医师";
+            case "ATTENDING" -> "主治医师";
+            case "RESIDENT" -> "住院医师";
+            case "EXAM_DOCTOR" -> "检查医生";
+            case "PHARMACIST" -> "药师";
+            default -> "医生";
+        };
+    }
+
     private List<DoctorCandidate> scoreDoctors(DoctorScoreContext context, String specialtyCode, boolean includeWorkload) {
         StaffPort.PortPage<StaffPort.DoctorBrief> page = staffPort.searchDoctors(
                 new StaffPort.DoctorSearchQuery(null, List.of(context.departmentId()), true, "DOCTOR", null, 1, 100));
@@ -305,7 +334,7 @@ public class DoctorAssignmentService {
         };
         if (titleScore > 0) {
             draft.score += titleScore;
-            draft.reasons.add("职称" + doctor.title());
+            draft.reasons.add("职称" + titleLabel(doctor.title()));
         }
         // 患者情况适配：危重优先高职称；自费/低报销且病情平稳优先低职称控费
         String severity = context.severity() == null ? "" : context.severity();

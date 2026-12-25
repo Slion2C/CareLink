@@ -30,10 +30,19 @@ import { orderActionVisibility } from '@/composables/useOrders'
 import { parseIntent, confirmIntent, type IntentResult } from '@/api/ai'
 import { stableWriteKey, emptyWriteKey } from '@/utils/stableWriteKey'
 import { useWardNames } from '@/composables/useWardNames'
+import ServiceRecommendationDrawer from '@/components/nursing/ServiceRecommendationDrawer.vue'
+import { fmtDateTime, frequencyLabel as sharedFrequencyLabel, labelOf } from '@/utils/labels'
+import {
+  batchDraftSummary,
+  buildBatchConfirmOverrides,
+  initialBatchDraftEdits,
+  isOrderDraftAction,
+  type BatchDraftEdit,
+} from '@/components/orders/batchOrderDraft'
 
 const route = useRoute()
 const orders = useOrders()
-const { canManageOrders, canVerifyOrders } = useRolePermissions()
+const { canManageOrders, canVerifyOrders, canDoctorServiceRecommendation } = useRolePermissions()
 
 const createOpen = ref(false)
 const planOpen = ref(false)
@@ -46,11 +55,13 @@ const patientKeyword = ref('')
 const wardFilter = ref('')
 const { wardLabel, loadWardNames } = useWardNames()
 const openingEncounterId = ref<string | null>(null)
+const serviceRecommendOpen = ref(false)
 const batchText = ref(sessionStorage.getItem('ai-pending-prefill') ? '' : '')
 const batchParsing = ref(false)
 const batchConfirming = ref(false)
 const batchIntent = ref<IntentResult | null>(null)
 const batchSelected = ref<string[]>([])
+const batchEdits = ref<Record<string, BatchDraftEdit>>({})
 function consumeAiPrefill() {
   const raw = sessionStorage.getItem('ai-pending-prefill')
   if (!raw) return
@@ -68,6 +79,7 @@ async function parseBatch() {
   try {
     batchIntent.value = await parseIntent(selectedEncounter.value.encounterId, batchText.value.trim(), null, stableWriteKey(emptyWriteKey(), 'batch-parse'))
     batchSelected.value = batchIntent.value.actions.map((a) => a.actionId)
+    batchEdits.value = initialBatchDraftEdits(batchIntent.value.actions)
     ElMessage.success(`已拆成 ${batchIntent.value.actions.length} 条任务`)
   } catch (e) { ElMessage.error(e instanceof Error ? e.message : '解析失败') } finally { batchParsing.value = false }
 }
@@ -75,9 +87,10 @@ async function confirmBatch() {
   if (!batchIntent.value) return
   batchConfirming.value = true
   try {
-    await confirmIntent(batchIntent.value.intentId, batchSelected.value, stableWriteKey(emptyWriteKey(), 'batch-confirm'))
+    const overrides = buildBatchConfirmOverrides(batchIntent.value.actions, batchSelected.value, batchEdits.value)
+    await confirmIntent(batchIntent.value.intentId, batchSelected.value, stableWriteKey(emptyWriteKey(), 'batch-confirm'), overrides)
     ElMessage.success('医嘱草稿已生成，请逐条核对后提交校对')
-    batchIntent.value = null; batchSelected.value = []; batchText.value = ''
+    batchIntent.value = null; batchSelected.value = []; batchEdits.value = {}; batchText.value = ''
     await orders.loadOrders()
   } catch (e) { ElMessage.error(e instanceof Error ? e.message : '生成失败') } finally { batchConfirming.value = false }
 }
@@ -120,11 +133,17 @@ const ROUTE_OPTIONS = [
   { value: 'SL', label: '舌下含服 SL' },
 ] as const
 
+// 与后端频次码一致；value 集合须与 utils/labels.ts 的 FREQUENCY_LABELS 键一致
 const FREQUENCY_OPTIONS = [
-  { value: 'QD', label: '每日一次 QD' },
-  { value: 'BID', label: '每日两次 BID' },
-  { value: 'TID', label: '每日三次 TID' },
-  { value: 'QOD', label: '隔日一次 QOD' },
+  { value: 'QD', label: '每日一次（QD）' },
+  { value: 'BID', label: '每日两次（BID）' },
+  { value: 'TID', label: '每日三次（TID）' },
+  { value: 'QOD', label: '隔日一次（QOD）' },
+  { value: 'Q4H', label: '每4小时一次（Q4H）' },
+  { value: 'Q6H', label: '每6小时一次（Q6H）' },
+  { value: 'Q8H', label: '每8小时一次（Q8H）' },
+  { value: 'Q12H', label: '每12小时一次（Q12H）' },
+  { value: 'QN', label: '每晚一次（QN）' },
 ] as const
 
 const NON_DRUG_ITEM_TYPES: readonly OrderItemType[] = [
@@ -181,15 +200,18 @@ watch([highlightedSuggestionIndex, itemSuggestions], async () => {
 })
 
 function routeLabel(code: string) {
-  return ROUTE_OPTIONS.find((option) => option.value === code)?.label ?? code
+  if (!code) return ''
+  return ROUTE_OPTIONS.find((option) => option.value === code)?.label ?? '未知途径'
 }
 
 function routePreviewLabel(code: string) {
   return code ? routeLabel(code) : '不适用（非药品项目）'
 }
 
-function frequencyLabel(code: string) {
-  return FREQUENCY_OPTIONS.find((option) => option.value === code)?.label ?? code
+function frequencyLabel(code?: string | null) {
+  if (!code) return '未指定频次'
+  return FREQUENCY_OPTIONS.find((option) => option.value === code)?.label
+    ?? sharedFrequencyLabel(code)
 }
 
 function applyCompletion(completion: OrderItemCompletion) {
@@ -415,7 +437,13 @@ const STATUS_LABELS: Record<string, string> = {
 }
 function orderContent(order: Order) {
   return (order.items ?? [])
-    .map((i) => [i.itemName, i.dosage, i.routeCode, i.frequencyCode].filter(Boolean).join(' '))
+    .map((i) => [
+      i.itemName,
+      i.dosage,
+      i.routeCode ? routeLabel(i.routeCode) : '',
+      i.frequencyCode ? frequencyLabel(i.frequencyCode) : '',
+      i.durationDays ? `疗程 ${i.durationDays} 天` : '',
+    ].filter(Boolean).join(' '))
     .join('；') || '—'
 }
 function hasItemFlag(order: Order, flag: 'highRisk' | 'skinTestRequired') {
@@ -461,6 +489,8 @@ function actions(order: Order) {
       canCheckInOutpatientOrder: false,
       canReviewAllergy: false,
       canViewAllergy: false,
+      canManageCareAssessment: false,
+      canDoctorServiceRecommendation: false,
     },
     order.status,
   )
@@ -595,7 +625,7 @@ async function confirmStop() {
   try {
     await orders.stopOrder(activeOrder.value, reason.value.trim())
     stopOpen.value = false
-    ElMessage.success('已停止医嘱')
+    ElMessage.success('已停止医嘱，未执行部分的费用将自动退回')
   } catch {
     ElMessage.error(orders.errorMessage.value || '停嘱失败')
   }
@@ -743,6 +773,13 @@ async function confirmReject() {
             <el-option label="临时" value="STAT" />
             <el-option label="备用" value="PRN" />
           </el-select>
+          <el-button
+            v-if="canDoctorServiceRecommendation"
+            type="primary"
+            plain
+            :disabled="!orders.selectedEncounterId.value"
+            @click="serviceRecommendOpen = true"
+          >按病情服务推荐</el-button>
         </div>
         <el-alert v-if="orders.errorMessage.value" :title="orders.errorMessage.value" type="error" show-icon />
         <div v-if="selectedEncounter" class="patient-banner">
@@ -770,7 +807,7 @@ async function confirmReject() {
                 <el-tag v-if="row.isVerbal" size="small">口头</el-tag>
                 <div class="muted">
                   {{ row.orderNo }} · 开立医生 {{ row.doctorId || '—' }} ·
-                  {{ row.startTime?.replace('T', ' ').slice(0, 16) || '' }}
+                  {{ row.startTime ? fmtDateTime(row.startTime) : '' }}
                   <span v-if="row.verifiedBy"> · 校对 {{ row.verifiedBy }}</span>
                 </div>
                 <div v-if="row.status === 'RETURNED' && row.rejectReason" class="reject">驳回原因：{{ row.rejectReason }}</div>
@@ -778,7 +815,7 @@ async function confirmReject() {
               </div>
               <el-tag
                 :type="row.status === 'ACTIVE' ? 'success' : row.status === 'PENDING_VERIFY' ? 'warning' : row.status === 'RETURNED' ? 'danger' : 'info'"
-              >{{ STATUS_LABELS[row.status] || row.status }}</el-tag>
+              >{{ STATUS_LABELS[row.status] || labelOf(row.status) }}</el-tag>
               <div class="order-actions">
                 <el-button link @click="showPlans(row)">执行计划</el-button>
                 <el-button v-if="actions(row).canSubmit" link :disabled="orders.saving.value" @click="submit(row)">提交</el-button>
@@ -794,19 +831,72 @@ async function confirmReject() {
       <aside class="orders__ai">
         <h2>一段话批量开医嘱</h2>
         <p>输入一段医嘱文字，系统自动分块成多条任务，规则+AI 解析后逐条勾选确认，生成医嘱草稿。</p>
-        <el-input v-model="batchText" type="textarea" :rows="5" placeholder="如：开立头孢曲松钠静脉滴注每日一次长期医嘱；口服阿司匹林每日一次长期医嘱；复查血常规临时医嘱" />
+        <el-input v-model="batchText" type="textarea" :rows="5" placeholder="如：头孢曲松钠静脉滴注 Q8H 5天长期医嘱；口服阿司匹林每日一次长期医嘱；复查血常规临时医嘱" />
         <el-button type="primary" size="small" :loading="batchParsing" :disabled="!selectedEncounter || !batchText.trim()" @click="parseBatch" style="margin-top:8px">解析成任务</el-button>
         <div v-if="batchIntent" style="margin-top:12px">
           <el-checkbox-group v-model="batchSelected">
-            <div v-for="a in batchIntent.actions" :key="a.actionId" style="margin:6px 0">
+            <div v-for="a in batchIntent.actions" :key="a.actionId" class="batch-draft-card">
               <el-checkbox :value="a.actionId">{{ a.label }}</el-checkbox>
-              <div style="color:#888;font-size:12px;margin-left:24px">{{ String(a.parameters.segment || a.evidence?.[0] || '') }}</div>
+              <div class="batch-draft-segment">{{ String(a.parameters.segment || a.evidence?.[0] || '') }}</div>
+              <div v-if="isOrderDraftAction(a) && batchEdits[a.actionId]" class="batch-draft-edit">
+                <el-select
+                  v-model="batchEdits[a.actionId].frequencyCode"
+                  clearable
+                  value-on-clear=""
+                  placeholder="选择频次"
+                  size="small"
+                  style="width: 168px"
+                  :disabled="!batchSelected.includes(a.actionId)"
+                  aria-label="草稿频次"
+                >
+                  <el-option
+                    v-for="option in FREQUENCY_OPTIONS"
+                    :key="option.value"
+                    :label="option.label"
+                    :value="option.value"
+                  />
+                </el-select>
+                <span class="batch-draft-days">
+                  疗程
+                  <el-input-number
+                    v-model="batchEdits[a.actionId].durationDays"
+                    :min="1"
+                    :max="30"
+                    size="small"
+                    style="width: 96px"
+                    :disabled="!batchSelected.includes(a.actionId)"
+                    aria-label="草稿疗程天数"
+                  />
+                  天
+                </span>
+                <span class="batch-draft-price">
+                  单价
+                  <el-input-number
+                    v-model="batchEdits[a.actionId].unitPrice"
+                    :min="0"
+                    :precision="2"
+                    size="small"
+                    style="width: 104px"
+                    :disabled="!batchSelected.includes(a.actionId)"
+                    aria-label="草稿单价"
+                  />
+                  元{{ batchEdits[a.actionId].unit ? `/${batchEdits[a.actionId].unit}` : '' }}
+                  <el-tag v-if="!batchEdits[a.actionId].priceMatched && !(batchEdits[a.actionId].unitPrice > 0)" type="warning" size="small">未匹配价格，请手动填写</el-tag>
+                </span>
+                <div class="batch-draft-summary">{{ batchDraftSummary(batchEdits[a.actionId]) }}</div>
+              </div>
             </div>
           </el-checkbox-group>
           <el-button type="success" size="small" :loading="batchConfirming" :disabled="!batchSelected.length" @click="confirmBatch">确认生成 {{ batchSelected.length }} 条医嘱草稿</el-button>
         </div>
       </aside>
     </div>
+
+    <ServiceRecommendationDrawer
+      v-if="canDoctorServiceRecommendation"
+      v-model="serviceRecommendOpen"
+      :encounter-id="orders.selectedEncounterId.value"
+    />
 
     <el-dialog v-model="createOpen" :title="createDialogTitle" width="640px" align-center>
       <el-form label-width="96px">
@@ -940,7 +1030,7 @@ async function confirmReject() {
         <p>拆分预览 {{ orders.previewPlans.value.length }} 条</p>
         <ul>
           <li v-for="plan in orders.previewPlans.value" :key="`${plan.planDate}-${plan.sequenceNo}`">
-            {{ plan.planDate }} {{ plan.plannedTime }} {{ plan.cycleCode }}
+            {{ plan.planDate }} {{ fmtDateTime(plan.plannedTime) }} {{ frequencyLabel(plan.cycleCode) }}
           </li>
         </ul>
       </div>
@@ -954,14 +1044,29 @@ async function confirmReject() {
       <el-alert v-if="!(orders.detail.value?.executionPlans?.length)" title="校对通过后生成执行计划" type="info" :closable="false" show-icon style="margin-bottom:12px" />
       <el-table :data="orders.detail.value?.executionPlans ?? []" row-key="planId">
         <el-table-column prop="planDate" label="日期" width="120" />
-        <el-table-column prop="plannedTime" label="计划时间" min-width="180" />
-        <el-table-column prop="cycleCode" label="周期" width="90" />
-        <el-table-column prop="status" label="状态" width="130" />
-        <el-table-column prop="taskId" label="任务" min-width="140" />
+        <el-table-column label="计划时间" min-width="160">
+          <template #default="{ row }">{{ fmtDateTime(row.plannedTime) }}</template>
+        </el-table-column>
+        <el-table-column label="周期" width="150">
+          <template #default="{ row }">{{ frequencyLabel(row.cycleCode) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">{{ labelOf(row.status) }}</template>
+        </el-table-column>
+        <el-table-column label="护理任务" width="100">
+          <template #default="{ row }">{{ row.taskId ? '已生成' : '未生成' }}</template>
+        </el-table-column>
       </el-table>
     </el-drawer>
 
     <el-dialog v-model="stopOpen" title="停止医嘱" width="420px">
+      <el-alert
+        title="停嘱后未执行部分的已记账费用将自动退回，可在费用明细中核对。"
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+      />
       <el-input v-model="reason" type="textarea" maxlength="500" placeholder="停嘱原因" />
       <template #footer>
         <el-button @click="stopOpen = false">取消</el-button>
@@ -1147,6 +1252,50 @@ async function confirmReject() {
 .orders__ai h2 {
   margin: 0 0 8px;
   font-size: 16px;
+}
+
+.batch-draft-card {
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.batch-draft-segment {
+  margin: 2px 0 0 24px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.batch-draft-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0 24px;
+}
+
+.batch-draft-days {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.batch-draft-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+
+.batch-draft-summary {
+  flex: 1 0 100%;
+  line-height: 1.6;
+  word-break: break-all;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .preview {

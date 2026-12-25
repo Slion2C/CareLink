@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { fmtDateTime } from '@/utils/labels'
 import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
@@ -259,8 +260,8 @@ function shiftLabel(code: string): string {
               <div v-if="row.refRange" class="safety__muted">参考范围：{{ row.refRange }}</div>
             </template>
           </el-table-column>
-          <el-table-column prop="reportedAt" label="上报时间" min-width="170" />
-          <el-table-column prop="deadlineAt" label="处置截止" min-width="170" />
+          <el-table-column label="上报时间" min-width="160"><template #default="{ row }">{{ fmtDateTime(row.reportedAt) }}</template></el-table-column>
+          <el-table-column label="处置截止" min-width="160"><template #default="{ row }">{{ fmtDateTime(row.deadlineAt) }}</template></el-table-column>
           <el-table-column label="状态" width="120">
             <template #default="{ row }">
               <el-tag :type="statusTagType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
@@ -270,7 +271,7 @@ function shiftLabel(code: string): string {
           <el-table-column label="处置记录" min-width="180">
             <template #default="{ row }">
               <div v-if="row.actionNote">{{ row.actionNote }}</div>
-              <div v-if="row.handledAt" class="safety__muted">处置时间：{{ row.handledAt }}</div>
+              <div v-if="row.handledAt" class="safety__muted">处置时间：{{ fmtDateTime(row.handledAt) }}</div>
               <div v-if="row.linkedEmrRecordId" class="safety__muted">病程 ID：{{ row.linkedEmrRecordId }}</div>
             </template>
           </el-table-column>
@@ -312,7 +313,7 @@ function shiftLabel(code: string): string {
               <el-tag size="large">班次：{{ shiftLabel(safety.handover.value.shiftCode) }}</el-tag>
               <el-tag size="large" type="info">在院患者：{{ safety.handover.value.patientCount }}</el-tag>
               <el-tag size="large" type="danger">重点关注：{{ safety.handover.value.criticalCount }}</el-tag>
-              <span class="safety__muted">生成时间：{{ safety.handover.value.generatedAt }}</span>
+              <span class="safety__muted">生成时间：{{ fmtDateTime(safety.handover.value.generatedAt) }}</span>
             </div>
 
             <el-empty v-if="safety.handover.value.items.length === 0" description="当前班次暂无交接患者" />

@@ -520,7 +520,7 @@ class ConsultationT4dRegressionTest {
                                   "recordType": "OUTPATIENT_INITIAL",
                                   "templateCode": "%s",
                                   "recordDate": "2026-12-20",
-                                  "instruction": "整理胸痛诊疗规范，住院医生甲 EMP-3001"
+                                  "instruction": "整理胸痛诊疗规范，王建军 EMP-3001"
                                 }
                                 """.formatted(templateCode)))
                 .andExpect(status().isAccepted())
@@ -529,7 +529,7 @@ class ConsultationT4dRegressionTest {
         String storedInstruction = jdbcTemplate.queryForObject(
                 "SELECT instruction FROM emr_ai_generation WHERE id = ?", String.class, Long.parseLong(generationId));
         assertThat(storedInstruction).doesNotContain(NAME).doesNotContain(PHONE).doesNotContain(ID_CARD)
-                .doesNotContain("住院医生甲").doesNotContain("EMP-3001");
+                .doesNotContain("王建军").doesNotContain("EMP-3001");
         JsonNode task = poll(doctor, generationId);
         assertThat(task.path("status").asText()).isEqualTo("SUCCEEDED");
         ArgumentCaptor<AiStructuredRequest> captor = ArgumentCaptor.forClass(AiStructuredRequest.class);
@@ -550,7 +550,7 @@ class ConsultationT4dRegressionTest {
                 .doesNotContain("get_bed_candidates");
         String raw = input.toString();
         assertThat(raw).doesNotContain(NAME).doesNotContain(PHONE).doesNotContain(ID_CARD)
-                .doesNotContain("住院医生甲").doesNotContain("EMP-3001");
+                .doesNotContain("王建军").doesNotContain("EMP-3001");
         jdbcTemplate.update("DELETE FROM rag_knowledge_doc WHERE id = ?", docId);
 
         clearInvocations(outpatientPort, staffPort, patientPort, aiPort);
@@ -568,7 +568,7 @@ class ConsultationT4dRegressionTest {
                                   "recordType": "OUTPATIENT_INITIAL",
                                   "templateCode": "%s",
                                   "recordDate": "2026-12-20",
-                                  "instruction": "整理胸痛诊疗规范，住院医生甲 EMP-3001"
+                                  "instruction": "整理胸痛诊疗规范，王建军 EMP-3001"
                                 }
                                 """.formatted(templateCode)))
                 .andExpect(status().isAccepted())

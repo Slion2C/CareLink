@@ -52,8 +52,10 @@ class ThreeGroupV2ReleaseAuditContractTest {
             }
         }
 
-        // 165（既有基线）+ N-06 完成接诊 (1) + Phase1 申请级床位/医生推荐 (1) = 精确共 167 个业务端点
-        assertThat(businessRoutes).hasSize(167);
+        // 165（既有基线）+ N-06 完成接诊 (1) + Phase1 申请级床位/医生推荐 (1)
+        // + Phase2 跨病区调配推荐 (1) + Phase4 护理级别分期评估 (2) + 按病情服务推荐/确认 (2)
+        // + Phase5 住院检查/检验回写 (1) = 精确共 173 个业务端点
+        assertThat(businessRoutes).hasSize(173);
         assertThat(businessRoutes).contains(
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/complete");
 
@@ -111,7 +113,19 @@ class ThreeGroupV2ReleaseAuditContractTest {
                 "GET /api/inpatient/v1/patients/{patientId}/emr-timeline",
 
                 // Phase 1 入院申请级床位/医生组合推荐 (1)
-                "POST /api/inpatient/v1/admission-applications/{applicationId}/placement-recommendations"
+                "POST /api/inpatient/v1/admission-applications/{applicationId}/placement-recommendations",
+
+                // Phase 2 跨病区调配推荐 (1)
+                "POST /api/inpatient/v1/encounters/{encounterId}/transfer-recommendations",
+
+                // Phase 4 护理级别分期评估 + 按病情服务推荐/确认 (4)
+                "POST /api/inpatient/v1/encounters/{encounterId}/care-level-assessments",
+                "GET /api/inpatient/v1/encounters/{encounterId}/care-level-assessments",
+                "POST /api/inpatient/v1/encounters/{encounterId}/service-recommendations",
+                "POST /api/inpatient/v1/encounters/{encounterId}/service-recommendations/confirm",
+
+                // Phase 5 住院检查/检验执行回写 (1)
+                "POST /internal/shen/v1/inpatient-order-plans/{planId}/exam-execution"
         );
     }
 }

@@ -23,6 +23,8 @@ export function resolveDischargeEncounterId(
 export interface DischargePatientCardFilter {
   keyword?: string
   wardId?: string
+  /** 住院状态筛选：IN_HOSPITAL 在院办理 / DISCHARGED 已出院只读查看结算。 */
+  status?: string
 }
 
 export function filterDischargePatientCards(
@@ -31,7 +33,11 @@ export function filterDischargePatientCards(
 ): Encounter[] {
   const keyword = String(criteria.keyword ?? '').trim().toLowerCase()
   const wardId = String(criteria.wardId ?? '').trim().toLowerCase()
+  const status = String(criteria.status ?? '').trim()
   return encounters.filter((encounter) => {
+    if (status && encounter.status !== status) {
+      return false
+    }
     if (wardId && String(encounter.wardId ?? '').trim().toLowerCase() !== wardId) {
       return false
     }

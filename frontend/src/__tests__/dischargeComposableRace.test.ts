@@ -105,6 +105,13 @@ function chargeOf(encounterId: string, overrides: Partial<ChargeItem> = {}): Cha
     selfPayFlag: false,
     reimbursableFlag: true,
     version: 2,
+    category: 'BED',
+    categoryLabel: '床位费',
+    selfPayAmount: 36,
+    reimbursableAmount: 84,
+    insuranceType: 'EMPLOYEE_MI',
+    splitStatus: 'SPLIT',
+    splitRuleSource: 'LOCAL_RULE',
     ...overrides,
   }
 }
@@ -121,6 +128,14 @@ function accountOf(encounterId: string, overrides: Partial<AccountSummary> = {})
     payStatus: null,
     source: 'LOCAL',
     lastSyncedAt: '2026-12-21T01:00:00Z',
+    insuranceType: 'EMPLOYEE_MI',
+    selfPayAmount: 36,
+    reimbursableAmount: 84,
+    pendingSplitAmount: 0,
+    categories: [
+      { category: 'BED', categoryLabel: '床位费', amount: 120, selfPayAmount: 36, reimbursableAmount: 84, count: 1 },
+    ],
+    daily: [{ chargeDate: '2026-12-21', amount: 120, selfPayAmount: 36, reimbursableAmount: 84 }],
     ...overrides,
   }
 }
@@ -438,7 +453,8 @@ describe('DischargeSettlementView static boundaries', () => {
     expect(source.includes("from '@/api/client'")).toBe(false)
     expect(source).toContain('useDischarge()')
     expect(source).toContain('= useRolePermissions()')
-    for (const banned of ['预交金', '医保', '统筹', '个账', '试算', '二维码', 'Webhook', 'webhook', '删除']) {
+    // Phase 3 起结算页展示医保拆分，'医保' 不再禁用；其余禁用项保留
+    for (const banned of ['预交金', '统筹', '个账', '试算', '二维码', 'Webhook', 'webhook', '删除']) {
       expect(source.includes(banned), `view should not mention ${banned}`).toBe(false)
     }
     expect(source).not.toMatch(/settlementStatus\s*[:=]\s*'SETTLED'/)

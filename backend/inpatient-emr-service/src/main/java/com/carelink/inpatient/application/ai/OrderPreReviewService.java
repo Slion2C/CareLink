@@ -167,20 +167,16 @@ public class OrderPreReviewService {
         }
         String modelNote = "";
         String engine = "RULE";
-        String modelName = "stub";
+        String modelName = AiModelNames.STUB;
         try {
             AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest(
                     TraceContext.currentTraceId(), InpatientAiScene.ORDER_REVIEW, "1", input));
-            if (ai != null) {
+            if (ai != null && !AiModelNames.isDegraded(ai.modelVersion())) {
+                // 仅真实模型参与才标 HYBRID；模拟桩响应按规则降级，不冒充模型预审
                 engine = "HYBRID";
-                String version = ai.modelVersion();
-                if (version != null && !version.isBlank()) {
-                    modelName = version.trim();
-                }
+                modelName = AiModelNames.normalize(ai.modelVersion());
                 if (ai.output() != null && ai.output().hasNonNull("explanation")) {
                     modelNote = ai.output().get("explanation").asText("");
-                } else if (ai.output() != null) {
-                    modelNote = ai.output().path("warnings").toString();
                 }
             }
         } catch (DomainExceptions.ExternalServiceException ex) {
@@ -242,7 +238,7 @@ public class OrderPreReviewService {
         row.setRecommendationType("ORDER_PRE_REVIEW");
         row.setStatus("PROPOSED");
         row.setEngine(facts.engine());
-        row.setModelName(facts.modelName() == null || facts.modelName().isBlank() ? "stub" : facts.modelName().trim());
+        row.setModelName(AiModelNames.normalize(facts.modelName()));
         row.setPromptVersion("1");
         row.setInputSummaryJson(writes.json(input));
         row.setCandidatesJson(writes.json(candidates));

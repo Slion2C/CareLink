@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
+import { fmtDateTime } from '@/utils/labels'
 import { safeMessage } from '@/composables/clinicalAsync'
 import {
   parseJsonObjectText,
@@ -495,8 +496,8 @@ function prettyJson(value: unknown): string {
           </template>
         </el-table-column>
         <el-table-column prop="updatedBy" label="更新人" width="120" />
-        <el-table-column prop="createdAt" label="创建时间" min-width="170" />
-        <el-table-column prop="updatedAt" label="更新时间" min-width="170" />
+        <el-table-column label="创建时间" min-width="160"><template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template></el-table-column>
+        <el-table-column label="更新时间" min-width="160"><template #default="{ row }">{{ fmtDateTime(row.updatedAt) }}</template></el-table-column>
         <el-table-column label="布局摘要" min-width="220">
           <template #default="{ row }">
             <code class="adv-json">{{ prettyJson(row.layout) }}</code>

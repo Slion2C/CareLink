@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.config;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.carelink.inpatient.application.bed.BedModels;
 import com.carelink.inpatient.application.config.ConfigModels.BedLayoutCommand;
 import com.carelink.inpatient.application.config.ConfigModels.BedLayoutView;
 import com.carelink.inpatient.application.config.ConfigModels.BedView;
@@ -487,7 +488,11 @@ public class WardConfigService {
                 ConfigChecks.idText(bed.getCurrentEncounterId()),
                 ConfigChecks.utc(bed.getCleaningUntil()),
                 ConfigChecks.utc(bed.getArchivedAt()),
-                type == null ? null : ConfigChecks.moneyView(type.getDailyFee()),
+                // 床位列表日费与计费/床位看板同口径：临时床展示其定价日费，
+                // 已定价时不回退房型标准价；无标记/正式床才回退标准价。
+                BedModels.TemporaryBedFee.resolveDailyFee(
+                        ConfigChecks.flag(bed.getAddedBed()), bed.getRemark(),
+                        type == null ? null : type.getDailyFee()),
                 unavailableReason(bed)
         );
     }

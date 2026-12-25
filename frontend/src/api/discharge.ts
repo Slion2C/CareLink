@@ -3,6 +3,17 @@ import type { PageResult } from './paging'
 
 export type NumericInput = number | string
 
+/** 医保类型（issue #22 费用/医保结算）；null/缺失表示未知，按待确认处理，不要默认成自费。 */
+export type InsuranceType =
+  | 'EMPLOYEE_MI' // 职工医保
+  | 'RESIDENT_MI' // 居民医保
+  | 'SELF_PAY' // 自费
+  | 'COMMERCIAL' // 商业保险
+  | 'CROSS_PROVINCE' // 异地医保
+
+/** 费用医保拆分状态：CONFIRMED 已拆分 / PENDING_INSURANCE 待确认。 */
+export type ChargeSplitStatus = 'CONFIRMED' | 'PENDING_INSURANCE'
+
 export interface DischargeProcess {
   dischargeId: string
   dischargeNo: string
@@ -48,6 +59,16 @@ export interface ChargeItem {
   selfPayFlag: boolean
   reimbursableFlag: boolean
   version: number
+  // issue #22 费用分类与医保拆分（只增不删；旧接口/演示数据可能缺失，全部可选）
+  category?: string | null
+  categoryLabel?: string | null
+  /** 自付金额；拆分待确认时为 null，UI 显示「待确认」不得显示 0。 */
+  selfPayAmount?: number | null
+  /** 医保报销金额；拆分待确认时为 null，UI 显示「待确认」不得显示 0。 */
+  reimbursableAmount?: number | null
+  insuranceType?: InsuranceType | (string & {}) | null
+  splitStatus?: ChargeSplitStatus | (string & {}) | null
+  splitRuleSource?: string | null
 }
 
 export interface ChargeGenerateResult {
@@ -69,6 +90,24 @@ export interface ChargeSubmitResult {
   bizOrderNo: string
 }
 
+export interface AccountChargeCategory {
+  category: string
+  categoryLabel?: string | null
+  amount: number
+  /** 该分类已拆分的自付合计；无已拆分项时可为 null（待确认）。 */
+  selfPayAmount?: number | null
+  /** 该分类已拆分的医保报销合计；无已拆分项时可为 null（待确认）。 */
+  reimbursableAmount?: number | null
+  count: number
+}
+
+export interface AccountDailyCharge {
+  chargeDate: string
+  amount: number
+  selfPayAmount?: number | null
+  reimbursableAmount?: number | null
+}
+
 export interface AccountSummary {
   encounterId: string
   inpatientNo: string
@@ -80,6 +119,14 @@ export interface AccountSummary {
   payStatus: string | null
   source: string
   lastSyncedAt: string
+  // issue #22 医保拆分汇总（只增不删；旧接口/演示数据可能缺失，全部可选）
+  insuranceType?: InsuranceType | (string & {}) | null
+  selfPayAmount?: number | null
+  reimbursableAmount?: number | null
+  /** 拆分待确认的费用总额。 */
+  pendingSplitAmount?: number | null
+  categories?: AccountChargeCategory[] | null
+  daily?: AccountDailyCharge[] | null
 }
 
 export interface InitiateDischargeRequest {

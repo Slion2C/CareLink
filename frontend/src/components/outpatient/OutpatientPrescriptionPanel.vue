@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { labelOf } from '@/utils/labels'
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import { ElMessage } from 'element-plus'
 import type { PrescriptionView } from '@/api/outpatientPrescription'
 import type { OutpatientPrescriptionStation } from '@/composables/useOutpatientPrescription'
@@ -410,7 +410,7 @@ watch([() => props.registrationId, () => props.patientId], () => {
         <el-descriptions-item label="文件ID">{{ archiveResult.fileId ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{ labelOf(archiveResult.status) }}</el-descriptions-item>
         <el-descriptions-item label="病历ID">{{ archiveResult.recordId }}</el-descriptions-item>
-        <el-descriptions-item label="归档时间">{{ archiveResult.archivedAt ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="归档时间">{{ fmtDateTime(archiveResult.archivedAt) }}</el-descriptions-item>
       </el-descriptions>
     </el-card>
 

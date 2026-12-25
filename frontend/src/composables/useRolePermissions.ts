@@ -47,6 +47,10 @@ export interface RolePermissionFlags {
   canCheckInOutpatientOrder: boolean
   canReviewAllergy: boolean
   canViewAllergy: boolean
+  /** issue #23 护理级别分期评估与服务推荐入口：仅护士/护士长。 */
+  canManageCareAssessment: boolean
+  /** issue #23 医生在医嘱页的服务推荐入口：仅住院医生（住院医师/主治/主任）。 */
+  canDoctorServiceRecommendation: boolean
 }
 
 export function rolePermissions(
@@ -110,6 +114,8 @@ export function rolePermissions(
       has(...OUTPATIENT_DOCTOR_ROLES, 'NURSE', 'HEAD_NURSE') && !has('ADMIN'),
     canReviewAllergy: has(...OUTPATIENT_DOCTOR_ROLES, 'NURSE', 'HEAD_NURSE') && !has('ADMIN'),
     canViewAllergy: (clinicalNav || has(...OUTPATIENT_DOCTOR_ROLES)) && !has('ADMIN'),
+    canManageCareAssessment: nurseLine && !has('ADMIN'),
+    canDoctorServiceRecommendation: doctor && !has('ADMIN'),
   }
 }
 
@@ -163,5 +169,7 @@ export function useRolePermissions() {
     canCheckInOutpatientOrder: computed(() => flags.value.canCheckInOutpatientOrder),
     canReviewAllergy: computed(() => flags.value.canReviewAllergy),
     canViewAllergy: computed(() => flags.value.canViewAllergy),
+    canManageCareAssessment: computed(() => flags.value.canManageCareAssessment),
+    canDoctorServiceRecommendation: computed(() => flags.value.canDoctorServiceRecommendation),
   }
 }

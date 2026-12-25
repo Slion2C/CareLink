@@ -307,7 +307,9 @@ public class BedAllocationService {
         }
         String reason = requiredReason(command.reason());
         parseOptionalDate(command.expectedReleaseDate());
-        optionalMoney(command.dailyFee(), "日费用");
+        // 临时床日费（问题 5）：此前只校验不落库，计费只能取房型标准价。
+        // 为空表示未单独定价，计费回退所在病房房型标准床日费（见 BedModels.TemporaryBedFee）。
+        BigDecimal dailyFee = optionalMoney(command.dailyFee(), "日费用");
         boolean chief = actor.hasRole(RoleCode.CHIEF);
         return idempotencyGuard.execute(actor.userId(), "C-07:" + id, idempotencyKey, canonical(command), () -> {
             WardEntity ward = requireActiveWard(id);
@@ -317,7 +319,8 @@ public class BedAllocationService {
                 throw new DomainExceptions.AccessDeniedForResourceException("已达病区临时加床上限，只有主任医师可以继续加床");
             }
             Long actorId = requireActorId(actor);
-            return write(() -> createTemporaryInTransaction(ward.getId(), room, bedCode, reason, chief, actorId, limit));
+            return write(() -> createTemporaryInTransaction(
+                    ward.getId(), room, bedCode, reason, dailyFee, chief, actorId, limit));
         });
     }
 
@@ -436,8 +439,10 @@ public class BedAllocationService {
             draft.score += 40;
             draft.reasons.add("房型偏好匹配");
         }
-        if (preferCost && type != null && type.getDailyFee() != null) {
-            int fee = type.getDailyFee().setScale(0, RoundingMode.HALF_UP).intValue();
+        BigDecimal effectiveFee = BedModels.TemporaryBedFee.resolveDailyFee(
+                flag(bed.getAddedBed()), bed.getRemark(), type == null ? null : type.getDailyFee());
+        if (preferCost && effectiveFee != null) {
+            int fee = effectiveFee.setScale(0, RoundingMode.HALF_UP).intValue();
             draft.score += Math.max(0, 500 - Math.min(fee, 500));
             draft.reasons.add("费用优先");
         }
@@ -873,6 +878,7 @@ public class BedAllocationService {
             RoomEntity room,
             String bedCode,
             String reason,
+            BigDecimal dailyFee,
             boolean chief,
             Long actorId,
             int limit
@@ -922,7 +928,10 @@ public class BedAllocationService {
         bed.setStatus("AVAILABLE");
         bed.setAddedBed(1);
         bed.setLocked(0);
-        bed.setRemark(BedApprovalMarks.store(reason, overflow));
+        // 日费标记拼在原因头部再叠加超上限审批前缀，计费/展示按标记取价；
+        // dailyFee 为空不写标记，取价回退房型标准价。
+        bed.setRemark(BedApprovalMarks.store(
+                BedModels.TemporaryBedFee.remarkWithFee(reason, dailyFee), overflow));
         bed.setCreatedBy(actorId);
         bed.setUpdatedBy(actorId);
         try {
@@ -1100,7 +1109,9 @@ public class BedAllocationService {
             Long actorId,
             LocalDateTime now
     ) {
-        int rows = encounterMapper.update(null, new LambdaUpdateWrapper<InpatientEncounterEntity>()
+        // 以目标床为准同步病区/病房/床位与科室，避免跨病区转床后 encounter 科室仍停留在原病区。
+        WardEntity ward = wardId == null ? null : wardMapper.selectById(wardId);
+        LambdaUpdateWrapper<InpatientEncounterEntity> update = new LambdaUpdateWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getId, encounter.getId())
                 .eq(InpatientEncounterEntity::getVersion, encounter.getVersion())
                 .set(InpatientEncounterEntity::getWardId, wardId)
@@ -1108,7 +1119,11 @@ public class BedAllocationService {
                 .set(InpatientEncounterEntity::getBedId, bedId)
                 .set(InpatientEncounterEntity::getUpdatedBy, actorId)
                 .set(InpatientEncounterEntity::getUpdatedAt, now)
-                .set(InpatientEncounterEntity::getVersion, encounter.getVersion() + 1));
+                .set(InpatientEncounterEntity::getVersion, encounter.getVersion() + 1);
+        if (ward != null && ward.getDepartmentId() != null) {
+            update.set(InpatientEncounterEntity::getAdmittingDepartmentId, ward.getDepartmentId());
+        }
+        int rows = encounterMapper.update(null, update);
         if (rows != 1) {
             throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录已被并发修改，请刷新后重试");
         }
@@ -1353,7 +1368,10 @@ public class BedAllocationService {
                 text(bed.getCurrentEncounterId()),
                 utc(bed.getCleaningUntil()),
                 utc(bed.getArchivedAt()),
-                type == null ? null : moneyView(type.getDailyFee()),
+                // 临时床展示其定价日费，无标记回退房型标准价（与计费取价一致）。
+                BedModels.TemporaryBedFee.resolveDailyFee(
+                        flag(bed.getAddedBed()), bed.getRemark(),
+                        type == null ? null : type.getDailyFee()),
                 unavailableReason(bed)
         );
     }
@@ -1362,7 +1380,8 @@ public class BedAllocationService {
         if (bed.getStatus() == null || !UNAVAILABLE.contains(bed.getStatus())) {
             return null;
         }
-        String remark = BedApprovalMarks.visible(bed.getRemark());
+        String remark = BedModels.TemporaryBedFee.stripMarker(
+                BedApprovalMarks.visible(bed.getRemark()));
         if (remark != null && !remark.isBlank()) {
             return remark;
         }
@@ -1653,7 +1672,10 @@ public class BedAllocationService {
                     score,
                     List.copyOf(reasons),
                     List.copyOf(hard),
-                    type == null ? null : moneyView(type.getDailyFee())
+                    // 候选预估日费与计费一致：临时床取其定价，无标记回退标准价。
+                    BedModels.TemporaryBedFee.resolveDailyFee(
+                            flag(bed.getAddedBed()), bed.getRemark(),
+                            type == null ? null : type.getDailyFee())
             );
         }
     }

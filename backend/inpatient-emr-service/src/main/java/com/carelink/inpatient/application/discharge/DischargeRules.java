@@ -61,7 +61,27 @@ public final class DischargeRules {
         return value.setScale(2, RoundingMode.HALF_UP);
     }
 
-    public static void requireAdjustable(BigDecimal quantity, BigDecimal unitPrice, BigDecimal amount) {
+    /** 调整入口预校验：quantity/unitPrice/amount 至少传一个，已传字段本身合法。 */
+    public static void requireAdjustableProvided(BigDecimal quantity, BigDecimal unitPrice, BigDecimal amount) {
+        if (quantity == null && unitPrice == null && amount == null) {
+            throw new DomainExceptions.ValidationException("quantity、unitPrice、amount 至少传一个");
+        }
+        if (unitPrice != null && (unitPrice.signum() < 0 || unitPrice.scale() > 2
+                || unitPrice.compareTo(MAX_MONEY) > 0)) {
+            throw new DomainExceptions.ValidationException("单价必须大于等于 0 且最多两位小数");
+        }
+        if (quantity != null && (quantity.signum() <= 0 || quantity.scale() > 3
+                || quantity.compareTo(MAX_QUANTITY) > 0)) {
+            throw new DomainExceptions.ValidationException("数量必须大于 0 且最多三位小数");
+        }
+        if (amount != null && (amount.signum() < 0 || amount.scale() > 2
+                || amount.compareTo(MAX_MONEY) > 0)) {
+            throw new DomainExceptions.ValidationException("金额必须大于等于 0、最多两位小数且不能超出精度上限");
+        }
+    }
+
+    /** 三值齐全时的分项校验（不含勾稽），反算补齐后用。 */
+    public static void requireAdjustableValues(BigDecimal quantity, BigDecimal unitPrice, BigDecimal amount) {
         if (unitPrice == null || unitPrice.signum() < 0 || unitPrice.scale() > 2) {
             throw new DomainExceptions.ValidationException("单价必须大于等于 0 且最多两位小数");
         }
@@ -71,13 +91,18 @@ public final class DischargeRules {
         if (quantity.compareTo(MAX_QUANTITY) > 0 || unitPrice.compareTo(MAX_MONEY) > 0) {
             throw new DomainExceptions.ValidationException("数量或单价超出数据库精度上限");
         }
-        if (amount == null || amount.scale() > 2 || amount.compareTo(MAX_MONEY) > 0) {
-            throw new DomainExceptions.ValidationException("金额最多两位小数且不能超出精度上限");
+        if (amount == null || amount.signum() < 0 || amount.scale() > 2 || amount.compareTo(MAX_MONEY) > 0) {
+            throw new DomainExceptions.ValidationException("金额必须大于等于 0、最多两位小数且不能超出精度上限");
         }
         BigDecimal expected = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
         if (expected.compareTo(MAX_MONEY) > 0) {
             throw new DomainExceptions.ValidationException("单价乘数量超出金额精度上限");
         }
+    }
+
+    public static void requireAdjustable(BigDecimal quantity, BigDecimal unitPrice, BigDecimal amount) {
+        requireAdjustableValues(quantity, unitPrice, amount);
+        BigDecimal expected = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
         if (amount.compareTo(expected) != 0) {
             throw new DomainExceptions.ValidationException("金额必须等于单价乘数量并四舍五入到分");
         }

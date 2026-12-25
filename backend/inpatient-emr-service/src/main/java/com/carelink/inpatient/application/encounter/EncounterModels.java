@@ -63,7 +63,9 @@ public final class EncounterModels {
             String targetRoomId,
             String targetBedId,
             String reason,
-            Long version
+            Long version,
+            String targetAttendingDoctorId,
+            String recommendationId
     ) {
     }
 

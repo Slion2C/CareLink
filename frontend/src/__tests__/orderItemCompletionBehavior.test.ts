@@ -202,12 +202,14 @@ describe('Order item completion behavior', () => {
     expect(view).toContain('aria-activedescendant')
     expect(view).toContain('scrollIntoView')
     expect(view).toContain('静脉滴注 IVGTT')
-    expect(view).toContain('隔日一次 QOD')
+    expect(view).toContain('隔日一次（QOD）')
     expect(view).toContain('拆分预览')
     expect(view).toContain('正式开立并提交')
     expect(view).toContain('createFormal')
-    expect(view).not.toContain('Q8H')
-    expect(view).not.toContain('Q12H')
+    // Phase 5：频次选项新增 Q4H/Q6H/Q8H/Q12H/QN
+    expect(view).toContain('每8小时一次（Q8H）')
+    expect(view).toContain('每12小时一次（Q12H）')
+    expect(view).toContain('每晚一次（QN）')
     expect(view).not.toContain('立即一次 ST')
   })
 

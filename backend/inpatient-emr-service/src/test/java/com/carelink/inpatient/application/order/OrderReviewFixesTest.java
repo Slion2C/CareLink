@@ -347,7 +347,7 @@ class OrderReviewFixesTest {
                 .isEqualTo("UNBILLED");
         assertThat(count("SELECT COUNT(*) FROM order_execution_plan WHERE order_id = ? AND status = 'CANCELLED'", prepared.orderKey)).isEqualTo(3L);
         assertThat(count("SELECT COUNT(*) FROM execution_task t JOIN order_execution_plan p ON t.plan_id = p.id WHERE p.order_id = ? AND t.status = 'CANCELLED'", prepared.orderKey)).isEqualTo(3L);
-        assertThat(count("SELECT COUNT(*) FROM inpatient_charge_item c JOIN order_execution_plan p ON c.source_type = 'ORDER_ITEM' AND c.source_id = p.id WHERE p.order_id = ? AND c.status = 'REFUND_PENDING'", prepared.orderKey)).isEqualTo(3L);
+        assertThat(count("SELECT COUNT(*) FROM inpatient_charge_item c JOIN order_execution_plan p ON c.source_type = 'ORDER_ITEM' AND c.source_id = p.id WHERE p.order_id = ? AND c.status = 'VOID'", prepared.orderKey)).isEqualTo(3L);
     }
 
     @Test
@@ -372,11 +372,11 @@ class OrderReviewFixesTest {
         assertThat(chargeStatus(prepared.orderKey, LocalDate.parse("2026-12-20"), 1)).isEqualTo("UNBILLED");
         assertThat(planStatus(prepared.orderKey, LocalDate.parse("2026-12-20"), 2)).isEqualTo("CANCELLED");
         assertThat(taskStatus(prepared.orderKey, LocalDate.parse("2026-12-20"), 2)).isEqualTo("CANCELLED");
-        assertThat(chargeStatus(prepared.orderKey, LocalDate.parse("2026-12-20"), 2)).isEqualTo("REFUND_PENDING");
+        assertThat(chargeStatus(prepared.orderKey, LocalDate.parse("2026-12-20"), 2)).isEqualTo("VOID");
         assertThat(planStatus(prepared.orderKey, LocalDate.parse("2026-12-21"), 1)).isEqualTo("CANCELLED");
         assertThat(planStatus(prepared.orderKey, LocalDate.parse("2026-12-21"), 2)).isEqualTo("CANCELLED");
-        assertThat(chargeStatus(prepared.orderKey, LocalDate.parse("2026-12-21"), 1)).isEqualTo("REFUND_PENDING");
-        assertThat(chargeStatus(prepared.orderKey, LocalDate.parse("2026-12-21"), 2)).isEqualTo("REFUND_PENDING");
+        assertThat(chargeStatus(prepared.orderKey, LocalDate.parse("2026-12-21"), 1)).isEqualTo("VOID");
+        assertThat(chargeStatus(prepared.orderKey, LocalDate.parse("2026-12-21"), 2)).isEqualTo("VOID");
     }
 
     private InpatientException assertVerifyRejected(OrderCommandService local, Prepared prepared, String key) {
@@ -528,6 +528,7 @@ class OrderReviewFixesTest {
                 objectMapper,
                 sqlSession,
                 clock,
+                com.carelink.inpatient.application.discharge.InsuranceSplitService.withDefaults(),
                 transactionManager
         );
     }

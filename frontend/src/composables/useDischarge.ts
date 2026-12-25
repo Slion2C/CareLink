@@ -32,7 +32,11 @@ import { rolePermissions, type RolePermissionFlags } from './useRolePermissions'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
 
 export type {
+  AccountChargeCategory,
+  AccountDailyCharge,
   AccountSummary,
+  ChargeSplitStatus,
+  InsuranceType,
   AdjustChargeRequest,
   CancelDischargeRequest,
   ChargeGenerateResult,
@@ -105,10 +109,12 @@ export function dischargeActionVisibility(
       && discharge.settlementStatus === 'UNSETTLED'
       && !discharge.settlementNo,
     canComplete: flags.canCompleteDischarge
+      && inHospital
       && activeProcess
       && !hasRefundPending
       && (isZeroSettled || (Boolean(discharge?.payOrderNo) && account?.payStatus === 'PAID')),
     canCancel: flags.canCancelDischarge
+      && inHospital
       && activeProcess
       && !settlementInFlight
       && !pendingPayment,
@@ -202,6 +208,7 @@ export function useDischarge() {
   const charges = ref<ChargeItem[]>([])
   const account = ref<AccountSummary | null>(null)
   const summarySigned = ref(false)
+  const summaryStatus = ref<string | null>(null)
   const openOrderCount = ref(0)
   const loading = ref(false)
   const saving = ref(false)
@@ -251,8 +258,20 @@ export function useDischarge() {
     loading.value = true
     clearError()
     try {
-      const page = await encounterApi.fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 50 })
-      encounters.value = page.items ?? []
+      // 在院患者办理出院结算；已出院患者保留入口，只读查看结算明细。
+      const [inHospital, discharged] = await Promise.all([
+        encounterApi.fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 50 }),
+        encounterApi.fetchEncounters({ status: 'DISCHARGED', page: 1, size: 50 }),
+      ])
+      const seen = new Set<string>()
+      encounters.value = [...(inHospital.items ?? []), ...(discharged.items ?? [])]
+        .filter((item) => {
+          if (seen.has(item.encounterId)) {
+            return false
+          }
+          seen.add(item.encounterId)
+          return true
+        })
     } catch (error) {
       encounters.value = []
       remember(error)
@@ -268,7 +287,7 @@ export function useDischarge() {
       dischargeApi.fetchEncounterDischarge(encounterId),
       dischargeApi.fetchCharges(encounterId, { page: 1, size: 200 }),
       dischargeApi.fetchAccount(encounterId),
-      emrApi.fetchInpatientRecords(encounterId, 1, 20),
+      emrApi.fetchInpatientRecords(encounterId, 1, 100),
       orderApi.fetchOrders(encounterId, { page: 1, size: 50 }),
     ])
     if (!alive()) {
@@ -293,8 +312,11 @@ export function useDischarge() {
     }
     if (emrResult.status === 'fulfilled') {
       const records = (emrResult.value?.items ?? []) as Array<{ recordType?: string | null; status?: string | null }>
-      summarySigned.value = records.some((item) => item.recordType === 'DISCHARGE'
-        && (item.status === 'SIGNED' || item.status === 'ARCHIVED'))
+      const summaries = records.filter((item) => item.recordType === 'DISCHARGE')
+      const signed = summaries.find((item) => item.status === 'SIGNED' || item.status === 'ARCHIVED')
+      summarySigned.value = Boolean(signed)
+      // 区分「小结未签字」与「尚未创建小结」，门禁提示不能混报。
+      summaryStatus.value = signed?.status ?? summaries[0]?.status ?? null
     } else {
       firstError = firstError ?? emrResult.reason
     }
@@ -316,6 +338,7 @@ export function useDischarge() {
     charges.value = []
     account.value = null
     summarySigned.value = false
+    summaryStatus.value = null
     openOrderCount.value = 0
     clearError()
     if (!id) {
@@ -489,6 +512,12 @@ export function useDischarge() {
       {
         onSuccess: (result) => {
           discharge.value = result
+          // 完成出院后患者卡片转已出院，留在列表中只读查看结算明细。
+          encounters.value = encounters.value.map((item) => (
+            item.encounterId === result.encounterId
+              ? { ...item, status: 'DISCHARGED', bedId: null }
+              : item
+          ))
         },
       },
     )
@@ -641,6 +670,7 @@ export function useDischarge() {
     charges,
     account,
     summarySigned,
+    summaryStatus,
     openOrderCount,
     loading,
     saving,

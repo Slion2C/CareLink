@@ -97,7 +97,7 @@ class DoctorAssignmentRegressionTest {
         data.fieldNames().forEachRemaining(fields::add);
         assertThat(fields).contains("assignmentId", "doctorId", "doctorName", "role", "status", "source", "version")
                 .doesNotContain("recommendationId", "workloadSnapshot", "reason");
-        assertThat(data.path("doctorName").asText()).isEqualTo("主治医生丙");
+        assertThat(data.path("doctorName").asText()).isEqualTo("张志强");
         assertThat(data.path("version").isIntegralNumber()).isTrue();
         assertThat(data.path("version").asInt()).isZero();
 
@@ -107,7 +107,7 @@ class DoctorAssignmentRegressionTest {
                 .andReturn();
         JsonNode rows = objectMapper.readTree(history.getResponse().getContentAsString()).path("data");
         assertThat(rows).hasSize(1);
-        assertThat(rows.get(0).path("doctorName").asText()).isEqualTo("主治医生丙");
+        assertThat(rows.get(0).path("doctorName").asText()).isEqualTo("张志强");
 
         doThrow(new DomainExceptions.ExternalServiceException("staff down"))
                 .when(stubStaffPort).searchDoctors(any());

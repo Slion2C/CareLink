@@ -93,12 +93,12 @@ function recommendationOf(overrides: Partial<PlacementRecommendation> = {}): Pla
     ],
     doctorCandidates: [
       {
-        rank: 1, doctorId: '3003', doctorName: '主治医生丙', departmentId: '1001', title: 'ATTENDING',
+        rank: 1, doctorId: '3003', doctorName: '张志强', departmentId: '1001', title: 'ATTENDING',
         specialtyMatch: ['心内'], activePatientCount: 2, score: 85, reasons: ['专科匹配', '在管患者2'],
       },
       {
         rank: 2, doctorId: '3004', doctorName: '主任医师', departmentId: '1001', title: 'CHIEF',
-        specialtyMatch: ['心内', '危重'], activePatientCount: 1, score: 80, reasons: ['职称CHIEF'],
+        specialtyMatch: ['心内', '危重'], activePatientCount: 1, score: 80, reasons: ['职称主任医师'],
       },
     ],
     ...overrides,
@@ -260,7 +260,7 @@ describe('Admission placement recommendation and reserve-bed accept behavior', (
     expect(bindings.accepted.value.encounterId).toBe('E1')
     expect(bindings.accepted.value.bedLabel).toContain('W01')
     expect(bindings.accepted.value.bedLabel).toContain('701-01')
-    expect(bindings.accepted.value.doctorLabel).toContain('主治医生丙')
+    expect(bindings.accepted.value.doctorLabel).toContain('张志强')
 
     bindings.goBeds()
     expect(routerMock.push).toHaveBeenCalledWith({ path: '/beds', query: { encounterId: 'E1' } })

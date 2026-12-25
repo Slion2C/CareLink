@@ -24,6 +24,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 统一 AI 助手：每个工作台首页可问。会话记忆保留最近 10 轮（按用户隔离），
@@ -78,13 +80,35 @@ public class AssistantChatService {
     private final com.carelink.inpatient.application.nursing.NursingQueryService nursingQueries;
     private final com.carelink.inpatient.application.nursing.NursingCommandService nursingCommands;
     private final com.carelink.inpatient.application.emr.EmrCommandService emrCommands;
+    private final com.carelink.inpatient.application.discharge.ChargeService chargeService;
 
     /** 聊天内确认的一次性令牌：服务端保存动作参数，确认时重新校验权限与版本。 */
     private record PendingConfirm(String userId, String kind, Map<String, String> params,
-                                  long expiresAt, boolean[] used) {
+                                  long expiresAt, AtomicBoolean claimed) {
     }
 
     private final Map<String, PendingConfirm> pendingConfirms = new ConcurrentHashMap<>();
+
+    /**
+     * 本轮对话实际参与的模型标识（工具选择/结构化组织回答的响应 modelVersion）。
+     * 工具处理函数签名不携带该信息，故以 ThreadLocal 在单次 chat 调用内传递，
+     * chat 入口清除、出口读出并清除；无真实模型参与时保持规则降级标识。
+     */
+    private final ThreadLocal<String> currentModelName = new ThreadLocal<>();
+
+    private void noteModelUsed(String modelVersion) {
+        if (!AiModelNames.isDegraded(modelVersion)) {
+            currentModelName.set(AiModelNames.normalize(modelVersion));
+        }
+    }
+
+    /**
+     * 单调时钟耗时（毫秒）：用 nanoTime 差值换算，避免墙钟跳变把耗时放大/变负；
+     * 结果恒为毫秒，前端除以 1000 显示秒。
+     */
+    public static long durationMs(long startedNanos, long finishedNanos) {
+        return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(finishedNanos - startedNanos));
+    }
 
     public AssistantChatService(RagKnowledgeService rag, NurseAssignmentRecommendService nurseRecommend,
                                 AiToolService aiToolService, AiPort aiPort, ObjectMapper objectMapper,
@@ -94,7 +118,8 @@ public class AssistantChatService {
                                 com.carelink.inpatient.application.emr.EmrQueryService emrQueries,
                                 com.carelink.inpatient.application.nursing.NursingQueryService nursingQueries,
                                 com.carelink.inpatient.application.nursing.NursingCommandService nursingCommands,
-                                com.carelink.inpatient.application.emr.EmrCommandService emrCommands) {
+                                com.carelink.inpatient.application.emr.EmrCommandService emrCommands,
+                                com.carelink.inpatient.application.discharge.ChargeService chargeService) {
         this.rag = rag;
         this.nurseRecommend = nurseRecommend;
         this.aiToolService = aiToolService;
@@ -107,6 +132,7 @@ public class AssistantChatService {
         this.nursingQueries = nursingQueries;
         this.nursingCommands = nursingCommands;
         this.emrCommands = emrCommands;
+        this.chargeService = chargeService;
         registerTools();
     }
 
@@ -143,7 +169,12 @@ public class AssistantChatService {
     }
 
     public record ChatReply(String reply, String toolUsed, List<Turn> history, String sessionId, String navigateTo,
-                            Action action, String encounterId, List<Step> steps) {
+                            Action action, String encounterId, List<Step> steps, String modelName) {
+        public ChatReply(String reply, String toolUsed, List<Turn> history, String sessionId, String navigateTo,
+                         Action action, String encounterId, List<Step> steps) {
+            this(reply, toolUsed, history, sessionId, navigateTo, action, encounterId, steps, AiModelNames.RULE);
+        }
+
         public ChatReply(String reply, String toolUsed, List<Turn> history, String sessionId, String navigateTo,
                          Action action, String encounterId) {
             this(reply, toolUsed, history, sessionId, navigateTo, action, encounterId, List.of());
@@ -163,7 +194,7 @@ public class AssistantChatService {
         pendingConfirms.entrySet().removeIf(entry -> entry.getValue().expiresAt() < now);
         String token = java.util.UUID.randomUUID().toString();
         pendingConfirms.put(token, new PendingConfirm(actor.userId(), kind, params,
-                System.currentTimeMillis() + 10 * 60_000L, new boolean[]{false}));
+                System.currentTimeMillis() + 10 * 60_000L, new AtomicBoolean(false)));
         return token;
     }
 
@@ -178,10 +209,9 @@ public class AssistantChatService {
                 || System.currentTimeMillis() > pending.expiresAt()) {
             return new ConfirmResult(false, "确认已失效，请重新发起。");
         }
-        synchronized (pending.used()) {
-            if (pending.used()[0]) {
-                return new ConfirmResult(false, "该动作已确认过，不重复执行。");
-            }
+        // 原子抢占：并发重复确认只有一个能进入执行，其余直接拒绝，不重复执行写动作。
+        if (!pending.claimed().compareAndSet(false, true)) {
+            return new ConfirmResult(false, "该动作已确认过，不重复执行。");
         }
         try {
             String message = switch (pending.kind()) {
@@ -207,13 +237,12 @@ public class AssistantChatService {
                 }
                 default -> throw new IllegalStateException("未知动作");
             };
-            synchronized (pending.used()) {
-                pending.used()[0] = true;
-            }
             audit(actor, "confirm_" + pending.kind(),
                     "聊天内确认：" + pending.params().getOrDefault("summary", pending.kind()), message, 0);
             return new ConfirmResult(true, message);
         } catch (RuntimeException ex) {
+            // 执行失败释放抢占，允许用户修正后顺序重试；并发期间的重复确认已被拒绝。
+            pending.claimed().set(false);
             return new ConfirmResult(false, "执行失败：" + ex.getMessage());
         }
     }
@@ -241,7 +270,8 @@ public class AssistantChatService {
     }
 
     private static final Set<String> PATIENT_READ_TOOLS = Set.of(
-            "patient_info", "patient_emr", "patient_orders", "patient_diagnostics", "list_my_patients");
+            "patient_info", "patient_emr", "patient_orders", "patient_diagnostics", "patient_charges",
+            "list_my_patients");
     /** 仅表达“查看”的软查询词：命中患者只读专有短语时让位给患者工具，避免抢走“查看当前有效医嘱”。 */
     private static final List<String> SOFT_VIEW_NAV_KEYWORDS = List.of("查看", "查一下", "看看", "看一下");
 
@@ -483,13 +513,14 @@ public class AssistantChatService {
                     confirmToken != null ? null : "/qc");
         }));
         register(new ToolDef("patient_info",
-                "读取指定患者（当前选中患者，或按 patientName 姓名/患者编号/住院号在本人有权访问患者中解析，未选患者也可直接查询）的基本信息、住院号/在院状态、入院诊断、病区/房间/床位位置、主管医护编号、过敏状态与过敏项，并提供临床概览：最新生命体征（来源病历体格检查文本，非实时监护）、近期病情变化/病历摘要、当前执行中有效医嘱与用药、检验检查条目（含来源与是否核实）及危急值；仅返回已授权脱敏数据，未记录项明确提示，不替代床旁评估与医生判断",
+                "读取指定患者（当前选中患者，或按 patientName 姓名/患者编号/住院号在本人有权访问患者中解析，未选患者也可直接查询）的基本信息、住院号/在院状态、入院诊断、病区/房间/床位位置、主管医护编号、过敏状态与过敏项、护理级别与病情分期（最新护理评估的级别名/分期/生效日期/评估人，无评估时回退住院记录当前级别并注明未评估分期），并提供临床概览：最新生命体征（来源病历体格检查文本，非实时监护）、近期病情变化/病历摘要、当前执行中有效医嘱与用药、检验检查条目（含来源与是否核实）及危急值；用户只问护理级别/分期等单一方面时填 aspect 只答该方面，问概览或未明确则省略 aspect；仅返回已授权脱敏数据，未记录项明确提示，不替代床旁评估与医生判断",
                 PATIENT_READ_ROLES,
                 List.of("患者信息", "基本信息", "过敏信息", "过敏状态", "过敏史", "床位", "病区", "病房",
                         "住在哪", "住哪", "哪个床", "床号", "住院号", "住院位置", "主管医生", "管床医生",
                         "生命体征", "体征", "体温", "血压", "心率", "脉搏", "呼吸", "血氧", "病情",
-                        "严重程度", "病情变化", "临床概览", "危急值"),
-                patientSchema("aspect|用户问的方面，未明确或问概览则省略|location,allergy,vitals,diagnosis,staff,medications,diagnostics,critical,progress"),
+                        "严重程度", "病情变化", "临床概览", "危急值",
+                        "护理级别", "护理分期", "分期"),
+                patientSchema("aspect|用户问的方面，未明确或问概览则省略|location,allergy,vitals,diagnosis,staff,medications,diagnostics,critical,progress,care_level"),
                 (actor, message, request, args) -> {
             PatientTarget target = resolvePatientTarget(request, args);
             if (target.errorReply() != null) return new ToolResult(target.errorReply(), null, null);
@@ -525,8 +556,18 @@ public class AssistantChatService {
             if (target.errorReply() != null) return new ToolResult(target.errorReply(), null, null);
             return patientDiagnostics(actor, message, target.request());
         }));
+        register(new ToolDef("patient_charges",
+                "只读查询指定患者（当前选中患者，或按 patientName 姓名/患者编号/住院号在本人有权访问患者中解析，未选患者也可直接查询）的住院费用汇总：费用总额、自付金额、可报销金额、待确认拆分金额、已结算/待结算金额与按费用分类汇总，并标注医保类型（未知时明确为未知，不默认自费）；仅汇总已记账费用，不生成费用、不提交结算、不办理缴费；用户只问自付/报销/总额/分类等单一方面时填 aspect 只答该方面，问概览或未明确则省略 aspect",
+                PATIENT_READ_ROLES,
+                List.of("费用", "自付", "报销", "多少钱", "账单", "结算金额"),
+                patientSchema("aspect|用户问的方面，未明确或问概览则省略|total,self_pay,reimbursable,pending,categories"),
+                (actor, message, request, args) -> {
+            PatientTarget target = resolvePatientTarget(request, args);
+            if (target.errorReply() != null) return new ToolResult(target.errorReply(), null, null);
+            return patientCharges(message, target.request(), args);
+        }));
         register(new ToolDef("list_my_patients",
-                "查询当前登录人有权访问的在院患者列表（患者姓名、患者编号、住院号、病区/床位、入院诊断、在院状态），用于回答“我有哪些患者/我的患者/患者列表/管床患者/我管的病人”等列表问题；不用于查询某个患者详情（详情用 patient_info/patient_emr/patient_orders/patient_diagnostics）；无患者时明确说明，最多返回 20 条并标注总数与截断",
+                "查询当前登录人有权访问的在院患者列表（患者姓名、患者编号、住院号、病区/床位、入院诊断、在院状态），用于回答“我有哪些患者/我的患者/患者列表/管床患者/我管的病人”等列表问题；不用于查询某个患者详情（详情用 patient_info/patient_emr/patient_orders/patient_diagnostics/patient_charges）；无患者时明确说明，最多返回 20 条并标注总数与截断",
                 PATIENT_READ_ROLES,
                 List.of("我的患者", "我有哪些患者", "患者列表", "管床患者", "我管的病人", "住院患者", "我的病人"),
                 schema(),
@@ -592,7 +633,10 @@ public class AssistantChatService {
             String query = argText(args, "query");
             var retrieval = rag.retrieve(query == null ? message : query, null, null);
             if (retrieval.guidelines().isEmpty()) {
-                return new ToolResult("知识库未检索到相关规范（状态 " + retrieval.status() + "），请查阅药品说明书或咨询药学部。", null, null);
+                String ragStatus = retrieval.status() != null
+                        && "TIMEOUT".equals(retrieval.status().name())
+                        ? "规范检索超时，已降级" : "未命中相关规范";
+                return new ToolResult("知识库未检索到相关规范（" + ragStatus + "），请查阅药品说明书或咨询药学部。", null, null);
             }
             StringBuilder sb = new StringBuilder("知识库依据：");
             retrieval.guidelines().forEach(hit -> sb.append("《").append(hit.title()).append("》"));
@@ -613,7 +657,8 @@ public class AssistantChatService {
     }
 
     public ChatReply chat(ChatRequest request, java.util.function.Consumer<StreamEvent> listener) {
-        long startedAt = System.currentTimeMillis();
+        long startedNanos = System.nanoTime();
+        currentModelName.remove();
         AuthenticatedActor actor = ActorContext.requireStaff();
         String message = request == null || request.message() == null ? "" : request.message().trim();
         String encounterId = request == null || request.encounterId() == null || request.encounterId().isBlank()
@@ -644,6 +689,8 @@ public class AssistantChatService {
         boolean modelAvailable = true;
         boolean modelFinal = false;
         for (int step = 0; step < MAX_AGENT_STEPS; step++) {
+            // 步骤耗时含模型选工具的思考时间，而非仅工具执行时间
+            long stepStartedNanos = System.nanoTime();
             SelectedTool aiTool = aiSelectTool(actor, message, encounterId, toolHistory);
             if (aiTool == null) {
                 modelAvailable = false;
@@ -680,7 +727,6 @@ public class AssistantChatService {
             executedToolCalls.add(new ExecutedToolCall(candidate.name(), normalizedArgs));
             toolUsed = candidate.name();
             toolArgs = aiTool.args();
-            long stepStarted = System.currentTimeMillis();
             ToolResult result;
             try {
                 result = candidate.handler().handle(actor, message, effectiveRequest, toolArgs);
@@ -691,7 +737,7 @@ public class AssistantChatService {
                 break;
             }
             Step completed = new Step(candidate.name(), summarizeArgs(toolArgs),
-                    summarizeText(result.reply()), System.currentTimeMillis() - stepStarted);
+                    summarizeText(result.reply()), durationMs(stepStartedNanos, System.nanoTime()));
             steps.add(completed);
             if (listener != null) {
                 listener.accept(StreamEvent.step(completed));
@@ -733,7 +779,14 @@ public class AssistantChatService {
                     }
                 }
                 toolUsed = candidate.name();
+                long ruleStepStartedNanos = System.nanoTime();
                 ToolResult result = candidate.handler().handle(actor, message, effectiveRequest, null);
+                Step completed = new Step(candidate.name(), "",
+                        summarizeText(result.reply()), durationMs(ruleStepStartedNanos, System.nanoTime()));
+                steps.add(completed);
+                if (listener != null) {
+                    listener.accept(StreamEvent.step(completed));
+                }
                 reply = result.reply();
                 action = result.action();
                 navigateTo = result.navigateTo();
@@ -780,10 +833,17 @@ public class AssistantChatService {
         }
         recordLongTermMemory(actor, message);
         persistSession(actor, session);
-        audit(actor, toolUsed, message, reply, System.currentTimeMillis() - startedAt);
+        audit(actor, toolUsed, message, reply, durationMs(startedNanos, System.nanoTime()));
         String resolvedEncounter = resolveEncounterByName(argText(toolArgs, "patientName"));
+        if (resolvedEncounter == null && toolUsed != null && PATIENT_READ_TOOLS.contains(toolUsed)) {
+            // 规则降级无 patientName 参数时，工具已按消息中姓名解析患者，回填住院记录供前端选中
+            resolvedEncounter = resolveEncounterByMessage(message);
+        }
+        String modelName = currentModelName.get();
+        currentModelName.remove();
         return new ChatReply(reply, toolUsed, historyOf(session), session.id, navigateTo, action,
-                resolvedEncounter == null ? session.encounterId : resolvedEncounter, steps);
+                resolvedEncounter == null ? session.encounterId : resolvedEncounter, steps,
+                modelName == null ? AiModelNames.RULE : modelName);
     }
 
     public record AuditEntry(String userId, String toolName, String message, String reply,
@@ -1370,6 +1430,7 @@ public class AssistantChatService {
                             .map(tool -> new AiPort.AiToolDefinition(tool.name(), tool.description(), tool.parameters()))
                             .toList(), toolHistory));
             if (nativeResponse != null) {
+                noteModelUsed(nativeResponse.modelVersion());
                 String tool = nativeResponse.toolName();
                 if (tool == null || tool.isBlank()) {
                     return new SelectedTool("none", null, nativeResponse.content(), null);
@@ -1430,192 +1491,261 @@ public class AssistantChatService {
     private ToolResult patientInfo(AuthenticatedActor actor, String message, ChatRequest request, JsonNode args) {
         String encounterId = selectedEncounterId(request);
         if (encounterId == null) {
+            // 规则降级无 patientName 参数时，按消息中出现的姓名/患者编号/住院号在本人患者列表内解析
+            // （护士/护士长为本病区患者，跨病区不在列表内仍拒绝），与费用工具一致。
+            encounterId = resolveEncounterByMessage(message);
+        }
+        if (encounterId == null) {
             return new ToolResult(NO_PATIENT_SELECTED, null, null);
         }
         try {
             Map<String, Object> data = mapOf(executeReadTool("get_patient_context", encounterId));
-            String patientId = textOf(data.get("patientId"));
-            String actualEncounter = firstNonBlank(textOf(data.get("encounterId")), encounterId);
-            String departmentId = firstNonBlank(textOf(data.get("departmentId")), "未知");
-            String gender = genderLabel(textOf(data.get("gender")));
-            String age = textOf(data.get("age"));
-            String allergyStatus = textOf(data.get("allergyStatus"));
-            if (allergyStatus == null || allergyStatus.isBlank()) {
-                allergyStatus = "UNKNOWN";
+            String aspect = argText(args, "aspect");
+            // aspect 判定前剥离患者姓名/编号/住院号，避免姓名本身含“过敏/分期”等词污染提问方面；
+            // 只问护理级别/分期时明确 aspect，只答该方面（确定性裁剪，不依赖模型复述整包数据）。
+            String scopedMessage = messageWithoutPatientTokens(message, encounterId);
+            if (aspect == null && questionScopes(scopedMessage).equals(Set.of("care_level"))) {
+                aspect = "care_level";
             }
-            String inpatientNo = textOf(data.get("inpatientNo"));
-            String inHospitalStatus = textOf(data.get("status"));
-            String admissionDiagnosisName = textOf(data.get("admissionDiagnosisName"));
-            String admissionDiagnosisCode = textOf(data.get("admissionDiagnosisCode"));
-            String diagnosis = admissionDiagnosisName == null
-                    ? firstNonBlank(admissionDiagnosisCode, "未记录")
-                    : admissionDiagnosisName + (admissionDiagnosisCode == null ? "" : "（" + admissionDiagnosisCode + "）");
-            String attendingDoctorId = textOf(data.get("attendingDoctorId"));
-            String primaryNurseId = textOf(data.get("primaryNurseId"));
-            StringBuilder reply = new StringBuilder("【患者信息】\n");
-            reply.append("- 患者编号：").append(firstNonBlank(patientId, "未知"))
-                    .append("（住院记录：").append(actualEncounter)
-                    .append("，科室：").append(departmentId).append("）\n");
-            reply.append("- 住院号：").append(firstNonBlank(inpatientNo, "未记录"))
-                    .append("；在院状态：").append(inpatientStatusText(inHospitalStatus)).append('\n');
-            reply.append("- 住院位置：").append(locationText(data)).append('\n');
-            reply.append("- 入院诊断：").append(diagnosis).append('\n');
-            reply.append("- 主管医生：").append(firstNonBlank(attendingDoctorId, "未分配"))
-                    .append("；责任护士：").append(firstNonBlank(primaryNurseId, "未分配")).append('\n');
-            reply.append("- 性别：").append(gender)
-                    .append("；年龄：").append(age == null || age.isBlank() ? "未知" : age).append('\n');
-            reply.append("- 过敏状态：").append(allergyStatus)
-                    .append("（").append(allergyStatusLabel(allergyStatus)).append("）")
-                    .append(Boolean.TRUE.equals(data.get("allergyDegraded")) ? "（过敏查询降级）" : "")
-                    .append("\n");
-            List<Map<String, Object>> allergies = listOfMaps(data.get("allergies"));
-            if (allergies.isEmpty()) {
-                String normalizedStatus = allergyStatus.trim().toUpperCase(java.util.Locale.ROOT);
-                if ("UNKNOWN".equals(normalizedStatus)) {
-                    reply.append("- 过敏项：未记录/待核实（不能视为无过敏）");
-                } else if ("HAS_ALLERGY".equals(normalizedStatus)) {
-                    reply.append("- 过敏项：未返回过敏明细，请核实");
-                } else if ("NONE_KNOWN".equals(normalizedStatus)) {
-                    reply.append("- 过敏项：无");
-                } else {
-                    reply.append("- 过敏项：未知，请核实");
-                }
-            } else {
-                reply.append("- 过敏项：");
-                for (Map<String, Object> item : allergies) {
-                    String allergen = firstNonBlank(textOf(item.get("allergen")), "未提供过敏原");
-                    String severity = firstNonBlank(textOf(item.get("severity")), "UNKNOWN");
-                    String status = firstNonBlank(textOf(item.get("status")), "UNKNOWN");
-                    reply.append("\n  - ").append(allergen)
-                            .append("（严重度：").append(severity)
-                            .append("（").append(severityLabel(severity)).append("）")
-                            .append("；状态：").append(status)
-                            .append("（").append(allergyItemStatusLabel(status)).append("）")
-                            .append("）");
-                }
-            }
-            appendClinicalOverview(reply, data);
             return new ToolResult(
-                    composePatientAnswer(actor, message, "patient_info", data, reply.toString(), argText(args, "aspect")), null, null);
+                    composePatientAnswer(actor, scopedMessage, "patient_info", data,
+                            scopes -> renderPatientInfo(data, scopes), aspect), null, null);
         } catch (RuntimeException ex) {
             return new ToolResult("无法读取该患者信息，请确认已选择当前有权限的患者。", null, null);
         }
     }
 
-    private static void appendClinicalOverview(StringBuilder reply, Map<String, Object> data) {
+    /**
+     * 规则降级（无模型/模型不可用）时的确定性回答：按提问方面（aspect）裁剪，
+     * 只渲染被问到的方面；概览才给全量。内部编号（住院记录/科室/医护编号等长数字 ID）
+     * 与英文状态码一律不进回答，状态/类型统一经中文标签映射，未知编码兜底中文。
+     * 患者编号/住院号/病区与床位编码是用户可见的查询标识，保留。
+     */
+    private static String renderPatientInfo(Map<String, Object> data, Set<String> scopes) {
+        boolean full = scopes == null || scopes.isEmpty();
+        List<String> lines = new ArrayList<>();
+        if (full) {
+            lines.add("【患者信息】");
+            lines.add("- 患者编号：" + firstNonBlank(textOf(data.get("patientId")), "未知"));
+            lines.add("- 住院号：" + firstNonBlank(textOf(data.get("inpatientNo")), "未记录")
+                    + "；在院状态：" + inpatientStatusText(textOf(data.get("status"))));
+            lines.add("- 住院位置：" + locationText(data));
+            lines.add("- 入院诊断：" + firstNonBlank(textOf(data.get("admissionDiagnosisName")), "未记录"));
+            lines.add("- " + staffText(data));
+            lines.add("- 护理级别：" + careLevelText(data));
+            String age = textOf(data.get("age"));
+            lines.add("- 性别：" + genderLabel(textOf(data.get("gender")))
+                    + "；年龄：" + (age == null || age.isBlank() ? "未知" : age));
+            lines.addAll(allergyLines(data));
+            lines.add(vitalSignsLine(data));
+            lines.add(progressLine(data));
+            lines.add(medicationsLine(data));
+            lines.add(diagnosticsLine(data));
+            lines.add(criticalValuesLine(listOfMaps(mapOf(data.get("clinicalOverview")).get("criticalValues"))));
+            return String.join("\n", lines);
+        }
+        lines.add(scopes.size() == 1 ? aspectTitle(scopes.iterator().next()) : "【患者信息】");
+        // 按固定顺序渲染被问到的方面，避免整包转储
+        for (String scope : List.of("location", "diagnosis", "staff", "care_level", "allergy",
+                "vitals", "progress", "medications", "diagnostics", "critical")) {
+            if (!scopes.contains(scope)) {
+                continue;
+            }
+            switch (scope) {
+                case "location" -> {
+                    lines.add("- 住院位置：" + locationText(data));
+                    lines.add("- 住院号：" + firstNonBlank(textOf(data.get("inpatientNo")), "未记录")
+                            + "；在院状态：" + inpatientStatusText(textOf(data.get("status"))));
+                }
+                case "diagnosis" -> lines.add("- 入院诊断："
+                        + firstNonBlank(textOf(data.get("admissionDiagnosisName")), "未记录"));
+                case "staff" -> lines.add("- " + staffText(data));
+                case "care_level" -> lines.add("- 护理级别：" + careLevelText(data));
+                case "allergy" -> lines.addAll(allergyLines(data));
+                case "vitals" -> lines.add(vitalSignsLine(data));
+                case "progress" -> lines.add(progressLine(data));
+                case "medications" -> lines.add(medicationsLine(data));
+                case "diagnostics" -> lines.add(diagnosticsLine(data));
+                case "critical" -> lines.add(criticalValuesLine(
+                        listOfMaps(mapOf(data.get("clinicalOverview")).get("criticalValues"))));
+                default -> { }
+            }
+        }
+        return String.join("\n", lines);
+    }
+
+    private static String aspectTitle(String scope) {
+        return switch (scope) {
+            case "location" -> "【住院位置】";
+            case "allergy" -> "【过敏信息】";
+            case "vitals" -> "【生命体征】";
+            case "diagnosis" -> "【入院诊断】";
+            case "staff" -> "【主管医护】";
+            case "medications" -> "【当前用药】";
+            case "diagnostics" -> "【检验检查】";
+            case "critical" -> "【危急值】";
+            case "progress" -> "【病情变化】";
+            case "care_level" -> "【护理级别】";
+            default -> "【患者信息】";
+        };
+    }
+
+    /** 主管医护只展示姓名；无姓名数据时只说已分配/未分配，内部医护编号不进回答。 */
+    private static String staffText(Map<String, Object> data) {
+        String doctor = firstNonBlank(textOf(data.get("attendingDoctorName")),
+                textOf(data.get("attendingDoctorId")) == null ? "未分配" : "已分配");
+        String nurse = firstNonBlank(textOf(data.get("primaryNurseName")),
+                textOf(data.get("primaryNurseId")) == null ? "未分配" : "已分配");
+        return "主管医生：" + doctor + "；责任护士：" + nurse;
+    }
+
+    private static List<String> allergyLines(Map<String, Object> data) {
+        String allergyStatus = textOf(data.get("allergyStatus"));
+        if (allergyStatus == null || allergyStatus.isBlank()) {
+            allergyStatus = "UNKNOWN";
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("- 过敏状态：" + allergyStatusLabel(allergyStatus)
+                + (Boolean.TRUE.equals(data.get("allergyDegraded")) ? "（过敏查询降级）" : ""));
+        List<Map<String, Object>> allergies = listOfMaps(data.get("allergies"));
+        if (allergies.isEmpty()) {
+            String normalizedStatus = allergyStatus.trim().toUpperCase(java.util.Locale.ROOT);
+            lines.add(switch (normalizedStatus) {
+                case "UNKNOWN" -> "- 过敏项：未记录/待核实（不能视为无过敏）";
+                case "HAS_ALLERGY" -> "- 过敏项：未返回过敏明细，请核实";
+                case "NONE_KNOWN" -> "- 过敏项：无";
+                default -> "- 过敏项：未知，请核实";
+            });
+        } else {
+            lines.add("- 过敏项：");
+            for (Map<String, Object> item : allergies) {
+                String allergen = firstNonBlank(textOf(item.get("allergen")), "未提供过敏原");
+                lines.add("  - " + allergen
+                        + "（严重度：" + severityLabel(textOf(item.get("severity")))
+                        + "；状态：" + allergyItemStatusLabel(textOf(item.get("status"))) + "）");
+            }
+        }
+        return lines;
+    }
+
+    private static String vitalSignsLine(Map<String, Object> data) {
         Map<String, Object> overview = mapOf(data.get("clinicalOverview"));
         Map<String, Object> vitalSigns = mapOf(overview.get("vitalSigns"));
         Object availableRaw = vitalSigns.get("available");
         boolean vitalAvailable = Boolean.TRUE.equals(availableRaw)
                 || "true".equalsIgnoreCase(String.valueOf(availableRaw));
         String vitalText = textOf(vitalSigns.get("text"));
-        reply.append("\n- 生命体征：");
+        StringBuilder line = new StringBuilder("- 生命体征：");
         if (vitalAvailable && vitalText != null) {
-            reply.append(vitalText);
+            line.append(vitalText);
             String recordTitle = textOf(vitalSigns.get("recordTitle"));
             String recordDate = textOf(vitalSigns.get("recordDate"));
             String note = textOf(vitalSigns.get("note"));
             if (recordTitle != null || recordDate != null || note != null) {
-                reply.append("（来源：");
+                line.append("（来源：");
                 List<String> sourceParts = new ArrayList<>();
                 if (recordTitle != null) sourceParts.add(recordTitle);
                 if (recordDate != null) sourceParts.add(recordDate);
-                reply.append(String.join(" ", sourceParts));
+                line.append(String.join(" ", sourceParts));
                 if (note != null) {
-                    if (!sourceParts.isEmpty()) reply.append("；");
-                    reply.append(note);
+                    if (!sourceParts.isEmpty()) line.append("；");
+                    line.append(note);
                 }
-                reply.append("）");
+                line.append("）");
             }
         } else {
-            reply.append("当前住院病历未记录生命体征/体格检查（非实时床旁监护）");
+            line.append("当前住院病历未记录生命体征/体格检查（非实时床旁监护）");
         }
+        return line.toString();
+    }
 
-        String progress = latestProgressText(overview);
-        reply.append("\n- 病情变化：").append(progress == null || progress.isBlank()
-                ? "暂无住院病程记录" : progress);
+    private static String progressLine(Map<String, Object> data) {
+        String progress = latestProgressText(mapOf(data.get("clinicalOverview")));
+        return "- 病情变化：" + (progress == null || progress.isBlank() ? "暂无住院病程记录" : progress);
+    }
 
-        List<Map<String, Object>> medications = listOfMaps(overview.get("medications"));
-        reply.append("\n- 当前用药：");
+    private static String medicationsLine(Map<String, Object> data) {
+        List<Map<String, Object>> medications =
+                listOfMaps(mapOf(data.get("clinicalOverview")).get("medications"));
         if (medications.isEmpty()) {
-            reply.append("当前无执行中用药医嘱");
-        } else {
-            List<String> medParts = new ArrayList<>();
-            for (Map<String, Object> med : medications) {
-                String itemName = firstNonBlank(textOf(med.get("itemName")), "未命名药品");
-                String dosage = textOf(med.get("dosage"));
-                String dosageUnit = textOf(med.get("dosageUnit"));
-                String frequency = textOf(med.get("frequencyCode"));
-                String route = textOf(med.get("routeCode"));
-                List<String> details = new ArrayList<>();
-                if (dosage != null) {
-                    String normalizedDosage = dosage.toLowerCase(java.util.Locale.ROOT);
-                    String normalizedUnit = dosageUnit == null ? "" : dosageUnit.toLowerCase(java.util.Locale.ROOT);
-                    if (dosageUnit != null && !normalizedUnit.isEmpty() && !normalizedDosage.contains(normalizedUnit)) {
-                        details.add(dosage + " " + dosageUnit);
-                    } else {
-                        details.add(dosage);
-                    }
-                }
-                if (frequency != null) details.add(frequency);
-                if (route != null) details.add(route);
-                medParts.add(details.isEmpty() ? itemName : itemName + "（" + String.join("，", details) + "）");
-            }
-            reply.append(String.join("、", medParts));
+            return "- 当前用药：当前无执行中用药医嘱";
         }
+        List<String> medParts = new ArrayList<>();
+        for (Map<String, Object> med : medications) {
+            String itemName = firstNonBlank(textOf(med.get("itemName")), "未命名药品");
+            String dosage = textOf(med.get("dosage"));
+            String dosageUnit = textOf(med.get("dosageUnit"));
+            List<String> details = new ArrayList<>();
+            if (dosage != null) {
+                String normalizedDosage = dosage.toLowerCase(java.util.Locale.ROOT);
+                String normalizedUnit = dosageUnit == null ? "" : dosageUnit.toLowerCase(java.util.Locale.ROOT);
+                if (dosageUnit != null && !normalizedUnit.isEmpty() && !normalizedDosage.contains(normalizedUnit)) {
+                    details.add(dosage + " " + dosageUnit);
+                } else {
+                    details.add(dosage);
+                }
+            }
+            String frequency = frequencyLabel(textOf(med.get("frequencyCode")));
+            if (frequency != null) details.add(frequency);
+            String route = routeLabel(textOf(med.get("routeCode")));
+            if (route != null) details.add(route);
+            medParts.add(details.isEmpty() ? itemName : itemName + "（" + String.join("，", details) + "）");
+        }
+        return "- 当前用药：" + String.join("、", medParts);
+    }
 
-        Map<String, Object> diagnostics = mapOf(overview.get("diagnostics"));
+    private static String diagnosticsLine(Map<String, Object> data) {
+        Map<String, Object> diagnostics = mapOf(mapOf(data.get("clinicalOverview")).get("diagnostics"));
         List<Map<String, Object>> labs = listOfMaps(diagnostics.get("labs"));
         List<Map<String, Object>> exams = listOfMaps(diagnostics.get("exams"));
-        reply.append("\n- 检验检查：");
         if (labs.isEmpty() && exams.isEmpty()) {
-            reply.append("暂无检验检查结果");
-        } else {
-            if (!labs.isEmpty()) {
-                List<String> labParts = new ArrayList<>();
-                for (Map<String, Object> lab : labs) {
-                    labParts.add(diagnosticEntryText(lab, "未命名检验"));
-                }
-                reply.append("检验: ").append(String.join("、", labParts));
-            }
-            if (!exams.isEmpty()) {
-                List<String> examParts = new ArrayList<>();
-                for (Map<String, Object> exam : exams) {
-                    examParts.add(diagnosticEntryText(exam, "未命名检查"));
-                }
-                if (!labs.isEmpty()) reply.append("；");
-                reply.append("检查: ").append(String.join("、", examParts));
-            }
-            String note = textOf(diagnostics.get("note"));
-            if (note != null) {
-                reply.append("；").append(note);
-            }
+            return "- 检验检查：暂无检验检查结果";
         }
+        StringBuilder line = new StringBuilder("- 检验检查：");
+        if (!labs.isEmpty()) {
+            List<String> labParts = new ArrayList<>();
+            for (Map<String, Object> lab : labs) {
+                labParts.add(diagnosticEntryText(lab, "未命名检验"));
+            }
+            line.append("检验：").append(String.join("、", labParts));
+        }
+        if (!exams.isEmpty()) {
+            List<String> examParts = new ArrayList<>();
+            for (Map<String, Object> exam : exams) {
+                examParts.add(diagnosticEntryText(exam, "未命名检查"));
+            }
+            if (!labs.isEmpty()) line.append("；");
+            line.append("检查：").append(String.join("、", examParts));
+        }
+        String note = textOf(diagnostics.get("note"));
+        if (note != null) {
+            line.append("；").append(note);
+        }
+        return line.toString();
+    }
 
-        List<Map<String, Object>> criticalValues = listOfMaps(overview.get("criticalValues"));
-        reply.append("\n- 危急值：");
+    /** 危急值行：来源与状态一律中文标签，英文来源/状态码不进回答。 */
+    private static String criticalValuesLine(List<Map<String, Object>> criticalValues) {
         if (criticalValues.isEmpty()) {
-            reply.append("暂无危急值记录");
-        } else {
-            List<String> alertParts = new ArrayList<>();
-            for (Map<String, Object> alert : criticalValues) {
-                String itemName = firstNonBlank(textOf(alert.get("itemName")), "未知危急项");
-                String valueText = firstNonBlank(textOf(alert.get("valueText")), "未知结果");
-                String refRange = textOf(alert.get("refRange"));
-                String sourceType = firstNonBlank(textOf(alert.get("sourceType")), "未知来源");
-                String status = firstNonBlank(textOf(alert.get("status")), "未知状态");
-                StringBuilder part = new StringBuilder(itemName).append(' ').append(valueText).append("（");
-                if (refRange != null) part.append("参考 ").append(refRange).append("；");
-                part.append(sourceType).append("；状态 ").append(status).append("）");
-                alertParts.add(part.toString());
-            }
-            reply.append(String.join("；", alertParts));
+            return "- 危急值：暂无危急值记录";
         }
+        List<String> alertParts = new ArrayList<>();
+        for (Map<String, Object> alert : criticalValues) {
+            String itemName = firstNonBlank(textOf(alert.get("itemName")), "未知危急项");
+            String valueText = firstNonBlank(textOf(alert.get("valueText")), "未知结果");
+            String refRange = textOf(alert.get("refRange"));
+            StringBuilder part = new StringBuilder(itemName).append(' ').append(valueText).append("（");
+            if (refRange != null) part.append("参考 ").append(refRange).append("；");
+            part.append("来源：").append(sourceLabelText(textOf(alert.get("sourceType"))))
+                    .append("；状态：").append(criticalStatusLabel(textOf(alert.get("status")))).append("）");
+            alertParts.add(part.toString());
+        }
+        return "- 危急值：" + String.join("；", alertParts);
     }
 
     private static String diagnosticEntryText(Map<String, Object> entry, String fallbackName) {
         String itemName = firstNonBlank(textOf(entry.get("itemName")), fallbackName);
-        String sourceLabel = firstNonBlank(textOf(entry.get("sourceLabel")), "未知来源");
+        String sourceLabel = sourceLabelText(textOf(entry.get("sourceLabel")));
         String verified = verifiedLabel(entry.get("verified"));
         return itemName + "（来源 " + sourceLabel + "，" + verified + "）";
     }
@@ -1651,6 +1781,72 @@ public class AssistantChatService {
                 .replace("_", "").replace("-", "").replace(" ", "");
     }
 
+    /**
+     * 护理级别/分期文本：有最新评估时为「一级护理（分期：进展期，生效日期：…，评估人：…）」；
+     * 无评估时回退住院记录当前级别并注明未评估分期，不虚构分期/生效日期/评估人。
+     */
+    private static String careLevelText(Map<String, Object> data) {
+        Map<String, Object> careLevel = mapOf(data.get("careLevel"));
+        String levelName = firstNonBlank(textOf(careLevel.get("careLevelName")), "未记录");
+        boolean assessed = Boolean.TRUE.equals(careLevel.get("assessed"))
+                || "true".equalsIgnoreCase(String.valueOf(careLevel.get("assessed")));
+        if (!assessed) {
+            return levelName + "（未评估分期，为住院记录当前护理级别）" + pendingCareLevelText(careLevel);
+        }
+        List<String> details = new ArrayList<>();
+        String stageLabel = textOf(careLevel.get("stageLabel"));
+        if (stageLabel == null) {
+            stageLabel = careStageLabel(textOf(careLevel.get("stage")));
+        }
+        if (stageLabel != null) {
+            details.add("分期：" + stageLabel);
+        }
+        String effectiveDate = textOf(careLevel.get("effectiveDate"));
+        if (effectiveDate != null) {
+            details.add("生效日期：" + effectiveDate);
+        }
+        // 评估人只展示姓名，内部编号不进回答
+        String assessor = textOf(careLevel.get("assessorName"));
+        if (assessor != null) {
+            details.add("评估人：" + assessor);
+        }
+        return (details.isEmpty() ? levelName : levelName + "（" + String.join("，", details) + "）")
+                + pendingCareLevelText(careLevel);
+    }
+
+    /** 待生效评估只标注、不当当前级别：如「；另有待生效评估：二级护理（生效日期：…，尚未变更当前护理级别）」。 */
+    private static String pendingCareLevelText(Map<String, Object> careLevel) {
+        Map<String, Object> pending = mapOf(careLevel.get("pendingEffective"));
+        if (pending.isEmpty()) {
+            return "";
+        }
+        String pendingName = firstNonBlank(textOf(pending.get("careLevelName")), "护理级别");
+        String effectiveDate = textOf(pending.get("effectiveDate"));
+        String stageLabel = textOf(pending.get("stageLabel"));
+        List<String> details = new ArrayList<>();
+        if (stageLabel != null) {
+            details.add("分期：" + stageLabel);
+        }
+        if (effectiveDate != null) {
+            details.add("生效日期：" + effectiveDate);
+        }
+        details.add("尚未变更当前护理级别");
+        return "；另有待生效评估：" + pendingName + "（" + String.join("，", details) + "）";
+    }
+
+    /** 分期中文与前端 labels 一致：EARLY 初期 / PROGRESSIVE 进展期 / LATE 晚期。 */
+    private static String careStageLabel(String stage) {
+        if (stage == null) {
+            return null;
+        }
+        return switch (stage.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "EARLY" -> "初期";
+            case "PROGRESSIVE" -> "进展期";
+            case "LATE" -> "晚期";
+            default -> null;
+        };
+    }
+
     private static String locationText(Map<String, Object> data) {
         String wardCode = textOf(data.get("wardCode"));
         String wardName = textOf(data.get("wardName"));
@@ -1672,7 +1868,7 @@ public class AssistantChatService {
         } else if (bedStatus == null) {
             bed = bedCode + " 床";
         } else {
-            bed = bedCode + " 床（" + bedStatus + "）";
+            bed = bedCode + " 床（" + bedStatusLabel(bedStatus) + "）";
         }
         return ward + " / " + room + " / " + bed;
     }
@@ -1680,97 +1876,134 @@ public class AssistantChatService {
     private ToolResult patientEmrSummary(AuthenticatedActor actor, String message, ChatRequest request) {
         String encounterId = selectedEncounterId(request);
         if (encounterId == null) {
+            encounterId = resolveEncounterByMessage(message);
+        }
+        if (encounterId == null) {
             return new ToolResult(NO_PATIENT_SELECTED, null, null);
         }
         try {
             Map<String, Object> data = mapOf(executeReadTool("get_emr_history", encounterId));
-            List<Map<String, Object>> items = listOfMaps(data.get("items"));
-            StringBuilder reply = new StringBuilder("【病历摘要】\n");
-            if (items.isEmpty()) {
-                reply.append("- 暂无可展示的病历摘要。\n");
-            } else {
-                for (Map<String, Object> item : items) {
-                    String date = firstNonBlank(textOf(item.get("recordDate")), "日期未知");
-                    String type = firstNonBlank(textOf(item.get("recordType")), "未知类型");
-                    String status = firstNonBlank(textOf(item.get("status")), "未知状态");
-                    String summary = textOf(item.get("summary"));
-                    if (summary == null) {
-                        summary = "";
-                    }
-                    if (summary.length() > 220) {
-                        summary = summary.substring(0, 220) + "…";
-                    }
-                    reply.append("- ").append(date).append(" | ").append(type)
-                            .append(" | ").append(status).append("：").append(summary).append('\n');
-                }
-            }
-            reply.append("仅展示脱敏摘要，完整内容请到电子病历页查看。");
             return new ToolResult(
-                    composePatientAnswer(actor, message, "patient_emr", data, reply.toString()), null, null);
+                    composePatientAnswer(actor, message, "patient_emr", data,
+                            scopes -> renderEmrSummary(data), null), null, null);
         } catch (RuntimeException ex) {
             return new ToolResult("无法读取该患者病历摘要，请确认已选择当前有权限的患者。", null, null);
         }
     }
 
+    /** 病历摘要降级渲染：类型/状态中文标签，病历内部编号不进回答。 */
+    private static String renderEmrSummary(Map<String, Object> data) {
+        List<Map<String, Object>> items = listOfMaps(data.get("items"));
+        StringBuilder reply = new StringBuilder("【病历摘要】\n");
+        if (items.isEmpty()) {
+            reply.append("- 暂无可展示的病历摘要。\n");
+        } else {
+            for (Map<String, Object> item : items) {
+                String date = firstNonBlank(textOf(item.get("recordDate")), "日期未知");
+                String summary = textOf(item.get("summary"));
+                if (summary == null) {
+                    summary = "";
+                }
+                if (summary.length() > 220) {
+                    summary = summary.substring(0, 220) + "…";
+                }
+                reply.append("- ").append(date).append(" | ")
+                        .append(recordTypeLabel(textOf(item.get("recordType"))))
+                        .append(" | ").append(recordStatusLabel(textOf(item.get("status"))))
+                        .append("：").append(summary).append('\n');
+            }
+        }
+        reply.append("仅展示脱敏摘要，完整内容请到电子病历页查看。");
+        return reply.toString();
+    }
+
     private ToolResult patientActiveOrders(AuthenticatedActor actor, String message, ChatRequest request) {
         String encounterId = selectedEncounterId(request);
+        if (encounterId == null) {
+            encounterId = resolveEncounterByMessage(message);
+        }
         if (encounterId == null) {
             return new ToolResult(NO_PATIENT_SELECTED, null, null);
         }
         try {
             Map<String, Object> data = mapOf(executeReadTool("get_active_orders", encounterId));
-            List<Map<String, Object>> orders = listOfMaps(data.get("orders"));
-            StringBuilder reply = new StringBuilder("【当前有效医嘱（仅执行中）】\n");
-            if (orders.isEmpty()) {
-                reply.append("- 当前没有执行中的有效医嘱。");
-            } else {
-                for (Map<String, Object> order : orders) {
-                    String orderId = firstNonBlank(textOf(order.get("orderId")), "未知医嘱");
-                    String orderType = firstNonBlank(textOf(order.get("orderType")), "未知类型");
-                    List<String> items = stringList(order.get("items"));
-                    Map<String, Object> plans = mapOf(order.get("executionPlans"));
-                    String total = firstNonBlank(textOf(plans.get("total")), "0");
-                    Map<String, Object> byStatus = mapOf(plans.get("byStatus"));
-                    reply.append("- 医嘱 ").append(orderId).append("（").append(orderType).append("）：项目：")
-                            .append(items.isEmpty() ? "无" : String.join("、", items))
-                            .append("；执行计划共 ").append(total).append(" 条");
-                    if (!byStatus.isEmpty()) {
-                        List<String> statusParts = new ArrayList<>();
-                        byStatus.forEach((status, count) ->
-                                statusParts.add(status + "=" + textOf(count)));
-                        reply.append("（").append(String.join("，", statusParts)).append("）");
-                    }
-                    reply.append('\n');
-                }
-            }
             return new ToolResult(
-                    composePatientAnswer(actor, message, "patient_orders", data, reply.toString().trim()), null, null);
+                    composePatientAnswer(actor, message, "patient_orders", data,
+                            scopes -> renderActiveOrders(data), null), null, null);
         } catch (RuntimeException ex) {
             return new ToolResult("无法读取该患者当前有效医嘱，请确认已选择当前有权限的患者。", null, null);
         }
     }
 
+    /** 有效医嘱降级渲染：医嘱类型/执行状态中文标签，医嘱内部编号不进回答。 */
+    private static String renderActiveOrders(Map<String, Object> data) {
+        List<Map<String, Object>> orders = listOfMaps(data.get("orders"));
+        StringBuilder reply = new StringBuilder("【当前有效医嘱（仅执行中）】\n");
+        if (orders.isEmpty()) {
+            reply.append("- 当前没有执行中的有效医嘱。");
+        } else {
+            for (Map<String, Object> order : orders) {
+                List<String> items = stringList(order.get("items"));
+                Map<String, Object> plans = mapOf(order.get("executionPlans"));
+                String total = firstNonBlank(textOf(plans.get("total")), "0");
+                Map<String, Object> byStatus = mapOf(plans.get("byStatus"));
+                reply.append("- ").append(orderTypeLabel(textOf(order.get("orderType"))))
+                        .append("：项目：").append(items.isEmpty() ? "无" : String.join("、", items))
+                        .append("；执行计划共 ").append(total).append(" 条");
+                if (!byStatus.isEmpty()) {
+                    List<String> statusParts = new ArrayList<>();
+                    byStatus.forEach((status, count) ->
+                            statusParts.add(executionStatusLabel(status) + " " + textOf(count) + " 条"));
+                    reply.append("（").append(String.join("，", statusParts)).append("）");
+                }
+                reply.append('\n');
+            }
+        }
+        return reply.toString().trim();
+    }
+
     private ToolResult patientDiagnostics(AuthenticatedActor actor, String message, ChatRequest request) {
         String encounterId = selectedEncounterId(request);
+        if (encounterId == null) {
+            encounterId = resolveEncounterByMessage(message);
+        }
         if (encounterId == null) {
             return new ToolResult(NO_PATIENT_SELECTED, null, null);
         }
         try {
             Map<String, Object> data = mapOf(executeReadTool("get_diagnostic_results", encounterId));
-            List<Map<String, Object>> labs = listOfMaps(data.get("labs"));
-            List<Map<String, Object>> exams = listOfMaps(data.get("exams"));
-            StringBuilder reply = new StringBuilder("【检验检查结果】\n");
+            // aspect 判定前剥离患者姓名/编号，避免姓名含“过敏”等词污染只问危急值的裁剪
+            return new ToolResult(
+                    composePatientAnswer(actor, messageWithoutPatientTokens(message, encounterId),
+                            "patient_diagnostics", data,
+                            scopes -> renderDiagnostics(data, scopes), null), null, null);
+        } catch (RuntimeException ex) {
+            return new ToolResult("无法读取该患者检验检查结果，请确认已选择当前有权限的患者。", null, null);
+        }
+    }
+
+    /**
+     * 检验检查降级渲染：只问危急值只答危急值、只问检验检查不带危急值；
+     * 来源/状态一律中文标签，英文来源与状态码不进回答。
+     */
+    private static String renderDiagnostics(Map<String, Object> data, Set<String> scopes) {
+        boolean onlyCritical = scopes != null && scopes.equals(Set.of("critical"));
+        // 检验检查工具契约同时返回危急值：问检验检查带危急值，只问危急值才只答危急值
+        List<Map<String, Object>> labs = listOfMaps(data.get("labs"));
+        List<Map<String, Object>> exams = listOfMaps(data.get("exams"));
+        StringBuilder reply = new StringBuilder(onlyCritical ? "【危急值】\n" : "【检验检查结果】\n");
+        if (!onlyCritical) {
             if (labs.isEmpty() && exams.isEmpty()) {
                 reply.append("- 暂无可展示的检验检查结果。\n");
             } else {
                 for (Map<String, Object> lab : labs) {
                     reply.append("- 检验：").append(firstNonBlank(textOf(lab.get("itemName")), "未命名检验"))
-                            .append("（来源：").append(firstNonBlank(textOf(lab.get("sourceLabel")), "未知"))
+                            .append("（来源：").append(sourceLabelText(textOf(lab.get("sourceLabel"))))
                             .append("；").append(verifiedLabel(lab.get("verified"))).append("）\n");
                 }
                 for (Map<String, Object> exam : exams) {
                     reply.append("- 检查：").append(firstNonBlank(textOf(exam.get("itemName")), "未命名检查"))
-                            .append("（来源：").append(firstNonBlank(textOf(exam.get("sourceLabel")), "未知"))
+                            .append("（来源：").append(sourceLabelText(textOf(exam.get("sourceLabel"))))
                             .append("；").append(verifiedLabel(exam.get("verified"))).append("）\n");
                 }
             }
@@ -1779,27 +2012,157 @@ public class AssistantChatService {
             if (note != null && !note.isBlank()) {
                 reply.append("（").append(note).append("）");
             }
-            List<Map<String, Object>> criticalValues = listOfMaps(data.get("criticalValues"));
-            reply.append("\n- 危急值：");
-            if (criticalValues.isEmpty()) {
-                reply.append("暂无危急值记录");
-            } else {
-                for (Map<String, Object> alert : criticalValues) {
-                    String itemName = firstNonBlank(textOf(alert.get("itemName")), "未知危急项");
-                    String valueText = firstNonBlank(textOf(alert.get("valueText")), "未知结果");
-                    String refRange = textOf(alert.get("refRange"));
-                    String sourceType = firstNonBlank(textOf(alert.get("sourceType")), "未知来源");
-                    String status = firstNonBlank(textOf(alert.get("status")), "未知状态");
-                    reply.append("\n  - ").append(itemName).append(' ').append(valueText).append("（");
-                    if (refRange != null) reply.append("参考 ").append(refRange).append("；");
-                    reply.append(sourceType).append("；状态 ").append(status).append("）");
+            reply.append('\n');
+        }
+        reply.append(criticalValuesLine(listOfMaps(data.get("criticalValues"))));
+        return reply.toString().trim();
+    }
+
+    /**
+     * 费用只读汇总：aspect（模型给出）或消息关键词裁剪回答，问哪方面只答哪方面；
+     * 规则降级时 args 为空，未选患者则按消息中出现的姓名/患者编号/住院号在本人的患者列表内解析。
+     * 病区权限由 ChargeService.account 内部校验，失败只给友好提示不抛异常。
+     */
+    private ToolResult patientCharges(String message, ChatRequest request, JsonNode args) {
+        String encounterId = selectedEncounterId(request);
+        if (encounterId == null) {
+            encounterId = resolveEncounterByMessage(message);
+        }
+        if (encounterId == null) {
+            return new ToolResult(NO_PATIENT_SELECTED, null, null);
+        }
+        try {
+            var account = chargeService.account(encounterId);
+            if (account == null || account.occurredAmount() == null
+                    || account.occurredAmount().signum() == 0) {
+                return new ToolResult("该患者暂无费用记录。", null, null);
+            }
+            String aspect = chargeAspect(argText(args, "aspect"), message);
+            String reply = switch (aspect == null ? "" : aspect) {
+                case "self_pay" -> "该患者自付金额 " + money(account.selfPayAmount())
+                        + "（医保类型：" + insuranceTypeLabel(account.insuranceType()) + "）。";
+                case "reimbursable" -> "该患者可报销金额 " + money(account.reimbursableAmount()) + "。";
+                case "total" -> "该患者费用总额 " + money(account.occurredAmount()) + "。";
+                case "pending" -> "该患者待确认拆分金额 " + money(account.pendingSplitAmount()) + "。";
+                case "categories" -> "【费用分类汇总】\n" + chargeCategoryLines(account);
+                default -> {
+                    java.math.BigDecimal outstanding = account.outstandingAmount() != null
+                            ? account.outstandingAmount()
+                            : account.occurredAmount().subtract(
+                                    account.settledAmount() == null
+                                            ? java.math.BigDecimal.ZERO : account.settledAmount());
+                    yield "【费用概览】（医保类型：" + insuranceTypeLabel(account.insuranceType()) + "）\n"
+                            + "- 费用总额：" + money(account.occurredAmount()) + "\n"
+                            + "- 自付金额：" + money(account.selfPayAmount()) + "\n"
+                            + "- 可报销金额：" + money(account.reimbursableAmount()) + "\n"
+                            + "- 待确认拆分：" + money(account.pendingSplitAmount()) + "\n"
+                            + "- 已结算：" + money(account.settledAmount()) + "\n"
+                            + "- 待结算：" + money(outstanding) + "\n"
+                            + "分类汇总：\n" + chargeCategoryLines(account);
+                }
+            };
+            return new ToolResult(reply, null, null);
+        } catch (RuntimeException ex) {
+            return new ToolResult("无法读取该患者费用信息，请确认已选择当前有权限的患者。", null, null);
+        }
+    }
+
+    private static String chargeCategoryLines(
+            com.carelink.inpatient.application.discharge.DischargeModels.AccountSummary account) {
+        if (account.categories() == null || account.categories().isEmpty()) {
+            return "- 暂无分类明细";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (var category : account.categories()) {
+            // 分类标签缺失或误传英文编码时按分类编码映射中文，英文码不进回答
+            String label = chargeCategoryLabel(category.category(), category.categoryLabel());
+            if (!sb.isEmpty()) sb.append('\n');
+            sb.append("- ").append(label).append("：").append(money(category.amount()))
+                    .append("（").append(category.count()).append(" 项）");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 费用提问方面：模型 aspect 合法时优先；否则按消息关键词判定，
+     * 同时问多个方面（如“自付和报销各多少”）返回 null 走概览，避免只答一半。
+     */
+    private static String chargeAspect(String aspect, String message) {
+        if (aspect != null && Set.of("total", "self_pay", "reimbursable", "pending", "categories")
+                .contains(aspect)) {
+            return aspect;
+        }
+        if (message == null) return null;
+        Map<String, List<String>> scopes = Map.of(
+                "self_pay", List.of("自付", "自费", "自己付", "个人支付", "个人承担"),
+                "reimbursable", List.of("报销", "能报", "统筹"),
+                "pending", List.of("待确认", "待拆分", "未确认"),
+                "categories", List.of("分类", "类别", "构成", "各项"),
+                "total", List.of("总额", "总费用", "一共", "总共", "合计"));
+        List<String> matched = new ArrayList<>();
+        scopes.forEach((scope, keywords) -> {
+            if (keywords.stream().anyMatch(message::contains)) matched.add(scope);
+        });
+        return matched.size() == 1 ? matched.get(0) : null;
+    }
+
+    /** 规则降级无 patientName 参数时，按消息中出现的姓名/患者编号/住院号在本人的患者列表内解析（最长命中优先）。 */
+    private String resolveEncounterByMessage(String message) {
+        if (message == null || message.isBlank()) return null;
+        try {
+            String bestEncounter = null;
+            int bestLength = 0;
+            for (var box : emrQueries.myPatients()) {
+                if (box.encounterId() == null) continue;
+                for (String token : new String[]{box.patientName(), box.patientId(), box.inpatientNo()}) {
+                    if (token != null && token.length() >= 2 && token.length() > bestLength
+                            && message.contains(token)) {
+                        bestEncounter = box.encounterId();
+                        bestLength = token.length();
+                    }
                 }
             }
-            return new ToolResult(
-                    composePatientAnswer(actor, message, "patient_diagnostics", data, reply.toString()), null, null);
-        } catch (RuntimeException ex) {
-            return new ToolResult("无法读取该患者检验检查结果，请确认已选择当前有权限的患者。", null, null);
+            return bestEncounter;
+        } catch (RuntimeException ignored) {
+            return null;
         }
+    }
+
+    /** aspect 判定前剥离患者姓名/编号/住院号，避免姓名本身含“过敏”等词污染提问方面判定。 */
+    private String messageWithoutPatientTokens(String message, String encounterId) {
+        if (message == null || encounterId == null) return message;
+        try {
+            for (var box : emrQueries.myPatients()) {
+                if (!encounterId.equals(box.encounterId())) continue;
+                String stripped = message;
+                for (String token : new String[]{box.patientName(), box.patientId(), box.inpatientNo()}) {
+                    if (token != null && token.length() >= 2) {
+                        stripped = stripped.replace(token, "");
+                    }
+                }
+                return stripped;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return message;
+    }
+
+    private static String money(java.math.BigDecimal amount) {
+        java.math.BigDecimal value = amount == null ? java.math.BigDecimal.ZERO : amount;
+        return "¥" + value.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
+    }
+
+    /** 医保类型中文名；未知/缺失明确为未知，不默认自费（与前端 labels 一致）。 */
+    private static String insuranceTypeLabel(String insuranceType) {
+        if (insuranceType == null) return "未知";
+        return switch (insuranceType.trim()) {
+            case "EMPLOYEE_MI" -> "职工医保";
+            case "RESIDENT_MI" -> "居民医保";
+            case "SELF_PAY" -> "自费";
+            case "COMMERCIAL" -> "商业保险";
+            case "CROSS_PROVINCE" -> "异地医保";
+            default -> "未知";
+        };
     }
 
     // 针对性提问只喂相关字段：问床位不给过敏/用药/检验，问过敏不给床位/体征，避免模型复述整包工具数据
@@ -1812,7 +2175,8 @@ public class AssistantChatService {
             Map.entry("medications", List.of("用药", "吃什么药", "药物")),
             Map.entry("diagnostics", List.of("检验", "检查", "化验", "报告")),
             Map.entry("critical", List.of("危急值")),
-            Map.entry("progress", List.of("病情变化", "病程", "最近怎么样", "恢复"))
+            Map.entry("progress", List.of("病情变化", "病程", "最近怎么样", "恢复")),
+            Map.entry("care_level", List.of("护理级别", "护理分期", "分期"))
     );
 
     private static Set<String> questionScopes(String message) {
@@ -1838,14 +2202,16 @@ public class AssistantChatService {
             switch (scope) {
                 case "location" -> copyKeys(data, scoped, "wardCode", "wardName", "roomNo", "bedCode", "bedStatus",
                         "departmentId", "inpatientNo", "status");
-                case "allergy" -> copyKeys(data, scoped, "allergyStatus", "allergies");
+                case "allergy" -> copyKeys(data, scoped, "allergyStatus", "allergies", "allergyDegraded");
                 case "diagnosis" -> copyKeys(data, scoped, "admissionDiagnosisName", "admissionDiagnosisCode");
-                case "staff" -> copyKeys(data, scoped, "attendingDoctorId", "primaryNurseId");
+                case "staff" -> copyKeys(data, scoped, "attendingDoctorName", "primaryNurseName",
+                        "attendingDoctorId", "primaryNurseId");
                 case "vitals" -> copyKeys(overview, scopedOverview, "vitalSigns");
                 case "medications" -> copyKeys(overview, scopedOverview, "medications", "activeOrders");
                 case "diagnostics" -> copyKeys(overview, scopedOverview, "diagnostics");
                 case "critical" -> copyKeys(overview, scopedOverview, "criticalValues");
                 case "progress" -> copyKeys(overview, scopedOverview, "latestRecord", "recentRecords");
+                case "care_level" -> copyKeys(data, scoped, "careLevel");
                 default -> { }
             }
         }
@@ -1860,44 +2226,153 @@ public class AssistantChatService {
         }
     }
 
+    /**
+     * 组织患者只读工具回答：有模型时只喂被问方面（aspect 裁剪）且净化后的数据
+     * （内部编号剔除、英文状态码转中文标签），模型答若仍含内部编号/英文状态码则弃用；
+     * 无模型/模型不可用时走规则降级渲染，同样按 aspect 裁剪、全中文，不整段转储工具结果。
+     */
     private String composePatientAnswer(
             AuthenticatedActor actor,
             String message,
             String toolName,
             Map<String, Object> data,
-            String fallback
-    ) {
-        return composePatientAnswer(actor, message, toolName, data, fallback, null);
-    }
-
-    private String composePatientAnswer(
-            AuthenticatedActor actor,
-            String message,
-            String toolName,
-            Map<String, Object> data,
-            String fallback,
+            java.util.function.Function<Set<String>, String> fallbackByScopes,
             String aspect
     ) {
         Set<String> scopes = aspect != null && QUESTION_SCOPES.containsKey(aspect)
                 ? Set.of(aspect) : questionScopes(message);
+        String fallback = fallbackByScopes.apply(scopes);
         try {
             ObjectNode input = objectMapper.createObjectNode();
             input.put("question", message == null ? "" : message);
             input.put("toolName", toolName);
             input.put("answerScope", scopes.isEmpty() ? "full" : String.join(",", scopes));
-            input.set("toolData", objectMapper.valueToTree(scopeToolData(data, scopes)));
+            input.put("answerRule", "只回答用户问到的方面，使用中文标签，不要输出内部编号或英文状态码");
+            input.set("toolData", objectMapper.valueToTree(sanitizeToolData(scopeToolData(data, scopes))));
             AiPort.AiStructuredResponse response = aiPort.structured(new AiPort.AiStructuredRequest(
                     TraceContext.currentTraceId(), AiPort.InpatientAiScene.EMR_CHAT, "1", input));
             if (response == null || response.output() == null) {
                 return fallback;
             }
             String composed = structuredModelText(response.output());
-            if (composed.isBlank() || composed.contains("STUB")) {
+            if (composed.isBlank() || composed.contains("STUB") || leaksInternalCode(composed, data)) {
                 return fallback;
             }
+            noteModelUsed(response.modelVersion());
             return composed;
         } catch (RuntimeException ex) {
             return fallback;
+        }
+    }
+
+    /** 喂模型前净化：剔除内部编号字段，英文状态/类型码转中文标签，避免模型复述内部 ID/英文码。 */
+    private static final Set<String> INTERNAL_ID_KEYS = Set.of(
+            "encounterId", "departmentId", "wardId", "roomId", "bedId",
+            "attendingDoctorId", "primaryNurseId", "careLevelId", "assessorId",
+            "recordId", "orderId", "alertNo");
+
+    private static Object sanitizeToolData(Object value) {
+        return sanitizeValue(null, value);
+    }
+
+    private static Object sanitizeValue(String key, Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                String entryKey = String.valueOf(entry.getKey());
+                if (INTERNAL_ID_KEYS.contains(entryKey)) {
+                    continue;
+                }
+                if ("byStatus".equals(entryKey) && entry.getValue() instanceof Map<?, ?> byStatus) {
+                    Map<String, Object> labelled = new LinkedHashMap<>();
+                    byStatus.forEach((status, count) ->
+                            labelled.put(executionStatusLabel(String.valueOf(status)), count));
+                    copy.put(entryKey, labelled);
+                    continue;
+                }
+                copy.put(entryKey, sanitizeValue(entryKey, entry.getValue()));
+            }
+            return copy;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>();
+            for (Object item : list) {
+                copy.add(sanitizeValue(key, item));
+            }
+            return copy;
+        }
+        if (value instanceof String text) {
+            return sanitizeText(key, text);
+        }
+        return value;
+    }
+
+    private static String sanitizeText(String key, String text) {
+        if (text == null || text.isBlank() || key == null) {
+            return text;
+        }
+        String labelled = switch (key) {
+            case "allergyStatus" -> allergyStatusLabel(text);
+            case "bedStatus" -> bedStatusLabel(text);
+            case "severity" -> severityLabel(text);
+            case "stage" -> firstNonBlank(careStageLabel(text), "未知分期");
+            case "sourceType", "sourceLabel", "source" -> sourceLabelText(text);
+            case "orderType" -> orderTypeLabel(text);
+            case "frequencyCode" -> firstNonBlank(frequencyLabel(text), "未知频次");
+            case "routeCode" -> firstNonBlank(routeLabel(text), "未知途径");
+            case "recordType" -> recordTypeLabel(text);
+            case "gender" -> genderLabel(text);
+            case "status" -> genericStatusLabel(text);
+            default -> null;
+        };
+        if (labelled != null) {
+            return labelled;
+        }
+        // 未知字段的纯英文状态码（全大写下划线）不喂模型，兜底中文
+        return text.matches("[A-Z][A-Z0-9_]{2,}") ? "未知状态" : text;
+    }
+
+    private static String genericStatusLabel(String status) {
+        if (status == null || status.isBlank()) {
+            return "未知";
+        }
+        String raw = status.trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (raw) {
+            case "IN_HOSPITAL", "PRE_ADMISSION", "PENDING_DISCHARGE", "DISCHARGED", "ADMITTED" ->
+                    inpatientStatusText(raw);
+            case "UNACKED", "ACKED", "ESCALATED" -> criticalStatusLabel(raw);
+            case "DRAFT", "RESIDENT_DRAFT", "PENDING_SIGN", "SIGNED", "ARCHIVED",
+                    "RETURNED", "RETURNED_QC", "VOID" -> recordStatusLabel(raw);
+            case "CONFIRMED", "ACTIVE", "PENDING", "EXCLUDED" -> allergyItemStatusLabel(raw);
+            default -> containsChinese(status) ? status.trim() : "未知状态";
+        };
+    }
+
+    /** 模型答泄漏检查：含工具数据中的内部编号值或已知英文状态码时弃用模型答，走规则降级渲染。 */
+    private static boolean leaksInternalCode(String composed, Map<String, Object> data) {
+        if (composed.matches("(?s).*\\b(IN_HOSPITAL|PRE_ADMISSION|PENDING_DISCHARGE|HAS_ALLERGY|NONE_KNOWN|"
+                + "UNACKED|ACKED|OCCUPIED|PROTOTYPE_SAMPLE|PENDING_SIGN|RETURNED_QC|EMR_PHYSICAL_EXAM)\\b.*")) {
+            return true;
+        }
+        List<String> internalIds = new ArrayList<>();
+        collectInternalIds(data, internalIds);
+        return internalIds.stream().anyMatch(composed::contains);
+    }
+
+    private static void collectInternalIds(Object value, List<String> into) {
+        if (value instanceof Map<?, ?> map) {
+            map.forEach((key, item) -> {
+                if (INTERNAL_ID_KEYS.contains(String.valueOf(key)) && item != null) {
+                    String text = String.valueOf(item).trim();
+                    if (text.length() >= 4) {
+                        into.add(text);
+                    }
+                } else {
+                    collectInternalIds(item, into);
+                }
+            });
+        } else if (value instanceof List<?> list) {
+            list.forEach(item -> collectInternalIds(item, into));
         }
     }
 
@@ -1961,62 +2436,231 @@ public class AssistantChatService {
         return value == null || value.isBlank() ? fallback : value;
     }
 
+    private static boolean containsChinese(String text) {
+        return text != null && text.chars().anyMatch(ch -> ch >= 0x4E00 && ch <= 0x9FFF);
+    }
+
+    /** 英文编码转中文标签：已是中文原样返回，未知英文码兜底中文，英文码不进回答。 */
+    private static String codeLabel(String raw, Map<String, String> labels, String fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        String label = labels.get(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        if (label != null) {
+            return label;
+        }
+        return containsChinese(raw) ? raw.trim() : fallback;
+    }
+
     private static String genderLabel(String gender) {
         if (gender == null || gender.isBlank()) {
             return "未知";
         }
-        String normalized = gender.trim().toUpperCase(java.util.Locale.ROOT);
-        return switch (normalized) {
+        return switch (gender.trim().toUpperCase(java.util.Locale.ROOT)) {
             case "M", "MALE", "男" -> "男";
             case "F", "FEMALE", "女" -> "女";
-            default -> gender.trim();
+            default -> containsChinese(gender) ? gender.trim() : "未知";
         };
     }
 
     private static String inpatientStatusText(String status) {
-        if (status == null || status.isBlank()) return "未知";
-        String raw = status.trim().toUpperCase(java.util.Locale.ROOT);
-        String label = switch (raw) {
-            case "IN_HOSPITAL" -> "在院";
-            case "DISCHARGED" -> "已出院";
-            case "ADMITTED" -> "已入院";
-            default -> "未知";
-        };
-        return raw + "（" + label + "）";
+        return codeLabel(status, Map.of(
+                "IN_HOSPITAL", "在院",
+                "PRE_ADMISSION", "预住院",
+                "PENDING_DISCHARGE", "待出院",
+                "DISCHARGED", "已出院",
+                "ADMITTED", "已入院",
+                "CANCELLED", "已取消"), "未知");
+    }
+
+    private static String bedStatusLabel(String status) {
+        return codeLabel(status, Map.of(
+                "OCCUPIED", "已占用",
+                "AVAILABLE", "空闲",
+                "FREE", "空闲",
+                "CLEANING", "清洁中",
+                "MAINTENANCE", "维护中",
+                "DISABLED", "停用",
+                "RESERVED", "已预约",
+                "LOCKED", "已锁定"), "未知状态");
     }
 
     private static String severityLabel(String severity) {
-        if (severity == null || severity.isBlank()) return "未知";
-        return switch (severity.trim().toUpperCase(java.util.Locale.ROOT)) {
-            case "SEVERE" -> "重度";
-            case "MODERATE" -> "中度";
-            case "MILD" -> "轻度";
-            default -> "未知";
-        };
+        return codeLabel(severity, Map.of(
+                "SEVERE", "重度",
+                "MODERATE", "中度",
+                "MILD", "轻度",
+                "CRITICAL", "危重",
+                "SERIOUS", "较重",
+                "STABLE", "平稳"), "未知");
     }
 
     private static String allergyStatusLabel(String status) {
-        if (status == null || status.isBlank()) {
-            return "过敏史未知";
-        }
-        return switch (status.trim().toUpperCase(java.util.Locale.ROOT)) {
-            case "NONE_KNOWN" -> "无已知过敏，已核实";
-            case "UNKNOWN" -> "过敏史未知，待核实";
-            case "HAS_ALLERGY" -> "有过敏史";
-            default -> status.trim();
-        };
+        return codeLabel(status, Map.of(
+                "NONE_KNOWN", "无已知过敏，已核实",
+                "UNKNOWN", "过敏史未知，待核实",
+                "HAS_ALLERGY", "有过敏史"), "过敏史未知，待核实");
     }
 
     private static String allergyItemStatusLabel(String status) {
-        if (status == null || status.isBlank()) {
-            return "未知";
+        return codeLabel(status, Map.of(
+                "CONFIRMED", "已确认",
+                "ACTIVE", "已确认",
+                "PENDING", "待核实",
+                "UNCONFIRMED", "待确认",
+                "EXCLUDED", "已排除"), "未知");
+    }
+
+    private static String criticalStatusLabel(String status) {
+        return codeLabel(status, Map.of(
+                "UNACKED", "未签收",
+                "ACKED", "已签收",
+                "PENDING", "待处理",
+                "CLOSED", "已关闭",
+                "ESCALATED", "已升级",
+                "HANDLED", "已处理"), "未知状态");
+    }
+
+    private static String recordTypeLabel(String recordType) {
+        return codeLabel(recordType, Map.ofEntries(
+                Map.entry("ADMISSION", "入院记录"),
+                Map.entry("FIRST_COURSE", "首次病程记录"),
+                Map.entry("DAILY_COURSE", "日常病程记录"),
+                Map.entry("WARD_ROUND", "查房记录"),
+                Map.entry("RESCUE", "抢救记录"),
+                Map.entry("DISCHARGE", "出院记录"),
+                Map.entry("SUMMARY", "病历摘要"),
+                Map.entry("OUTPATIENT", "门诊病历"),
+                Map.entry("INPATIENT", "住院病历"),
+                Map.entry("PROFILE", "患者档案"),
+                Map.entry("OPERATION", "手术记录"),
+                Map.entry("CONSULTATION", "会诊记录")), "未知类型");
+    }
+
+    private static String recordStatusLabel(String status) {
+        return codeLabel(status, Map.ofEntries(
+                Map.entry("DRAFT", "草稿"),
+                Map.entry("RESIDENT_DRAFT", "住院医师草稿"),
+                Map.entry("PENDING_SIGN", "待签名"),
+                Map.entry("SIGNED", "已签名"),
+                Map.entry("ARCHIVED", "已归档"),
+                Map.entry("RETURNED", "已退回"),
+                Map.entry("RETURNED_QC", "质控退回"),
+                Map.entry("VOID", "已作废"),
+                Map.entry("SUBMITTED", "已提交")), "未知状态");
+    }
+
+    private static String orderTypeLabel(String orderType) {
+        return codeLabel(orderType, Map.of(
+                "LONG", "长期医嘱",
+                "TEMPORARY", "临时医嘱",
+                "TEMP", "临时医嘱",
+                "STAT", "即刻医嘱"), "未知类型医嘱");
+    }
+
+    private static String executionStatusLabel(String status) {
+        return codeLabel(status, Map.ofEntries(
+                Map.entry("PENDING", "待执行"),
+                Map.entry("ASSIGNED", "待执行"),
+                Map.entry("IN_PROGRESS", "执行中"),
+                Map.entry("COMPLETED", "已完成"),
+                Map.entry("EXECUTED", "已执行"),
+                Map.entry("SKIPPED", "已跳过"),
+                Map.entry("CANCELLED", "已取消"),
+                Map.entry("DELAYED", "已延迟"),
+                Map.entry("TASK_CREATED", "已生成任务"),
+                Map.entry("PARTIAL", "部分完成"),
+                Map.entry("PATIENT_REFUSED", "患者拒绝"),
+                Map.entry("STOPPED", "已停止")), "未知状态");
+    }
+
+    /** 频次中文名（不带英文频次码）；未知英文码返回 null 由调用方省略。 */
+    private static String frequencyLabel(String frequency) {
+        if (frequency == null || frequency.isBlank()) {
+            return null;
         }
-        return switch (status.trim().toUpperCase(java.util.Locale.ROOT)) {
-            case "CONFIRMED", "ACTIVE" -> "已确认";
-            case "PENDING" -> "待核实";
-            case "EXCLUDED" -> "已排除";
-            default -> status.trim();
-        };
+        String label = Map.ofEntries(
+                Map.entry("QD", "每日一次"),
+                Map.entry("BID", "每日两次"),
+                Map.entry("TID", "每日三次"),
+                Map.entry("QID", "每日四次"),
+                Map.entry("QOD", "隔日一次"),
+                Map.entry("Q4H", "每4小时一次"),
+                Map.entry("Q6H", "每6小时一次"),
+                Map.entry("Q8H", "每8小时一次"),
+                Map.entry("Q12H", "每12小时一次"),
+                Map.entry("QN", "每晚一次"),
+                Map.entry("ONCE", "仅一次"),
+                Map.entry("DAILY", "每日一次"))
+                .get(frequency.trim().toUpperCase(java.util.Locale.ROOT));
+        if (label != null) {
+            return label;
+        }
+        return containsChinese(frequency) ? frequency.trim() : null;
+    }
+
+    /** 给药途径中文名；未知英文码返回 null 由调用方省略。 */
+    private static String routeLabel(String route) {
+        if (route == null || route.isBlank()) {
+            return null;
+        }
+        String label = Map.ofEntries(
+                Map.entry("PO", "口服"),
+                Map.entry("IV", "静脉给药"),
+                Map.entry("IM", "肌肉注射"),
+                Map.entry("SC", "皮下注射"),
+                Map.entry("ID", "皮内注射"),
+                Map.entry("INH", "吸入"),
+                Map.entry("TOPICAL", "外用"))
+                .get(route.trim().toUpperCase(java.util.Locale.ROOT));
+        if (label != null) {
+            return label;
+        }
+        return containsChinese(route) ? route.trim() : null;
+    }
+
+    private static String sourceLabelText(String source) {
+        return codeLabel(source, Map.ofEntries(
+                Map.entry("PROTOTYPE_SAMPLE", "演示样本"),
+                Map.entry("LAB", "检验"),
+                Map.entry("EXAM", "检查"),
+                Map.entry("EMR", "病历"),
+                Map.entry("EMR_PHYSICAL_EXAM", "病历体格检查"),
+                Map.entry("MANUAL", "手工录入"),
+                Map.entry("IMPORTED", "导入"),
+                Map.entry("EXTERNAL", "外部系统"),
+                Map.entry("LOCAL", "本院系统"),
+                Map.entry("LIS", "检验系统"),
+                Map.entry("PACS", "影像系统")), "未知来源");
+    }
+
+    /** 费用分类中文名：后端中文标签优先，缺失/英文时按分类编码映射，未知兜底其他费用。 */
+    private static String chargeCategoryLabel(String category, String categoryLabel) {
+        if (categoryLabel != null && containsChinese(categoryLabel)) {
+            return categoryLabel.trim();
+        }
+        String code = category != null && !category.isBlank() ? category : categoryLabel;
+        return codeLabel(code, Map.ofEntries(
+                Map.entry("BED", "床位费"),
+                Map.entry("BED_DAILY", "床位费"),
+                Map.entry("NURSING", "护理费"),
+                Map.entry("NURSING_DAILY", "护理费"),
+                Map.entry("DRUG", "药品费"),
+                Map.entry("EXAM", "检查费"),
+                Map.entry("LAB", "检验费"),
+                Map.entry("ORDER_ITEM", "医嘱项目费"),
+                Map.entry("TREATMENT", "治疗费"),
+                Map.entry("CONSULT", "会诊费"),
+                Map.entry("CONSULTATION", "诊查费"),
+                Map.entry("SURGERY", "手术费"),
+                Map.entry("ANESTHESIA", "麻醉费"),
+                Map.entry("MATERIAL", "材料费"),
+                Map.entry("BLOOD", "输血费"),
+                Map.entry("OXYGEN", "吸氧费"),
+                Map.entry("REHAB", "康复费"),
+                Map.entry("REHABILITATION", "康复费"),
+                Map.entry("TCM", "中药费"),
+                Map.entry("OTHER", "其他费用")), "其他费用");
     }
 
     private static String verifiedLabel(Object verified) {
@@ -2079,6 +2723,7 @@ public class AssistantChatService {
                             AiPort.InpatientAiScene.EMR_CHAT,
                             List.of(new AiPort.AiMessage("user", prompt)), "1"))
                     .doOnNext(event -> {
+                        noteModelUsed(event.modelVersion());
                         if (event.delta() != null && !event.delta().isEmpty()) {
                             String delta = event.delta().replace("**", "");
                             full.append(delta);
@@ -2107,7 +2752,11 @@ public class AssistantChatService {
                 return null;
             }
             String text = structuredModelText(response.output());
-            return text.isBlank() || text.contains("STUB") ? null : text;
+            if (text.isBlank() || text.contains("STUB")) {
+                return null;
+            }
+            noteModelUsed(response.modelVersion());
+            return text;
         } catch (RuntimeException ex) {
             return null;
         }

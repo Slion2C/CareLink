@@ -4,14 +4,14 @@
 
 ## 1. 项目定位与事实源索引（Source of Truth）
 
-- **项目与分工**：CareLink 大三实训项目 · **沈组（`shen` 分支）负责住院病历助手（住院域 + 门诊/住院双轨电子病历与医生问病 + 三组联合门诊检查/处方/签到与过敏史主域）**，对应模块化单体应用 `inpatient-emr-service` 与独立 MySQL schema `inpatient_emr`（**v2.0 共 48 张表**：既有 39 张表已全量落地，三组联合新增 9 张表 `S1～S10` 已入 Flyway `V5`）。余组负责挂号系统与公共基础能力（34 张表）；李组负责检查执行与药房（13 张表，经 `/internal/li/v1` 与 `/internal/shen/v1` 联调）。
+- **项目与分工**：CareLink 大三实训项目 · **沈组（`shen` 分支）负责住院病历助手（住院域 + 门诊/住院双轨电子病历与医生问病 + 三组联合门诊检查/处方/签到与过敏史主域）**，对应模块化单体应用 `inpatient-emr-service` 与独立 MySQL schema `inpatient_emr`（**当前共 52 张表**：v2.0 基线 48 张表——既有 39 张 + 三组联合新增 9 张 `S1～S10` 入 Flyway `V5`——其后 V7 助手会话/记忆 +2、V9 叫号队列 +1、V11 护理级别分期评估 +1，V10 费用分类/医保拆分只加列；业务端点当前 173 个，迁移 V1～V11，增量见 `T4-3_住院病历助手_设计文档/docs/T4-3_变更说明_2026-12-24.md` §8）。余组负责挂号系统与公共基础能力（34 张表）；李组负责检查执行与药房（13 张表，经 `/internal/li/v1` 与 `/internal/shen/v1` 联调）。
 - **契约优先级（高 → 低，严禁拍脑袋发明字段、状态码或跨组路径）**：
   1. `upstream/yu` `docs/三组联合设计/`（`01_三组总体实体类与字段.md`、`02_三组接口文档集合.md`、`03_服务间公共接口.md`）及 `upstream/li` `项目规划/li-shen统一_*.md`（三组联合最高准绳，含 95 表 / 317 接口、过敏史归沈组 `SH-EMR-01`、`COM-18`/`PAY-C04` 与沈李双向接口）。
-  2. `T4-3_住院病历助手_设计文档/docs/T4-3_v2_0_三组联合对齐说明.md` 与 `T4-3_住院病历助手_交接文档.md`（**v2.0 沈组主入口**：48 张表、150 个接口、12 个受控 AI 工具）。
-  3. `T4-3_住院病历助手_设计文档/database/inpatient_emr_schema.sql`、`inpatient_emr_v1_3_joint_migration.sql`、`inpatient_emr_v1_4_migration.sql` 与 `inpatient_emr_v2_0_three_group_migration.sql`（DDL 事实源，对应 Flyway `V1`～`V5`）。
+  2. `T4-3_住院病历助手_设计文档/docs/T4-3_v2_0_三组联合对齐说明.md` 与 `T4-3_住院病历助手_交接文档.md`（**v2.0 沈组主入口**：v2.0 基线 48 张表、150 个接口、12 个受控 AI 工具；当前代码已增至 52 张表 / 173 个业务端点，增量以变更说明 §8 为准）。
+  3. `T4-3_住院病历助手_设计文档/database/inpatient_emr_schema.sql`、`inpatient_emr_v1_3_joint_migration.sql`、`inpatient_emr_v1_4_migration.sql` 与 `inpatient_emr_v2_0_three_group_migration.sql`（v2.0 DDL 事实源，对应 Flyway `V1`～`V5`；当前迁移已至 `V11`，以 `backend/inpatient-emr-service/src/main/resources/db/migration/` 为准）。
   4. `T4-3_住院病历助手_设计文档/docs/T4-3_v1_1_前后端契约与业务规则定稿.md`、`docs/T4-3_v1_4_医生问病流程设计草案.md` 与 `docs/T4-3_统一技术栈.md`（枚举、角色 RBAC、业务规则与技术栈基线）。
 - **现有目录边界**：
-  - `T4-3_住院病历助手_设计文档/`：Markdown / SQL / HTML 已同步对齐至 **v2.0（三组联合设计：48 张表 / 150 接口）**；6 份 Word/PDF 与 12 张图表保持 v1.3 历史基线（留待 Wave 7 收口后统一重生成，开发代码时不顺手改动 Word/PDF）。
+  - `T4-3_住院病历助手_设计文档/`：Markdown / SQL / HTML 已同步对齐至 **v2.0（三组联合设计基线：48 张表 / 150 接口；当前代码 52 表 / 173 业务端点，见变更说明 §8）**；6 份 Word/PDF 与 12 张图表保持 v1.3 历史基线（留待 Wave 7 收口后统一重生成，开发代码时不顺手改动 Word/PDF）。
   - `inpatient-emr-prototype/`：Vue 3.5 前端交互参考原型（仅作 UI/Mock 参考，正式工程代码独立建目录）。
   - 正式工程脚手架建立后（如 `backend/`、`frontend/`），可在对应子目录补充局部 `AGENTS.md` 覆盖细粒度规则（遵循最近优先原则）。
 
@@ -115,7 +115,7 @@
   - 账号/科室/医护：`COM-01`、`COM-05`～`09`、`COM-14`～`16`（`userId` / `doctorId` / `nurseId` 严禁混用；住院仅选 `INPATIENT`/`BOTH` 护士）
   - 挂号来源：`R026`、`R035`（写入 `sourceRegistrationId`，不代替 `sourceVisitId`；急诊/院内无挂号单不调 `R026`；医生问病与门诊病历场景 `R035` 支持 `patientId` 可选，非空时仍严格匹配归属）
   - 公共模拟缴费：`PAY-C01`～`04`（住院 `INPATIENT_SETTLEMENT` / 门诊检查 `EXAM_ORDER` / 药费 `PRESCRIPTION`，`batchNo = bizOrderNo`，`payerUserId` 必须为患者或授权代办账号；`PAY-C04` 关闭未付缴费单）
-  - 李组医技与药房：`/internal/li/v1` 12 个接口（`LI-CAT-01/02`、`LI-EXAM-01～05`、`LI-AI-01`、`LI-DRUG-01～04`）；沈组对李组开放 `/internal/shen/v1` 8 个接口（`SH-EXAM-05`、`SH-CHK-02/04`、`SH-EMR-01～03`、`SH-RX-06/07`）
+  - 李组医技与药房：`/internal/li/v1` 12 个接口（`LI-CAT-01/02`、`LI-EXAM-01～05`、`LI-AI-01`、`LI-DRUG-01～04`）；沈组对李组开放 `/internal/shen/v1` 9 个接口（`SH-EXAM-05`、`SH-CHK-02/04`、`SH-EMR-01～03`、`SH-RX-06/07`，及 Phase 5 住院检查回写 `POST /inpatient-order-plans/{planId}/exam-execution`，正式契约编号待三组确认）
   - 公共 AI：`AI-001`（SSE）、`AI-002`（结构化，`sceneCode`）；受控文件：`COM-11`/`12`/`17`（用 `fileId`，禁暴露 `storageUri` 或预签名路径）；站内通知：`COM-10`（`userIds[]`，禁传病历原文）。
 
 ### 5.3 临床与财务不可变底线

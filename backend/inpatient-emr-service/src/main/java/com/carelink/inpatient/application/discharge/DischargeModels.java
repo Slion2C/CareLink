@@ -89,7 +89,37 @@ public final class DischargeModels {
             String voidReason,
             boolean selfPayFlag,
             boolean reimbursableFlag,
-            Integer version
+            Integer version,
+            // Phase 3 费用目录与医保拆分（追加字段，旧字段顺序不变）。
+            // category 见 ChargeCatalog.Category；医保待确认时拆分金额为 null、
+            // splitStatus=PENDING_INSURANCE，不默认自费。
+            String category,
+            String categoryLabel,
+            BigDecimal selfPayAmount,
+            BigDecimal reimbursableAmount,
+            String insuranceType,
+            String splitStatus,
+            String splitRuleSource
+    ) {
+    }
+
+    /** 账户按目录分类汇总；selfPay/reimbursable 为已确认拆分之和，待确认 = amount − 两者。 */
+    public record CategorySummary(
+            String category,
+            String categoryLabel,
+            BigDecimal amount,
+            BigDecimal selfPayAmount,
+            BigDecimal reimbursableAmount,
+            int count
+    ) {
+    }
+
+    /** 账户按费用日期汇总；口径同 CategorySummary。 */
+    public record DailySummary(
+            LocalDate chargeDate,
+            BigDecimal amount,
+            BigDecimal selfPayAmount,
+            BigDecimal reimbursableAmount
     ) {
     }
 
@@ -144,7 +174,15 @@ public final class DischargeModels {
             String payStatus,
             String source,
             OffsetDateTime lastSyncedAt,
-            @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal prepaidAmount
+            @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal prepaidAmount,
+            // Phase 3 医保拆分汇总（追加字段）：occurred = selfPay + reimbursable + pendingSplit，
+            // 只计非 VOID 行；存量拆分列为空的行按当前规则即时补算。
+            String insuranceType,
+            BigDecimal selfPayAmount,
+            BigDecimal reimbursableAmount,
+            BigDecimal pendingSplitAmount,
+            List<CategorySummary> categories,
+            List<DailySummary> daily
     ) {
     }
 }

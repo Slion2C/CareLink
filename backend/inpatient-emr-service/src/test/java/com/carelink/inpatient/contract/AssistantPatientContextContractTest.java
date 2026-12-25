@@ -93,26 +93,31 @@ class AssistantPatientContextContractTest {
         String infoRes = chat(attending, "查看患者信息", e1);
         assertThat(objectMapper.readTree(infoRes).path("data").path("toolUsed").asText()).isEqualTo("patient_info");
         String infoReply = objectMapper.readTree(infoRes).path("data").path("reply").asText();
-        assertThat(infoReply).contains("10001").contains("NONE_KNOWN").contains("过敏");
+        assertThat(infoReply).contains("10001").contains("无已知过敏").contains("过敏")
+                .doesNotContain("NONE_KNOWN");
 
         // 2. 患者信息：10005 有确认青霉素过敏 + 待核实头孢克洛（不得把待核实写成已确认）
         String allergyRes = chat(attending, "查看患者过敏信息", e2);
         assertThat(objectMapper.readTree(allergyRes).path("data").path("toolUsed").asText()).isEqualTo("patient_info");
         String allergyReply = objectMapper.readTree(allergyRes).path("data").path("reply").asText();
-        assertThat(allergyReply).contains("10005").contains("青霉素").contains("头孢克洛").contains("HAS_ALLERGY");
+        // 只问过敏只答过敏（aspect 裁剪），状态全中文不带英文码/内部编号
+        assertThat(allergyReply).contains("有过敏史").contains("青霉素").contains("头孢克洛")
+                .doesNotContain("HAS_ALLERGY").doesNotContain("慢性阻塞性肺疾病");
 
-        // 3. 患者位置：10005 住在 W01 心内科一病区 502-01 床，患者信息工具须返回住院号/位置/诊断/状态/主管医生
+        // 3. 患者位置：10005 住在 W01 心内科一病区 502-01 床；只问床位只答位置/住院号/在院状态，
+        // 不整包转储诊断/过敏/主管医生编号，状态全中文
         String bedRes = chat(attending, "患者10005住在哪个床位", e2);
         assertThat(objectMapper.readTree(bedRes).path("data").path("toolUsed").asText()).isEqualTo("patient_info");
         String bedReply = objectMapper.readTree(bedRes).path("data").path("reply").asText();
-        assertThat(bedReply).contains("10005")
-                .contains("IP-DEMO-002")
-                .contains("IN_HOSPITAL")
+        assertThat(bedReply).contains("IP-DEMO-002")
+                .contains("在院")
                 .contains("W01")
                 .contains("心内科一病区")
                 .contains("502-01")
-                .contains("慢性阻塞性肺疾病急性加重")
-                .contains("3001");
+                .contains("已占用")
+                .doesNotContain("IN_HOSPITAL").doesNotContain("OCCUPIED")
+                .doesNotContain("慢性阻塞性肺疾病").doesNotContain("青霉素")
+                .doesNotContain("3001");
 
         // 3. 病历摘要：读取当前患者病历摘要（脱敏，最近 5 份）
         String emrRes = chat(attending, "读取病历摘要", e1);
@@ -127,18 +132,19 @@ class AssistantPatientContextContractTest {
         assertThat(orderReply).contains("头孢曲松钠").contains("心内科会诊");
         assertThat(orderReply).doesNotContain("阿托伐他汀钙片").doesNotContain("布洛芬缓释胶囊");
 
-        // 5. 检验检查结果：保留演示桩来源标记与未核实提示，并附当前危急值
+        // 5. 检验检查结果：来源标记中文化（演示样本）与未核实提示，并附当前危急值（状态中文化）
         String diagRes = chat(attending, "查看检验检查结果", e1);
         assertThat(objectMapper.readTree(diagRes).path("data").path("toolUsed").asText()).isEqualTo("patient_diagnostics");
         String diagReply = objectMapper.readTree(diagRes).path("data").path("reply").asText();
-        assertThat(diagReply).contains("PROTOTYPE_SAMPLE").contains("未核实").contains("风险提示")
-                .contains("危急值").contains("胸部CT示肺栓塞").contains("UNACKED");
+        assertThat(diagReply).contains("演示样本").contains("未核实").contains("风险提示")
+                .contains("危急值").contains("胸部CT示肺栓塞").contains("未签收")
+                .doesNotContain("PROTOTYPE_SAMPLE").doesNotContain("UNACKED");
 
         // 6. UNKNOWN 过敏不得显示为“过敏项：无”
         String pre = encounterId("IP-DEMO-PRE-001");
         String unknownRes = chat(attending, "查看患者信息", pre);
         String unknownReply = objectMapper.readTree(unknownRes).path("data").path("reply").asText();
-        assertThat(unknownReply).contains("10002").contains("UNKNOWN").contains("待核实");
+        assertThat(unknownReply).contains("10002").contains("待核实").doesNotContain("UNKNOWN");
         assertThat(unknownReply).doesNotContain("过敏项：无");
     }
 
@@ -318,7 +324,8 @@ class AssistantPatientContextContractTest {
         assertThat(objectMapper.readTree(diagChatRes).path("data").path("toolUsed").asText())
                 .isEqualTo("patient_diagnostics");
         assertThat(objectMapper.readTree(diagChatRes).path("data").path("reply").asText())
-                .contains("危急值").contains("血钾").contains("6.8").contains("UNACKED");
+                .contains("危急值").contains("血钾").contains("6.8").contains("未签收")
+                .doesNotContain("UNACKED");
 
         // 3. 对话问“病情严重程度”走 patient_info，模板兜底也必须给出完整临床概览且不泄露姓名
         String severityRes = chat(attending, "患者10005病情严重程度如何", e2);
@@ -329,8 +336,9 @@ class AssistantPatientContextContractTest {
                 .contains("生命体征").contains("体温 37.3℃").contains("SpO2 95%")
                 .contains("病情变化").contains("气促较入院时减轻")
                 .contains("当前用药").contains("异丙托溴铵")
-                .contains("检验检查").contains("PROTOTYPE_SAMPLE").contains("未核实")
-                .contains("危急值").contains("血钾").contains("6.8").contains("UNACKED")
+                .contains("检验检查").contains("演示样本").contains("未核实")
+                .contains("危急值").contains("血钾").contains("6.8").contains("未签收")
+                .doesNotContain("PROTOTYPE_SAMPLE").doesNotContain("UNACKED")
                 .doesNotContain("周过敏");
     }
 }

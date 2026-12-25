@@ -125,7 +125,12 @@ public interface AiPort {
             String delta,
             String finishReason,
             String errorCode,
-            String traceId
+            String traceId,
+            String modelVersion
     ) {
+        public AiStreamEvent(String event, String requestId, String delta,
+                             String finishReason, String errorCode, String traceId) {
+            this(event, requestId, delta, finishReason, errorCode, traceId, null);
+        }
     }
 }

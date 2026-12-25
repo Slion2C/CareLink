@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { labelOf } from '@/utils/labels'
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import { listCriticalValues } from '@/api/clinicalSafety'
 import { ElMessage } from 'element-plus'
@@ -738,7 +738,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                 <template #default="{ row }">
                   <div class="cell-stack">
                     <span class="calm-mono cell-mini">
-                      {{ row.admissionTime ? row.admissionTime.replace('T', ' ').slice(0, 16) : '—' }}
+                      {{ fmtDateTime(row.admissionTime) }}
                     </span>
                     <span class="cell-sub">预出院 {{ row.expectedDischargeDate || '—' }}</span>
                   </div>
@@ -852,7 +852,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                 <span class="timeline-dot" aria-hidden="true"></span>
                 <div>
                   <div class="timeline-title">{{ item.title }}</div>
-                  <div class="timeline-meta calm-mono">{{ item.occurredAt?.replace('T', ' ').slice(0, 16) }}</div>
+                  <div class="timeline-meta calm-mono">{{ fmtDateTime(item.occurredAt) }}</div>
                   <div v-if="item.summary" class="timeline-summary">{{ item.summary }}</div>
                 </div>
               </div>

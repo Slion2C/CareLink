@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.admission.AdmissionRules;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.discharge.ChargeCatalog;
+import com.carelink.inpatient.application.discharge.ChargeVoidPolicy;
+import com.carelink.inpatient.application.discharge.InsuranceSplitService;
 import com.carelink.inpatient.application.order.OrderFrequencyPlanner.Slot;
 import com.carelink.inpatient.application.order.OrderModels.Order;
 import com.carelink.inpatient.application.order.OrderModels.OrderCancelRequest;
@@ -89,6 +92,7 @@ public class OrderCommandService {
     private final ObjectMapper objectMapper;
     private final SqlSession sqlSession;
     private final Clock clock;
+    private final InsuranceSplitService insuranceSplit;
     private final TransactionTemplate transactionTemplate;
     private final String nodeToken;
     private final AtomicInteger sequences = new AtomicInteger();
@@ -109,6 +113,7 @@ public class OrderCommandService {
             ObjectMapper objectMapper,
             SqlSession sqlSession,
             Clock clock,
+            InsuranceSplitService insuranceSplit,
             PlatformTransactionManager transactionManager
     ) {
         this.orderMapper = orderMapper;
@@ -126,6 +131,7 @@ public class OrderCommandService {
         this.objectMapper = objectMapper;
         this.sqlSession = sqlSession;
         this.clock = clock;
+        this.insuranceSplit = insuranceSplit;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.nodeToken = AdmissionRules.nodeToken(new SecureRandom());
     }
@@ -496,8 +502,10 @@ public class OrderCommandService {
         charge.setAmount(OrderRules.amount(quantity, unitPrice));
         charge.setChargeDate(plan.getPlanDate());
         charge.setStatus(OrderRules.UNBILLED);
-        charge.setSelfPayFlag(0);
-        charge.setReimbursableFlag(1);
+        // 目录分类按医嘱 itemType，单价取医嘱明细 unitPrice 快照（前端不传价）；
+        // 同步医保拆分与 flags，医保待确认时拆分金额留空。
+        insuranceSplit.apply(charge, encounter.getInsuranceType(),
+                ChargeCatalog.classify(OrderRules.ORDER_ITEM, item.getItemCode(), item.getItemType()));
         charge.setCreatedBy(actorId);
         charge.setUpdatedBy(actorId);
         insertRow(() -> chargeMapper.insert(charge), DUPLICATE_CHARGE);
@@ -542,13 +550,14 @@ public class OrderCommandService {
         if (cancelled.isEmpty()) {
             return;
         }
+        // Phase 5：停嘱取消未执行计划并退费——UNBILLED 作废，已提交/已结算不自动退、仅记录。
         for (InpatientChargeItemEntity charge : chargeMapper.selectList(new LambdaQueryWrapper<InpatientChargeItemEntity>()
                 .eq(InpatientChargeItemEntity::getSourceType, OrderRules.ORDER_ITEM)
-                .in(InpatientChargeItemEntity::getSourceId, cancelled)
-                .in(InpatientChargeItemEntity::getStatus, OrderRules.REFUNDABLE_CHARGE_STATUSES))) {
-            charge.setStatus(OrderRules.REFUND_PENDING);
-            charge.setUpdatedBy(actorId);
-            touchCharge(charge);
+                .in(InpatientChargeItemEntity::getSourceId, cancelled))) {
+            if (ChargeVoidPolicy.apply(charge, "停嘱取消未执行计划，作废该次费用", actorId)
+                    != ChargeVoidPolicy.Outcome.UNCHANGED) {
+                touchCharge(charge);
+            }
         }
     }
 

@@ -65,8 +65,22 @@ public final class OrderFrequencyPlanner {
             case "BID" -> new Schedule(List.of(LocalTime.of(9, 0), LocalTime.of(17, 0)), "BID", false);
             case "TID" -> new Schedule(List.of(LocalTime.of(8, 0), LocalTime.of(14, 0), LocalTime.of(20, 0)), "TID", false);
             case "QOD" -> new Schedule(List.of(LocalTime.of(9, 0)), "QOD", true);
+            // Phase 5 小时频次与每晚：上海墙钟确定性时刻，跨日按 planDate 逐日生成（0 点属当日）。
+            case "Q4H" -> new Schedule(times(0, 4, 8, 12, 16, 20), "Q4H", false);
+            case "Q6H" -> new Schedule(times(0, 6, 12, 18), "Q6H", false);
+            case "Q8H" -> new Schedule(times(6, 14, 22), "Q8H", false);
+            case "Q12H" -> new Schedule(times(8, 20), "Q12H", false);
+            case "QN" -> new Schedule(List.of(LocalTime.of(21, 0)), "QN", false);
             default -> throw new DomainExceptions.ValidationException("频次不在允许范围内");
         };
+    }
+
+    private static List<LocalTime> times(int... hours) {
+        List<LocalTime> result = new ArrayList<>(hours.length);
+        for (int hour : hours) {
+            result.add(LocalTime.of(hour, 0));
+        }
+        return List.copyOf(result);
     }
 
     static LocalDateTime utc(OffsetDateTime time) {

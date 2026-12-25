@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { labelOf } from '@/utils/labels'
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError } from '@/api/client'
 import type { ExamCatalogItem, ExamItemCreate } from '@/api/outpatientExam'
@@ -450,7 +450,7 @@ async function doCheckIn(examRequestId: string) {
         <el-table-column prop="assignReason" label="分诊原因" />
         <el-table-column prop="examResult" label="执行结果" />
         <el-table-column prop="resultFileId" label="报告文件ID" width="110" />
-        <el-table-column prop="finishTime" label="完成时间" width="180" />
+        <el-table-column label="完成时间" width="160"><template #default="{ row }">{{ fmtDateTime(row.finishTime) }}</template></el-table-column>
         <el-table-column label="签到">
           <template #default="{ row }">
             <el-button

@@ -27,7 +27,9 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.EmrConflictMappe
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrEvidenceMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
+import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -40,7 +42,9 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -54,6 +58,7 @@ public class EmrQueryService {
     private final EmrConflictMapper conflictMapper;
     private final EmrArchiveMapper archiveMapper;
     private final InpatientEncounterMapper encounterMapper;
+    private final WardMapper wardMapper;
     private final PatientPort patientPort;
     private final StaffPort staffPort;
     private final ObjectMapper objectMapper;
@@ -66,6 +71,7 @@ public class EmrQueryService {
             EmrConflictMapper conflictMapper,
             EmrArchiveMapper archiveMapper,
             InpatientEncounterMapper encounterMapper,
+            WardMapper wardMapper,
             PatientPort patientPort,
             StaffPort staffPort,
             ObjectMapper objectMapper,
@@ -77,6 +83,7 @@ public class EmrQueryService {
         this.conflictMapper = conflictMapper;
         this.archiveMapper = archiveMapper;
         this.encounterMapper = encounterMapper;
+        this.wardMapper = wardMapper;
         this.patientPort = patientPort;
         this.staffPort = staffPort;
         this.objectMapper = objectMapper;
@@ -147,8 +154,9 @@ public class EmrQueryService {
         List<InpatientEncounterEntity> encounters = encounterMapper.selectList(query);
         List<EmrPatientBox> boxes = new ArrayList<>();
         Set<Long> seenPatients = new LinkedHashSet<>();
+        Map<Long, Boolean> wardAccessCache = new HashMap<>();
         for (InpatientEncounterEntity encounter : encounters) {
-            if (!doctorRole && !canAccessEncounter(actor, encounter)) {
+            if (!doctorRole && !canAccessEncounter(actor, encounter, wardAccessCache)) {
                 continue;
             }
             Long patientId = encounter.getPatientId();
@@ -353,14 +361,34 @@ public class EmrQueryService {
         }
     }
 
-    private static boolean canAccessEncounter(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+    private boolean canAccessEncounter(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        return canAccessEncounter(actor, encounter, new HashMap<>());
+    }
+
+    /**
+     * 病区范围校验与 Nursing/Charge/CareLevel 一致：授权范围可能是数字病区 ID，也可能是病区编码
+     * （演示登录护士/护士长 wardIds={"W01"}），两者任一命中才放行；跨病区仍拒绝，不放大权限。
+     * 只比数字 ID 会让编码授权的护士/护士长患者列表恒为空。
+     */
+    private boolean canAccessEncounter(
+            AuthenticatedActor actor,
+            InpatientEncounterEntity encounter,
+            Map<Long, Boolean> wardAccessCache
+    ) {
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return true;
         }
         if (encounter == null || encounter.getWardId() == null) {
             return false;
         }
-        return actor.canAccessWard(Long.toString(encounter.getWardId()));
+        Long wardId = encounter.getWardId();
+        return wardAccessCache.computeIfAbsent(wardId, id -> {
+            if (actor.canAccessWard(Long.toString(id))) {
+                return true;
+            }
+            WardEntity ward = wardMapper.selectById(id);
+            return ward != null && actor.canAccessWard(ward.getWardCode());
+        });
     }
 
     public EmrRecord get(String recordId) {

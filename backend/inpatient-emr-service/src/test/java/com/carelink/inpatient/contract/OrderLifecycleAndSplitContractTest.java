@@ -34,7 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * AGY T3A 模块 D（D-01~D-08）医嘱生命周期、频次拆分、护士校对/驳回与长期停嘱 REFUND_PENDING 契约红灯测试（严禁 Grok 删改断言）。
+ * AGY T3A 模块 D（D-01~D-08）医嘱生命周期、频次拆分、护士校对/驳回与长期停嘱 VOID 契约红灯测试（严禁 Grok 删改断言）。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -158,7 +158,7 @@ class OrderLifecycleAndSplitContractTest {
     }
 
     @Test
-    @DisplayName("D-01~D-08：dryRun 预览不写库、医生/护士角色边界、BID×2天拆4计划+4任务+记账、停嘱保留已执行并置未执行费用 REFUND_PENDING、驳回与取消")
+    @DisplayName("D-01~D-08：dryRun 预览不写库、医生/护士角色边界、BID×2天拆4计划+4任务+记账、停嘱保留已执行并置未执行费用 VOID（Phase 5 未执行不收费）、驳回与取消")
     void orderDryRunSubmitVerifySplitStopRejectAndCancel() throws Exception {
         String admin = tokenFor("9001", RoleCode.ADMIN);
         String doctor = tokenFor("2001", RoleCode.RESIDENT);
@@ -318,7 +318,7 @@ class OrderLifecycleAndSplitContractTest {
                 .andExpect(jsonPath("$.data.status", is("STOPPED")))
                 .andExpect(jsonPath("$.data.stopReason", is("病情好转停止静脉补液")));
 
-        // 第 1 条保留 EXECUTED，其余 3 条未执行计划置 CANCELLED，且未执行费用标 REFUND_PENDING（不物理删除）
+        // 第 1 条保留 EXECUTED，其余 3 条未执行计划置 CANCELLED，且未执行费用标 VOID（不物理删除）
         assertThat(jdbcTemplate.queryForObject("SELECT status FROM order_execution_plan WHERE id = ?", String.class, firstPlanId))
                 .isEqualTo("EXECUTED");
         Integer cancelledPlans = jdbcTemplate.queryForObject(
@@ -328,7 +328,7 @@ class OrderLifecycleAndSplitContractTest {
         assertThat(cancelledPlans).isEqualTo(3);
 
         Integer refundPendingCharges = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM inpatient_charge_item WHERE encounter_id = ? AND status = 'REFUND_PENDING'",
+                "SELECT COUNT(*) FROM inpatient_charge_item WHERE encounter_id = ? AND status = 'VOID'",
                 Integer.class, Long.parseLong(encounterId)
         );
         assertThat(refundPendingCharges).isGreaterThanOrEqualTo(3);

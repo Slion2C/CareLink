@@ -246,7 +246,8 @@ describe('Discharge patient cards behavior', () => {
 
     expect(view.includes("from '@/api") || view.includes('from "@/api')).toBe(false)
     expect(view).not.toMatch(/settlementStatus\s*[:=]\s*'SETTLED'/)
-    for (const banned of ['预交金', '医保', '统筹', '个账', '试算', '二维码', 'Webhook', 'webhook', '删除']) {
+    // Phase 3 起结算页展示医保拆分，'医保' 不再禁用；其余禁用项保留
+    for (const banned of ['预交金', '统筹', '个账', '试算', '二维码', 'Webhook', 'webhook', '删除']) {
       expect(view.includes(banned), `view should not mention ${banned}`).toBe(false)
     }
     expect(view).toContain('刷新付款状态')

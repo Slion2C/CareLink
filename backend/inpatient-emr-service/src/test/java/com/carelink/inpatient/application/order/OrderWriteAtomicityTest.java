@@ -288,6 +288,7 @@ class OrderWriteAtomicityTest {
                 objectMapper,
                 sqlSession,
                 clock,
+                com.carelink.inpatient.application.discharge.InsuranceSplitService.withDefaults(),
                 transactionManager
         );
     }

@@ -79,6 +79,14 @@ function sampleAccount(overrides: Partial<AccountSummary> = {}): AccountSummary 
     payStatus: null,
     source: 'LOCAL',
     lastSyncedAt: '2026-12-21T01:00:00Z',
+    insuranceType: 'EMPLOYEE_MI',
+    selfPayAmount: 36,
+    reimbursableAmount: 84,
+    pendingSplitAmount: 0,
+    categories: [
+      { category: 'BED', categoryLabel: '床位费', amount: 120, selfPayAmount: 36, reimbursableAmount: 84, count: 1 },
+    ],
+    daily: [{ chargeDate: '2026-12-21', amount: 120, selfPayAmount: 36, reimbursableAmount: 84 }],
     ...overrides,
   }
 }
@@ -104,6 +112,13 @@ function sampleCharge(overrides: Partial<ChargeItem> = {}): ChargeItem {
     selfPayFlag: false,
     reimbursableFlag: true,
     version: 0,
+    category: 'BED',
+    categoryLabel: '床位费',
+    selfPayAmount: 36,
+    reimbursableAmount: 84,
+    insuranceType: 'EMPLOYEE_MI',
+    splitStatus: 'SPLIT',
+    splitRuleSource: 'LOCAL_RULE',
     ...overrides,
   }
 }

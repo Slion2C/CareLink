@@ -15,7 +15,21 @@ import {
   filterDischargePatientCards,
   resolveDischargeEncounterId,
 } from '@/components/discharge/dischargePatientCards'
+import {
+  dischargeGateIssues,
+  isDischargeReadOnly,
+  paymentGateLabel,
+  settlementGateLabel,
+} from '@/components/discharge/dischargeGate'
 import { useWardNames } from '@/composables/useWardNames'
+import {
+  buildChargeSplitSummary,
+  chargeRowCategoryLabel,
+  chargeSplitMoneyText,
+  chargeSplitStatusLabel,
+  isChargeSplitPending,
+  splitMoneyText,
+} from '@/components/discharge/chargeSplit'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,6 +44,7 @@ const {
   charges,
   account,
   summarySigned,
+  summaryStatus,
   openOrderCount,
   loading,
   saving,
@@ -73,12 +88,45 @@ const payerError = computed(() => {
   return validatePayerUserId(payerUserId.value, auth.userId) ?? ''
 })
 const refundPendingCount = computed(() => charges.value.filter((item) => item.status === 'REFUND_PENDING').length)
+// 医保拆分汇总：服务端汇总优先，旧接口缺字段时按费用行推导，缺失按待确认处理
+const splitSummary = computed(() => buildChargeSplitSummary(account.value, charges.value))
+const pendingSplitAmount = computed(() => splitSummary.value.pendingSplitAmount)
+const hasPendingSplit = computed(() => (pendingSplitAmount.value ?? 0) > 0)
+const maxDailyAmount = computed(() => Math.max(0, ...splitSummary.value.daily.map((row) => row.amount)))
+function dailyBarWidth(amount: number): string {
+  if (maxDailyAmount.value <= 0) return '0%'
+  return `${Math.min(100, Math.max(0, (amount / maxDailyAmount.value) * 100))}%`
+}
 const unbilledCount = computed(() => charges.value.filter((item) => item.status === 'UNBILLED').length)
+const isReadOnly = computed(() => isDischargeReadOnly(selectedEncounter.value?.status, discharge.value))
+const gateInput = computed(() => ({
+  encounterStatus: selectedEncounter.value?.status,
+  discharge: discharge.value,
+  account: account.value,
+  charges: charges.value,
+  summarySigned: summarySigned.value,
+  summaryStatus: summaryStatus.value,
+  openOrderCount: openOrderCount.value,
+}))
+const gateIssues = computed(() => dischargeGateIssues(gateInput.value))
+const settlementLabel = computed(() => settlementGateLabel(gateInput.value))
+const paymentLabel = computed(() => paymentGateLabel(gateInput.value))
+const summaryGateLabel = computed(() => {
+  if (summarySigned.value) {
+    return '已签字/归档'
+  }
+  if (summaryStatus.value) {
+    return `未签字（${summaryStatus.value === 'PENDING_SIGN' ? '待签名' : '草稿'}）`
+  }
+  return '尚未创建'
+})
 const patientKeyword = ref('')
 const wardFilter = ref('')
+const statusFilter = ref('')
 const filteredEncounters = computed(() => filterDischargePatientCards(encounters.value, {
   keyword: patientKeyword.value,
   wardId: wardFilter.value,
+  status: statusFilter.value,
 }))
 const wardOptions = computed(() => {
   const ids = new Set<string>()
@@ -118,7 +166,7 @@ const STATUS_LABEL: Record<string, string> = {
   UNSETTLED: '未结算',
   SETTLING: '结算中',
   SETTLED: '已结清',
-  UNBILLED: '待结算',
+  UNBILLED: '未结算',
   SUBMITTED: '已提交',
   REFUND_PENDING: '退款处理中',
   VOID: '已作废',
@@ -131,7 +179,7 @@ function statusLabel(status: string | null | undefined): string {
   if (!status) {
     return '—'
   }
-  return STATUS_LABEL[status] ?? status
+  return STATUS_LABEL[status] ?? labelOf(status)
 }
 
 function statusTone(status: string | null | undefined): 'success' | 'warning' | 'danger' | 'info' | undefined {
@@ -348,6 +396,15 @@ const { wardLabel, loadWardNames } = useWardNames()
         :title="`当前操作未完成（错误码 ${lastErrorCode ?? '—'}）`"
         :description="errorMessage"
       />
+      <el-alert
+        v-if="isReadOnly"
+        class="discharge-alert"
+        type="info"
+        show-icon
+        :closable="false"
+        title="该患者已出院，只读查看结算明细"
+        description="结算金额、费用明细与缴费状态可查；费用调整、作废、生成与提交结算等写操作已关闭。"
+      />
 
       <el-card shadow="never" class="discharge-card">
         <template #header>
@@ -381,8 +438,12 @@ const { wardLabel, loadWardNames } = useWardNames()
               :value="wardId"
             />
           </el-select>
+          <el-select v-model="statusFilter" clearable placeholder="筛选状态" style="width: 180px">
+            <el-option label="在院" value="IN_HOSPITAL" />
+            <el-option label="已出院（只读）" value="DISCHARGED" />
+          </el-select>
         </div>
-        <p v-if="encounters.length === 0" class="patient-cards-empty">当前无在院患者</p>
+        <p v-if="encounters.length === 0" class="patient-cards-empty">当前无在院患者，也无已出院结算记录</p>
         <p v-else-if="filteredEncounters.length === 0" class="patient-cards-empty">没有匹配的患者卡片</p>
         <div v-else class="patient-card-grid">
           <article
@@ -412,7 +473,9 @@ const { wardLabel, loadWardNames } = useWardNames()
             </div>
             <div class="patient-card-foot">
               <span class="patient-card-meta">
-                {{ encounter.encounterId === selectedEncounterId ? '当前选择' : '点击切换' }}
+                {{ encounter.status === 'DISCHARGED'
+                  ? '已出院 · 只读查看结算'
+                  : (encounter.encounterId === selectedEncounterId ? '当前选择' : '点击切换') }}
               </span>
             </div>
           </article>
@@ -436,6 +499,28 @@ const { wardLabel, loadWardNames } = useWardNames()
           <div class="summary-foot">未结清费用 {{ unbilledCount }} 项</div>
         </el-card>
         <el-card shadow="never" class="summary-card">
+          <div class="summary-label">医保类型</div>
+          <div class="summary-value summary-value-text">{{ splitSummary.insuranceLabel }}</div>
+          <div class="summary-foot">{{ splitSummary.insuranceType ? '按该医保类型拆分费用' : '医保类型未知，拆分按待确认处理' }}</div>
+        </el-card>
+        <el-card shadow="never" class="summary-card">
+          <div class="summary-label">医保报销金额</div>
+          <div class="summary-value">{{ splitMoneyText(splitSummary.reimbursableAmount) }}</div>
+          <div class="summary-foot">{{ splitSummary.reimbursableAmount == null ? '拆分确认后显示报销金额' : (hasPendingSplit ? '已拆分部分，待确认费用未计入' : '已拆分费用报销合计') }}</div>
+        </el-card>
+        <el-card shadow="never" class="summary-card">
+          <div class="summary-label">自付金额</div>
+          <div class="summary-value">{{ splitMoneyText(splitSummary.selfPayAmount) }}</div>
+          <div class="summary-foot">{{ splitSummary.selfPayAmount == null ? '拆分确认后显示自付金额' : (hasPendingSplit ? '已拆分部分，待确认费用未计入' : '已拆分费用自付合计') }}</div>
+        </el-card>
+        <el-card shadow="never" class="summary-card" :class="{ 'summary-card-warning': hasPendingSplit }">
+          <div class="summary-label">待确认拆分金额</div>
+          <div class="summary-value">{{ pendingSplitAmount == null ? '—' : `¥${moneyText(pendingSplitAmount)}` }}</div>
+          <div class="summary-foot">
+            {{ pendingSplitAmount == null ? '暂无费用拆分数据' : (hasPendingSplit ? (splitSummary.pendingCount > 0 ? `${splitSummary.pendingCount} 项费用拆分待确认，确认前不计入报销与自付` : '待确认费用确认前不计入报销与自付') : '费用已全部完成拆分') }}
+          </div>
+        </el-card>
+        <el-card shadow="never" class="summary-card">
           <div class="summary-label">结算与付款状态</div>
           <div class="summary-tags">
             <el-tag :type="statusTone(account?.settlementStatus)" size="small">
@@ -451,6 +536,15 @@ const { wardLabel, loadWardNames } = useWardNames()
       </div>
 
       <el-alert
+        v-if="hasPendingSplit"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="`有 ¥${moneyText(pendingSplitAmount)} 费用医保拆分待确认`"
+        description="待确认费用的自付与医保报销金额尚未确定，页面以「待确认」展示，不按 0 计算；确认拆分后刷新即可看到报销与自付明细。"
+      />
+
+      <el-alert
         type="info"
         show-icon
         :closable="false"
@@ -464,7 +558,7 @@ const { wardLabel, loadWardNames } = useWardNames()
             <span>出院门禁检查与流程操作</span>
             <el-space>
               <el-button
-                v-if="canInitiateDischarge"
+                v-if="canInitiateDischarge && !isReadOnly"
                 type="primary"
                 :disabled="!visibility.canInitiate || saving"
                 @click="openInitiate"
@@ -472,15 +566,15 @@ const { wardLabel, loadWardNames } = useWardNames()
                 发起出院流程
               </el-button>
               <el-button
-                v-if="canCompleteDischarge"
+                v-if="canCompleteDischarge && !isReadOnly"
                 type="success"
-                :disabled="!visibility.canComplete || saving"
+                :disabled="!visibility.canComplete || gateIssues.length > 0 || saving"
                 @click="completeOpen = true"
               >
                 完成出院
               </el-button>
               <el-button
-                v-if="canCancelDischarge"
+                v-if="canCancelDischarge && !isReadOnly"
                 type="warning"
                 plain
                 :disabled="!visibility.canCancel || saving"
@@ -510,39 +604,102 @@ const { wardLabel, loadWardNames } = useWardNames()
               {{ statusLabel(discharge.settlementStatus) }}
             </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="完成时间">{{ discharge.completedAt ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="完成时间">{{ fmtDateTime(discharge.completedAt) }}</el-descriptions-item>
           <el-descriptions-item label="撤销原因">{{ discharge.cancelReason ?? '—' }}</el-descriptions-item>
           <el-descriptions-item label="出院小结编号">{{ discharge.dischargeSummaryRecordId ?? '—' }}</el-descriptions-item>
         </el-descriptions>
         <el-empty v-else description="该患者尚未发起出院流程" :image-size="56" />
 
-        <div class="gate-list">
+        <el-alert
+          v-if="!isReadOnly && selectedEncounter && gateIssues.length > 0"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="暂不能完成出院，尚缺以下事项"
+          :description="gateIssues.map((issue) => issue.message).join('；')"
+          style="margin-top: 14px"
+        />
+        <div v-if="!isReadOnly" class="gate-list">
           <div class="gate-item">
-            <span class="gate-title">出院小结已签名/归档</span>
+            <span class="gate-title">出院小结签字</span>
             <el-tag :type="summarySigned ? 'success' : 'warning'" size="small">
-              {{ summarySigned ? '已满足' : '未满足' }}
+              {{ summaryGateLabel }}
             </el-tag>
-            <el-button link type="primary" @click="goEmr">前往电子病历处理</el-button>
+            <el-button v-if="!summarySigned" link type="primary" @click="goEmr">前往电子病历处理</el-button>
           </div>
           <div class="gate-item">
             <span class="gate-title">无待校对或执行中的活动医嘱</span>
             <el-tag :type="openOrderCount === 0 ? 'success' : 'warning'" size="small">
-              {{ openOrderCount === 0 ? '已满足' : `仍有 ${openOrderCount} 条` }}
+              {{ openOrderCount === 0 ? '已满足' : `仍有 ${openOrderCount} 条未停止` }}
             </el-tag>
-            <el-button link type="primary" @click="goOrders">前往住院医嘱 /orders 处理</el-button>
+            <el-button v-if="openOrderCount > 0" link type="primary" @click="goOrders">前往住院医嘱 /orders 处理</el-button>
           </div>
           <div class="gate-item">
-            <span class="gate-title">费用无待结或退款处理中项</span>
-            <el-tag :type="unbilledCount === 0 && refundPendingCount === 0 ? 'success' : 'warning'" size="small">
-              待结 {{ unbilledCount }} 项 / 退款处理中 {{ refundPendingCount }} 项
+            <span class="gate-title">费用结算</span>
+            <el-tag :type="unbilledCount === 0 && discharge?.settlementNo ? 'success' : 'warning'" size="small">
+              {{ settlementLabel }}
             </el-tag>
+            <span v-if="refundPendingCount > 0" class="meta">退款处理中 {{ refundPendingCount }} 项</span>
           </div>
           <div class="gate-item">
-            <span class="gate-title">实付复核</span>
-            <el-tag :type="statusTone(account?.payStatus)" size="small">
-              付款状态 {{ statusLabel(account?.payStatus) }}
+            <span class="gate-title">缴费</span>
+            <el-tag :type="paymentLabel.startsWith('已缴费') || paymentLabel.startsWith('零费用') ? 'success' : 'warning'" size="small">
+              {{ paymentLabel }}
             </el-tag>
             <span class="meta">缴费单 {{ discharge?.payOrderNo ?? account?.payOrderNo ?? '—' }}</span>
+          </div>
+        </div>
+      </el-card>
+
+      <el-card shadow="never" class="discharge-card">
+        <template #header>
+          <div class="card-head">
+            <span>费用分类与日费用构成</span>
+            <span class="meta">医保类型：{{ splitSummary.insuranceLabel }}</span>
+          </div>
+        </template>
+        <div class="split-breakdown-grid">
+          <div>
+            <div class="split-breakdown-title">费用分类明细</div>
+            <el-table :data="splitSummary.categories" empty-text="暂无费用分类">
+              <el-table-column label="费用分类" min-width="110">
+                <template #default="{ row }">
+                  {{ row.categoryLabel }}
+                  <el-tag v-if="row.hasPending" type="warning" size="small">含待确认</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="count" label="笔数" width="64" />
+              <el-table-column label="分类金额" width="110">
+                <template #default="{ row }">¥{{ moneyText(row.amount) }}</template>
+              </el-table-column>
+              <el-table-column label="自付" width="110">
+                <template #default="{ row }">{{ splitMoneyText(row.selfPayAmount) }}</template>
+              </el-table-column>
+              <el-table-column label="医保报销" width="110">
+                <template #default="{ row }">{{ splitMoneyText(row.reimbursableAmount) }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
+          <div>
+            <div class="split-breakdown-title">日费用构成</div>
+            <el-table :data="splitSummary.daily" empty-text="暂无日费用">
+              <el-table-column prop="chargeDate" label="计费日期" width="110" />
+              <el-table-column label="当日金额" min-width="130">
+                <template #default="{ row }">
+                  <div>¥{{ moneyText(row.amount) }}</div>
+                  <div class="daily-bar-track"><div class="daily-bar" :style="{ width: dailyBarWidth(row.amount) }" /></div>
+                </template>
+              </el-table-column>
+              <el-table-column label="自付" width="110">
+                <template #default="{ row }">{{ splitMoneyText(row.selfPayAmount) }}</template>
+              </el-table-column>
+              <el-table-column label="医保报销" width="110">
+                <template #default="{ row }">
+                  {{ splitMoneyText(row.reimbursableAmount) }}
+                  <el-tag v-if="row.hasPending" type="warning" size="small">含待确认</el-tag>
+                </template>
+              </el-table-column>
+            </el-table>
           </div>
         </div>
       </el-card>
@@ -553,7 +710,7 @@ const { wardLabel, loadWardNames } = useWardNames()
             <span>费用明细与结算批</span>
             <el-space>
               <el-button
-                v-if="canManageCharges"
+                v-if="canManageCharges && !isReadOnly"
                 type="primary"
                 plain
                 :disabled="!visibility.canGenerateCharges || saving"
@@ -562,7 +719,7 @@ const { wardLabel, loadWardNames } = useWardNames()
                 生成/重算费用
               </el-button>
               <el-button
-                v-if="canManageCharges"
+                v-if="canManageCharges && !isReadOnly"
                 type="primary"
                 :disabled="!visibility.canSubmitCharges || saving"
                 @click="openSubmit"
@@ -575,23 +732,39 @@ const { wardLabel, loadWardNames } = useWardNames()
 
         <el-table :data="charges" v-loading="loading" empty-text="暂无费用记录">
           <el-table-column prop="chargeDate" label="计费日期" width="120" />
-          <el-table-column label="费用项目" min-width="170">
+          <el-table-column label="费用项目" min-width="160">
             <template #default="{ row }">
               <div>{{ row.itemName }}</div>
-              <div class="meta">{{ labelOf(row.sourceType) }}</div>
             </template>
           </el-table-column>
-          <el-table-column prop="quantity" label="数量" width="86" />
-          <el-table-column prop="unit" label="单位" width="70" />
+          <el-table-column label="费用分类" width="100">
+            <template #default="{ row }">
+              <el-tag type="info" size="small">{{ chargeRowCategoryLabel(row) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="数量" width="86">
+            <template #default="{ row }">{{ row.quantity }} {{ row.unit }}</template>
+          </el-table-column>
           <el-table-column label="单价" width="100">
             <template #default="{ row }">¥{{ moneyText(row.unitPrice) }}</template>
           </el-table-column>
           <el-table-column label="金额" width="110">
             <template #default="{ row }">¥{{ moneyText(row.amount) }}</template>
           </el-table-column>
+          <el-table-column label="自付" width="110">
+            <template #default="{ row }">{{ chargeSplitMoneyText(row, 'selfPayAmount') }}</template>
+          </el-table-column>
+          <el-table-column label="医保报销" width="110">
+            <template #default="{ row }">{{ chargeSplitMoneyText(row, 'reimbursableAmount') }}</template>
+          </el-table-column>
           <el-table-column label="状态" width="120">
             <template #default="{ row }">
-              <el-tag :type="statusTone(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+              <div class="charge-status-tags">
+                <el-tag :type="statusTone(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+                <el-tag :type="isChargeSplitPending(row) ? 'warning' : 'success'" size="small">
+                  {{ chargeSplitStatusLabel(row) }}
+                </el-tag>
+              </div>
             </template>
           </el-table-column>
           <el-table-column label="结算批次" min-width="130">
@@ -603,7 +776,7 @@ const { wardLabel, loadWardNames } = useWardNames()
                 <el-button link type="primary" :disabled="saving" @click="openAdjust(row)">调整</el-button>
                 <el-button link type="warning" :disabled="saving" @click="openVoid(row)">作废</el-button>
               </template>
-              <span v-else class="meta">—</span>
+              <span v-else class="meta">{{ isReadOnly ? '只读' : '—' }}</span>
             </template>
           </el-table-column>
         </el-table>
@@ -636,7 +809,9 @@ const { wardLabel, loadWardNames } = useWardNames()
         type="warning"
         :closable="false"
         show-icon
-        title="服务端将重新核对支付单实付金额、出院子系统签名、活动医嘱与费用批次，任何门禁未满足都会以 50005 拒绝。"
+        :title="gateIssues.length > 0
+          ? `暂不能完成出院：${gateIssues.map((issue) => issue.message).join('；')}`
+          : '门禁已满足，服务端将重新核对缴费实付、出院小结签字、活动医嘱与费用结算状态。'"
         style="margin-bottom: 12px"
       />
       <el-input v-model="completeNote" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="出院核对备注（可选）" />
@@ -914,6 +1089,47 @@ const { wardLabel, loadWardNames } = useWardNames()
   word-break: break-all;
 }
 
+.summary-value-text {
+  font-size: 18px;
+}
+
+.summary-card-warning {
+  border-color: var(--el-color-warning-light-5, #f3d19e);
+}
+
+.split-breakdown-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.split-breakdown-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.daily-bar-track {
+  height: 5px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: var(--accent-soft, #e5e7eb);
+  overflow: hidden;
+}
+
+.daily-bar {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent, #409eff);
+}
+
+.charge-status-tags {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
 .gate-list {
   display: flex;
   flex-direction: column;
@@ -936,6 +1152,10 @@ const { wardLabel, loadWardNames } = useWardNames()
 @media (max-width: 1080px) {
   .summary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .split-breakdown-grid {
+    grid-template-columns: 1fr;
   }
 }
 

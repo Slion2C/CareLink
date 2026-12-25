@@ -11,6 +11,9 @@ import com.carelink.inpatient.application.discharge.DischargeModels.ChargeSubmit
 import com.carelink.inpatient.application.discharge.DischargeModels.GenerateChargeRequest;
 import com.carelink.inpatient.application.discharge.DischargeModels.SubmitChargeRequest;
 import com.carelink.inpatient.application.discharge.DischargeModels.VoidChargeRequest;
+import com.carelink.inpatient.application.bed.BedModels;
+import com.carelink.inpatient.application.nursing.CareLevelAssessmentService;
+import com.carelink.inpatient.application.nursing.NursingServiceCatalog;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
@@ -23,7 +26,9 @@ import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelAssessmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientDischargeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
@@ -32,7 +37,9 @@ import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelAssessmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientDischargeMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
@@ -51,6 +58,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -79,6 +87,8 @@ public class ChargeService {
     private final RoomMapper roomMapper;
     private final RoomTypeMapper roomTypeMapper;
     private final CareLevelMapper careLevelMapper;
+    private final CareLevelAssessmentMapper careLevelAssessmentMapper;
+    private final ExecutionTaskMapper taskMapper;
     private final BillingPort billingPort;
     private final NotificationPort notificationPort;
     private final StaffPort staffPort;
@@ -86,6 +96,7 @@ public class ChargeService {
     private final ObjectMapper objectMapper;
     private final SqlSession sqlSession;
     private final Clock clock;
+    private final InsuranceSplitService insuranceSplit;
     private final TransactionTemplate transactionTemplate;
 
     public ChargeService(
@@ -98,6 +109,8 @@ public class ChargeService {
             RoomMapper roomMapper,
             RoomTypeMapper roomTypeMapper,
             CareLevelMapper careLevelMapper,
+            CareLevelAssessmentMapper careLevelAssessmentMapper,
+            ExecutionTaskMapper taskMapper,
             BillingPort billingPort,
             NotificationPort notificationPort,
             StaffPort staffPort,
@@ -105,6 +118,7 @@ public class ChargeService {
             ObjectMapper objectMapper,
             SqlSession sqlSession,
             Clock clock,
+            InsuranceSplitService insuranceSplit,
             PlatformTransactionManager transactionManager
     ) {
         this.encounterMapper = encounterMapper;
@@ -116,6 +130,8 @@ public class ChargeService {
         this.roomMapper = roomMapper;
         this.roomTypeMapper = roomTypeMapper;
         this.careLevelMapper = careLevelMapper;
+        this.careLevelAssessmentMapper = careLevelAssessmentMapper;
+        this.taskMapper = taskMapper;
         this.billingPort = billingPort;
         this.notificationPort = notificationPort;
         this.staffPort = staffPort;
@@ -123,6 +139,7 @@ public class ChargeService {
         this.objectMapper = objectMapper;
         this.sqlSession = sqlSession;
         this.clock = clock;
+        this.insuranceSplit = insuranceSplit;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -130,6 +147,12 @@ public class ChargeService {
         AuthenticatedActor actor = ActorContext.requireStaff();
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
         assertWard(actor, encounter);
+        // 服务任务已跳过/取消的费用先作废退费再展示，避免已退服务仍显示待缴。
+        // 已出院患者只读查看结算明细：查询不得再同步改账。
+        if (DischargeRules.IN_HOSPITAL.equals(encounter.getStatus())) {
+            transactionTemplate.executeWithoutResult(
+                    tx -> syncServiceTaskRefunds(encounter.getId(), actorIdOrNull(actor)));
+        }
         int safePage = Math.max(page, 1);
         int safeSize = size < 1 ? 50 : Math.min(size, 200);
         LambdaQueryWrapper<InpatientChargeItemEntity> query = new LambdaQueryWrapper<InpatientChargeItemEntity>()
@@ -140,7 +163,8 @@ public class ChargeService {
             query.eq(InpatientChargeItemEntity::getStatus, status.trim());
         }
         Page<InpatientChargeItemEntity> result = chargeMapper.selectPage(new Page<>(safePage, safeSize), query);
-        List<ChargeItem> items = result.getRecords().stream().map(this::toItem).toList();
+        List<ChargeItem> items = result.getRecords().stream()
+                .map(row -> toItem(row, encounter.getInsuranceType())).toList();
         return PageResult.of(items, safePage, safeSize, result.getTotal());
     }
 
@@ -174,20 +198,17 @@ public class ChargeService {
         AuthenticatedActor actor = ActorContext.requireStaff();
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
         assertWard(actor, encounter);
+        // 已出院患者只读查看账户汇总：查询不得再同步改账。
+        if (DischargeRules.IN_HOSPITAL.equals(encounter.getStatus())) {
+            transactionTemplate.executeWithoutResult(
+                    tx -> syncServiceTaskRefunds(encounter.getId(), actorIdOrNull(actor)));
+        }
         List<InpatientChargeItemEntity> rows = chargeMapper.selectList(new LambdaQueryWrapper<InpatientChargeItemEntity>()
                 .eq(InpatientChargeItemEntity::getEncounterId, encounter.getId()));
-        BigDecimal occurred = BigDecimal.ZERO.setScale(2);
-        BigDecimal settled = BigDecimal.ZERO.setScale(2);
-        for (InpatientChargeItemEntity row : rows) {
-            if (row.getAmount() == null || DischargeRules.VOID.equals(row.getStatus())) {
-                continue;
-            }
-            BigDecimal amount = DischargeRules.money(row.getAmount());
-            occurred = occurred.add(amount);
-            if (DischargeRules.SETTLED.equals(row.getStatus())) {
-                settled = settled.add(amount);
-            }
-        }
+        // 非 VOID 行汇总；存量拆分列为空的行按当前规则即时补算，不写库。
+        InsuranceSplitService.Summary summary = insuranceSplit.summarize(rows, encounter.getInsuranceType());
+        BigDecimal occurred = summary.occurredAmount();
+        BigDecimal settled = summary.settledAmount();
         InpatientDischargeEntity discharge = findDischarge(encounter.getId());
         String settlementStatus = discharge == null || discharge.getSettlementStatus() == null
                 ? DischargeRules.UNSETTLED : discharge.getSettlementStatus();
@@ -195,13 +216,23 @@ public class ChargeService {
         String payStatus = null;
         String source = "LOCAL";
         if (discharge != null && discharge.getPayOrderNo() != null && !discharge.getPayOrderNo().isBlank()) {
-            PayOrderStatusView remote = callBilling(() -> billingPort.queryPayOrder(discharge.getPayOrderNo()));
-            if (remote == null) {
-                throw new DomainExceptions.ExternalServiceException("公共缴费服务不可用");
+            try {
+                PayOrderStatusView remote = callBilling(() -> billingPort.queryPayOrder(discharge.getPayOrderNo()));
+                if (remote == null) {
+                    throw new DomainExceptions.ExternalServiceException("公共缴费服务不可用");
+                }
+                payOrderNo = remote.payOrderNo();
+                payStatus = remote.status();
+                source = "LOCAL_WITH_PAYMENT";
+            } catch (RuntimeException ex) {
+                // 已出院只读查询：缴费单在公共端已不可查（如演示重启后模拟单丢失）时
+                // 仍返回本地结算汇总，缴费状态留空待核实，不让整页汇总不可查；
+                // 在院患者保持严格报错，避免掩盖未缴费状态。
+                if (!DischargeRules.DISCHARGED.equals(encounter.getStatus())) {
+                    throw ex;
+                }
+                payOrderNo = discharge.getPayOrderNo();
             }
-            payOrderNo = remote.payOrderNo();
-            payStatus = remote.status();
-            source = "LOCAL_WITH_PAYMENT";
         }
         return new AccountSummary(
                 text(encounter.getId()),
@@ -214,7 +245,13 @@ public class ChargeService {
                 payStatus,
                 source,
                 OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC),
-                null
+                null,
+                encounter.getInsuranceType(),
+                summary.selfPayAmount(),
+                summary.reimbursableAmount(),
+                summary.pendingSplitAmount(),
+                summary.categories(),
+                summary.daily()
         );
     }
 
@@ -233,7 +270,9 @@ public class ChargeService {
                 ? new AdjustChargeRequest(null, null, null, null, null) : request;
         DischargeRules.requireReason(body.reason());
         DischargeRules.requireVersion(body.version());
-        DischargeRules.requireAdjustable(body.quantity(), body.unitPrice(), body.amount());
+        // 入口只要求至少传一个可调字段并校验已传字段本身；缺失字段在 adjustLocked
+        // 读到现有行后反算补齐，再做完整勾稽校验。
+        DischargeRules.requireAdjustableProvided(body.quantity(), body.unitPrice(), body.amount());
         return idempotencyGuard.execute(actor.userId(), "charge.adjust", idempotencyKey, json(body), () ->
                 transactionTemplate.execute(status -> adjustLocked(chargeId, actor, body)));
     }
@@ -248,12 +287,35 @@ public class ChargeService {
         if (!DischargeRules.IN_HOSPITAL.equals(encounter.getStatus())) {
             throw new DomainExceptions.StateConflictException("只有在院患者可以生成日费");
         }
+        syncServiceTaskRefunds(encounterId, actorIdOrNull(actor));
         boolean force = Boolean.TRUE.equals(body.forceRecalculate());
         List<BedAssignmentEntity> assignments = assignmentMapper.selectList(new LambdaQueryWrapper<BedAssignmentEntity>()
                 .eq(BedAssignmentEntity::getEncounterId, encounterId)
                 .in(BedAssignmentEntity::getStatus, "ACTIVE", "RELEASED")
                 .last("FOR UPDATE"));
-        BigDecimal careFee = lookupCareFee(encounter.getCareLevelId());
+        // Phase 4 护理费按日分段：每一天取当日生效评估（effective_date <= day 的最新一条，
+        // 同日多条以 assessed_at/id 最新为准）的级别日费，sourceId 用当日级别 id；
+        // 无评估记录的日期回退 encounter.careLevelId。已提交/已结算行由 touchDaily
+        // 现有逻辑保护不改，未结算行 force 重算按新级别。
+        List<CareLevelAssessmentEntity> assessments = careLevelAssessmentMapper.selectList(
+                new LambdaQueryWrapper<CareLevelAssessmentEntity>()
+                        .eq(CareLevelAssessmentEntity::getEncounterId, encounterId)
+                        .orderByAsc(CareLevelAssessmentEntity::getEffectiveDate)
+                        .orderByAsc(CareLevelAssessmentEntity::getAssessedAt)
+                        .orderByAsc(CareLevelAssessmentEntity::getId));
+        // 计费即到期生效点：待生效评估到期后在此同步 encounter 当前级别；
+        // 未到期评估不提前同步，其生效日前的护理费回退级别也不得取未来级别。
+        CareLevelAssessmentEntity effectiveNow = CareLevelAssessmentService.latestEffectiveOnOrBefore(
+                assessments, LocalDate.now(clock.withZone(DischargeRules.BUSINESS_ZONE)));
+        if (effectiveNow != null && effectiveNow.getCareLevelId() != null
+                && !effectiveNow.getCareLevelId().equals(encounter.getCareLevelId())) {
+            encounter.setCareLevelId(effectiveNow.getCareLevelId());
+            encounter.setUpdatedBy(actorIdOrNull(actor));
+            if (encounterMapper.updateById(encounter) != 1) {
+                throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录版本已变化");
+            }
+        }
+        Map<Long, BigDecimal> careFeeByLevel = new java.util.HashMap<>();
         int generated = 0;
         BigDecimal total = BigDecimal.ZERO.setScale(2);
         List<ChargeItem> items = new ArrayList<>();
@@ -268,17 +330,20 @@ public class ChargeService {
                 if (touch.changed()) {
                     generated++;
                     total = total.add(touch.amount());
-                    items.add(toItem(touch.row()));
+                    items.add(toItem(touch.row(), encounter.getInsuranceType()));
                 }
             }
+            Long dayCareLevelId = careLevelForDay(assessments, day, encounter.getCareLevelId());
+            BigDecimal careFee = dayCareLevelId == null ? null
+                    : careFeeByLevel.computeIfAbsent(dayCareLevelId, this::lookupCareFee);
             if (careFee != null) {
                 ChargeTouch touch = touchDaily(encounter, actorId, now, day, force,
-                        DischargeRules.careChargeKey(encounterId, day), DischargeRules.CARE_DAILY, encounter.getCareLevelId(),
+                        DischargeRules.careChargeKey(encounterId, day), DischargeRules.CARE_DAILY, dayCareLevelId,
                         "CARE", "护理费", careFee);
                 if (touch.changed()) {
                     generated++;
                     total = total.add(touch.amount());
-                    items.add(toItem(touch.row()));
+                    items.add(toItem(touch.row(), encounter.getInsuranceType()));
                 }
             }
         }
@@ -289,6 +354,58 @@ public class ChargeService {
                 items,
                 OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC)
         );
+    }
+
+    /**
+     * 服务推荐任务未执行退费同步（问题 2）：任务 SKIPPED/CANCELLED/PATIENT_REFUSED
+     * 时其服务费用按 Phase 5 口径处理——UNBILLED 作废（VOID 不删行、汇总不计），
+     * 已提交/已结算不自动退、仅记录待人工（ChargeVoidPolicy）。
+     * 护理任务状态变更不在本服务事务内，故在费用列表/账户/生成/提交结算入口
+     * 同步，保证展示与结算前必退；重复同步幂等（VOID 行不再处理）。
+     * 调用方须在事务内。
+     */
+    private void syncServiceTaskRefunds(long encounterId, Long actorId) {
+        List<InpatientChargeItemEntity> charges = chargeMapper.selectList(
+                new LambdaQueryWrapper<InpatientChargeItemEntity>()
+                        .eq(InpatientChargeItemEntity::getEncounterId, encounterId)
+                        .eq(InpatientChargeItemEntity::getSourceType, NursingServiceCatalog.CHARGE_SOURCE_TYPE)
+                        .ne(InpatientChargeItemEntity::getStatus, DischargeRules.VOID)
+                        .last("FOR UPDATE"));
+        if (charges == null || charges.isEmpty()) {
+            return;
+        }
+        List<Long> taskIds = charges.stream()
+                .map(InpatientChargeItemEntity::getSourceId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (taskIds.isEmpty()) {
+            return;
+        }
+        List<ExecutionTaskEntity> tasks = taskMapper.selectList(new LambdaQueryWrapper<ExecutionTaskEntity>()
+                .in(ExecutionTaskEntity::getId, taskIds));
+        if (tasks == null || tasks.isEmpty()) {
+            return;
+        }
+        Map<Long, String> statusByTask = new java.util.HashMap<>();
+        for (ExecutionTaskEntity task : tasks) {
+            statusByTask.put(task.getId(), task.getStatus());
+        }
+        for (InpatientChargeItemEntity charge : charges) {
+            String taskStatus = statusByTask.get(charge.getSourceId());
+            String reason = switch (taskStatus == null ? "" : taskStatus) {
+                case "SKIPPED" -> "护理任务跳过未执行，作废该次服务费用";
+                case "CANCELLED" -> "护理任务已取消，作废该次服务费用";
+                case "PATIENT_REFUSED" -> "患者拒绝该次服务，作废该次服务费用";
+                default -> null;
+            };
+            if (reason == null) {
+                continue;
+            }
+            if (ChargeVoidPolicy.apply(charge, reason, actorId) != ChargeVoidPolicy.Outcome.UNCHANGED) {
+                touch(charge);
+            }
+        }
     }
 
     private ChargeTouch touchDaily(
@@ -321,20 +438,44 @@ public class ChargeService {
             row.setAmount(price);
             row.setChargeDate(day);
             row.setStatus(DischargeRules.UNBILLED);
-            row.setSelfPayFlag(0);
-            row.setReimbursableFlag(1);
+            // 目录分类 + 医保拆分：床位费取房型 dailyFee、护理费取护理等级 dailyFee（种子价）。
+            insuranceSplit.apply(row, encounter.getInsuranceType(),
+                    ChargeCatalog.classify(sourceType, itemCode, null));
             row.setCreatedBy(actorId);
             row.setUpdatedBy(actorId);
             chargeMapper.insert(row);
             return new ChargeTouch(true, price, row);
         }
-        if (!DischargeRules.UNBILLED.equals(existing.getStatus()) || !force) {
+        boolean voided = DischargeRules.VOID.equals(existing.getStatus());
+        // 非 force 的常规生成不触碰已存在行，尤其不复活被故意作废的日费；
+        // 已提交/已结算行即使 force 也不改。charge_key 唯一，恢复只能原行复活。
+        if (!force || (!DischargeRules.UNBILLED.equals(existing.getStatus()) && !voided)) {
             return new ChargeTouch(false, BigDecimal.ZERO.setScale(2), existing);
         }
+        if (voided) {
+            // force 重生成恢复作废行：回未结算并清掉作废/结算/缴费残留字段，
+            // 否则汇总仍排除该行或残留批次号污染后续提交。
+            existing.setStatus(DischargeRules.UNBILLED);
+            existing.setVoidReason(null);
+            existing.setSettlementNo(null);
+            existing.setPayOrderNo(null);
+            existing.setExternalBatchNo(null);
+            existing.setSubmittedAt(null);
+            existing.setSettledAt(null);
+        }
+        existing.setSourceType(sourceType);
+        existing.setSourceId(sourceId);
+        existing.setItemCode(itemCode);
+        existing.setItemName(itemName);
+        existing.setUnit(DischargeRules.UNIT_DAY);
+        existing.setChargeDate(day);
         existing.setUnitPrice(price);
         existing.setAmount(price);
         existing.setQuantity(DischargeRules.ONE_DAY);
+        insuranceSplit.apply(existing, encounter.getInsuranceType(),
+                ChargeCatalog.classify(sourceType, itemCode, null));
         existing.setUpdatedBy(actorId);
+        // version 乐观锁：updateById 带 @Version 条件，冲突抛版本冲突。
         touch(existing);
         return new ChargeTouch(true, price, existing);
     }
@@ -385,6 +526,8 @@ public class ChargeService {
         if (discharge == null || DischargeRules.COMPLETED.equals(discharge.getStatus()) || DischargeRules.CANCELLED.equals(discharge.getStatus())) {
             throw new DomainExceptions.StateConflictException("提交结算前必须先发起且未完成的出院流程");
         }
+        // 提交结算前最后同步：已跳过/取消的服务费用作废，不进结算批次。
+        syncServiceTaskRefunds(encounterId, actorIdOrNull(actor));
         List<InpatientChargeItemEntity> rows = chargeMapper.selectByEncounterForUpdate(encounterId);
         if (discharge.getSettlementNo() != null && !discharge.getSettlementNo().isBlank()) {
             return replayPrep(encounter, discharge, rows, payerId, payerUserId, requestedIds);
@@ -549,6 +692,14 @@ public class ChargeService {
         }
     }
 
+    /** 已出院患者结算明细只读：调整/作废在服务端拒绝，不只靠前端隐藏入口。 */
+    private void requireChargeMutable(InpatientEncounterEntity encounter, String action) {
+        if (!DischargeRules.IN_HOSPITAL.equals(encounter.getStatus())) {
+            throw new DomainExceptions.StateConflictException(
+                    "患者已出院，结算明细只读，不能" + action + "费用");
+        }
+    }
+
     private ChargeItem voidLocked(String chargeId, AuthenticatedActor actor, VoidChargeRequest body) {
         sqlSession.clearCache();
         InpatientChargeItemEntity peek = chargeMapper.selectById(parse(chargeId, "费用编号"));
@@ -563,6 +714,7 @@ public class ChargeService {
         }
         InpatientEncounterEntity encounter = lockEncounter(peek.getEncounterId());
         assertWard(actor, encounter);
+        requireChargeMutable(encounter, "作废");
         InpatientChargeItemEntity row = lockCharge(chargeId);
         if (!Objects.equals(row.getEncounterId(), peek.getEncounterId())) {
             throw new DomainExceptions.StateConflictException("费用所属住院已变化");
@@ -575,9 +727,12 @@ public class ChargeService {
         }
         row.setStatus(DischargeRules.VOID);
         row.setVoidReason(body.reason().trim());
+        // 作废只改状态不物理删除；拆分金额清零标 VOID（applyForRow 对 VOID 行清零，
+        // 不按原金额重算），汇总时 VOID 行不计入。
+        insuranceSplit.applyForRow(row, encounter.getInsuranceType());
         row.setUpdatedBy(actorId(actor));
         touch(row);
-        return toItem(row);
+        return toItem(row, encounter.getInsuranceType());
     }
 
     private ChargeItem adjustLocked(String chargeId, AuthenticatedActor actor, AdjustChargeRequest body) {
@@ -594,6 +749,7 @@ public class ChargeService {
         }
         InpatientEncounterEntity encounter = lockEncounter(peek.getEncounterId());
         assertWard(actor, encounter);
+        requireChargeMutable(encounter, "调整");
         InpatientChargeItemEntity row = lockCharge(chargeId);
         if (!Objects.equals(row.getEncounterId(), peek.getEncounterId())) {
             throw new DomainExceptions.StateConflictException("费用所属住院已变化");
@@ -604,12 +760,80 @@ public class ChargeService {
         if (!Objects.equals(row.getVersion(), body.version())) {
             throw DomainExceptions.ConcurrencyConflictException.versionConflict("费用版本已变化");
         }
-        row.setQuantity(body.quantity());
-        row.setUnitPrice(body.unitPrice());
-        row.setAmount(DischargeRules.money(body.amount()));
+        AdjustValues values = resolveAdjustValues(row, body);
+        row.setQuantity(values.quantity());
+        row.setUnitPrice(values.unitPrice());
+        row.setAmount(DischargeRules.money(values.amount()));
+        // 金额调整后按当前医保类型与目录分类重算拆分。
+        insuranceSplit.applyForRow(row, encounter.getInsuranceType());
         row.setUpdatedBy(actorId(actor));
         touch(row);
-        return toItem(chargeMapper.selectById(row.getId()));
+        return toItem(chargeMapper.selectById(row.getId()), encounter.getInsuranceType());
+    }
+
+    /**
+     * 费用调整三值补齐：只传一个时其余按现有行取值/反算，只传两个时反算第三个，
+     * 三个都传走严格勾稽（requireAdjustable）。反算单价/数量有精度上限，
+     * 与金额差超过一分时拒绝并提示同时传，避免静默改掉调用方给的金额。
+     */
+    private AdjustValues resolveAdjustValues(InpatientChargeItemEntity row, AdjustChargeRequest body) {
+        DischargeRules.requireAdjustableProvided(body.quantity(), body.unitPrice(), body.amount());
+        BigDecimal quantity = body.quantity() != null ? body.quantity() : row.getQuantity();
+        BigDecimal unitPrice = body.unitPrice() != null ? body.unitPrice() : row.getUnitPrice();
+        BigDecimal amount = body.amount();
+
+        if (body.quantity() != null && body.unitPrice() != null && body.amount() != null) {
+            DischargeRules.requireAdjustable(quantity, unitPrice, amount);
+            return new AdjustValues(quantity, unitPrice, amount);
+        }
+        if (amount == null) {
+            // 只传 quantity / unitPrice（或两者）：按补齐后的单价×数量算金额。
+            if (quantity == null || quantity.signum() <= 0) {
+                throw new DomainExceptions.ValidationException("现有费用数量无效，请同时传 quantity");
+            }
+            if (unitPrice == null || unitPrice.signum() < 0) {
+                throw new DomainExceptions.ValidationException("现有费用单价无效，请同时传 unitPrice");
+            }
+            amount = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
+            DischargeRules.requireAdjustable(quantity, unitPrice, amount);
+            return new AdjustValues(quantity, unitPrice, amount);
+        }
+        if (body.unitPrice() == null) {
+            // 传了 amount 未传 unitPrice：按数量（传入或现有）反算单价到分。
+            if (quantity == null || quantity.signum() <= 0) {
+                throw new DomainExceptions.ValidationException("现有费用数量无效，请同时传 quantity 与 amount");
+            }
+            unitPrice = amount.divide(quantity, 2, RoundingMode.HALF_UP);
+            DischargeRules.requireAdjustableValues(quantity, unitPrice, amount);
+            BigDecimal product = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
+            if (product.subtract(amount).abs().compareTo(new BigDecimal("0.01")) > 0) {
+                throw new DomainExceptions.ValidationException(
+                        "金额无法按数量反算单价（单价乘数量与金额差超过 0.01），请同时传 unitPrice 与 amount");
+            }
+            return new AdjustValues(quantity, unitPrice, amount);
+        }
+        // 传了 amount 与 unitPrice 未传 quantity：反算数量到三位小数。
+        if (unitPrice.signum() == 0) {
+            if (amount.signum() != 0) {
+                throw new DomainExceptions.ValidationException("单价为 0 时无法按金额反算数量，请同时传 quantity");
+            }
+            quantity = row.getQuantity();
+            if (quantity == null || quantity.signum() <= 0) {
+                throw new DomainExceptions.ValidationException("现有费用数量无效，请同时传 quantity");
+            }
+        } else {
+            quantity = amount.divide(unitPrice, 3, RoundingMode.HALF_UP);
+            BigDecimal product = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
+            if (product.subtract(amount).abs().compareTo(new BigDecimal("0.01")) > 0) {
+                throw new DomainExceptions.ValidationException(
+                        "金额无法按单价反算数量（单价乘数量与金额差超过 0.01），请同时传 quantity 与 amount");
+            }
+        }
+        DischargeRules.requireAdjustableValues(quantity, unitPrice, amount);
+        return new AdjustValues(quantity, unitPrice, amount);
+    }
+
+    private record AdjustValues(BigDecimal quantity, BigDecimal unitPrice, BigDecimal amount) {
     }
 
     private void assertNotStaffPayer(String payerUserId) {
@@ -656,7 +880,19 @@ public class ChargeService {
             return null;
         }
         BedEntity bed = bedMapper.selectById(chosen.getBedId());
-        if (bed == null || bed.getRoomId() == null) {
+        if (bed == null) {
+            return null;
+        }
+        // 床位费取价（问题 5）：临时加床优先按创建时定价 dailyFee 计费，
+        // 不再一律取所在病房房型标准价（如单人间 ¥200/日）；dailyFee 为空
+        // （无标记）或正式床回退房型标准价。口径见 BedModels.TemporaryBedFee。
+        boolean addedBed = bed.getAddedBed() != null && bed.getAddedBed() != 0;
+        BigDecimal temporaryFee = addedBed
+                ? BedModels.TemporaryBedFee.feeOf(bed.getRemark()) : null;
+        if (temporaryFee != null) {
+            return new BedFee(bed.getId(), temporaryFee);
+        }
+        if (bed.getRoomId() == null) {
             return null;
         }
         RoomEntity room = roomMapper.selectById(bed.getRoomId());
@@ -683,6 +919,23 @@ public class ChargeService {
             return false;
         }
         return candidate.getId() != null && current.getId() != null && candidate.getId() > current.getId();
+    }
+
+    /** 当日生效护理级别：评估按 effectiveDate/assessedAt/id 升序，取 effectiveDate <= day 的最后一条。 */
+    private static Long careLevelForDay(
+            List<CareLevelAssessmentEntity> assessments,
+            LocalDate day,
+            Long fallbackCareLevelId
+    ) {
+        Long chosen = null;
+        for (CareLevelAssessmentEntity assessment : assessments) {
+            if (assessment.getEffectiveDate() != null && !assessment.getEffectiveDate().isAfter(day)) {
+                chosen = assessment.getCareLevelId();
+            } else {
+                break;
+            }
+        }
+        return chosen == null ? fallbackCareLevelId : chosen;
     }
 
     private BigDecimal lookupCareFee(Long careLevelId) {
@@ -781,7 +1034,10 @@ public class ChargeService {
         }
     }
 
-    private ChargeItem toItem(InpatientChargeItemEntity row) {
+    private ChargeItem toItem(InpatientChargeItemEntity row, String insuranceType) {
+        // 存量拆分列为空时即时补算，保证旧数据展示与汇总口径一致（不写库）。
+        InsuranceSplitService.Resolved resolved = insuranceSplit.resolve(row, insuranceType);
+        InsuranceSplitService.Split split = resolved.split();
         return new ChargeItem(
                 text(row.getId()),
                 text(row.getEncounterId()),
@@ -799,9 +1055,16 @@ public class ChargeService {
                 row.getSettlementNo(),
                 row.getPayOrderNo(),
                 row.getVoidReason(),
-                row.getSelfPayFlag() != null && row.getSelfPayFlag() != 0,
-                row.getReimbursableFlag() == null || row.getReimbursableFlag() != 0,
-                row.getVersion()
+                split.selfPayFlag(),
+                split.reimbursableFlag(),
+                row.getVersion(),
+                resolved.category().name(),
+                resolved.category().label(),
+                split.selfPayAmount(),
+                split.reimbursableAmount(),
+                insuranceType,
+                split.splitStatus(),
+                split.splitRuleSource()
         );
     }
 
@@ -819,6 +1082,15 @@ public class ChargeService {
             return Long.parseLong(actor.userId());
         } catch (NumberFormatException ex) {
             throw new DomainExceptions.ValidationException("操作者编号必须为数字");
+        }
+    }
+
+    /** 退费同步的操作者留痕：非数字账号不阻断同步，updatedBy 留空。 */
+    private Long actorIdOrNull(AuthenticatedActor actor) {
+        try {
+            return Long.parseLong(actor.userId());
+        } catch (RuntimeException ex) {
+            return null;
         }
     }
 
