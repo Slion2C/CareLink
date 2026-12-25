@@ -239,6 +239,7 @@ public class DoctorIntentService {
         if (selected.isEmpty()) {
             throw new DomainExceptions.ValidationException("必须勾选至少一个动作");
         }
+        assertNoZeroPricedDuplicateDrafts(selected);
         ObjectNode result = writes.objectMapper.createObjectNode();
         var executed = result.putArray("executed");
         Long pathwayId = null;
@@ -278,7 +279,7 @@ public class DoctorIntentService {
     ) {
         // 落草稿前再剥一次途径前缀（overrides 可能带回「口服阿司匹林」），保证名称与目录价一致。
         String rawItemName = String.valueOf(action.parameters().getOrDefault("itemName", "未命名医嘱项"));
-        String strippedItemName = OrderDraftTextParser.stripRoutePrefix(rawItemName);
+        String strippedItemName = OrderDraftTextParser.stripActionPrefixes(rawItemName);
         String itemName = strippedItemName.isBlank() ? rawItemName : strippedItemName;
         String orderType = String.valueOf(action.parameters().getOrDefault("orderType", "STAT"));
         InpatientOrderEntity order = new InpatientOrderEntity();
@@ -649,6 +650,42 @@ public class DoctorIntentService {
     }
 
     /**
+     * 确认门禁：勾选草稿中存在同项目重复且含零价条目时拒绝确认落草稿，
+     * 避免零价重复草稿（如旧解析「复查尿常规」¥0 +「尿常规」有价）双双落库后重复校对计费。
+     * 解析阶段已去重合并，此处兜底存量意图与 overrides 改名/改价造成的重复。
+     */
+    public static void assertNoZeroPricedDuplicateDrafts(List<IntentAction> selected) {
+        List<IntentAction> drafts = new ArrayList<>();
+        List<BigDecimal> originalPrices = new ArrayList<>();
+        for (IntentAction action : selected) {
+            if (!"CREATE_ORDER_DRAFT".equals(action.type())) {
+                continue;
+            }
+            Map<String, Object> parameters = new LinkedHashMap<>(
+                    action.parameters() == null ? Map.of() : action.parameters());
+            // 零价判定看回填前原价：存量意图「复查尿常规」¥0 若先回填目录价会掩盖重复零价。
+            originalPrices.add(priceParam(parameters.get("unitPrice")));
+            enrichPrice(parameters);
+            drafts.add(new IntentAction(action.actionId(), action.type(), action.label(),
+                    action.confidence(), action.requiresConfirmation(), action.evidence(), parameters));
+        }
+        for (int i = 0; i < drafts.size(); i++) {
+            for (int j = i + 1; j < drafts.size(); j++) {
+                if (!isSameOrderDraft(drafts.get(i), drafts.get(j))) {
+                    continue;
+                }
+                BigDecimal left = originalPrices.get(i);
+                BigDecimal right = originalPrices.get(j);
+                if (left == null || left.signum() <= 0 || right == null || right.signum() <= 0) {
+                    throw new DomainExceptions.ValidationException(
+                            "含零价重复草稿（" + textParam(drafts.get(j).parameters().get("itemName"))
+                                    + "），请取消勾选零价重复项后再确认，避免重复计费");
+                }
+            }
+        }
+    }
+
+    /**
      * 批量医嘱草稿去重合并（规则解析 + 真实模型重复拆分的兜底）。
      *
      * <p>判定规则：两条 CREATE_ORDER_DRAFT 同时满足以下两条才算同一条医嘱、合并为一：
@@ -776,7 +813,7 @@ public class DoctorIntentService {
                 && "STAT".equals(textParam(parameters.get("orderType")))) {
             parameters.put("orderType", "LONG");
         }
-        String itemName = OrderDraftTextParser.stripRoutePrefix(textParam(parameters.get("itemName")));
+        String itemName = OrderDraftTextParser.stripActionPrefixes(textParam(parameters.get("itemName")));
         if (!itemName.isBlank()) {
             parameters.put("itemName", itemName);
         }
@@ -827,7 +864,7 @@ public class DoctorIntentService {
      */
     private static void enrichPrice(Map<String, Object> parameters) {
         String rawName = String.valueOf(parameters.getOrDefault("itemName", ""));
-        String itemName = OrderDraftTextParser.stripRoutePrefix(rawName);
+        String itemName = OrderDraftTextParser.stripActionPrefixes(rawName);
         if (!itemName.isBlank()) {
             parameters.put("itemName", itemName);
         }
@@ -846,6 +883,8 @@ public class DoctorIntentService {
             return;
         }
         parameters.put("priceMatched", true);
+        // 目录项目类型为准：「复查尿常规」规则判 EXAM、目录为 LAB，不对齐会让去重因类型冲突判异。
+        parameters.put("itemType", catalog.itemType());
         parameters.put("unitPrice", catalog.unitPrice());
         parameters.put("unit", catalog.unit());
         parameters.put("itemCode", catalog.itemCode());

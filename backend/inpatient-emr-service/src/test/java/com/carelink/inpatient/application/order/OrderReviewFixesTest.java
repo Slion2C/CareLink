@@ -250,6 +250,48 @@ class OrderReviewFixesTest {
     }
 
     @Test
+    @DisplayName("青霉素重度过敏开阿莫西林/头孢曲松：β-内酰胺交叉硬拦截，带确认理由也不放行")
+    void severeBetaLactamCrossHardBlocksVerify() throws Exception {
+        for (String[] drug : new String[][]{
+                {"R2AMOX", "841", "阿莫西林胶囊 0.25g"},
+                {"R2CRO", "842", "注射用头孢曲松钠 2g"}}) {
+            Prepared prepared = prepare(drug[0], drug[1], drug[2], "idem-t3a-" + drug[0].toLowerCase());
+            // 种子过敏单 startTime 为空的存量形态：拦截结论先于开始时间校验。
+            jdbcTemplate.update("UPDATE inpatient_order SET start_time = NULL WHERE id = ?", prepared.orderKey);
+            OrderCommandService local = service(
+                    allergies(profile("HAS_ALLERGY", allergen("青霉素", "CONFIRMED", "SEVERE"))),
+                    staffPort, notificationPort);
+            InpatientException[] caught = new InpatientException[1];
+            runAs("2010", RoleCode.HEAD_NURSE, () -> assertThatThrownBy(() -> local.verify(
+                    prepared.orderId, "idem-t3a-" + drug[0].toLowerCase() + "-ver",
+                    new VersionedActionRequest(prepared.version, "已与医生核实")))
+                    .isInstanceOf(InpatientException.class)
+                    .satisfies(error -> caught[0] = (InpatientException) error));
+            assertThat(caught[0].getMessage()).contains("过敏硬拦截").contains("β-内酰胺");
+            assertStillPending(prepared);
+        }
+    }
+
+    @Test
+    @DisplayName("中度过敏交叉警告：无确认理由拒绝，填理由后校对通过")
+    void moderateCrossRequiresConfirmationReason() throws Exception {
+        Prepared prepared = prepare("R2MOD", "843", "注射用头孢曲松钠 2g", "idem-t3a-r2mod");
+        OrderCommandService local = service(
+                allergies(profile("HAS_ALLERGY", allergen("青霉素", "CONFIRMED", "MODERATE"))),
+                staffPort, notificationPort);
+
+        InpatientException error = assertVerifyRejected(local, prepared, "idem-t3a-r2mod-ver1");
+        assertThat(error.getMessage()).contains("过敏交叉警告").contains("请填写确认理由");
+        assertStillPending(prepared);
+
+        runAs("2010", RoleCode.HEAD_NURSE, () -> {
+            Order saved = local.verify(prepared.orderId, "idem-t3a-r2mod-ver2",
+                    new VersionedActionRequest(prepared.version, "已与开立医生核实，皮试阴性"));
+            assertThat(saved.status()).isEqualTo("ACTIVE");
+        });
+    }
+
+    @Test
     @DisplayName("非数字护士档案在校对前返回 403/50003")
     void nonNumericNurseIdIsForbidden() throws Exception {
         Prepared prepared = prepare("R2NID", "827", "氯化钠注射液", "idem-t3a-r2-nid");
@@ -605,6 +647,10 @@ class OrderReviewFixesTest {
 
     private static AllergyItem allergen(String name, String status) {
         return new AllergyItem("ALG-R2", "DRUG", name, "皮疹", "MODERATE", "CLINICAL", status);
+    }
+
+    private static AllergyItem allergen(String name, String status, String severity) {
+        return new AllergyItem("ALG-R2", "DRUG", name, "皮疹", severity, "CLINICAL", status);
     }
 
     private void deleteApplication(long applicationId) {

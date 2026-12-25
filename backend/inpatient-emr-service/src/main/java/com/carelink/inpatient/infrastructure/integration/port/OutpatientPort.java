@@ -39,6 +39,16 @@ public interface OutpatientPort {
     OutpatientCallView skipPatient(String registrationId, String doctorId, String reason, String idempotencyKey);
 
     /**
+     * N-07 过号恢复：SKIPPED → CHECKED_IN 回到候诊队列。
+     * 口径：排到当前候诊队尾（新 queueNo = 同医生当日现有最大 queueNo + 1，
+     * 无其他候诊时保留原号），避免插队影响已候诊患者；恢复后由医生叫号/重呼。
+     * 本地队列状态机实现，余组无对应接口，不同步（挂号本身仍为已签到）。
+     */
+    default OutpatientCallView restoreSkipped(String registrationId, String doctorId, String idempotencyKey) {
+        throw new UnsupportedOperationException("当前适配器未实现过号恢复");
+    }
+
+    /**
      * N-06 完成接诊：本地置 VISITED 释放叫号位，joint 同步余组 R021，
      * 同步失败降级本地不阻断；重复调用幂等并重试未成功的同步。
      */
@@ -103,10 +113,22 @@ public interface OutpatientPort {
             String doctorId,
             LocalDate visitDate,
             OutpatientCallView currentCall,
-            List<OutpatientCallView> waiting
+            List<OutpatientCallView> waiting,
+            List<OutpatientCallView> skipped
     ) {
         public OutpatientCallQueueView {
             waiting = waiting == null ? List.of() : List.copyOf(waiting);
+            skipped = skipped == null ? List.of() : List.copyOf(skipped);
+        }
+
+        /** 兼容旧构造：无过号列表时 skipped 为空。 */
+        public OutpatientCallQueueView(
+                String doctorId,
+                LocalDate visitDate,
+                OutpatientCallView currentCall,
+                List<OutpatientCallView> waiting
+        ) {
+            this(doctorId, visitDate, currentCall, waiting, List.of());
         }
     }
 }

@@ -108,8 +108,14 @@ export function submitOrder(orderId: string, version: number, idempotencyKey: st
   return apiPost<Order>(`/orders/${orderId}/submit`, { version }, idempotencyKey)
 }
 
-export function verifyOrder(orderId: string, version: number, idempotencyKey: string): Promise<Order> {
-  return apiPost<Order>(`/orders/${orderId}/verify`, { version }, idempotencyKey)
+export function verifyOrder(
+  orderId: string,
+  version: number,
+  idempotencyKey: string,
+  comment?: string,
+): Promise<Order> {
+  // comment 为过敏交叉警告（中/轻度）的确认理由；重度硬拦截传了也不放行。
+  return apiPost<Order>(`/orders/${orderId}/verify`, { version, comment }, idempotencyKey)
 }
 
 export function rejectOrder(orderId: string, reason: string, version: number, idempotencyKey: string): Promise<Order> {

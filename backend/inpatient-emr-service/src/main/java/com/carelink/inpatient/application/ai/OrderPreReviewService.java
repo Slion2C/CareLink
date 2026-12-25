@@ -3,6 +3,7 @@ package com.carelink.inpatient.application.ai;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.ai.AiModels.AiRecommendation;
 import com.carelink.inpatient.application.ai.AiModels.OrderPreReviewRequest;
+import com.carelink.inpatient.application.allergy.AllergyCrossCheck;
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.PersistenceFailures;
@@ -284,7 +285,8 @@ public class OrderPreReviewService {
                     continue;
                 }
                 for (OrderItemEntity item : items) {
-                    if (overlaps(item.getItemName(), allergy.allergenName()) || overlaps(item.getItemCode(), allergy.allergenName())) {
+                    if (AllergyCrossCheck.conflicts(item.getItemName(), allergy.allergenName())
+                            || AllergyCrossCheck.conflicts(item.getItemCode(), allergy.allergenName())) {
                         boolean confirmed = AllergyStatusText.isConfirmed(allergy.status());
                         builder.append(confirmed ? "过敏原" : "待核过敏原").append(allergy.allergenName());
                         if (!confirmed) {
@@ -330,14 +332,6 @@ public class OrderPreReviewService {
         return !SKIPPED.contains(status.trim().toUpperCase(Locale.ROOT));
     }
 
-    private static boolean overlaps(String left, String right) {
-        if (left == null || right == null) {
-            return false;
-        }
-        String a = left.trim().toLowerCase(Locale.ROOT);
-        String b = right.trim().toLowerCase(Locale.ROOT);
-        return !a.isEmpty() && !b.isEmpty() && (a.contains(b) || b.contains(a));
-    }
 
     private void assertScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         String wardCode = null;

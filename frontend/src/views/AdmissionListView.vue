@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { fmtDateTime } from '@/utils/labels'
+import { fmtDateTime, labelOf, recommendationEngineLabel } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
@@ -561,11 +561,11 @@ async function cancel(row: AdmissionApplication) {
       <el-table-column prop="patientId" label="患者" width="110" />
       <el-table-column prop="applyNo" label="申请号" min-width="160" />
       <el-table-column label="来源" width="120">
-        <template #default="{ row }">{{ SOURCE_LABELS[row.sourceType] || row.sourceType }}</template>
+        <template #default="{ row }">{{ SOURCE_LABELS[row.sourceType] || labelOf(row.sourceType) }}</template>
       </el-table-column>
       <el-table-column prop="status" label="状态" width="120">
         <template #default="{ row }">
-          <el-tag :type="row.status === 'ADMITTED' ? 'success' : row.status === 'SUBMITTED' ? 'warning' : row.status === 'REJECTED' || row.status === 'CANCELLED' ? 'danger' : 'info'">{{ STATUS_LABELS[row.status] || row.status }}</el-tag>
+          <el-tag :type="row.status === 'ADMITTED' ? 'success' : row.status === 'SUBMITTED' ? 'warning' : row.status === 'REJECTED' || row.status === 'CANCELLED' ? 'danger' : 'info'">{{ STATUS_LABELS[row.status] || labelOf(row.status) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="admissionReason" label="入院理由" min-width="180" />
@@ -703,7 +703,7 @@ async function cancel(row: AdmissionApplication) {
         <template v-if="recommendation">
           <div class="recommend-head">
             <h4>推荐床位</h4>
-            <span class="hint">引擎 {{ recommendation.engine }} · 有效期至 {{ fmtTime(recommendation.expiresAt) }}</span>
+            <span class="hint">排序来源 {{ recommendationEngineLabel(recommendation.engine) }} · 有效期至 {{ fmtTime(recommendation.expiresAt) }}</span>
           </div>
           <div v-if="bedCandidates.length" class="candidate-list">
             <button
@@ -716,9 +716,9 @@ async function cancel(row: AdmissionApplication) {
             >
               <span class="candidate-rank">#{{ bed.rank }}</span>
               <span class="candidate-main">
-                <strong>{{ bed.wardId }} 病区 · {{ bed.roomNo }} 房 · {{ bed.bedCode }} 床</strong>
+                <strong>病区 {{ bed.wardId }} · {{ bed.roomNo }} 房 · {{ bed.bedCode }} 床</strong>
                 <span class="candidate-meta">
-                  {{ bed.roomType || '标准房型' }} · 预估日费 {{ bed.estimatedDailyFee != null ? `¥${Number(bed.estimatedDailyFee).toFixed(2)}` : '—' }} · 评分 {{ bed.score }}
+                  {{ bed.roomType ? labelOf(bed.roomType) : '标准房型' }} · 预估日费 {{ bed.estimatedDailyFee != null ? `¥${Number(bed.estimatedDailyFee).toFixed(2)}` : '—' }} · 评分 {{ bed.score }}
                 </span>
                 <span class="candidate-reasons">{{ (bed.reasons || []).join('；') }}</span>
               </span>
@@ -729,7 +729,7 @@ async function cancel(row: AdmissionApplication) {
               <p class="hint">可前往床位看板创建临时加床，或使用“仅接收，稍后分床 / 仅指派医生”继续。</p>
               <p v-if="temporaryBedOptions?.allowed" class="hint">
                 {{ temporaryBedOptions.overLimitRequiresChief
-                  ? '临时加床已达/将超上限：需由主任医师（CHIEF）审批并确认接收。'
+                  ? '临时加床已达/将超上限：需由主任医师审批并确认接收。'
                   : '允许临时加床：护士长可直接操作，超上限时需主任医师确认接收。' }}
               </p>
               <p v-else class="hint">当前科室病区暂无可用病房，无法新增临时加床，请联系管理员。</p>

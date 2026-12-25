@@ -40,6 +40,7 @@ public final class ClinicalSafetyModels {
     public record HandoverItem(
             String encounterId,
             String inpatientNo,
+            String patientName,
             String bedCode,
             String situation,
             String background,

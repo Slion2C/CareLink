@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { fmtDateTime } from '@/utils/labels'
+import { fmtDateTime, labelOf, sanitizeDisplayText } from '@/utils/labels'
 import dayjs from 'dayjs'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
@@ -146,16 +146,14 @@ function openEmrDraft(alert: CriticalValueAlert) {
 }
 
 function flagLabel(flag: string): string {
-  if (flag === 'ALLERGY_UNKNOWN') return '过敏史未知'
-  if (flag === 'ALLERGY_UNAVAILABLE') return '过敏史未获取'
-  return flag
+  return labelOf(flag)
 }
 
 function statusLabel(status: string): string {
   if (status === 'UNACKED') return '待签收'
   if (status === 'ACKED') return '已签收'
   if (status === 'CLOSED') return '已闭环'
-  return status
+  return labelOf(status)
 }
 
 function statusTagType(status: string): 'danger' | 'warning' | 'success' | 'info' {
@@ -169,7 +167,7 @@ function shiftLabel(code: string): string {
   if (code === 'DAY') return '白班'
   if (code === 'EVENING') return '小夜班'
   if (code === 'NIGHT') return '大夜班'
-  return code
+  return labelOf(code)
 }
 </script>
 
@@ -209,9 +207,7 @@ function shiftLabel(code: string): string {
     >
       <template #title>
         危急值 {{ lastAcked.alertNo }} 已签收，自动生成病程草稿
-        <el-tag v-if="lastAcked.linkedEmrRecordId" type="success" size="small" style="margin-left: 8px">
-          病程记录 ID：{{ lastAcked.linkedEmrRecordId }}
-        </el-tag>
+        <el-tag v-if="lastAcked.linkedEmrRecordId" type="success" size="small" style="margin-left: 8px">已生成病程草稿</el-tag>
         <el-button
           v-if="lastAcked.linkedEmrRecordId"
           link
@@ -244,15 +240,15 @@ function shiftLabel(code: string): string {
             <el-option label="已闭环" value="CLOSED" />
           </el-select>
           <el-select v-model="criticalFilter.sourceType" clearable placeholder="来源" style="width: 130px" @change="reloadAlerts">
-            <el-option label="LIS" value="LIS" />
-            <el-option label="PACS" value="PACS" />
+            <el-option label="检验" value="LIS" />
+            <el-option label="影像" value="PACS" />
           </el-select>
           <el-button type="primary" @click="reloadAlerts">刷新队列</el-button>
         </div>
         <el-table v-loading="safety.loadingAlerts.value" :data="safety.alerts.value" row-key="alertId" empty-text="本病区暂无危急值上报">
           <el-table-column prop="bedCode" label="床位" width="90" />
           <el-table-column prop="inpatientNo" label="住院号" width="150" />
-          <el-table-column prop="sourceType" label="来源" width="80" />
+          <el-table-column label="来源" width="80"><template #default="{ row }">{{ row.sourceType === 'LIS' ? '检验' : row.sourceType === 'PACS' ? '影像' : labelOf(row.sourceType) }}</template></el-table-column>
           <el-table-column label="危急值项目" min-width="190">
             <template #default="{ row }">
               <span>{{ row.itemName }}</span>
@@ -272,7 +268,7 @@ function shiftLabel(code: string): string {
             <template #default="{ row }">
               <div v-if="row.actionNote">{{ row.actionNote }}</div>
               <div v-if="row.handledAt" class="safety__muted">处置时间：{{ fmtDateTime(row.handledAt) }}</div>
-              <div v-if="row.linkedEmrRecordId" class="safety__muted">病程 ID：{{ row.linkedEmrRecordId }}</div>
+              <div v-if="row.linkedEmrRecordId" class="safety__muted">已生成病程草稿</div>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="130">
@@ -326,7 +322,7 @@ function shiftLabel(code: string): string {
             >
               <template #header>
                 <div class="safety__card-head">
-                  <strong>{{ item.bedCode || '床位待定' }} · {{ item.inpatientNo }}</strong>
+                  <strong>{{ item.bedCode ? `${item.bedCode}床` : '床位待定' }} · {{ item.patientName || '姓名未记录' }} · {{ item.inpatientNo }}</strong>
                   <div class="safety__tags">
                     <el-tag
                       v-for="flag in item.highRiskFlags"
@@ -343,7 +339,7 @@ function shiftLabel(code: string): string {
                       effect="dark"
                       size="small"
                     >
-                      {{ warning }}
+                      {{ sanitizeDisplayText(warning) }}
                     </el-tag>
                   </div>
                 </div>
@@ -352,35 +348,35 @@ function shiftLabel(code: string): string {
                 <div class="sbar__row">
                   <span class="sbar__label">S 现状</span>
                   <span :class="{ 'safety__warning-text': isAllergyWarningText(item.situation) }">
-                    {{ item.situation }}
+                    {{ sanitizeDisplayText(item.situation) }}
                   </span>
                 </div>
                 <div class="sbar__row">
                   <span class="sbar__label">B 背景</span>
                   <span :class="{ 'safety__warning-text': isAllergyWarningText(item.background) }">
-                    {{ item.background }}
+                    {{ sanitizeDisplayText(item.background) }}
                   </span>
                 </div>
                 <div class="sbar__row">
                   <span class="sbar__label">A 评估</span>
-                  <span>{{ item.assessment }}</span>
+                  <span>{{ sanitizeDisplayText(item.assessment) }}</span>
                 </div>
                 <div class="sbar__row">
                   <span class="sbar__label">R 建议</span>
-                  <span>{{ item.recommendation }}</span>
+                  <span>{{ sanitizeDisplayText(item.recommendation) }}</span>
                 </div>
               </div>
               <div class="safety__section">
                 <span class="safety__section-title">待办任务</span>
                 <el-tag v-for="task in item.pendingTasks" :key="task" type="warning" size="small" style="margin: 2px 4px 2px 0">
-                  {{ task }}
+                  {{ sanitizeDisplayText(task) }}
                 </el-tag>
                 <span v-if="item.pendingTasks.length === 0" class="safety__muted">无</span>
               </div>
               <div class="safety__section">
                 <span class="safety__section-title">告警</span>
                 <el-tag v-for="alert in item.alerts" :key="alert" type="danger" size="small" style="margin: 2px 4px 2px 0">
-                  {{ alert }}
+                  {{ sanitizeDisplayText(alert) }}
                 </el-tag>
                 <span v-if="item.alerts.length === 0" class="safety__muted">无</span>
               </div>

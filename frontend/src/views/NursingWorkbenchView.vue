@@ -297,7 +297,7 @@ async function confirmSkip() {
       <el-input
         v-if="!selfOnly"
         v-model="nursing.filters.nurseId"
-        placeholder="责任护士 ID"
+        placeholder="责任护士编号"
         style="width: 160px"
         @change="applyFilter"
       />
@@ -344,7 +344,7 @@ async function confirmSkip() {
       <el-form label-width="96px">
         <el-form-item label="AI 推荐">
           <div v-loading="recommendLoading" class="assign-recommend">
-            <p v-if="!recommendLoading && recommendCandidates.length === 0" class="assign-recommend__empty">暂无工作量数据，可手动填写护士 ID</p>
+            <p v-if="!recommendLoading && recommendCandidates.length === 0" class="assign-recommend__empty">暂无工作量数据，可手动填写护士编号</p>
             <button
               v-for="(candidate, index) in recommendCandidates"
               :key="candidate.nurseId"
@@ -353,13 +353,13 @@ async function confirmSkip() {
               :class="{ 'is-active': nurseId === candidate.nurseId }"
               @click="nurseId = candidate.nurseId"
             >
-              <strong>{{ index + 1 }}. {{ candidate.nurseName || '护士' }}（{{ candidate.nurseId }}）</strong>
+              <strong>{{ index + 1 }}. {{ candidate.nurseName || '护士' }}</strong>
               <span>待执行 {{ candidate.taskPending }} · 已完成 {{ candidate.taskCompleted }} · 点数 {{ candidate.workloadPoints }}</span>
               <span>{{ candidate.reasons.join('；') }}</span>
             </button>
           </div>
         </el-form-item>
-        <el-form-item label="护士 ID">
+        <el-form-item label="护士编号">
           <el-input v-model="nurseId" />
         </el-form-item>
         <el-form-item label="班次">
@@ -393,7 +393,7 @@ async function confirmSkip() {
           <el-checkbox v-model="pdaChecked">已在床旁核对</el-checkbox>
         </el-form-item>
         <el-form-item v-if="activeTask?.highRisk && (outcome === 'COMPLETED' || outcome === 'PARTIAL')" label="第二核对护士">
-          <el-input v-model="doubleCheckBy" placeholder="高危任务填写另一名护士 ID" />
+          <el-input v-model="doubleCheckBy" placeholder="高危任务填写另一名护士编号" />
         </el-form-item>
         <el-form-item label="说明">
           <el-input v-model="note" type="textarea" maxlength="1000" />

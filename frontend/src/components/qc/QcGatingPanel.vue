@@ -256,7 +256,7 @@ defineExpose({ refresh })
           <tr v-for="row in visibleRows" :key="row.recordId">
             <td>
               <strong class="calm-mono">{{ row.inpatientNo }}</strong>
-              <span class="qc-cell-sub">患者 {{ row.patientId }} · {{ bedLabelOf(row) }}</span>
+              <span class="qc-cell-sub">患者编号 {{ row.patientId }} · {{ bedLabelOf(row) }}</span>
               <span v-if="bedInfo?.[row.encounterId]?.wardLabel" class="qc-cell-sub">
                 {{ bedInfo[row.encounterId].wardLabel }}
               </span>

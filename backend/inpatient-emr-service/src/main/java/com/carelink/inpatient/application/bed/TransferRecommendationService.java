@@ -248,7 +248,9 @@ public class TransferRecommendationService {
         Draft draft = new Draft(bed, room, ward, type);
         draft.sameDepartment = Objects.equals(ward.getDepartmentId(), encounter.getAdmittingDepartmentId());
         draft.sameWard = currentWard != null && Objects.equals(ward.getId(), currentWard.getId());
-        draft.fee = type == null ? null : money(type.getDailyFee());
+        // 候选日费按实际床位定价：加床优先其创建时 dailyFee 标记价，正式床/无标记回退房型标准价。
+        draft.fee = BedModels.TemporaryBedFee.resolveDailyFee(
+                flag(bed.getAddedBed()), bed.getRemark(), type == null ? null : type.getDailyFee());
         draft.delta = draft.fee == null || currentFee == null ? null
                 : draft.fee.subtract(currentFee).setScale(2, RoundingMode.HALF_UP);
         draft.requiresChiefApproval = overflowBed(bed);
@@ -602,7 +604,11 @@ public class TransferRecommendationService {
         RoomEntity room = bed == null || bed.getRoomId() == null ? null : roomMapper.selectById(bed.getRoomId());
         RoomTypeEntity type = room == null || room.getRoomTypeId() == null
                 ? null : roomTypeMapper.selectById(room.getRoomTypeId());
-        return type == null ? null : money(type.getDailyFee());
+        // 当前日费同样按实际床位定价（当前住加床时取加床 dailyFee，而非房型标准价）。
+        return BedModels.TemporaryBedFee.resolveDailyFee(
+                bed != null && flag(bed.getAddedBed()),
+                bed == null ? null : bed.getRemark(),
+                type == null ? null : type.getDailyFee());
     }
 
     private Map<Long, String> occupantGenderByRoom(Long currentEncounterId) {

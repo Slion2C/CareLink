@@ -176,13 +176,10 @@ export function useOrders() {
     )
   }
 
-  async function verifyOrder(order: Order) {
-    return writeOrder(verifyBag, { orderId: order.orderId, version: order.version, action: 'verify' }, () =>
-      orderApi.verifyOrder(order.orderId, order.version, stableWriteKey(verifyBag, {
-        orderId: order.orderId,
-        version: order.version,
-        action: 'verify',
-      })),
+  async function verifyOrder(order: Order, comment?: string) {
+    const payload = { orderId: order.orderId, version: order.version, action: 'verify', comment: comment ?? '' }
+    return writeOrder(verifyBag, payload, () =>
+      orderApi.verifyOrder(order.orderId, order.version, stableWriteKey(verifyBag, payload), comment),
     )
   }
 

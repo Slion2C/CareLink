@@ -30,6 +30,7 @@ export interface CriticalValueAckRequest {
 export interface HandoverItem {
   encounterId: string
   inpatientNo: string
+  patientName: string | null
   bedCode: string | null
   situation: string
   background: string

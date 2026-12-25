@@ -195,7 +195,7 @@ async function checkInPrescription(row: PrescriptionView) {
     if (props.registrationId !== contextRegistrationId) {
       return
     }
-    ElMessage.success(`药房签到成功：${view.checkInStatus}`)
+    ElMessage.success(`药房签到成功：${statusLabel(view.checkInStatus)}`)
     await loadByRegistration()
   } catch {
     ElMessage.error(props.station.errorMessage.value || '药房签到失败')
@@ -241,7 +241,7 @@ watch([() => props.registrationId, () => props.patientId], () => {
       <el-button type="primary" :loading="station.loading.value" @click="loadByRegistration">
         按挂号加载处方
       </el-button>
-      <el-input v-model="detailId" placeholder="处方ID" style="width: 160px" />
+      <el-input v-model="detailId" placeholder="处方编号" style="width: 160px" />
       <el-button @click="loadDetail(detailId)">查看处方详情</el-button>
     </div>
 
@@ -250,23 +250,23 @@ watch([() => props.registrationId, () => props.patientId], () => {
       type="warning"
       :closable="false"
       show-icon
-      :title="interactionUnchecked ? '相互作用知识库未完全覆盖（unchecked=true），须药师人工复核' : '存在相互作用提示'"
+      :title="interactionUnchecked ? '相互作用知识库未完全覆盖，须药师人工复核' : '存在相互作用提示'"
     >
       <ul class="warning-list">
         <li v-for="(warning, index) in interactionWarnings" :key="index">
-          [{{ warning.severity }}] 药物 {{ warning.drugId }} / 相关 {{ warning.relatedDrugId ?? '—' }}：{{ warning.message }}
+          【{{ labelOf(warning.severity) }}】{{ warning.message }}
         </li>
         <li v-if="interactionWarnings.length === 0">未返回明确相互作用明细，禁止视为安全。</li>
       </ul>
     </el-alert>
 
-    <el-card shadow="never" header="开具处方（SH-RX-01）">
+    <el-card shadow="never" header="开具处方">
       <el-form label-width="110px">
         <el-form-item label="诊断">
           <el-input v-model="createForm.diagnosis" placeholder="如：急性支气管炎" />
         </el-form-item>
-        <el-form-item label="关联检查单ID">
-          <el-input v-model="createForm.examOrderId" placeholder="可选，同挂号检查申请ID" style="width: 240px" />
+        <el-form-item label="关联检查单">
+          <el-input v-model="createForm.examOrderId" placeholder="可选，同挂号检查申请单号" style="width: 240px" />
         </el-form-item>
         <el-form-item label="原处方号">
           <el-input v-model="createForm.previousPrescriptionNo" placeholder="驳回/缺药重开必填" style="width: 260px" />
@@ -280,13 +280,13 @@ watch([() => props.registrationId, () => props.patientId], () => {
             style="margin: 0 6px 6px 0"
             @click="addQuickDrug(drug)"
           >
-            {{ drug.id }} {{ drug.name }}
+            {{ drug.name }}
           </el-button>
         </el-form-item>
         <el-form-item label="药品明细">
           <div class="item-list">
             <div v-for="(item, index) in createForm.items" :key="index" class="item-row">
-              <el-input v-model="item.drugId" placeholder="药品ID" style="width: 100px" />
+              <el-input v-model="item.drugId" placeholder="药品编号" style="width: 100px" />
               <el-input v-model="item.drugUsage" placeholder="用法用量" style="flex: 1; min-width: 200px" />
               <el-input-number v-model="item.drugNumber" :min="0.001" :step="1" style="width: 120px" />
               <el-button link type="danger" @click="removeDrug(index)">移除</el-button>
@@ -384,7 +384,7 @@ watch([() => props.registrationId, () => props.patientId], () => {
             {{ statusLabel(station.currentPrescription.value.pharmacyStatus) }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="患者">{{ station.currentPrescription.value.patientId }}</el-descriptions-item>
+        <el-descriptions-item label="患者编号">{{ station.currentPrescription.value.patientId }}</el-descriptions-item>
         <el-descriptions-item label="诊断">{{ station.currentPrescription.value.diagnosis ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="金额">{{ station.currentPrescription.value.totalAmount }}</el-descriptions-item>
         <el-descriptions-item label="原处方号">{{ station.currentPrescription.value.previousPrescriptionNo ?? '—' }}</el-descriptions-item>
@@ -393,8 +393,7 @@ watch([() => props.registrationId, () => props.patientId], () => {
         <el-descriptions-item label="退回原因">{{ station.currentPrescription.value.returnReason ?? '—' }}</el-descriptions-item>
       </el-descriptions>
       <el-table :data="station.currentPrescription.value.items" border size="small" style="margin-top: 10px">
-        <el-table-column prop="prescriptionItemId" label="明细ID" width="110" />
-        <el-table-column prop="drugId" label="药品ID" width="80" />
+        <el-table-column prop="drugId" label="药品编号" width="90" />
         <el-table-column prop="drugName" label="药品名称" />
         <el-table-column prop="drugUsage" label="用法用量" />
         <el-table-column prop="drugNumber" label="数量" width="90" />
@@ -405,11 +404,9 @@ watch([() => props.registrationId, () => props.patientId], () => {
 
     <el-card v-if="archiveResult" shadow="never" header="病历归档结果">
       <el-descriptions :column="3" border size="small">
-        <el-descriptions-item label="归档ID">{{ archiveResult.archiveId }}</el-descriptions-item>
         <el-descriptions-item label="归档号">{{ archiveResult.archiveNo }}</el-descriptions-item>
-        <el-descriptions-item label="文件ID">{{ archiveResult.fileId ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="归档文件">{{ archiveResult.fileId ? '已生成' : '未生成' }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{ labelOf(archiveResult.status) }}</el-descriptions-item>
-        <el-descriptions-item label="病历ID">{{ archiveResult.recordId }}</el-descriptions-item>
         <el-descriptions-item label="归档时间">{{ fmtDateTime(archiveResult.archivedAt) }}</el-descriptions-item>
       </el-descriptions>
     </el-card>
@@ -418,7 +415,7 @@ watch([() => props.registrationId, () => props.patientId], () => {
       v-if="checkInResult"
       type="success"
       :closable="false"
-      :title="`最近药房签到：${checkInResult.prescriptionNo}（${checkInResult.checkInStatus} / ${checkInResult.pharmacyStatus}）`"
+      :title="`最近药房签到：${checkInResult.prescriptionNo}（${statusLabel(checkInResult.checkInStatus)} / ${statusLabel(checkInResult.pharmacyStatus)}）`"
     />
   </div>
 </template>

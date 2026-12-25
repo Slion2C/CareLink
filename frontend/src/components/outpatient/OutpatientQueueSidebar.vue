@@ -77,6 +77,14 @@ const filteredWaiting = computed(() => {
       .some((value) => value.toLowerCase().includes(text)))
 })
 
+const skippedRows = computed(() => {
+  const queue = props.station.queue.value
+  if (!queue || queue.visitDate !== props.station.activeVisitDate.value) {
+    return []
+  }
+  return queue.skipped ?? []
+})
+
 const totalCount = computed(() => waitingRows.value.length + (currentCall.value ? 1 : 0))
 const waitingCount = computed(() => waitingRows.value.filter((row) =>
   row.status !== 'SKIPPED' && row.status !== 'CANCELLED').length)
@@ -102,7 +110,7 @@ function statusLabel(status: string | null | undefined): string {
   if (status === 'CHECKED_IN') return '已签到'
   if (status === 'SKIPPED') return '已过号'
   if (status === 'WAITING') return '候诊中'
-  return status ?? '候诊中'
+  return status ? labelOf(status) : '候诊中'
 }
 
 function statusClass(status: string | null | undefined): string {
@@ -198,6 +206,23 @@ async function doSkipPatient(registrationId: string) {
   }
 }
 
+async function doRestoreSkipped(row: OutpatientCallView) {
+  if (!canAccessOutpatientStation.value || props.station.submitting.value) {
+    return
+  }
+  const requestDate = visitDate.value
+  try {
+    const view = await props.station.restoreSkipped(row.registrationId)
+    syncContext(view.registrationId, view.patientId)
+    ElMessage.success(`已恢复候诊，排到队尾（新排队号 #${view.queueNo ?? '—'}），可叫号`)
+    if (visitDate.value === requestDate) {
+      await loadQueue()
+    }
+  } catch {
+    ElMessage.error(props.station.errorMessage.value || '过号恢复失败')
+  }
+}
+
 function doConfirmArrival(call: OutpatientCallView | null | undefined) {
   if (!canAccessOutpatientStation.value || !call) {
     return
@@ -281,7 +306,7 @@ onMounted(async () => {
         v-model="keyword"
         class="queue-search"
         type="search"
-        placeholder="筛选挂号单 / 患者ID / 排队号"
+        placeholder="筛选挂号单 / 患者编号 / 排队号"
         aria-label="筛选候诊队列"
       />
       <div class="queue-action-row">
@@ -334,7 +359,7 @@ onMounted(async () => {
             <strong>挂号 {{ currentCall.registrationId }}</strong>
             <span class="queue-no">#{{ currentCall.queueNo ?? '—' }}</span>
           </span>
-          <span class="call-card-meta">患者 {{ currentCall.patientId }} · {{ currentPhaseLabel }}</span>
+          <span class="call-card-meta">患者编号 {{ currentCall.patientId }} · {{ currentPhaseLabel }}</span>
         </span>
       </button>
       <div class="pinned-actions">
@@ -427,7 +452,7 @@ onMounted(async () => {
             <strong>挂号 {{ row.registrationId }}</strong>
             <span class="queue-no">#{{ row.queueNo ?? '—' }}</span>
           </span>
-          <span class="queue-card-meta">患者 {{ row.patientId }}</span>
+          <span class="queue-card-meta">患者编号 {{ row.patientId }}</span>
           <span class="queue-card-tags">
             <span class="status-tag" :class="statusClass(row.status)">{{ statusLabel(row.status) }}</span>
           </span>
@@ -444,6 +469,39 @@ onMounted(async () => {
           </el-button>
         </span>
       </button>
+    </div>
+
+    <div v-if="skippedRows.length" class="skipped-wrap" aria-label="已过号患者">
+      <span class="skipped-label">已过号（恢复后排到队尾）</span>
+      <div
+        v-for="row in skippedRows"
+        :key="row.registrationId"
+        class="queue-card skipped-card"
+        :class="{ active: row.registrationId === registrationId }"
+        @click="selectRow(row)"
+      >
+        <span class="queue-avatar" aria-hidden="true">{{ row.patientId.slice(-1) }}</span>
+        <span class="queue-card-main">
+          <span class="queue-card-top">
+            <strong>挂号 {{ row.registrationId }}</strong>
+            <span class="queue-no">原 #{{ row.queueNo ?? '—' }}</span>
+          </span>
+          <span class="queue-card-meta">患者编号 {{ row.patientId }}<template v-if="row.skipReason"> · {{ row.skipReason }}</template></span>
+          <span class="queue-card-tags">
+            <span class="status-tag wait">已过号</span>
+          </span>
+        </span>
+        <span class="card-call-action">
+          <el-button
+            size="small"
+            type="primary"
+            :disabled="!canAccessOutpatientStation || station.submitting.value"
+            @click.stop="doRestoreSkipped(row)"
+          >
+            恢复候诊
+          </el-button>
+        </span>
+      </div>
     </div>
 
     <div v-if="callResultMatchesVisitDate(station.lastCheckIn.value, visitDate)" class="queue-footer">
@@ -785,6 +843,19 @@ onMounted(async () => {
   flex: 0 0 auto;
 }
 
+.skipped-wrap {
+  margin: 0 8px 8px;
+  padding: 10px 8px 4px;
+  border-top: 1px dashed var(--border);
+}
+.skipped-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--warning, #b4690e);
+  font-size: 11px;
+  font-weight: 600;
+}
+.skipped-card { cursor: pointer; opacity: 0.92; }
 .queue-footer {
   padding: 10px 14px;
   border-top: 1px solid var(--border);

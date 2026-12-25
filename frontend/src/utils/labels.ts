@@ -71,6 +71,18 @@ const LABELS: Record<string, string> = {
   Q4H: '每4小时一次（Q4H）', Q6H: '每6小时一次（Q6H）',
   Q8H: '每8小时一次（Q8H）', Q12H: '每12小时一次（Q12H）',
   QN: '每晚一次（QN）', ONCE: '仅一次', DAILY: '每日一次（QD）',
+  // 病情严重度 / 检查检验 / 过号恢复（问题组B 泄漏全扫）
+  STABLE: '平稳', SERIOUS: '较重', CRITICAL: '危重',
+  CHECK: '检查', INSPECTION: '检验',
+  NOT_CHECKED_IN: '未签到', WAIT_CHECK_IN: '待签到',
+  EXECUTING: '执行中', OPENED: '已开立', PENDING_PAY: '待缴费',
+  REQUESTED: '撤销处理中', CANCELLING: '撤销中', REFUNDING: '退款中',
+  NOT_PAID: '未缴费', ADMITTED: '已入院', LOCAL: '本地结算',
+  EXCLUDED: '已排除', REFUTED: '已排除', REVOKED: '已撤回',
+  ALL_EQUIPMENT_MAINTENANCE: '仪器全部维修', NO_EQUIPMENT: '无可用仪器',
+  ALLERGY_UNKNOWN: '过敏史未知', ALLERGY_UNAVAILABLE: '过敏史未获取',
+  HIGH_RISK: '高危', OVERDUE: '已逾期',
+  RECORD_SIGNED: '病历已签名', RECORD_GENERATED: '病历已生成',
 }
 export function labelOf(value?: string | null): string {
   if (!value) return '—'
@@ -78,6 +90,39 @@ export function labelOf(value?: string | null): string {
   if (label) return label
   // 未映射的英文状态码不直接上 UI，统一兜底中文；非状态码文本（如中文名）原样返回
   return /^[A-Z][A-Z0-9_]*$/.test(value) ? '未知状态' : value
+}
+
+const INTERNAL_ID_FIELD = '(?:encounterId|patientId|registrationId|doctorId|nurseId|wardId|bedId|roomId|departmentId|examOrderId|examRequestId|prescriptionId|recordId|alertId|taskId|orderId|chargeId|dischargeId|fileId|archiveId|sessionId|userId|medicalTechnologyId|equipmentId|resultFileId|consultationId|versionId|applicationId|planId|itemId)'
+const KEEP_CAPS = new Set(['SBAR', 'LIS', 'PACS', 'AI', 'PDA', 'ICD', 'RAG', 'CAD', 'JSON', 'QD', 'BID', 'TID', 'QID', 'QOD', 'QN'])
+
+/**
+ * 自由文本净化（助手回复 / SBAR 交接文本 / 工具摘要等渲染层）：
+ * 剔除内部 ID 字段赋值（encounterId=… 等），已知英文状态码转中文，
+ * 未知下划线英文码兜底「未知状态」，不让内部编号与英文码裸露上 UI。
+ * 仅作用于展示文本，不改后端数据与记忆逻辑。
+ */
+export function sanitizeDisplayText(value?: string | null): string {
+  if (!value) return ''
+  let text = String(value)
+  // encounterId=123 / encounterId: 123 / 「encounterId」123 等赋值形态整段剔除
+  text = text.replace(new RegExp(`[（(【\\[]?\\s*${INTERNAL_ID_FIELD}\\s*[:=：]\\s*[A-Za-z0-9_-]+\\s*[)）】\\]]?`, 'g'), '')
+  text = text.replace(new RegExp(`\\b${INTERNAL_ID_FIELD}\\b`, 'g'), '')
+  // 已知英文码（长码优先，避免 CHECKED_IN 被 CHECK 先截断）
+  const codes = Object.keys(LABELS).sort((a, b) => b.length - a.length)
+  for (const code of codes) {
+    if (KEEP_CAPS.has(code)) continue
+    text = text.replace(new RegExp(`\\b${code}\\b`, 'g'), LABELS[code])
+  }
+  // 未知下划线英文码（如 FOO_BAR）兜底中文；纯大写单词仅在明确状态语境外保留（如药名缩写）
+  text = text.replace(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g, (match) =>
+    KEEP_CAPS.has(match) ? match : '未知状态')
+  // 清理剔除后残留的空括号与多余分隔符
+  text = text
+    .replace(/[（(]\s*[)）]/g, '')
+    .replace(/([，。；、：:])\s*([，。；、])/g, '$2')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/^\s*[，。；、：:]\s*/gm, '')
+  return text.trim()
 }
 
 /**

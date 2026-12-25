@@ -573,7 +573,7 @@ public class AssistantChatService {
                 schema(),
                 (actor, message, request, args) -> listMyPatients()));
         register(new ToolDef("nurse_assignment_recommendation",
-                "仅护士长可用；根据当前病区候选护士待执行任务数、已完成数与工作量点数推荐承接新派工的护士及理由，返回跳转护理工作台并预填派工的动作（form=nurse-assign、nurseId、nurseName、comment）；需护士长在弹窗确认后才生效；无候选时明确提示暂无数据",
+                "仅护士长可用；根据当前病区候选护士待执行任务数、已完成数与工作量点数推荐承接新派工的护士及理由，并定位未分派任务给出聊天内确认卡（确认后直接指派，也可跳转护理工作台预填派工 form=nurse-assign、nurseId、nurseName、comment）；需护士长确认后才生效；无候选时明确提示暂无数据",
                 Set.of(RoleCode.HEAD_NURSE), List.of("派工", "分配", "派给谁", "排班"),
                 schema("taskDescription|待派工任务内容"),
                 (actor, message, request, args) -> {
@@ -586,32 +586,52 @@ public class AssistantChatService {
             }
             var top = result.candidates().get(0);
             String comment = "AI 推荐：" + String.join("；", top.reasons());
-            // 聊天内确认：定位今日首个未分派任务，生成一次性确认令牌
+            // 聊天内确认：定位未分派且可分派的任务，生成一次性确认令牌。
+            // 旧逻辑仅在「描述关键词命中标题」或「未分派恰好 1 项」时才给确认卡，
+            // 演示库多项未分派 + 模型描述与标题措辞不一致时恒落预填；现放宽为：
+            // 关键词命中优先，否则取计划时间最早的未分派任务并在摘要中明示共几项，
+            // 由护士长在确认卡核对具体任务后确认/跳转/取消，不会误派。
             String confirmToken = null;
             String confirmSummary = null;
+            boolean noUnassignedTask = false;
             try {
-                var tasks = nursingQueries.list(wardId, null, null, null, null, 1, 50).items();
                 String taskDesc = argText(args, "taskDescription");
-                var unassignedList = tasks.stream()
-                        .filter(task -> task.assignedNurseId() == null || task.assignedNurseId().isBlank())
-                        .toList();
+                if (taskDesc == null || taskDesc.isBlank()) {
+                    taskDesc = message;
+                }
+                var unassignedList = unassignedAssignableTasks(wardId, null);
+                if (unassignedList.isEmpty()) {
+                    // 今日无未分派时再看明日已生成的待分派任务，避免确认卡整日不可用
+                    unassignedList = unassignedAssignableTasks(wardId,
+                            java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+                                    .plusDays(1).toString());
+                }
+                noUnassignedTask = unassignedList.isEmpty();
+                String desc = taskDesc;
                 var unassigned = unassignedList.stream()
-                        .filter(task -> taskDesc != null && task.title() != null
-                                && (taskDesc.contains(task.title()) || task.title().contains(taskDesc)
-                                || java.util.stream.Stream.of("输液", "雾化", "换药", "测血压", "巡视", "发药")
-                                        .anyMatch(k -> taskDesc.contains(k) && task.title().contains(k))))
+                        .filter(task -> task.title() != null
+                                && (desc.contains(task.title()) || task.title().contains(desc)
+                                || java.util.stream.Stream.of("输液", "雾化", "换药", "测血压", "血压",
+                                                "巡视", "发药", "口服", "注射", "采血", "血糖", "体温",
+                                                "翻身", "吸痰", "监护", "宣教", "核对", "监测")
+                                        .anyMatch(k -> desc.contains(k) && task.title().contains(k))))
                         .findFirst()
-                        .orElse(unassignedList.size() == 1 ? unassignedList.get(0) : null);
+                        .orElse(unassignedList.isEmpty() ? null : unassignedList.get(0));
                 if (unassigned != null) {
                     confirmToken = issueConfirmToken(actor, "nurse-assign", Map.of(
                             "taskId", unassigned.taskId(), "nurseId", top.nurseId(),
                             "shiftCode", unassigned.shiftCode() == null ? "DAY" : unassigned.shiftCode(),
-                            "comment", comment, "version", String.valueOf(unassigned.version())));
+                            "comment", comment, "version", String.valueOf(unassigned.version()),
+                            "summary", "派工：" + unassigned.title()));
                     confirmSummary = "将任务「" + unassigned.title() + "」"
                             + (unassigned.plannedAt() == null ? "" : "（" + unassigned.plannedAt().toLocalDate() + "）")
                             + "指派给 "
                             + (top.nurseName() == null ? "推荐护士" : top.nurseName())
-                            + "（待执行 " + top.taskPending() + " 项）";
+                            + "（待执行 " + top.taskPending() + " 项）"
+                            + (unassignedList.size() > 1
+                                    ? "。当前共 " + unassignedList.size()
+                                            + " 项未分派任务，此为计划时间最早一项，可跳转护理页查看全部"
+                                    : "");
                 }
             } catch (RuntimeException ignored) {
             }
@@ -619,7 +639,9 @@ public class AssistantChatService {
                     + "（待执行 " + top.taskPending() + " 项，工作量点数 " + top.workloadPoints() + "）。"
                     + String.join("；", top.reasons())
                     + (confirmToken != null ? "。可在下方直接确认指派，或跳转护理页查看全部任务。"
-                            : "。点下方按钮跳转护理页，推荐排班会自动填入，确认后生效。"),
+                            : noUnassignedTask
+                                    ? "。当前没有未分派的待派任务，点下方按钮跳转护理页查看任务列表。"
+                                    : "。点下方按钮跳转护理页，推荐排班会自动填入，确认后生效。"),
                     new Action("prefill", "/nursing", "跳转并填入推荐排班",
                             Map.of("form", "nurse-assign", "nurseId", top.nurseId(),
                                     "nurseName", top.nurseName() == null ? "" : top.nurseName(),
@@ -642,6 +664,16 @@ public class AssistantChatService {
             retrieval.guidelines().forEach(hit -> sb.append("《").append(hit.title()).append("》"));
             return new ToolResult(sb.append("。具体处置请结合患者过敏史与医嘱审查结论。").toString(), null, null);
         }));
+    }
+
+    /** 未分派且状态可分派（与 NursingRules.ASSIGNABLE 一致）的任务，按计划时间升序。 */
+    private java.util.List<com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask>
+            unassignedAssignableTasks(String wardId, String date) {
+        return nursingQueries.list(wardId, date, null, null, null, 1, 100).items().stream()
+                .filter(task -> task.assignedNurseId() == null || task.assignedNurseId().isBlank())
+                .filter(task -> java.util.Set.of("PENDING", "ASSIGNED", "DELAYED")
+                        .contains(task.status() == null ? "" : task.status()))
+                .toList();
     }
 
     private void register(ToolDef tool) {
@@ -931,30 +963,45 @@ public class AssistantChatService {
         if (snapshot.size() < 2) {
             return;
         }
-        // 主题摘要：提取高频主题词 + 首尾用户要点，不拼全部原话
+        // 主题摘要：提取高频主题词 + 首尾用户要点，不拼全部原话。
+        // 隐私过滤与显式记忆一致：标题（取自首条原话）、主题词（姓名双字组）、
+        // 要点原文都先脱敏，患者姓名/住院号/床号不进长期记忆。
+        List<String> patientTokens = knownPatientTokens(actor);
         Map<String, Integer> topicCount = new java.util.HashMap<>();
         snapshot.stream().filter(t -> "user".equals(t.role())).forEach(t -> {
-            for (String token : bigrams(t.text())) {
+            for (String token : bigrams(sanitizeMemoryText(t.text(), patientTokens))) {
                 topicCount.merge(token, 1, Integer::sum);
             }
         });
         List<String> topics = topicCount.entrySet().stream()
                 .filter(e -> e.getValue() >= 2)
+                .filter(e -> !e.getKey().contains("[") && !e.getKey().contains("]")
+                        && e.getKey().chars().noneMatch(Character::isDigit)
+                        && patientTokens.stream().noneMatch(token -> token.contains(e.getKey())))
                 .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
                 .limit(6).map(Map.Entry::getKey).toList();
         List<String> userPoints = snapshot.stream().filter(t -> "user".equals(t.role()))
-                .map(Turn::text).filter(text -> !containsPrivateIdentifier(text)).toList();
-        String entry = "[" + java.time.LocalDate.now() + "·主题] 会话《" + session.title + "》"
+                .map(t -> sanitizeMemoryText(t.text(), patientTokens))
+                .filter(text -> !text.isBlank()).toList();
+        String safeTitle = sanitizeMemoryText(session.title, patientTokens);
+        String entry = "[" + java.time.LocalDate.now() + "·主题] 会话《" + safeTitle + "》"
                 + (topics.isEmpty() ? "" : "主题：" + String.join("、", topics) + "；")
                 + (userPoints.isEmpty() ? "" : "要点：" + userPoints.get(0)
                 + (userPoints.size() > 1 ? "；" + userPoints.get(userPoints.size() - 1) : ""));
+        entry = sanitizeMemoryText(entry, patientTokens);
         if (entry.length() > 200) entry = entry.substring(0, 200);
         List<String> mine = memoryOf(actor.userId());
         synchronized (mine) {
-            mine.removeIf(existing -> existing.contains("会话《" + session.title + "》"));
-            mine.add(entry);
+            List<String> replaced = mine.stream()
+                    .filter(existing -> existing.contains("会话《" + safeTitle + "》")).toList();
+            mine.removeAll(replaced);
+            replaced.forEach(old -> deleteMemoryRow(actor.userId(), old));
+            if (!mine.contains(entry)) {
+                mine.add(entry);
+                persistMemory(actor, entry);
+            }
             while (mine.size() > 50) {
-                mine.remove(0);
+                deleteMemoryRow(actor.userId(), mine.remove(0));
             }
         }
     }
@@ -1196,35 +1243,117 @@ public class AssistantChatService {
         if (!trigger) {
             return;
         }
-        // 隐私过滤：含患者标识/证件/电话的内容不进长期记忆，避免随上下文外发
-        if (containsPrivateIdentifier(message)) {
+        // 隐私过滤：患者姓名/住院号/床号/证件/电话先脱敏再写入，
+        // 与个人信息页「患者隐私信息不会进入记忆」文案一致，避免随上下文外发。
+        String safeMessage = sanitizeMemoryText(message, knownPatientTokens(actor));
+        if (safeMessage.isBlank()) {
             return;
         }
         List<String> mine = memoryOf(actor.userId());
         String source = message.contains("记住") || message.contains("以后都") || message.contains("下次记得") ? "显式"
                 : message.contains("我喜欢") || message.contains("我习惯") ? "偏好" : "决策";
         String entry = "[" + java.time.LocalDate.now() + "·" + source + "] "
-                + (message.length() > 120 ? message.substring(0, 120) : message);
+                + (safeMessage.length() > 120 ? safeMessage.substring(0, 120) : safeMessage);
         synchronized (mine) {
             // 相似去重：与已有记忆高度重叠时更新旧条目，不堆积近似重复
             for (int i = 0; i < mine.size(); i++) {
                 if (similarity(mine.get(i), entry) > 0.7) {
-                    mine.set(i, entry);
-                    persistMemory(actor, entry);
+                    String old = mine.set(i, entry);
+                    updateMemoryRow(actor.userId(), old, entry);
                     return;
                 }
             }
             mine.add(entry);
             persistMemory(actor, entry);
             while (mine.size() > 50) {
-                mine.remove(0);
+                deleteMemoryRow(actor.userId(), mine.remove(0));
             }
         }
     }
 
-    private static boolean containsPrivateIdentifier(String text) {
-        return java.util.regex.Pattern.compile("患者\\s*\\d{4,}|\\d{17}[\\dXx]|1[3-9]\\d{9}|身份证|住院号|挂号单号")
-                .matcher(text).find();
+    /** 本人有权访问患者的姓名/患者编号/住院号词表，供记忆脱敏精确替换（不跨用户取）。 */
+    private List<String> knownPatientTokens(AuthenticatedActor actor) {
+        try {
+            java.util.Set<String> tokens = new java.util.LinkedHashSet<>();
+            for (var box : emrQueries.myPatients()) {
+                for (String token : new String[]{box.patientName(), box.patientId(), box.inpatientNo()}) {
+                    if (token != null && token.trim().length() >= 2) {
+                        tokens.add(token.trim());
+                    }
+                }
+            }
+            List<String> sorted = new ArrayList<>(tokens);
+            sorted.sort((a, b) -> Integer.compare(b.length(), a.length()));
+            return sorted;
+        } catch (RuntimeException ignored) {
+            return List.of();
+        }
+    }
+
+    private static final java.util.Set<String> PATIENT_NAME_STOPWORDS = java.util.Set.of(
+            "信息", "列表", "隐私", "姓名", "编号", "住院", "情况", "病历", "医嘱", "费用",
+            "过敏", "诊断", "家属", "本人", "数量", "总数", "选择", "查询", "详情", "状态");
+
+    /**
+     * 长期记忆脱敏：已知患者姓名/编号/住院号精确替换，另以模式兜底证件、电话、
+     * 住院号/挂号单号/患者编号取值、床号（301-01、301-01床、12床、床号301）与
+     * 「患者/病人+姓名」「姓名：X」写法。只替换标识本身，保留偏好/决策语义。
+     */
+    static String sanitizeMemoryText(String text, List<String> patientTokens) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        String result = text;
+        if (patientTokens != null) {
+            for (String token : patientTokens) {
+                if (token != null && token.length() >= 2 && result.contains(token)) {
+                    result = result.replace(token,
+                            token.chars().allMatch(Character::isDigit) ? "[编号]" : "[患者]");
+                }
+            }
+        }
+        result = result.replaceAll("\\d{17}[\\dXx]", "[证件号]");
+        result = result.replaceAll("(?<!\\d)1[3-9]\\d{9}(?!\\d)", "[电话]");
+        result = result.replaceAll("(住院号|挂号单号|患者编号|病案号|就诊卡号)\\s*[:：]?\\s*[A-Za-z0-9][A-Za-z0-9-]*",
+                "$1[已隐藏]");
+        result = result.replaceAll("(床号|床位号|房间号)\\s*[:：]?\\s*[A-Za-z0-9][A-Za-z0-9-]*", "$1[已隐藏]");
+        // 床号 301-01 / 12-01床；三位房号+防日期误伤（2026-12-25 不得被当床号）
+        result = result.replaceAll("(?<![A-Za-z0-9])\\d{2,4}\\s*[-—]\\s*\\d{1,2}\\s*床", "[床位]");
+        result = result.replaceAll("(?<![0-9A-Za-z-])\\d{3}\\s*[-—]\\s*\\d{1,2}(?![0-9-])", "[床位]");
+        result = result.replaceAll("(?<!\\d)\\d{1,3}\\s*床(?!位|旁|边)", "[床位]");
+        result = result.replaceAll("姓名\\s*[:：]\\s*[\\u4e00-\\u9fa5]{2,4}", "姓名[已隐藏]");
+        // 「患者张三的…/病人李四，…」：姓名取 2-3 字且后接的/标点/空白，避开患者信息等词组
+        var matcher = java.util.regex.Pattern
+                .compile("(患者|病人)([\\u4e00-\\u9fa5]{2,3})(?=[的，。；、：:\\s]|$)")
+                .matcher(result);
+        StringBuilder cleaned = new StringBuilder();
+        while (matcher.find()) {
+            String candidate = matcher.group(2);
+            boolean stopword = PATIENT_NAME_STOPWORDS.stream().anyMatch(candidate::startsWith);
+            matcher.appendReplacement(cleaned, stopword
+                    ? java.util.regex.Matcher.quoteReplacement(matcher.group())
+                    : matcher.group(1) + "[患者]");
+        }
+        matcher.appendTail(cleaned);
+        return cleaned.toString().trim();
+    }
+
+    private void deleteMemoryRow(String userId, String entry) {
+        try {
+            jdbc.update("DELETE FROM assistant_memory WHERE user_id=? AND entry=?", userId, entry);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void updateMemoryRow(String userId, String oldEntry, String newEntry) {
+        try {
+            int updated = jdbc.update("UPDATE assistant_memory SET entry=? WHERE user_id=? AND entry=?",
+                    newEntry, userId, oldEntry);
+            if (updated == 0) {
+                jdbc.update("INSERT INTO assistant_memory (user_id,entry) VALUES (?,?)", userId, newEntry);
+            }
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private static double similarity(String a, String b) {
@@ -1264,22 +1393,21 @@ public class AssistantChatService {
     public boolean updateLongTermMemory(String oldEntry, String newEntry) {
         if (newEntry == null || newEntry.isBlank()) return false;
         AuthenticatedActor actor = ActorContext.requireStaff();
+        // 编辑同样过隐私过滤：患者姓名/住院号/床号不因手动编辑进入记忆
+        String safeEntry = sanitizeMemoryText(newEntry.trim(), knownPatientTokens(actor));
+        if (safeEntry.isBlank()) return false;
         List<String> mine = memoryOf(actor.userId());
         if (mine == null) return false;
         synchronized (mine) {
             int index = mine.indexOf(oldEntry);
             if (index < 0) return false;
-            mine.set(index, newEntry.trim());
-            try {
-                jdbc.update("UPDATE assistant_memory SET entry=? WHERE user_id=? AND entry=?",
-                        newEntry.trim(), actor.userId(), oldEntry);
-            } catch (RuntimeException ignored) {
-            }
+            mine.set(index, safeEntry);
+            updateMemoryRow(actor.userId(), oldEntry, safeEntry);
             return true;
         }
     }
 
-    /** 记忆内存未命中时从 DB 恢复（重启后不丢）。 */
+    /** 记忆内存未命中时从 DB 恢复（重启后不丢），并扫描清理存量含患者标识的条目。 */
     private List<String> memoryOf(String userId) {
         return longTermMemory.computeIfAbsent(userId, id -> {
             List<String> loaded = new ArrayList<>();
@@ -1288,14 +1416,55 @@ public class AssistantChatService {
                         "SELECT entry FROM assistant_memory WHERE user_id=? ORDER BY id", String.class, id));
             } catch (RuntimeException ignored) {
             }
-            return loaded;
+            return cleanStockMemory(id, loaded);
         });
+    }
+
+    /**
+     * 存量记忆扫描处理：含患者姓名/住院号/床号的旧条目脱敏后回写 DB，
+     * 脱敏后与已有条目重复或只剩占位符的条目删除（演示库与正式库同一路径）。
+     * 仅当当前登录人即记忆主人时才用其患者词表精确替换，模式兜底始终生效。
+     */
+    private List<String> cleanStockMemory(String userId, List<String> entries) {
+        List<String> tokens = List.of();
+        try {
+            AuthenticatedActor actor = ActorContext.requireStaff();
+            if (actor.userId().equals(userId)) {
+                tokens = knownPatientTokens(actor);
+            }
+        } catch (RuntimeException ignored) {
+        }
+        List<String> cleaned = new ArrayList<>();
+        for (String entry : entries) {
+            if (entry == null || entry.isBlank()) {
+                continue;
+            }
+            String safe = sanitizeMemoryText(entry, tokens);
+            String meaningful = safe.replaceAll("\\[[^]]*\\]", "")
+                    .replaceAll("[\\[\\]·主题显式偏好决策会话《》要点：；，。、\\s0-9-]", "");
+            if (meaningful.isBlank() || cleaned.contains(safe)) {
+                deleteMemoryRow(userId, entry);
+                continue;
+            }
+            if (!safe.equals(entry)) {
+                updateMemoryRow(userId, entry, safe);
+            }
+            cleaned.add(safe);
+        }
+        return cleaned;
     }
 
     public List<String> longTermMemory() {
         AuthenticatedActor actor = ActorContext.requireStaff();
-        synchronized (memoryOf(actor.userId())) {
-            return new ArrayList<>(memoryOf(actor.userId()));
+        List<String> mine = memoryOf(actor.userId());
+        synchronized (mine) {
+            // 同进程内旧版本写入的存量也在读取时扫描清理一次
+            List<String> cleaned = cleanStockMemory(actor.userId(), new ArrayList<>(mine));
+            if (!cleaned.equals(mine)) {
+                mine.clear();
+                mine.addAll(cleaned);
+            }
+            return new ArrayList<>(mine);
         }
     }
 
@@ -1353,9 +1522,11 @@ public class AssistantChatService {
         // 只注入与当前问题相关的记忆，无关记忆不占预算也不干扰模型
         rankedMemory.removeIf(entry -> relevance(entry, queryTokens) == 0);
         for (String entry : rankedMemory) {
-            int cost = estimateTokens(entry);
+            // 注入模型前最后一道模式脱敏（姓名已在写入/存量扫描时精确替换）
+            String safeEntry = sanitizeMemoryText(entry, List.of());
+            int cost = estimateTokens(safeEntry);
             if (used + cost > BUDGET_SYSTEM + BUDGET_LONG_TERM) break;
-            memories.add(entry);
+            memories.add(safeEntry);
             used += cost;
         }
         if (!session.summary.isBlank()) {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { labelOf, sanitizeDisplayText } from '@/utils/labels'
 import type { EmrFullViewer } from '@/composables/useEmrFullViewer'
 
 const props = defineProps<{
@@ -44,10 +45,10 @@ function goEdit() {
         <header class="record-header">
           <div class="record-title-row">
             <div>
-              <span class="eyebrow">FULL EMR RECORD</span>
+              <span class="eyebrow">完整病历</span>
               <h3>{{ viewer.record.value.title }}</h3>
             </div>
-            <span class="status-pill">{{ viewer.record.value.status || 'UNKNOWN' }}</span>
+            <span class="status-pill">{{ labelOf(viewer.record.value.status) }}</span>
           </div>
           <dl class="record-meta">
             <div>
@@ -56,11 +57,11 @@ function goEdit() {
             </div>
             <div>
               <dt>病历类别</dt>
-              <dd>{{ viewer.record.value.emrCategory || '—' }}</dd>
+              <dd>{{ labelOf(viewer.record.value.emrCategory) }}</dd>
             </div>
             <div>
               <dt>文书类型</dt>
-              <dd>{{ viewer.record.value.recordType || '—' }}</dd>
+              <dd>{{ labelOf(viewer.record.value.recordType) }}</dd>
             </div>
             <div>
               <dt>病历日期</dt>
@@ -68,7 +69,7 @@ function goEdit() {
             </div>
             <div>
               <dt>创建来源</dt>
-              <dd>{{ viewer.record.value.creationSource || '—' }}</dd>
+              <dd>{{ labelOf(viewer.record.value.creationSource) }}</dd>
             </div>
             <div>
               <dt>当前版本</dt>
@@ -91,7 +92,7 @@ function goEdit() {
             :plain="version.versionNo !== viewer.selectedVersionNo.value"
             @click="viewer.selectVersion(version.versionNo)"
           >
-            v{{ version.versionNo }} · {{ version.versionStatus || version.source }}
+            v{{ version.versionNo }} · {{ labelOf(version.versionStatus || version.source) }}
           </el-button>
         </div>
 
@@ -102,8 +103,7 @@ function goEdit() {
             class="emr-section-card"
           >
             <header class="section-head">
-              <strong>{{ section.title || section.code }}</strong>
-              <span>{{ section.code }}</span>
+              <strong>{{ section.title || '病历章节' }}</strong>
             </header>
             <p v-if="section.content && section.content.trim()" class="section-content">
               {{ section.content }}
@@ -123,8 +123,7 @@ function goEdit() {
           <div v-if="!viewer.evidences.value.length" class="evidence-empty">暂无证据链</div>
           <ul v-else class="evidence-list">
             <li v-for="item in viewer.evidences.value" :key="item.evidenceId">
-              <span class="evidence-code">{{ item.sectionCode || '—' }}</span>
-              <span class="evidence-source">{{ item.sourceType }} · {{ item.supportStatus }}</span>
+              <span class="evidence-source">{{ labelOf(item.sourceType) }} · {{ labelOf(item.supportStatus) }}</span>
               <span v-if="item.excerpt" class="evidence-excerpt">{{ item.excerpt }}</span>
             </li>
           </ul>

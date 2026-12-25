@@ -55,7 +55,8 @@ const selectedQueueRow = computed(() => {
   if (currentCall.value?.registrationId === id) return currentCall.value
   const queue = callStation.queue.value
   return queue && queue.visitDate === callStation.activeVisitDate.value
-    ? queue.waiting.find((row) => row.registrationId === id) ?? null
+    ? queue.waiting.find((row) => row.registrationId === id)
+      ?? (queue.skipped ?? []).find((row) => row.registrationId === id) ?? null
     : null
 })
 
@@ -110,7 +111,7 @@ const allergyRisk = computed(() => {
   if (status === 'NONE_KNOWN') {
     return { label: '无已知过敏', tone: 'success' }
   }
-  return { label: status, tone: 'neutral' }
+  return { label: '过敏史待核查', tone: 'neutral' }
 })
 
 const step1Done = computed(() => {
@@ -209,6 +210,20 @@ async function skipSelected() {
     safeMessage('success', '已标记过号')
   } catch {
     safeMessage('error', callStation.errorMessage.value || '过号操作失败')
+  }
+}
+
+async function restoreSelectedSkipped() {
+  const id = registrationId.value.trim()
+  if (!canAccessOutpatientStation.value || !id || callStation.submitting.value) {
+    return
+  }
+  try {
+    const view = await callStation.restoreSkipped(id)
+    safeMessage('success', `已恢复候诊，排到队尾（新排队号 #${view.queueNo ?? '—'}），可叫号`)
+    await callStation.loadQueue(callStation.activeVisitDate.value)
+  } catch {
+    safeMessage('error', callStation.errorMessage.value || '过号恢复失败')
   }
 }
 
@@ -347,14 +362,14 @@ onUnmounted(() => {
             </div>
             <div class="patient-info">
               <div class="patient-title-line">
-                <h1>患者 {{ patientId || '未选择' }}</h1>
+                <h1>患者编号 {{ patientId || '未选择' }}</h1>
                 <span class="status-tag" :class="selectedCallPhase.phase === 'CALLING' || selectedCallPhase.phase === 'ARRIVED' ? 'treating' : 'wait'">
                   挂号 {{ registrationId || '未设置' }}
                 </span>
                 <span class="allergy-pill" :class="allergyRisk.tone">{{ allergyRisk.label }}</span>
               </div>
               <p v-if="selectedHeaderStatusText">{{ selectedHeaderStatusText }}</p>
-              <p v-else>从左侧候诊队列选择患者，或手动输入挂号单号与患者ID进行联调。</p>
+              <p v-else>从左侧候诊队列选择患者，或手动输入挂号单号与患者编号。</p>
             </div>
           </div>
 
@@ -394,6 +409,17 @@ onUnmounted(() => {
                 @click="completeSelectedVisit(selectedCall)"
               >
                 完成接诊
+              </el-button>
+            </template>
+            <template v-else-if="selectedCallPhase.phase === 'SKIPPED'">
+              <el-button
+                size="small"
+                type="primary"
+                :loading="callStation.submitting.value"
+                :disabled="!canAccessOutpatientStation || !registrationId || callStation.submitting.value"
+                @click="restoreSelectedSkipped"
+              >
+                恢复候诊（排队尾）
               </el-button>
             </template>
             <template v-else>

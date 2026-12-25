@@ -131,11 +131,14 @@ public class HandoverService {
         Map<Long, List<EmrRecordEntity>> returnedByEncounter = returnedRecords(encounterIds);
         Map<Long, String> bedCodes = bedCodes(encounters);
         Map<Long, String> isolationLevels = isolationLevels(encounters);
+        Map<Long, String> patientNames = patientNames(encounters);
         List<ItemDraft> drafts = new ArrayList<>();
         for (InpatientEncounterEntity encounter : encounters) {
             drafts.add(buildDraft(
                     encounter,
-                    bedCodes.get(encounter.getId()),
+                    // bedCodes 以床位 ID 为键，必须按 encounter.bedId 取（旧代码误用 encounterId，恒为空→全「床位待定」）
+                    encounter.getBedId() == null ? null : bedCodes.get(encounter.getBedId()),
+                    patientNames.get(encounter.getId()),
                     isolationLevels.get(encounter.getId()),
                     tasksByEncounter.getOrDefault(encounter.getId(), List.of()),
                     alertsByEncounter.getOrDefault(encounter.getId(), List.of()),
@@ -162,6 +165,7 @@ public class HandoverService {
     private ItemDraft buildDraft(
             InpatientEncounterEntity encounter,
             String bedCode,
+            String patientName,
             String isolationLevel,
             List<ExecutionTaskEntity> tasks,
             List<CriticalValueAlertEntity> alerts,
@@ -255,7 +259,10 @@ public class HandoverService {
         }
         String bedText = bedCode == null || bedCode.isBlank() ? "未分配床位" : bedCode + "床";
         String inpatientNo = encounter.getInpatientNo() == null ? "" : encounter.getInpatientNo();
-        String situation = "患者 " + inpatientNo + "（" + bedText + "）当前在院，病情等级 " + severity + "，" + allergyText + "。";
+        String nameText = patientName == null || patientName.isBlank() ? "姓名未记录" : patientName;
+        String situation = "患者 " + nameText + "（" + bedText
+                + (inpatientNo.isBlank() ? "" : "，住院号 " + inpatientNo)
+                + "）当前在院，病情等级 " + severity + "，" + allergyText + "。";
         String background = "待完成护理任务 " + pendingTasks.size() + " 项，未闭环危急值 "
                 + alerts.size() + " 条，质控退回病历 " + returned.size() + " 份。";
         String assessment = ("CRITICAL".equals(severity) || "SERIOUS".equals(severity))
@@ -286,6 +293,7 @@ public class HandoverService {
                 new HandoverItem(
                         Long.toString(encounter.getId()),
                         encounter.getInpatientNo(),
+                        patientName,
                         bedCode,
                         situation,
                         background,
@@ -377,21 +385,26 @@ public class HandoverService {
             ObjectNode node = array.addObject();
             node.put("encounterId", item.encounterId());
             node.put("bedCode", item.bedCode() == null ? "" : item.bedCode());
-            node.put("situation", redactIdentifier(item.situation(), item.inpatientNo()));
-            node.put("background", redactIdentifier(item.background(), item.inpatientNo()));
-            node.put("assessment", redactIdentifier(item.assessment(), item.inpatientNo()));
-            node.put("recommendation", redactIdentifier(item.recommendation(), item.inpatientNo()));
+            node.put("situation", redactIdentifiers(item.situation(), item));
+            node.put("background", redactIdentifiers(item.background(), item));
+            node.put("assessment", redactIdentifiers(item.assessment(), item));
+            node.put("recommendation", redactIdentifiers(item.recommendation(), item));
             ArrayNode flags = node.putArray("highRiskFlags");
-            item.highRiskFlags().forEach(flag -> flags.add(redactIdentifier(flag, item.inpatientNo())));
+            item.highRiskFlags().forEach(flag -> flags.add(redactIdentifiers(flag, item)));
             ArrayNode tasks = node.putArray("pendingTasks");
-            item.pendingTasks().forEach(task -> tasks.add(redactIdentifier(task, item.inpatientNo())));
+            item.pendingTasks().forEach(task -> tasks.add(redactIdentifiers(task, item)));
             ArrayNode alerts = node.putArray("alerts");
-            item.alerts().forEach(alert -> alerts.add(redactIdentifier(alert, item.inpatientNo())));
+            item.alerts().forEach(alert -> alerts.add(redactIdentifiers(alert, item)));
         }
         return root;
     }
 
     /** 送给公共 AI 的脱敏 JSON 不携带患者姓名、证件号或住院号等可定位标识。 */
+    private static String redactIdentifiers(String text, HandoverItem item) {
+        String result = redactIdentifier(text, item.inpatientNo());
+        return redactIdentifier(result, item.patientName());
+    }
+
     private static String redactIdentifier(String text, String identifier) {
         if (text == null) {
             return "";
@@ -407,6 +420,7 @@ public class HandoverService {
         return new HandoverItem(
                 item.encounterId(),
                 item.inpatientNo(),
+                item.patientName(),
                 item.bedCode(),
                 item.situation(),
                 item.background(),
@@ -488,6 +502,31 @@ public class HandoverService {
         for (BedEntity bed : bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
                 .in(BedEntity::getId, bedIds))) {
             result.put(bed.getId(), bed.getBedNo());
+        }
+        return result;
+    }
+
+    /** 按住院记录取患者姓名（与过敏查询同一访问上下文）；单人失败不拖垮整份交接报告。 */
+    private Map<Long, String> patientNames(List<InpatientEncounterEntity> encounters) {
+        Map<Long, String> result = new HashMap<>();
+        for (InpatientEncounterEntity encounter : encounters) {
+            if (encounter.getPatientId() == null) {
+                continue;
+            }
+            try {
+                PatientPort.PatientBasic basic = patientPort.getPatientBasic(
+                        Long.toString(encounter.getPatientId()),
+                        new PatientAccessContext(
+                                PatientAccessContext.PURPOSE_INPATIENT_RECORD,
+                                null,
+                                Long.toString(encounter.getId()),
+                                null));
+                if (basic != null && basic.patientName() != null && !basic.patientName().isBlank()) {
+                    result.put(encounter.getId(), basic.patientName());
+                }
+            } catch (RuntimeException ignored) {
+                // 姓名取不到时前端显示「姓名未记录」，床位与 SBAR 其余内容照常返回
+            }
         }
         return result;
     }

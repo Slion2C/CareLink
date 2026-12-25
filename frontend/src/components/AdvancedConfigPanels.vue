@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
-import { fmtDateTime } from '@/utils/labels'
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import { safeMessage } from '@/composables/clinicalAsync'
 import {
   parseJsonObjectText,
@@ -585,13 +585,13 @@ function prettyJson(value: unknown): string {
       <el-table v-loading="adv.loading.value" :data="adv.ragDocs.value" row-key="docId">
         <el-table-column prop="docCode" label="文档编码" width="120" />
         <el-table-column prop="docTitle" label="标题" min-width="170" />
-        <el-table-column prop="sourceType" label="来源" width="110" />
+        <el-table-column label="来源" width="110"><template #default="{ row }">{{ labelOf(row.sourceType) }}</template></el-table-column>
         <el-table-column prop="version" label="版本" width="90" />
         <el-table-column prop="authorityScore" label="权威分" width="90" />
         <el-table-column prop="ownerDept" label="维护科室" width="120" />
         <el-table-column label="受控文件 ID" width="130">
           <template #default="{ row }">
-            <span>{{ row.fileId || '未关联' }}</span>
+            <span>{{ row.fileId ? '已关联文件' : '未关联' }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="status" label="状态" width="110" />

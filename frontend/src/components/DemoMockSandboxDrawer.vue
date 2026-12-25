@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { labelOf } from '@/utils/labels'
 import {
   completeMockExamRequest,
   fetchMockScenarios,
@@ -87,7 +88,7 @@ async function simulateArrival() {
       patientId: arrival.patientId.trim() || '10001',
       autoCheckIn: arrival.autoCheckIn,
     })
-    ElMessage.success(`已模拟新患者到院：挂号 ${view.registrationId}（${view.status}）`)
+    ElMessage.success(`已模拟新患者到院：挂号 ${view.registrationId}（${labelOf(view.status)}）`)
     await loadScenarios()
   })
 }
@@ -102,33 +103,33 @@ async function resetQueue() {
 async function simulatePay() {
   const orderNo = payOrderNo.value.trim()
   if (!orderNo) {
-    ElMessage.warning('请输入缴费单号 payOrderNo')
+    ElMessage.warning('请输入缴费单号')
     return
   }
   await runAction('pay', async () => {
     const view = await markMockPayOrderPaid(orderNo)
-    ElMessage.success(`支付单 ${view.payOrderNo} 已模拟支付（${view.status}）`)
+    ElMessage.success(`支付单 ${view.payOrderNo} 已模拟支付（${labelOf(view.status)}）`)
   })
 }
 
 async function simulateExamComplete() {
   const requestId = examRequestId.value.trim()
   if (!requestId) {
-    ElMessage.warning('请输入检查分项ID examRequestId')
+    ElMessage.warning('请输入检查分项编号')
     return
   }
   await runAction('exam', async () => {
     const view = await completeMockExamRequest(requestId, {
       examResult: examResult.value.trim() || undefined,
     })
-    ElMessage.success(`检查分项 ${view.examRequestId} 已推进到 ${view.examState}`)
+    ElMessage.success(`检查分项已推进到${labelOf(view.examState)}`)
   })
 }
 
 async function simulatePharmacy(status: string) {
   const no = prescriptionNo.value.trim()
   if (!no) {
-    ElMessage.warning('请输入处方号 prescriptionNo')
+    ElMessage.warning('请输入处方号')
     return
   }
   await runAction(`rx-${status}`, async () => {
@@ -136,7 +137,7 @@ async function simulatePharmacy(status: string) {
       pharmacyStatus: status,
       returnReason: status === 'RETURNED' ? '演示模拟缺药退回' : undefined,
     })
-    ElMessage.success(`处方 ${view.prescriptionNo} 药房状态已推进到 ${view.pharmacyStatus}`)
+    ElMessage.success(`处方 ${view.prescriptionNo} 药房状态已推进到${labelOf(view.pharmacyStatus)}`)
   })
 }
 
@@ -148,14 +149,14 @@ function updateVisible(value: boolean) {
 <template>
   <el-drawer
     :model-value="modelValue"
-    title="测试沙箱 · 本地 Mock 联调"
+    title="测试沙箱 · 本地模拟联调"
     size="580px"
     append-to-body
     @update:model-value="updateVisible"
   >
     <div class="sandbox">
       <div class="sandbox__intro">
-        <span class="eyebrow">DEV · LOCAL STUB</span>
+        <span class="eyebrow">仅开发环境</span>
         <p>仅开发环境可见，用于模拟支付、患者到院签到与检查/药房回调。</p>
       </div>
 
@@ -178,10 +179,10 @@ function updateVisible(value: boolean) {
         <div v-if="scenarios?.outpatientQueue?.length" class="queue-hints">
           <div v-for="row in scenarios.outpatientQueue" :key="`${row.registrationId}-${row.doctorId}`" class="queue-hint-row">
             <strong class="calm-mono">{{ row.registrationId }}</strong>
-            <span>患者 {{ row.patientId }} · 医生 {{ row.doctorId }}</span>
+            <span>患者编号 {{ row.patientId }} · 医生编号 {{ row.doctorId }}</span>
             <span>#{{ row.queueNo ?? '—' }}</span>
             <span class="status-tag" :class="row.status === 'CHECKED_IN' || row.status === 'IN_PROGRESS' ? 'treating' : 'wait'">
-              {{ row.status }}
+              {{ labelOf(row.status) }}
             </span>
             <span class="allergy-hint">{{ row.allergyLabel }}</span>
           </div>
@@ -211,9 +212,9 @@ function updateVisible(value: boolean) {
         </div>
 
         <div class="sandbox-form-row">
-          <el-input v-model="arrival.doctorId" size="small" placeholder="医生ID" style="width: 90px" />
-          <el-input v-model="arrival.departmentId" size="small" placeholder="科室ID" style="width: 90px" />
-          <el-input v-model="arrival.patientId" size="small" placeholder="患者ID" style="width: 100px" />
+          <el-input v-model="arrival.doctorId" size="small" placeholder="医生编号" style="width: 90px" />
+          <el-input v-model="arrival.departmentId" size="small" placeholder="科室编号" style="width: 90px" />
+          <el-input v-model="arrival.patientId" size="small" placeholder="患者编号" style="width: 100px" />
           <el-checkbox v-model="arrival.autoCheckIn" size="small">自动签到</el-checkbox>
         </div>
         <div class="sandbox-actions">
@@ -230,11 +231,11 @@ function updateVisible(value: boolean) {
         <div class="sandbox-section__head">
           <div>
             <h3>模拟患者支付</h3>
-            <span>PAY-C01～04 本地支付模拟</span>
+            <span>本地支付模拟</span>
           </div>
         </div>
         <div class="sandbox-form-row">
-          <el-input v-model="payOrderNo" size="small" placeholder="缴费单号 payOrderNo，如 PAY-1" />
+          <el-input v-model="payOrderNo" size="small" placeholder="缴费单号" />
           <el-button size="small" type="primary" :loading="actionKey === 'pay'" @click="simulatePay">
             模拟患者支付完成
           </el-button>
@@ -244,12 +245,12 @@ function updateVisible(value: boolean) {
       <section class="sandbox-section">
         <div class="sandbox-section__head">
           <div>
-            <h3>模拟检查回调（SH-EXAM-05）</h3>
-            <span>按真实状态机推进为 DONE</span>
+            <h3>模拟检查回调</h3>
+            <span>按真实状态机推进为已完成</span>
           </div>
         </div>
         <div class="sandbox-form-row">
-          <el-input v-model="examRequestId" size="small" placeholder="检查分项ID examRequestId" style="width: 180px" />
+          <el-input v-model="examRequestId" size="small" placeholder="检查分项编号" style="width: 180px" />
         </div>
         <el-input
           v-model="examResult"
@@ -259,19 +260,19 @@ function updateVisible(value: boolean) {
           style="margin: 8px 0"
         />
         <el-button size="small" type="primary" :loading="actionKey === 'exam'" @click="simulateExamComplete">
-          模拟检查完成 DONE
+          模拟检查完成
         </el-button>
       </section>
 
       <section class="sandbox-section">
         <div class="sandbox-section__head">
           <div>
-            <h3>模拟药房回调（SH-RX-07）</h3>
+            <h3>模拟药房回调</h3>
             <span>按真实状态机推进处方状态</span>
           </div>
         </div>
         <div class="sandbox-form-row">
-          <el-input v-model="prescriptionNo" size="small" placeholder="处方号 prescriptionNo" />
+          <el-input v-model="prescriptionNo" size="small" placeholder="处方号" />
         </div>
         <div class="sandbox-actions">
           <el-button

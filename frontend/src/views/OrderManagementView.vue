@@ -602,7 +602,27 @@ async function verify(order: Order) {
       return
     }
     if (kind === 'conflict') {
-      await ElMessageBox.alert(orders.errorMessage.value || '校对被拦截', '医嘱校对未通过', { type: 'warning' })
+      const message = orders.errorMessage.value || '校对被拦截'
+      // 中/轻度过敏交叉警告：填确认理由后带 comment 重试；重度硬拦截无此入口。
+      if (message.includes('请填写确认理由')) {
+        try {
+          const { value } = await ElMessageBox.prompt(message, '过敏交叉警告', {
+            type: 'warning',
+            inputPlaceholder: '填写确认理由（如已与开立医生核实、皮试阴性）',
+            inputValidator: (v: string) => (v?.trim() ? true : '确认理由不能为空'),
+            confirmButtonText: '确认校对',
+            cancelButtonText: '取消',
+          })
+          await orders.verifyOrder(order, value.trim())
+          ElMessage.success('校对通过')
+        } catch (retryError) {
+          if (retryError !== 'cancel' && retryError !== 'close') {
+            await ElMessageBox.alert(orders.errorMessage.value || '校对被拦截', '医嘱校对未通过', { type: 'warning' })
+          }
+        }
+        return
+      }
+      await ElMessageBox.alert(message, '医嘱校对未通过', { type: 'warning' })
       return
     }
     ElMessage.error(orders.errorMessage.value || '校对失败')
@@ -733,7 +753,7 @@ async function confirmReject() {
                 >在院</el-tag>
               </div>
               <div class="patient-card-meta">
-                患者 {{ encounter.patientId }}
+                患者编号 {{ encounter.patientId }}
                 <span v-if="encounter.admissionTime">
                   · 入院 {{ encounter.admissionTime.slice(0, 10) }}
                 </span>
@@ -784,7 +804,7 @@ async function confirmReject() {
         <el-alert v-if="orders.errorMessage.value" :title="orders.errorMessage.value" type="error" show-icon />
         <div v-if="selectedEncounter" class="patient-banner">
           <strong>{{ selectedEncounter.inpatientNo }}</strong>
-          <span>患者 {{ selectedEncounter.patientId }}</span>
+          <span>患者编号 {{ selectedEncounter.patientId }}</span>
           <span>{{ selectedEncounter.admissionDiagnosisName || '未填写诊断' }}</span>
           <el-tag type="success" size="small">执行中 {{ orderSummary.active }}</el-tag>
           <el-tag type="warning" size="small">待校对 {{ orderSummary.pending }}</el-tag>
@@ -806,7 +826,7 @@ async function confirmReject() {
                 <el-tag v-if="hasItemFlag(row, 'skinTestRequired')" type="warning" size="small">皮试</el-tag>
                 <el-tag v-if="row.isVerbal" size="small">口头</el-tag>
                 <div class="muted">
-                  {{ row.orderNo }} · 开立医生 {{ row.doctorId || '—' }} ·
+                  {{ row.orderNo }} · 开立医生编号 {{ row.doctorId || '—' }} ·
                   {{ row.startTime ? fmtDateTime(row.startTime) : '' }}
                   <span v-if="row.verifiedBy"> · 校对 {{ row.verifiedBy }}</span>
                 </div>

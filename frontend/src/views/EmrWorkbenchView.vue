@@ -510,15 +510,15 @@ async function exportRecord() {
                   <el-button @click="editor.loadDiff(fromVersion, toVersion)">对比</el-button>
                 </div>
                 <el-table v-if="editor.store.diff" :data="editor.store.diff.changes">
-                  <el-table-column prop="sectionCode" label="章节" />
-                  <el-table-column prop="fieldCode" label="字段" />
-                  <el-table-column prop="changeType" label="变更" />
+                  <el-table-column label="章节"><template #default="{ row }">{{ labelOf(row.sectionCode) }}</template></el-table-column>
+                  <el-table-column label="字段"><template #default="{ row }">{{ labelOf(row.fieldCode) }}</template></el-table-column>
+                  <el-table-column label="变更"><template #default="{ row }">{{ labelOf(row.changeType) }}</template></el-table-column>
                 </el-table>
               </el-tab-pane>
               <el-tab-pane label="证据">
                 <el-alert v-if="degraded" type="warning" show-icon title="证据不足或已降级：缺少锁定的 ragDocVersion，或 支持状态为未命中/冲突。不能把缺失当成无异常。" />
                 <el-table :data="editor.store.evidence">
-                  <el-table-column prop="sectionCode" label="章节" />
+                  <el-table-column label="章节"><template #default="{ row }">{{ labelOf(row.sectionCode) }}</template></el-table-column>
                   <el-table-column label="支持状态"><template #default="{ row }">{{ labelOf(row.supportStatus) }}</template></el-table-column>
                   <el-table-column label="锁定版本">
                     <template #default="{ row }">

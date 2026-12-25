@@ -631,7 +631,7 @@ interface LayoutRoom {
         <el-table v-loading="cfg.loading.value" :data="cfg.wards.value" style="margin-top: 12px">
           <el-table-column prop="wardCode" label="编码" />
           <el-table-column prop="wardName" label="名称" />
-          <el-table-column prop="departmentId" label="科室" />
+          <el-table-column prop="departmentId" label="科室编号" />
           <el-table-column prop="genderPolicy" label="性别策略" width="110" />
           <el-table-column label="状态" width="110"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
           <el-table-column label="操作" width="180">
@@ -648,7 +648,7 @@ interface LayoutRoom {
         <el-table v-loading="cfg.loading.value" :data="cfg.emrTemplates.value" style="margin-top: 12px">
           <el-table-column prop="code" label="编码" />
           <el-table-column prop="name" label="名称" />
-          <el-table-column prop="recordType" label="文书类型" />
+          <el-table-column label="文书类型"><template #default="{ row }">{{ labelOf(row.recordType) }}</template></el-table-column>
           <el-table-column prop="templateVersion" label="版本" width="90" />
           <el-table-column label="状态" width="110"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
           <el-table-column label="操作" width="90">

@@ -25,6 +25,10 @@ public final class OrderDraftTextParser {
             "静脉滴注|静脉注射|肌肉注射|皮下注射|雾化吸入|静滴|静推|口服|肌注|皮下|雾化|输液|滴注";
     private static final Pattern ROUTE_PREFIX = Pattern.compile("^(" + ROUTE_WORDS + ")");
     private static final Pattern ROUTE_SUFFIX = Pattern.compile("(" + ROUTE_WORDS + ")$");
+    /** 检查/处置动词前缀（长词优先）：「复查尿常规」「查血常规」「做心电图」的动词不是项目名，
+     *  不剥离则目录匹配不到（零价）且与「尿常规」去重判异、重复拆两条。 */
+    private static final Pattern VERB_PREFIX = Pattern.compile(
+            "^(请|麻烦)?(复查|检查|检验|开立|给予|加用|使用|查|做|测|行)");
     /** 剥离后只剩这类泛称说明途径词本身就是项目名（如「雾化吸入治疗」「输液」），不剥离。 */
     private static final Set<String> GENERIC_REMAINDERS = Set.of("治疗", "注射", "滴注", "吸入", "给药");
     /** 剂量规格尾巴，如 100mg / 0.5g / 10ml；浓度（0.9%氯化钠）不算剂量，不剥离。 */
@@ -202,7 +206,46 @@ public final class OrderDraftTextParser {
     }
 
     /**
-     * 去重用的规范化项目名：剥途径前缀/后缀、去剂量规格尾巴、去空白标点、转小写。
+     * 剥离项目名开头的动词前缀（可与途径词叠加，如「复查尿常规」→「尿常规」、
+     * 「查血常规」→「血常规」、「做心电图」→「心电图」）。剥离后不足 2 字保留原名，
+     * 避免把「检查」这类本身即泛称的项目名剥没。
+     */
+    public static String stripVerbPrefix(String itemName) {
+        if (itemName == null) {
+            return "";
+        }
+        String name = itemName.trim();
+        while (true) {
+            Matcher matcher = VERB_PREFIX.matcher(name);
+            if (!matcher.find()) {
+                return name;
+            }
+            String remainder = name.substring(matcher.end()).trim();
+            if (remainder.length() < 2) {
+                return name;
+            }
+            name = remainder;
+        }
+    }
+
+    /** 项目名清洗：动词前缀与途径前缀交替剥离（「复查口服…」类叠加写法）。 */
+    public static String stripActionPrefixes(String itemName) {
+        if (itemName == null) {
+            return "";
+        }
+        String name = itemName.trim();
+        for (int i = 0; i < 4; i++) {
+            String stripped = stripRoutePrefix(stripVerbPrefix(name));
+            if (stripped.equals(name)) {
+                return name;
+            }
+            name = stripped;
+        }
+        return name;
+    }
+
+    /**
+     * 去重用的规范化项目名：剥动词/途径前缀/后缀、去剂量规格尾巴、去空白标点、转小写。
      * 「口服阿司匹林100mg」「阿司匹林」规范化后相同；剂量差异由 {@link #dosageSignature} 另行判定，
      * 不靠名称区分，避免同药不同剂量被误合并。
      */
@@ -210,8 +253,7 @@ public final class OrderDraftTextParser {
         if (itemName == null) {
             return "";
         }
-        String name = stripRoutePrefix(itemName.trim()
-                .replaceAll("^(请|麻烦)?(开立|给予|加用|使用)", ""));
+        String name = stripActionPrefixes(itemName.trim());
         Matcher suffix = ROUTE_SUFFIX.matcher(name);
         if (suffix.find() && suffix.start() >= 2) {
             name = name.substring(0, suffix.start());
@@ -239,7 +281,7 @@ public final class OrderDraftTextParser {
         if (!"未命名医嘱项".equals(name)) {
             return name;
         }
-        String cleaned = segment.replaceAll("^(请|麻烦)?(开立|给予|加用|使用)", "")
+        String cleaned = stripVerbPrefix(segment)
                 .replaceAll("(?i)Q(4|6|8|12)H|QOD|QN|QD|BID|TID", " ")
                 .replaceAll("\\d{1,3}\\s*天", " ")
                 .replaceAll("[一二两三四五六七八九十]{1,3}\\s*天", " ")
@@ -252,8 +294,9 @@ public final class OrderDraftTextParser {
         if (cleaned.length() > 2) {
             cleaned = cleaned.replaceAll("(静脉滴注|静脉注射|静滴|静推|输液|口服|肌注|皮下注射|雾化吸入)$", "");
         }
-        // 途径作前缀同样剥离：「口服阿司匹林」→「阿司匹林」，否则价格目录匹配不到（零价草稿）。
-        cleaned = stripRoutePrefix(cleaned);
+        // 途径/动词作前缀同样剥离：「口服阿司匹林」→「阿司匹林」、「复查尿常规」→「尿常规」，
+        // 否则价格目录匹配不到（零价草稿）且去重判异。
+        cleaned = stripActionPrefixes(cleaned);
         return cleaned.isEmpty() ? "未命名医嘱项" : clip(cleaned, 60);
     }
 
@@ -264,7 +307,7 @@ public final class OrderDraftTextParser {
             if (!name.isEmpty()) {
                 // 先剥途径前缀再截尾部途径/频次词：旧顺序下「开立口服阿司匹林…」会被
                 // 「(口服).*$」整段截没，退化为未命名/零价草稿。
-                String cleaned = stripRoutePrefix(name)
+                String cleaned = stripActionPrefixes(name)
                         .replaceAll("(?i)Q(4|6|8|12)H|QOD|QN|QD|BID|TID", " ")
                         .replaceAll("\\d{1,3}\\s*天", " ")
                         .replaceAll("(静脉滴注|静脉注射|静滴|静推|输液|口服|肌注|皮下注射|雾化吸入).*$", "")

@@ -689,7 +689,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                         class="admission-type-badge"
                       >{{ formatAdmissionType(row.admissionType) }}</span>
                     </span>
-                    <span class="cell-sub">患者 {{ row.patientId }}</span>
+                    <span class="cell-sub">患者编号 {{ row.patientId }}</span>
                   </div>
                 </template>
               </el-table-column>
@@ -823,7 +823,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
             >{{ formatEncounterStatus(workbench.detail.value.status).label }}</el-tag>
           </div>
           <p class="detail-line">
-            患者 {{ workbench.detail.value.patientId }} ·
+            患者编号 {{ workbench.detail.value.patientId }} ·
             {{ detailBed?.bedLabel || '未分床' }}
             <template v-if="detailBed?.wardLabel"> · {{ detailBed.wardLabel }}</template>
             <template v-if="formatAdmissionType(workbench.detail.value.admissionType)">
@@ -887,7 +887,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                   class="doctor-row"
                 >
                   <span>
-                    <strong>{{ item.doctorName || item.doctorId }}</strong>
+                    <strong>{{ item.doctorName || '医生' }}</strong>
                     <small>{{ labelOf(item.role) }} · {{ labelOf(item.status) }}</small>
                   </span>
                   <el-button
@@ -913,7 +913,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                 class="candidate"
                 @click="pickCandidate(candidate)"
               >
-                <strong>#{{ candidate.rank }} {{ candidate.doctorName || candidate.doctorId }}</strong>
+                <strong>#{{ candidate.rank }} {{ candidate.doctorName || '医生' }}</strong>
                 <span>在管 {{ candidate.activePatientCount ?? '—' }} · 评分 {{ candidate.score }}</span>
                 <small>{{ candidate.reasons.join('；') }}</small>
               </button>

@@ -119,7 +119,7 @@ public class InpatientExamExecutionService {
                         .eq(OrderExecutionPlanEntity::getId, planId)
                         .last("FOR UPDATE"));
         if (plans.isEmpty()) {
-            throw new DomainExceptions.ResourceNotFoundException("住院检查执行计划不存在: " + planId);
+            throw new DomainExceptions.ResourceNotFoundException("住院检查执行计划不存在");
         }
         OrderExecutionPlanEntity plan = plans.get(0);
         OrderItemEntity item = plan.getOrderItemId() == null ? null : itemMapper.selectById(plan.getOrderItemId());
@@ -136,7 +136,7 @@ public class InpatientExamExecutionService {
             throw new DomainExceptions.StateConflictException("住院记录不在院，不能回写医技结果");
         }
         if (!OPEN_PLAN_STATUSES.contains(plan.getStatus())) {
-            throw new DomainExceptions.StateConflictException("执行计划已终结，不能回写医技结果: " + plan.getStatus());
+            throw new DomainExceptions.StateConflictException("执行计划已终结，不能回写医技结果");
         }
         List<ExecutionTaskEntity> tasks = taskMapper.selectList(
                 new LambdaQueryWrapper<ExecutionTaskEntity>()

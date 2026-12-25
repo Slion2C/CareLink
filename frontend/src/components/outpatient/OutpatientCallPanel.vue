@@ -217,7 +217,7 @@ onMounted(async () => {
         <div class="call-card">
           <div>
             <strong>挂号单 {{ currentCall.registrationId }}</strong>
-            <span class="muted">患者 {{ currentCall.patientId }} · 队列号 {{ currentCall.queueNo ?? '—' }}</span>
+            <span class="muted">患者编号 {{ currentCall.patientId }} · 队列号 {{ currentCall.queueNo ?? '—' }}</span>
             <el-tag size="small" style="margin-left: 8px">{{ labelOf(currentCall.status) }}</el-tag>
           </div>
           <div class="call-actions">
@@ -244,8 +244,8 @@ onMounted(async () => {
       <el-table :data="visibleWaiting" border stripe>
         <el-table-column prop="queueNo" label="队列号" width="90" />
         <el-table-column prop="registrationId" label="挂号单号" width="140" />
-        <el-table-column prop="patientId" label="患者ID" width="120" />
-        <el-table-column prop="status" label="状态" width="120" />
+        <el-table-column prop="patientId" label="患者编号" width="120" />
+        <el-table-column label="状态" width="120"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
         <el-table-column label="操作">
           <template #default="{ row }">
             <el-button

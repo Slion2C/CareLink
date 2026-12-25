@@ -2,6 +2,8 @@ package com.carelink.inpatient.application.order;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.admission.AdmissionRules;
+import com.carelink.inpatient.application.ai.OrderDraftTextParser;
+import com.carelink.inpatient.application.allergy.AllergyCrossCheck;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.PersistenceFailures;
 import com.carelink.inpatient.application.discharge.ChargeCatalog;
@@ -202,7 +204,8 @@ public class OrderCommandService {
             if (encounter.getWardId() == null) {
                 throw new DomainExceptions.StateConflictException("未分配病区，不能生成护理任务");
             }
-            assertAllergy(encounter, order, itemsOf(id));
+            assertVerifyableItems(itemsOf(id));
+            assertAllergy(encounter, order, itemsOf(id), command.comment());
             Order saved = write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
                 InpatientEncounterEntity liveEncounter = requireEncounter(current.getEncounterId());
@@ -212,7 +215,12 @@ public class OrderCommandService {
                 if (liveEncounter.getWardId() == null) {
                     throw new DomainExceptions.StateConflictException("未分配病区，不能生成护理任务");
                 }
-                assertAllergy(liveEncounter, current, freshItems);
+                assertVerifyableItems(freshItems);
+                assertAllergy(liveEncounter, current, freshItems, command.comment());
+                if (current.getStartTime() == null) {
+                    // 存量种子/草稿开始时间为空时以校对时刻起算，避免先报开始时间掩盖过敏拦截结论。
+                    current.setStartTime(AdmissionRules.utcNow(clock));
+                }
                 current.setStatus(OrderRules.ACTIVE);
                 current.setVerifiedBy(nurseId);
                 current.setVerifiedAt(AdmissionRules.utcNow(clock));
@@ -577,10 +585,37 @@ public class OrderCommandService {
         }
     }
 
+    /**
+     * 零价重复明细不可校对计费：同一医嘱内规范化同名明细重复且含零价时拦截，
+     * 避免批量草稿重复拆分（如「复查尿常规」+「尿常规」¥0）校对后重复生成任务/费用。
+     * 单条零价（目录未匹配、医生已知悉）不在此拦截，仍由前端草稿提示未匹配价格。
+     */
+    private static void assertVerifyableItems(List<OrderItemEntity> items) {
+        java.util.Map<String, List<OrderItemEntity>> byName = new HashMap<>();
+        for (OrderItemEntity item : items) {
+            if (item.getItemName() == null || OrderRules.CANCELLED.equals(item.getStatus())) {
+                continue;
+            }
+            String key = OrderDraftTextParser.normalizeItemName(item.getItemName());
+            if (!key.isEmpty()) {
+                byName.computeIfAbsent(key, k -> new ArrayList<>()).add(item);
+            }
+        }
+        for (List<OrderItemEntity> group : byName.values()) {
+            if (group.size() > 1 && group.stream().anyMatch(item ->
+                    item.getUnitPrice() == null || item.getUnitPrice().signum() <= 0)) {
+                throw new DomainExceptions.StateConflictException(
+                        "医嘱含零价重复明细（" + group.get(0).getItemName()
+                                + "），请驳回后删除重复草稿再校对，避免重复计费");
+            }
+        }
+    }
+
     private void assertAllergy(
             InpatientEncounterEntity encounter,
             InpatientOrderEntity order,
-            List<OrderItemEntity> items
+            List<OrderItemEntity> items,
+            String confirmationReason
     ) {
         boolean drug = false;
         for (OrderItemEntity item : items) {
@@ -610,6 +645,9 @@ public class OrderCommandService {
         if (!"HAS_ALLERGY".equals(profile.allergyStatus())) {
             return;
         }
+        // 与 AI 预审共用过敏交叉规则（β-内酰胺交叉）：预审 HOLD 的医嘱校对同样拦截。
+        // 重度+交叉硬拦截不可校对通过；中/轻/未分级警告，须传确认理由（comment）才放行。
+        String warning = null;
         for (OrderItemEntity item : items) {
             if (!"DRUG".equals(item.getItemType()) || item.getItemName() == null) {
                 continue;
@@ -618,10 +656,31 @@ public class OrderCommandService {
                 if (!blockingAllergen(allergen)) {
                     continue;
                 }
-                if (nameHits(item.getItemName(), allergen.allergenName())) {
-                    throw new DomainExceptions.StateConflictException("药品与患者过敏原冲突，禁止校对");
+                AllergyCrossCheck.Kind kind = AllergyCrossCheck.check(
+                        item.getItemName(), allergen.allergenName());
+                if (kind == AllergyCrossCheck.Kind.NONE
+                        && item.getItemCode() != null) {
+                    kind = AllergyCrossCheck.check(item.getItemCode(), allergen.allergenName());
+                }
+                if (kind == AllergyCrossCheck.Kind.NONE) {
+                    continue;
+                }
+                String detail = "患者" + AllergyCrossCheck.severityLabel(allergen.severity())
+                        + "过敏原「" + allergen.allergenName() + "」与医嘱药品「" + item.getItemName() + "」"
+                        + (kind == AllergyCrossCheck.Kind.BETA_LACTAM_CROSS
+                                ? "存在β-内酰胺类交叉过敏风险" : "直接冲突");
+                if (AllergyCrossCheck.isSevere(allergen.severity())) {
+                    throw new DomainExceptions.StateConflictException(
+                            "过敏硬拦截：" + detail + "，禁止校对通过，请驳回并更换药品");
+                }
+                if (warning == null) {
+                    warning = detail;
                 }
             }
+        }
+        if (warning != null && (confirmationReason == null || confirmationReason.isBlank())) {
+            throw new DomainExceptions.StateConflictException(
+                    "过敏交叉警告：" + warning + "。如确认校对，请填写确认理由后重试");
         }
     }
 
@@ -837,12 +896,6 @@ public class OrderCommandService {
             return true;
         }
         return !IGNORED_ALLERGEN_STATUSES.contains(item.status().trim().toUpperCase(Locale.ROOT));
-    }
-
-    private static boolean nameHits(String itemName, String allergenName) {
-        String drug = itemName.trim().toLowerCase(Locale.ROOT);
-        String allergen = allergenName.trim().toLowerCase(Locale.ROOT);
-        return !allergen.isEmpty() && drug.contains(allergen);
     }
 
     private static long numericNurseId(StaffPort.NurseIdentity nurse) {

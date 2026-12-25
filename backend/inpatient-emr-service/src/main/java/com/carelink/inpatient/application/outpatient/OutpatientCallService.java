@@ -18,7 +18,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 
 /**
- * 门诊签到与候诊叫号 N-01～N-06。
+ * 门诊签到与候诊叫号 N-01～N-07（N-07 过号恢复为沈组本地增量）。
  */
 @Service
 public class OutpatientCallService {
@@ -102,6 +102,18 @@ public class OutpatientCallService {
             String regId = required(registrationId, "挂号单编号");
             requireRegistrationEligibility(regId, doctorId);
             return outpatientPort.skipPatient(regId, doctorId, rawReason.isEmpty() ? null : rawReason, idempotencyKey);
+        });
+    }
+
+    /** N-07 过号恢复：SKIPPED 回到候诊队列尾部，恢复后可叫号/重呼。 */
+    public OutpatientCallView restoreSkipped(String registrationId, String idempotencyKey) {
+        AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
+        String doctorId = requireDoctorId(actor);
+        String body = canonical("N-07", doctorId, registrationId == null ? "" : registrationId.trim());
+        return idempotencyGuard.execute(actor.userId(), "N-07", idempotencyKey, body, () -> {
+            String regId = required(registrationId, "挂号单编号");
+            requireRegistrationEligibility(regId, doctorId);
+            return outpatientPort.restoreSkipped(regId, doctorId, idempotencyKey);
         });
     }
 

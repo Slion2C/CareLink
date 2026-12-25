@@ -641,13 +641,13 @@ async function executeAddBedTransfer() {
         <template v-if="selectedBed">
           <h3>{{ selectedBed.bedCode }} 床</h3>
           <el-descriptions :column="1" border size="small" class="bed-detail">
-            <el-descriptions-item label="状态">{{ STATUS_LABELS[selectedBed.status] || selectedBed.status }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ STATUS_LABELS[selectedBed.status] || labelOf(selectedBed.status) }}</el-descriptions-item>
             <el-descriptions-item label="病房">{{ selectedBed.roomNo || selectedBed.roomId }}</el-descriptions-item>
             <el-descriptions-item label="床型">{{ selectedBed.isAddedBed ? '临时加床' : '正式床' }}</el-descriptions-item>
             <el-descriptions-item v-if="selectedBed.dailyFee != null" :label="selectedBed.isAddedBed ? '临时床日费' : '日费用'">¥{{ selectedBed.dailyFee }}/日</el-descriptions-item>
             <el-descriptions-item v-if="selectedBed.isLocked" label="锁床">{{ selectedBed.lockReason || '已锁定' }}</el-descriptions-item>
             <template v-if="selectedBedEncounter">
-              <el-descriptions-item label="患者">{{ selectedBedEncounter.patientId }}</el-descriptions-item>
+              <el-descriptions-item label="患者编号">{{ selectedBedEncounter.patientId }}</el-descriptions-item>
               <el-descriptions-item label="住院号">{{ selectedBedEncounter.inpatientNo }}</el-descriptions-item>
               <el-descriptions-item label="诊断">{{ selectedBedEncounter.admissionDiagnosisName || '—' }}</el-descriptions-item>
               <el-descriptions-item label="责任医生">{{ selectedBedEncounter.attendingDoctorId || '未分配' }}</el-descriptions-item>
@@ -712,7 +712,7 @@ async function executeAddBedTransfer() {
         <template v-if="bedOperations.canTransfer">
           <el-select v-model="targetBedId" filterable placeholder="目标空床（仅空床可转入）">
             <el-option v-if="targetBedId && !transferTargetOptions.some((bed) => bed.bedId === targetBedId)" :label="'请选择目标空床'" :value="targetBedId" disabled />
-            <el-option v-for="bed in transferTargetOptions" :key="bed.bedId" :label="`${bed.bedCode} · ${STATUS_LABELS[bed.status] || bed.status}`" :value="bed.bedId" />
+            <el-option v-for="bed in transferTargetOptions" :key="bed.bedId" :label="`${bed.bedCode} · ${STATUS_LABELS[bed.status] || labelOf(bed.status)}`" :value="bed.bedId" />
           </el-select>
           <p v-if="transferTargetOptions.length === 0" class="hint">当前病区暂无可转入的空床</p>
           <el-input v-model="transferReason" placeholder="转床原因" />

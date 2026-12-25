@@ -30,6 +30,8 @@ export interface OutpatientCallQueueView {
   visitDate: string
   currentCall: OutpatientCallView | null
   waiting: OutpatientCallView[]
+  /** 已过号患者（可恢复候诊，排到队尾） */
+  skipped?: OutpatientCallView[]
 }
 
 export function checkInOutpatientVisit(
@@ -86,6 +88,14 @@ export interface RegistrationSummary {
 
 export function findTodayRegistrationByPatient(patientId: string): Promise<RegistrationSummary | null> {
   return apiGet<RegistrationSummary | null>('/outpatient-visits/by-patient', { params: { patientId } })
+}
+
+/** 过号恢复：回到候诊队列尾部（新排队号），恢复后可叫号。 */
+export function restoreSkippedOutpatient(
+  registrationId: string,
+  idempotencyKey?: string,
+): Promise<OutpatientCallView> {
+  return apiPost<OutpatientCallView>(`/outpatient-visits/${registrationId}/restore-skipped`, {}, idempotencyKey)
 }
 
 export function completeOutpatientVisit(

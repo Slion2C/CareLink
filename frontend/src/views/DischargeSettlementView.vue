@@ -464,7 +464,7 @@ const { wardLabel, loadWardNames } = useWardNames()
               <el-tag :type="statusTone(encounter.status)" size="small">{{ statusLabel(encounter.status) }}</el-tag>
             </div>
             <div class="patient-card-meta">
-              患者 {{ encounter.patientId }}
+              患者编号 {{ encounter.patientId }}
               <span v-if="encounter.admissionTime"> · 入院 {{ encounter.admissionTime.slice(0, 10) }}</span>
             </div>
             <div class="patient-card-diagnosis">{{ encounter.admissionDiagnosisName || '未填写诊断' }}</div>
@@ -530,7 +530,7 @@ const { wardLabel, loadWardNames } = useWardNames()
               {{ statusLabel(account?.payStatus) }}
             </el-tag>
           </div>
-          <div class="summary-foot">缴费单 {{ account?.payOrderNo ?? '—' }} · 来源 {{ account?.source === 'LOCAL' ? '本地结算' : (account?.source ?? '—') }}</div>
+          <div class="summary-foot">缴费单 {{ account?.payOrderNo ?? '—' }} · 来源 {{ labelOf(account?.source) }}</div>
           <div class="summary-foot">最近同步 {{ fmtDateTime(account?.lastSyncedAt) }}</div>
         </el-card>
       </div>

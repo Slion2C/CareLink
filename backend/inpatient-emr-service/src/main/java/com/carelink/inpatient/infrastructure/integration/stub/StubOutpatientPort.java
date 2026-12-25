@@ -223,7 +223,7 @@ public class StubOutpatientPort implements OutpatientPort {
                 return checkInView(entry);
             }
             if (!"RESERVED".equals(entry.status)) {
-                throw new DomainExceptions.StateConflictException("当前挂号状态不可签到: " + entry.status);
+                throw new DomainExceptions.StateConflictException("当前挂号状态不可签到");
             }
             entry.status = "CHECKED_IN";
             entry.checkedInAt = OffsetDateTime.now(ZoneOffset.UTC);
@@ -249,6 +249,7 @@ public class StubOutpatientPort implements OutpatientPort {
         synchronized (lock) {
             OutpatientCallView current = null;
             List<OutpatientCallView> waiting = new ArrayList<>();
+            List<OutpatientCallView> skipped = new ArrayList<>();
             for (QueueEntry entry : entriesOf(docId, visitDate)) {
                 if ("IN_PROGRESS".equals(entry.status)) {
                     OutpatientCallView view = callView(entry);
@@ -257,12 +258,16 @@ public class StubOutpatientPort implements OutpatientPort {
                     }
                 } else if ("CHECKED_IN".equals(entry.status)) {
                     waiting.add(callView(entry));
+                } else if ("SKIPPED".equals(entry.status)) {
+                    skipped.add(callView(entry));
                 }
             }
-            waiting.sort(Comparator.comparing((OutpatientCallView row) ->
+            Comparator<OutpatientCallView> byQueueNo = Comparator.comparing((OutpatientCallView row) ->
                             row.queueNo() == null ? Integer.MAX_VALUE : row.queueNo())
-                    .thenComparing(OutpatientCallView::registrationId));
-            return new OutpatientCallQueueView(docId, visitDate, current, waiting);
+                    .thenComparing(OutpatientCallView::registrationId);
+            waiting.sort(byQueueNo);
+            skipped.sort(byQueueNo);
+            return new OutpatientCallQueueView(docId, visitDate, current, waiting, skipped);
         }
     }
 
@@ -320,7 +325,7 @@ public class StubOutpatientPort implements OutpatientPort {
             } else if ("IN_PROGRESS".equals(entry.status)) {
                 entry.callCount = entry.callCount + 1;
             } else {
-                throw new DomainExceptions.StateConflictException("当前挂号状态不可叫号: " + entry.status);
+                throw new DomainExceptions.StateConflictException("当前挂号状态不可叫号（过号患者请先恢复候诊）");
             }
             entry.calledAt = OffsetDateTime.now(ZoneOffset.UTC);
             entry.calledBy = docId;
@@ -339,10 +344,41 @@ public class StubOutpatientPort implements OutpatientPort {
                 throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
             }
             if (!"CHECKED_IN".equals(entry.status) && !"IN_PROGRESS".equals(entry.status)) {
-                throw new DomainExceptions.StateConflictException("当前挂号状态不可跳过: " + entry.status);
+                throw new DomainExceptions.StateConflictException("当前挂号状态不可过号");
             }
             entry.status = "SKIPPED";
             entry.skipReason = reason == null || reason.isBlank() ? null : reason.trim();
+            return callView(entry);
+        }
+    }
+
+    /** N-07 过号恢复：SKIPPED → CHECKED_IN，排到候诊队尾（新 queueNo 为当日最大号 + 1）。 */
+    @Override
+    public OutpatientCallView restoreSkipped(String registrationId, String doctorId, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        String regId = requireRegistrationId(registrationId);
+        String docId = requireText(doctorId, "医生编号");
+        synchronized (lock) {
+            QueueEntry entry = requireQueueEntry(regId);
+            if (!entry.doctorId.equals(docId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
+            }
+            if (!"SKIPPED".equals(entry.status)) {
+                throw new DomainExceptions.StateConflictException("当前挂号不是过号状态，不能恢复候诊");
+            }
+            int maxOtherQueueNo = entriesOf(docId, entry.visitDate).stream()
+                    .filter(other -> other != entry)
+                    .map(other -> other.queueNo == null ? 0 : other.queueNo)
+                    .max(Integer::compareTo)
+                    .orElse(0);
+            if (maxOtherQueueNo > 0) {
+                entry.queueNo = maxOtherQueueNo + 1;
+            }
+            entry.status = "CHECKED_IN";
+            entry.skipReason = null;
+            entry.calledAt = null;
+            entry.calledBy = null;
+            entry.callCount = 0;
             return callView(entry);
         }
     }
@@ -369,7 +405,7 @@ public class StubOutpatientPort implements OutpatientPort {
                 return callView(entry);
             }
             if (!"IN_PROGRESS".equals(entry.status)) {
-                throw new DomainExceptions.StateConflictException("当前挂号状态不可完成接诊: " + entry.status);
+                throw new DomainExceptions.StateConflictException("当前挂号状态不可完成接诊");
             }
             entry.status = "VISITED";
             return callView(entry);
@@ -478,7 +514,7 @@ public class StubOutpatientPort implements OutpatientPort {
         private final String doctorId;
         private final String departmentId;
         private final LocalDate visitDate;
-        private final Integer queueNo;
+        private Integer queueNo;
         private String status;
         private OffsetDateTime checkedInAt;
         private OffsetDateTime calledAt;

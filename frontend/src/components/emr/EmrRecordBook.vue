@@ -224,9 +224,7 @@ function handleKeydown(event: KeyboardEvent) {
               </div>
 
               <p class="emr-book__record-doc-meta">
-                文书类型 {{ currentItem.record.recordType || '未填写' }} ·
-                科室 {{ currentItem.record.departmentId || '未填写' }} ·
-                医生 {{ currentItem.record.authorDoctorId || '未填写' }} ·
+                文书类型 {{ labelOf(currentItem.record.recordType) }} ·
                 版本 v{{ currentItem.latestVersionNo }}
               </p>
 

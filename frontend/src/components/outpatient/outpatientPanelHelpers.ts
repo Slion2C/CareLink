@@ -73,7 +73,9 @@ export function visibleCurrentCall(
   if (queueCurrent && activeVisitDate && queueCurrent.visitDate === activeVisitDate) {
     return queueCurrent
   }
-  if (lastCall && activeVisitDate && lastCall.visitDate === activeVisitDate) {
+  // 过号/已恢复候诊的 lastCall 不是当前叫号，避免与已过号区重复展示
+  if (lastCall && lastCall.status === 'IN_PROGRESS'
+    && activeVisitDate && lastCall.visitDate === activeVisitDate) {
     return lastCall
   }
   return null

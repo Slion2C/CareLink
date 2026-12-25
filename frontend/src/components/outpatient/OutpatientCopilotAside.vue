@@ -212,7 +212,7 @@ function openEmr() {
         <div>
           <span>相互作用未核查</span>
           <strong class="calm-mono">
-            {{ interactionWarningCount }} 条{{ interactionUnchecked ? ' · unchecked=true' : '' }}
+            {{ interactionWarningCount }} 条{{ interactionUnchecked ? ' · 待人工复核' : '' }}
           </strong>
         </div>
         <div>
@@ -220,8 +220,8 @@ function openEmr() {
           <strong class="calm-mono">{{ latestArchive?.archiveNo ?? '—' }}</strong>
         </div>
         <div>
-          <span>归档文件ID</span>
-          <strong class="calm-mono">{{ latestArchive?.fileId ?? '—' }}</strong>
+          <span>归档文件</span>
+          <strong>{{ latestArchive?.fileId ? '已生成' : '未生成' }}</strong>
         </div>
       </div>
 
@@ -231,7 +231,7 @@ function openEmr() {
         role="status"
       >
         <div>
-          <strong v-if="interactionUnchecked">相互作用知识库未完全覆盖（unchecked=true），须药师人工复核</strong>
+          <strong v-if="interactionUnchecked">相互作用知识库未完全覆盖，须药师人工复核</strong>
           <strong v-else>存在相互作用提示，须核对后开方</strong>
           <p v-if="interactionWarningCount > 0">已返回 {{ interactionWarningCount }} 条相互作用警示。</p>
         </div>

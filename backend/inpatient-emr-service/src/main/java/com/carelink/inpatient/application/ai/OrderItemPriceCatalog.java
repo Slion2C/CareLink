@@ -73,7 +73,7 @@ public final class OrderItemPriceCatalog {
 
     /**
      * 按项目名/别名/编码匹配：精确 > 前缀 > 包含；无匹配 null。
-     * 原名匹配不到时剥离途径前缀再试（「口服阿司匹林」「静滴头孢曲松」），
+     * 原名匹配不到时剥离途径/动词前缀再试（「口服阿司匹林」「静滴头孢曲松」「复查尿常规」），
      * 避免 AI/规则草稿带途径词时回填不到价格（零价草稿）；原名优先，
      * 保证「雾化吸入治疗」这类途径词即项目名的条目不被剥坏。
      */
@@ -85,7 +85,7 @@ public final class OrderItemPriceCatalog {
         if (direct != null) {
             return direct;
         }
-        String stripped = OrderDraftTextParser.stripRoutePrefix(itemName.trim());
+        String stripped = OrderDraftTextParser.stripActionPrefixes(itemName.trim());
         return stripped.equals(itemName.trim())
                 ? null
                 : matchKeyword(stripped.toLowerCase(Locale.ROOT));

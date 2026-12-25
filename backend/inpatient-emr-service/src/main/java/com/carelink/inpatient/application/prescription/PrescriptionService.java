@@ -195,10 +195,10 @@ public class PrescriptionService {
             OutpatientPort.RegistrationSummary summary =
                     outpatientPort.getRegistrationSummary(Long.toString(regId), null);
             if (summary == null) {
-                throw new DomainExceptions.ResourceNotFoundException("挂号单不存在: " + regId);
+                throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
             }
             if (summary.status() == null || !VALID_REGISTRATION_STATUSES.contains(summary.status())) {
-                throw new DomainExceptions.StateConflictException("当前挂号状态不可开立处方: " + summary.status());
+                throw new DomainExceptions.StateConflictException("当前挂号状态不可开立处方");
             }
             if (summary.doctorId() == null || !summary.doctorId().trim().equals(doctorId)) {
                 throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生，不能开立处方");
@@ -209,7 +209,7 @@ public class PrescriptionService {
             if (valid.examOrderId() != null) {
                 ExamOrderEntity examOrder = examOrderMapper.selectById(valid.examOrderId());
                 if (examOrder == null) {
-                    throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + valid.examOrderId());
+                    throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
                 }
                 if (!Objects.equals(examOrder.getRegistrationId(), regId)) {
                     throw new DomainExceptions.StateConflictException("检查申请不属于当前挂号");
@@ -261,13 +261,13 @@ public class PrescriptionService {
             }
             // LI-DRUG-02 enabled 缺失（07 文档无此字段）按启用，仅明确 false 拒绝开方。
             if (!drug.isEnabled()) {
-                throw new DomainExceptions.StateConflictException("药品已停用: " + item.drugId());
+                throw new DomainExceptions.StateConflictException("药品已停用");
             }
             if (drug.drugName() == null || drug.drugName().isBlank()) {
-                throw new DomainExceptions.ValidationException("药品名称缺失: " + item.drugId());
+                throw new DomainExceptions.ValidationException("药品名称缺失");
             }
             if (drug.drugPrice() == null || drug.drugPrice().signum() < 0) {
-                throw new DomainExceptions.ValidationException("药品价格异常: " + item.drugId());
+                throw new DomainExceptions.ValidationException("药品价格异常");
             }
             BigDecimal unitPrice = drug.drugPrice().setScale(2, RoundingMode.HALF_UP);
             BigDecimal amount = unitPrice.multiply(item.drugNumber()).setScale(2, RoundingMode.HALF_UP);
@@ -473,7 +473,7 @@ public class PrescriptionService {
         long id = parsePositiveId(prescriptionId, "处方编号");
         PrescriptionEntity rx = prescriptionMapper.selectById(id);
         if (rx == null) {
-            throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + id);
+            throw new DomainExceptions.ResourceNotFoundException("处方不存在");
         }
         authorizePrescriptionRead(actor, rx);
         return readView(rx.getId(), false, List.of());
@@ -485,7 +485,7 @@ public class PrescriptionService {
         OutpatientPort.RegistrationSummary summary =
                 outpatientPort.getRegistrationSummary(Long.toString(regId), null);
         if (summary == null) {
-            throw new DomainExceptions.ResourceNotFoundException("挂号单不存在: " + regId);
+            throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
         }
         authorizeRegistrationRead(actor, summary);
         List<PrescriptionEntity> rows = prescriptionMapper.selectList(
@@ -517,7 +517,7 @@ public class PrescriptionService {
             ValidatedCancel valid = validateCancel(command);
             PrescriptionEntity snapshot = prescriptionMapper.selectById(rxId);
             if (snapshot == null) {
-                throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + rxId);
+                throw new DomainExceptions.ResourceNotFoundException("处方不存在");
             }
             assertPrescriptionDoctor(snapshot, doctorId);
             ReentrantLock lock = lockForRegistration(snapshot.getRegistrationId());
@@ -533,7 +533,7 @@ public class PrescriptionService {
     private PrescriptionView cancelInTx(long rxId, String doctorId, ValidatedCancel valid) {
         PrescriptionEntity rx = prescriptionMapper.selectByIdForUpdate(rxId);
         if (rx == null) {
-            throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + rxId);
+            throw new DomainExceptions.ResourceNotFoundException("处方不存在");
         }
         assertPrescriptionDoctor(rx, doctorId);
         if (!"CONFIRMED".equals(rx.getPharmacyStatus())) {
@@ -573,7 +573,7 @@ public class PrescriptionService {
             long rxId = parsePositiveId(prescriptionId, "处方编号");
             PrescriptionEntity snapshot = prescriptionMapper.selectById(rxId);
             if (snapshot == null) {
-                throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + rxId);
+                throw new DomainExceptions.ResourceNotFoundException("处方不存在");
             }
             assertPrescriptionDoctor(snapshot, doctorId);
             ReentrantLock lock = lockForRegistration(snapshot.getRegistrationId());
@@ -593,7 +593,7 @@ public class PrescriptionService {
     ) {
         PrescriptionEntity rx = prescriptionMapper.selectById(rxId);
         if (rx == null) {
-            throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + rxId);
+            throw new DomainExceptions.ResourceNotFoundException("处方不存在");
         }
         assertPrescriptionDoctor(rx, doctorId);
         String rxStatus = rx.getPharmacyStatus();
@@ -814,7 +814,7 @@ public class PrescriptionService {
             String rxNo = requiredPrescriptionNo(prescriptionNo);
             PrescriptionEntity snapshot = findPrescriptionByNo(rxNo);
             if (snapshot == null) {
-                throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + rxNo);
+                throw new DomainExceptions.ResourceNotFoundException("处方不存在");
             }
             authorizePrescriptionCheckIn(actor, snapshot);
             ReentrantLock lock = lockForRegistration(snapshot.getRegistrationId());
@@ -830,7 +830,7 @@ public class PrescriptionService {
     private PharmacyCheckInView checkInInTx(String rxNo) {
         PrescriptionEntity rx = prescriptionMapper.selectByPrescriptionNoForUpdate(rxNo);
         if (rx == null) {
-            throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + rxNo);
+            throw new DomainExceptions.ResourceNotFoundException("处方不存在");
         }
         if (!"CONFIRMED".equals(rx.getPharmacyStatus())) {
             throw new DomainExceptions.StateConflictException(
@@ -878,7 +878,7 @@ public class PrescriptionService {
         String rxNo = requiredPrescriptionNo(prescriptionNo);
         PrescriptionEntity rx = findPrescriptionByNo(rxNo);
         if (rx == null) {
-            throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + rxNo);
+            throw new DomainExceptions.ResourceNotFoundException("处方不存在");
         }
         PharmacyCheckInEntity checkIn = checkInMapper.selectOne(new LambdaQueryWrapper<PharmacyCheckInEntity>()
                 .eq(PharmacyCheckInEntity::getPrescriptionNo, rxNo)
@@ -915,7 +915,7 @@ public class PrescriptionService {
         String rxNo = requiredPrescriptionNo(prescriptionNo);
         PrescriptionEntity rx = findPrescriptionByNo(rxNo);
         if (rx == null) {
-            throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + rxNo);
+            throw new DomainExceptions.ResourceNotFoundException("处方不存在");
         }
         return readView(rx.getId(), false, List.of());
     }
@@ -933,7 +933,7 @@ public class PrescriptionService {
             String rxNo = requiredPrescriptionNo(prescriptionNo);
             PrescriptionEntity snapshot = findPrescriptionByNo(rxNo);
             if (snapshot == null) {
-                throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + rxNo);
+                throw new DomainExceptions.ResourceNotFoundException("处方不存在");
             }
             ReentrantLock lock = lockForRegistration(snapshot.getRegistrationId());
             lock.lock();
@@ -963,12 +963,12 @@ public class PrescriptionService {
     private PharmacyUpdateOutcome applyPharmacyStatusInTx(String rxNo, ValidatedPharmacyStatus valid) {
         PrescriptionEntity rx = prescriptionMapper.selectByPrescriptionNoForUpdate(rxNo);
         if (rx == null) {
-            throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + rxNo);
+            throw new DomainExceptions.ResourceNotFoundException("处方不存在");
         }
         String current = rx.getPharmacyStatus();
         String target = valid.pharmacyStatus();
         if (current == null || TERMINAL_PRESCRIPTION_STATUSES.contains(current)) {
-            throw new DomainExceptions.StateConflictException("处方已处于终态，禁止继续推进: " + current);
+            throw new DomainExceptions.StateConflictException("处方已处于终态，禁止继续推进");
         }
         if (!allowedPharmacyTransition(current, target)) {
             throw new DomainExceptions.StateConflictException(
@@ -1180,7 +1180,7 @@ public class PrescriptionService {
         }
         String target = required(command.pharmacyStatus(), "pharmacyStatus");
         if (!PHARMACY_WRITE_STATUSES.contains(target)) {
-            throw new DomainExceptions.ValidationException("非法回写状态: " + target);
+            throw new DomainExceptions.ValidationException("非法回写状态");
         }
         String returnReason = optionalTrim(command.returnReason());
         if (("REJECTED".equals(target) || "RETURNED".equals(target))
@@ -1393,7 +1393,7 @@ public class PrescriptionService {
     private PrescriptionView readView(long prescriptionId, boolean interactionUnchecked, List<InteractionWarning> warnings) {
         PrescriptionEntity rx = prescriptionMapper.selectById(prescriptionId);
         if (rx == null) {
-            throw new DomainExceptions.ResourceNotFoundException("处方不存在: " + prescriptionId);
+            throw new DomainExceptions.ResourceNotFoundException("处方不存在");
         }
         List<PrescriptionItemEntity> rows = prescriptionItemMapper.selectList(
                 new LambdaQueryWrapper<PrescriptionItemEntity>()

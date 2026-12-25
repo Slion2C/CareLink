@@ -96,6 +96,7 @@ function sampleHandover(overrides: Partial<HandoverReport> = {}): HandoverReport
       {
         encounterId: '5001',
         inpatientNo: 'IP202612210001',
+        patientName: '张心内',
         bedCode: '301-01',
         situation: '301-01床，不稳定型心绞痛',
         background: '过敏史未知；在院第 2 天',

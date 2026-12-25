@@ -5,6 +5,7 @@ import { fetchEmrPatients, type EmrPatientBox } from '@/api/emr'
 import { formatDurationSeconds, modelDisplayLabel } from '@/api/ai'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
+import { labelOf, sanitizeDisplayText } from '@/utils/labels'
 
 interface Step { tool: string; argsSummary: string; resultSummary: string; durationMs: number | string }
 interface Turn { role: string; text: string; steps?: Step[]; cotOpen?: boolean; modelName?: string | null }
@@ -52,7 +53,7 @@ const filteredSessions = computed(() => sessions.value.filter((item) => (
 )))
 const patientHint = computed(() => {
   if (selectedPatient.value) {
-    const name = selectedPatient.value.patientName || selectedPatient.value.patientId
+    const name = selectedPatient.value.patientName || '患者'
     return `已选择患者 ${name}（${selectedPatient.value.inpatientNo}），可直接提问该患者的患者信息、病历摘要、有效医嘱或检验检查结果。`
   }
   return '可先在上方选择患者，再查询患者信息、病历摘要、有效医嘱、检验检查结果；也可直接问：青霉素过敏能用头孢吗？ / 新任务派给谁？'
@@ -64,7 +65,7 @@ const TOOL_LABELS: Record<string, string> = {
   prefill_admission: '预填入院申请', prefill_orders: '预填医嘱',
   prefill_discharge: '出院定位', prefill_qc_return: '预填质控退回',
 }
-function toolLabel(tool: string) { return TOOL_LABELS[tool] || tool }
+function toolLabel(tool: string) { return TOOL_LABELS[tool] || '处理中' }
 const ARG_LABELS: Record<string, string> = {
   patientName: '患者', aspect: '方面', page: '页面', query: '检索',
   patientId: '患者编号', diagnosis: '诊断', orderText: '医嘱', taskDescription: '任务', reason: '退回原因',
@@ -78,7 +79,7 @@ const ARG_VALUE_LABELS: Record<string, string> = {
   consultation: '问诊', outpatient: '门诊', config: '配置', profile: '个人信息', home: '首页',
 }
 function argsLabel(summary: string) {
-  return summary.split('，').map((part) => {
+  return sanitizeDisplayText(summary).split('，').map((part) => {
     const [key, ...rest] = part.split('=')
     const value = rest.join('=')
     return `${ARG_LABELS[key] || key}=${ARG_VALUE_LABELS[value] || value}`
@@ -279,9 +280,9 @@ async function loadPatients() {
 }
 
 function patientOptionLabel(item: EmrPatientBox): string {
-  const name = item.patientName || item.patientId
+  const name = item.patientName || '患者'
   const diagnosis = item.admissionDiagnosisName || '诊断待补充'
-  return `${name}/${item.patientId} · ${item.inpatientNo} · ${diagnosis}`
+  return `${name} · ${item.inpatientNo} · ${diagnosis}`
 }
 
 function onPatientChange(value: string | null | undefined) {
@@ -360,7 +361,7 @@ async function confirmInChat() {
       reason: confirmReason.value.trim() || undefined,
     })
     if (contextSeq !== chatSeq) return
-    turns.value.push({ role: 'assistant', text: result.message })
+    turns.value.push({ role: 'assistant', text: sanitizeDisplayText(result.message) })
     // 成功或失败都移除卡片：失败时令牌可能仍可用，但避免误点，重新发起更清晰
     pendingAction.value = null
     confirmReason.value = '' 
@@ -503,7 +504,7 @@ async function send() {
         <span class="ai-brand__icon" aria-hidden="true">✚</span>
         <div class="ai-brand__text">
           <strong>AI 临床助手</strong>
-          <span>{{ selectedPatient ? `已选患者：${selectedPatient.patientName || selectedPatient.patientId} · ${selectedPatient.inpatientNo}` : '通用问答 · 可先选择患者' }}</span>
+          <span>{{ selectedPatient ? `已选患者：${selectedPatient.patientName || '患者'} · ${selectedPatient.inpatientNo}` : '通用问答 · 可先选择患者' }}</span>
         </div>
       </div>
       <div class="ai-panel__actions">
@@ -555,9 +556,9 @@ async function send() {
       <span
         v-if="selectedPatient"
         class="ai-patient-chip"
-        :title="`${selectedPatient.admissionDiagnosisName || '诊断待补充'} · ${selectedPatient.status}`"
+        :title="`${selectedPatient.admissionDiagnosisName || '诊断待补充'} · ${labelOf(selectedPatient.status)}`"
       >
-        {{ selectedPatient.patientName || selectedPatient.patientId }} · {{ selectedPatient.inpatientNo }}
+        {{ selectedPatient.patientName || '患者' }} · {{ selectedPatient.inpatientNo }}
       </span>
       <span v-else class="ai-patient-empty">未选择患者</span>
     </div>
@@ -592,12 +593,12 @@ async function send() {
                 <span class="ai-step__tool">{{ toolLabel(step.tool) }}</span>
                 <span v-if="step.argsSummary" class="ai-step__args">（{{ argsLabel(step.argsSummary) }}）</span>
                 <span class="ai-step__time">{{ stepSeconds(step) }}s</span>
-                <div class="ai-step__result">{{ step.resultSummary }}</div>
+                <div class="ai-step__result">{{ sanitizeDisplayText(step.resultSummary) }}</div>
               </div>
             </div>
           </div>
           <div v-if="turn.role === 'assistant' && turn.modelName" class="ai-model-badge">模型 {{ modelDisplayLabel(turn.modelName) }}</div>
-          <span v-if="turn.text">{{ turn.text }}</span>
+          <span v-if="turn.text">{{ turn.role === 'assistant' ? sanitizeDisplayText(turn.text) : turn.text }}</span>
           <span v-else-if="loading && index === turns.length - 1" class="ai-thinking">正在思考<span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>
         </div>
       </div>
@@ -609,7 +610,7 @@ async function send() {
         </div>
       </div>
       <div v-if="pendingAction?.confirmToken" class="ai-confirm-card">
-        <div class="ai-confirm-card__summary">{{ pendingAction.confirmSummary }}</div>
+        <div class="ai-confirm-card__summary">{{ sanitizeDisplayText(pendingAction.confirmSummary) }}</div>
         <el-input v-if="pendingAction.payload.form === 'qc-return'" v-model="confirmReason"
           size="small" placeholder="退回原因（可修改，留空用上方原因）" />
         <div class="ai-confirm-card__actions">

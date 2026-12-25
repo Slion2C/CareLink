@@ -263,7 +263,7 @@ function rowLevel(row: QcRow): QcLevel {
           <template #default="{ row }">
             <div class="cell-stack">
               <strong class="calm-mono">{{ row.inpatientNo }}</strong>
-              <span class="cell-sub">患者 {{ row.patientId }}</span>
+              <span class="cell-sub">患者编号 {{ row.patientId }}</span>
             </div>
           </template>
         </el-table-column>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { fmtDateTime } from '@/utils/labels'
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import { ElMessage } from 'element-plus'
 import type { AllergyItemView } from '@/api/allergy'
 import type { AllergyStation } from '@/composables/useAllergy'
@@ -302,7 +302,7 @@ async function loadHistoryPage(page: number) {
       <el-card shadow="never" header="已确认过敏明细">
         <el-table :data="station.confirmedItems.value" border size="small">
           <el-table-column prop="allergenName" label="过敏原" />
-          <el-table-column prop="allergyType" label="类型" width="90" />
+          <el-table-column label="类型" width="90"><template #default="{ row }">{{ labelOf(row.allergyType) }}</template></el-table-column>
           <el-table-column prop="reaction" label="反应" />
           <el-table-column prop="severity" label="严重度" width="100" />
           <el-table-column label="操作" width="170">
@@ -360,10 +360,10 @@ async function loadHistoryPage(page: number) {
     <el-card shadow="never" header="复核与更正">
       <div class="panel-toolbar">
         <el-select v-model="reviewForm.decision" style="width: 150px">
-          <el-option label="确认 (CONFIRMED)" value="CONFIRMED" />
-          <el-option label="排除 (EXCLUDED)" value="EXCLUDED" />
-          <el-option label="无已知过敏 (NONE_KNOWN)" value="NONE_KNOWN" />
-          <el-option label="撤回复核 (PENDING)" value="PENDING" />
+          <el-option label="确认" value="CONFIRMED" />
+          <el-option label="排除" value="EXCLUDED" />
+          <el-option label="无已知过敏" value="NONE_KNOWN" />
+          <el-option label="撤回复核" value="PENDING" />
         </el-select>
         <el-input v-model="reviewForm.allergyId" placeholder="过敏明细ID" style="width: 180px" />
         <el-input v-model="reviewForm.reason" placeholder="复核说明" style="width: 220px" />

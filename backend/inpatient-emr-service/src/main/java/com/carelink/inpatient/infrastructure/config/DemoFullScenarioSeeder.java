@@ -96,6 +96,101 @@ public class DemoFullScenarioSeeder {
         seedConfigAndRag(wardId, now);
         seedExtraNursingTasks(today, now);
         seedOutpatientExtras(today, now);
+        reconcileBedOccupancy(now);
+    }
+
+    /**
+     * 幽灵双占床清理（种子重启覆盖的兜底）：演示期间转床/加床后重启，种子把
+     * encounter 拉回种子床并重占该床，而用户转到的床仍 OCCUPIED 指向同一
+     * encounter，床位图上一患者占两床。此处以最新 ACTIVE/RESERVED 分配为准
+     * （started_at/reserved_at/created_at 最新者保留），其余分配 RELEASED、
+     * 其余床位释放，encounter 的 ward/room/bed 与保留分配对齐；已出院/不存在
+     * encounter 占用的床一并释放。保证一患者一床、一床一患者，重启可重复执行。
+     */
+    private void reconcileBedOccupancy(LocalDateTime now) {
+        List<Map<String, Object>> assignments = jdbc.queryForList(
+                "SELECT a.id, a.encounter_id, a.bed_id, a.ward_id, a.room_id, a.status, "
+                        + "a.started_at, a.reserved_at, a.created_at "
+                        + "FROM bed_assignment a JOIN inpatient_encounter e ON e.id = a.encounter_id "
+                        + "WHERE a.status IN ('ACTIVE', 'RESERVED') "
+                        + "AND e.status IN ('IN_HOSPITAL', 'PRE_ADMISSION', 'PENDING_DISCHARGE')");
+        assignments.sort((left, right) -> {
+            int byTime = assignmentTime(right).compareTo(assignmentTime(left));
+            if (byTime != 0) {
+                return byTime;
+            }
+            return Long.compare(((Number) right.get("id")).longValue(),
+                    ((Number) left.get("id")).longValue());
+        });
+        Map<Long, Map<String, Object>> winnerByEncounter = new LinkedHashMap<>();
+        Map<Long, Map<String, Object>> winnerByBed = new LinkedHashMap<>();
+        for (Map<String, Object> assignment : assignments) {
+            long encounterId = ((Number) assignment.get("encounter_id")).longValue();
+            long bedId = ((Number) assignment.get("bed_id")).longValue();
+            if (winnerByEncounter.containsKey(encounterId) || winnerByBed.containsKey(bedId)) {
+                jdbc.update("UPDATE bed_assignment SET status = 'RELEASED', ended_at = ?, "
+                                + "ended_by = ?, updated_by = ?, updated_at = ?, "
+                                + "version = COALESCE(version, 0) + 1 WHERE id = ?",
+                        now, DEMO_NURSE_ID, DEMO_NURSE_ID, now,
+                        ((Number) assignment.get("id")).longValue());
+                if (!winnerByEncounter.containsKey(encounterId)) {
+                    // 该患者最新分配的床已被另一患者最新分配占用：清其床位指向，避免双占。
+                    jdbc.update("UPDATE inpatient_encounter SET bed_id = NULL, room_id = NULL, "
+                                    + "updated_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ?",
+                            now, encounterId);
+                    winnerByEncounter.put(encounterId, assignment);
+                }
+                continue;
+            }
+            winnerByEncounter.put(encounterId, assignment);
+            winnerByBed.put(bedId, assignment);
+        }
+        for (Map<String, Object> winner : winnerByBed.values()) {
+            long encounterId = ((Number) winner.get("encounter_id")).longValue();
+            long bedId = ((Number) winner.get("bed_id")).longValue();
+            jdbc.update("UPDATE inpatient_encounter SET bed_id = ?, room_id = ?, ward_id = ?, "
+                            + "updated_at = ?, version = COALESCE(version, 0) + 1 "
+                            + "WHERE id = ? AND (bed_id IS NULL OR bed_id <> ? OR room_id IS NULL OR room_id <> ?)",
+                    bedId, winner.get("room_id"), winner.get("ward_id"), now, encounterId,
+                    bedId, winner.get("room_id"));
+            String bedStatus = "RESERVED".equals(winner.get("status")) ? "RESERVED" : "OCCUPIED";
+            jdbc.update("UPDATE bed SET status = ?, current_encounter_id = ?, updated_by = ?, "
+                            + "updated_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ? "
+                            + "AND archived_at IS NULL",
+                    bedStatus, encounterId, DEMO_NURSE_ID, now, bedId);
+        }
+        // 非保留床仍指向某 encounter（含已出院/已删除）即幽灵占用，释放回可用
+        // （清洁/维修/锁定状态只清指向，不改状态本身）。
+        List<Map<String, Object>> beds = jdbc.queryForList(
+                "SELECT id, status, current_encounter_id FROM bed WHERE current_encounter_id IS NOT NULL");
+        for (Map<String, Object> bed : beds) {
+            long bedId = ((Number) bed.get("id")).longValue();
+            long encounterId = ((Number) bed.get("current_encounter_id")).longValue();
+            Map<String, Object> winner = winnerByBed.get(bedId);
+            if (winner != null
+                    && ((Number) winner.get("encounter_id")).longValue() == encounterId) {
+                continue;
+            }
+            String status = String.valueOf(bed.get("status"));
+            String released = ("OCCUPIED".equals(status) || "RESERVED".equals(status))
+                    ? "AVAILABLE" : status;
+            jdbc.update("UPDATE bed SET status = ?, current_encounter_id = NULL, updated_by = ?, "
+                            + "updated_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ?",
+                    released, DEMO_NURSE_ID, now, bedId);
+        }
+    }
+
+    private static LocalDateTime assignmentTime(Map<String, Object> assignment) {
+        for (String key : List.of("started_at", "reserved_at", "created_at")) {
+            Object value = assignment.get(key);
+            if (value instanceof java.sql.Timestamp timestamp) {
+                return timestamp.toLocalDateTime();
+            }
+            if (value instanceof LocalDateTime dateTime) {
+                return dateTime;
+            }
+        }
+        return LocalDateTime.MIN;
     }
 
     // ---------------------------------------------------------------------
@@ -579,7 +674,7 @@ public class DemoFullScenarioSeeder {
 
         long pendingOrder = upsertOrder(
                 "ORD-DEMO-001-PENDING", e1, "STAT", "PENDING_VERIFY",
-                now.minusMinutes(30), null, null, null, null,
+                now.minusMinutes(30), now.minusMinutes(30), null, null, null,
                 null, null, null, null, null, null, null, now
         );
         upsertOrderItem(pendingOrder, "LAB-CBC-CRP", "LAB", "血常规+CRP",
@@ -587,7 +682,7 @@ public class DemoFullScenarioSeeder {
 
         long returnedOrder = upsertOrder(
                 "ORD-DEMO-001-RETURNED", e1, "LONG", "RETURNED",
-                now.minusHours(2), null, null, null, null,
+                now.minusHours(2), now.minusHours(2), null, null, null,
                 null, null, now.minusHours(1), DEMO_NURSE_ID, "剂量与说明书不符，请核对后重开", null, null, now
         );
         upsertOrderItem(returnedOrder, "TRT-NEB", "TREATMENT", "雾化吸入治疗",
@@ -628,9 +723,10 @@ public class DemoFullScenarioSeeder {
                 BigDecimal.ONE, "日", new BigDecimal("80.00"), null, null, "QD", null, 3, 0, 0, null, "ACTIVE", null, now);
 
         // IP-DEMO-002（青霉素过敏）：待校对阿莫西林 + 安全用药 ACTIVE 医嘱
+        // 过敏单必须带 startTime：为空时校对先报「开始时间不能为空」，掩盖过敏拦截演示。
         long allergyOrder = upsertOrder(
                 "ORD-DEMO-002-ALLERGY", e2, "LONG", "PENDING_VERIFY",
-                now.minusMinutes(20), null, null, null, null,
+                now.minusMinutes(20), now.minusMinutes(20), null, null, null,
                 null, null, null, null, null, null, null, now
         );
         upsertOrderItem(allergyOrder, "DRUG-AMOX-025", "DRUG", "阿莫西林胶囊 0.25g",

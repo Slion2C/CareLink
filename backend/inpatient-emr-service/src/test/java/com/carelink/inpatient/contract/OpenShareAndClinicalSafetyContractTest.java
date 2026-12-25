@@ -609,7 +609,13 @@ class OpenShareAndClinicalSafetyContractTest {
                 .andExpect(jsonPath("$.data.patientCount", greaterThanOrEqualTo(1)))
                 .andExpect(jsonPath("$.data.criticalCount", greaterThanOrEqualTo(1)))
                 .andExpect(jsonPath("$.data.items[0].encounterId", is(fx.encounterId())))
-                .andExpect(jsonPath("$.data.items[0].situation", notNullValue()))
+                // SBAR 必须带真实床位与患者姓名（旧代码床位映射键用错，恒为「床位待定」且无姓名）
+                .andExpect(jsonPath("$.data.items[0].bedCode", is("J201-01")))
+                .andExpect(jsonPath("$.data.items[0].patientName", is("张心内")))
+                .andExpect(jsonPath("$.data.items[0].situation",
+                        org.hamcrest.Matchers.containsString("张心内")))
+                .andExpect(jsonPath("$.data.items[0].situation",
+                        org.hamcrest.Matchers.containsString("J201-01床")))
                 .andExpect(jsonPath("$.data.items[0].recommendation", notNullValue()));
     }
 }

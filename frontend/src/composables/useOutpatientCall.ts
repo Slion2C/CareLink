@@ -135,6 +135,7 @@ export function useOutpatientCall() {
   const callNextBag: WriteKeyBag = emptyWriteKey()
   const callPatientBag: WriteKeyBag = emptyWriteKey()
   const skipBag: WriteKeyBag = emptyWriteKey()
+  const restoreBag: WriteKeyBag = emptyWriteKey()
   let writeSeq = 0
 
   function persistArrivedMap() {
@@ -271,17 +272,24 @@ export function useOutpatientCall() {
     if (!queue.value || queue.value.visitDate !== date) {
       return
     }
-    const waiting = queue.value.waiting.filter((row) => row.registrationId !== call.registrationId)
+    let waiting = queue.value.waiting.filter((row) => row.registrationId !== call.registrationId)
+    let skipped = (queue.value.skipped ?? []).filter((row) => row.registrationId !== call.registrationId)
     let currentCall = queue.value.currentCall
     if (call.status === 'IN_PROGRESS') {
       currentCall = call
-    } else if (call.status === 'SKIPPED' && currentCall?.registrationId === call.registrationId) {
-      currentCall = null
+    } else if (call.status === 'SKIPPED') {
+      if (currentCall?.registrationId === call.registrationId) {
+        currentCall = null
+      }
+      skipped = [...skipped, call]
+    } else if (call.status === 'CHECKED_IN') {
+      waiting = [...waiting, call].sort((a, b) => (a.queueNo ?? Number.MAX_SAFE_INTEGER) - (b.queueNo ?? Number.MAX_SAFE_INTEGER))
     }
     queue.value = {
       ...queue.value,
       currentCall,
       waiting,
+      skipped,
     }
   }
 
@@ -320,7 +328,8 @@ export function useOutpatientCall() {
       pruneArrivals(view)
       if (lastCall.value && lastCall.value.visitDate === view.visitDate) {
         const currentReg = view.currentCall?.registrationId
-        if (!currentReg || lastCall.value.registrationId !== currentReg) {
+        const inSkipped = (view.skipped ?? []).some((row) => row.registrationId === lastCall.value?.registrationId)
+        if ((!currentReg || lastCall.value.registrationId !== currentReg) && !inSkipped) {
           lastCall.value = null
         }
       }
@@ -498,6 +507,39 @@ export function useOutpatientCall() {
     }
   }
 
+  async function restoreSkipped(registrationId: string): Promise<OutpatientCallView> {
+    const regId = registrationId.trim()
+    const contextDate = activeVisitDate.value
+    const writeId = ++writeSeq
+    const token = nextAsyncToken(writeScope)
+    const key = stableWriteKey(restoreBag, {
+      action: 'restoreSkipped',
+      registrationId: regId,
+      visitDate: contextDate,
+    })
+    submitting.value = true
+    errorMessage.value = ''
+    try {
+      const view = await callApi.restoreSkippedOutpatient(regId, key)
+      resetWriteKey(restoreBag)
+      if (stillCurrent(contextDate, token)) {
+        lastCall.value = view
+        clearArrival(view)
+        applyCallToQueue(view, view.visitDate || contextDate)
+      }
+      return view
+    } catch (error) {
+      if (stillCurrent(contextDate, token)) {
+        errorMessage.value = toErrorMessage(error, '过号恢复失败')
+      }
+      throw error
+    } finally {
+      if (writeId === writeSeq) {
+        submitting.value = false
+      }
+    }
+  }
+
   async function completeVisit(
     registrationId: string,
     doctorId?: string,
@@ -574,6 +616,7 @@ export function useOutpatientCall() {
     callNext,
     callPatient,
     skipPatient,
+    restoreSkipped,
     completeVisit,
     dispose,
   }

@@ -221,10 +221,10 @@ public class ExamService {
             OutpatientPort.RegistrationSummary summary =
                     outpatientPort.getRegistrationSummary(Long.toString(regId), null);
             if (summary == null) {
-                throw new DomainExceptions.ResourceNotFoundException("挂号单不存在: " + regId);
+                throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
             }
             if (summary.status() == null || !REGISTRATION_VALID_STATUSES.contains(summary.status())) {
-                throw new DomainExceptions.StateConflictException("当前挂号状态不可开立检查申请: " + summary.status());
+                throw new DomainExceptions.StateConflictException("当前挂号状态不可开立检查申请");
             }
             if (summary.doctorId() == null || !summary.doctorId().trim().equals(doctorId)) {
                 throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生，不能开立检查申请");
@@ -272,7 +272,7 @@ public class ExamService {
             }
             String techId = item.medicalTechnologyId();
             if (!tech.enabled() || "DISABLED".equals(tech.effectiveUnavailableReason())) {
-                throw new DomainExceptions.ValidationException("检查项目已停用: " + techId);
+                throw new DomainExceptions.ValidationException("检查项目已停用");
             }
             if (!tech.isOrderable()) {
                 String reason = tech.effectiveUnavailableReason();
@@ -289,13 +289,13 @@ public class ExamService {
                         "检查项目当前不可开(" + reason + "): " + techName + "(" + techId + ")");
             }
             if (!item.examType().equals(tech.techType())) {
-                throw new DomainExceptions.ValidationException("检查类型与项目字典不一致: " + item.medicalTechnologyId());
+                throw new DomainExceptions.ValidationException("检查类型与项目字典不一致");
             }
             if (tech.techPrice() == null || tech.techPrice().signum() < 0) {
-                throw new DomainExceptions.ValidationException("检查项目价格异常: " + item.medicalTechnologyId());
+                throw new DomainExceptions.ValidationException("检查项目价格异常");
             }
             if (tech.techName() == null || tech.techName().isBlank()) {
-                throw new DomainExceptions.ValidationException("检查项目名称缺失: " + item.medicalTechnologyId());
+                throw new DomainExceptions.ValidationException("检查项目名称缺失");
             }
             BigDecimal unitPrice = tech.techPrice().setScale(2, RoundingMode.HALF_UP);
             BigDecimal amount = unitPrice.multiply(item.quantity()).setScale(2, RoundingMode.HALF_UP);
@@ -369,7 +369,7 @@ public class ExamService {
             ValidatedSubmit valid = validateSubmit(command);
             ExamOrderEntity snapshot = orderMapper.selectById(orderId);
             if (snapshot == null) {
-                throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+                throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
             }
             assertOrderDoctor(snapshot, doctorId);
             staffPort.requireOutpatientDoctor(doctorId, Long.toString(snapshot.getDepartmentId()));
@@ -414,7 +414,7 @@ public class ExamService {
     private SubmitPreparation prepareSubmitInTx(long orderId, String doctorId, ValidatedSubmit valid) {
         ExamOrderEntity order = orderMapper.selectForUpdate(orderId);
         if (order == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         assertOrderDoctor(order, doctorId);
         if (!"NONE".equals(order.getCancelState())) {
@@ -533,7 +533,7 @@ public class ExamService {
         validatePayOrderCreatedView(payOrder, preparation.examOrderNo(), preparation.payRequest().amount());
         ExamOrderEntity order = orderMapper.selectForUpdate(orderId);
         if (order == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         assertOrderDoctor(order, doctorId);
         if (!"NONE".equals(order.getCancelState())) {
@@ -622,7 +622,7 @@ public class ExamService {
             try {
                 ExamOrderEntity snapshot = orderMapper.selectById(orderId);
                 if (snapshot == null) {
-                    throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+                    throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
                 }
                 assertSyncAuthorized(actor, snapshot, doctorId);
                 if (!"NONE".equals(snapshot.getCancelState())) {
@@ -665,7 +665,7 @@ public class ExamService {
     private ExamOrderView markPaidInTx(long orderId, AuthenticatedActor actor, String doctorId) {
         ExamOrderEntity order = orderMapper.selectForUpdate(orderId);
         if (order == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         assertSyncAuthorized(actor, order, doctorId);
         if (!"NONE".equals(order.getCancelState())) {
@@ -681,7 +681,7 @@ public class ExamService {
             return readOrderView(orderId);
         }
         if (!"PAID".equals(order.getPayStatus()) && !"PENDING_PAYMENT".equals(order.getPayStatus())) {
-            throw new DomainExceptions.StateConflictException("当前缴费状态不可同步为已支付: " + order.getPayStatus());
+            throw new DomainExceptions.StateConflictException("当前缴费状态不可同步为已支付");
         }
         LocalDateTime now = now();
         int orderVersion = order.getVersion() == null ? 0 : order.getVersion();
@@ -699,7 +699,7 @@ public class ExamService {
                 continue;
             }
             if (!"PENDING_PAY".equals(request.getExamState())) {
-                throw new DomainExceptions.StateConflictException("分项状态不可同步为已支付: " + request.getExamState());
+                throw new DomainExceptions.StateConflictException("分项状态不可同步为已支付");
             }
             int requestVersion = request.getVersion() == null ? 0 : request.getVersion();
             int requestUpdated = requestMapper.update(null, new LambdaUpdateWrapper<ExamRequestEntity>()
@@ -800,7 +800,7 @@ public class ExamService {
         long orderId = parseId(examOrderId, "检查申请单编号");
         ExamOrderEntity order = orderMapper.selectById(orderId);
         if (order == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         authorizeRead(actor, order);
         return readOrderView(orderId);
@@ -943,7 +943,7 @@ public class ExamService {
     private CancelStart prepareCancel(long orderId, String doctorId, ValidatedCancel valid) {
         ExamOrderEntity order = orderMapper.selectForUpdate(orderId);
         if (order == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         assertOrderDoctor(order, doctorId);
         if ("REQUESTED".equals(order.getCancelState())) {
@@ -1073,7 +1073,7 @@ public class ExamService {
     ) {
         ExamOrderEntity order = orderMapper.selectForUpdate(orderId);
         if (order == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         if (!"REQUESTED".equals(order.getCancelState())) {
             throw new DomainExceptions.StateConflictException("检查申请撤销状态已变化，不能落盘回收缴费单");
@@ -1088,7 +1088,7 @@ public class ExamService {
             throw new DomainExceptions.StateConflictException("检查申请已存在缴费单");
         }
         if (!"SUBMITTING".equals(order.getPayStatus())) {
-            throw new DomainExceptions.StateConflictException("检查申请缴费状态已变化: " + order.getPayStatus());
+            throw new DomainExceptions.StateConflictException("检查申请缴费状态已变化");
         }
         List<ExamRequestEntity> requests = loadRequests(orderId);
         if (requests.isEmpty()) {
@@ -1131,7 +1131,7 @@ public class ExamService {
         transactionTemplate.executeWithoutResult(status -> {
             ExamOrderEntity order = orderMapper.selectForUpdate(orderId);
             if (order == null) {
-                throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+                throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
             }
             if ("CANCELLED".equals(order.getCancelState())) {
                 return;
@@ -1207,7 +1207,7 @@ public class ExamService {
         return transactionTemplate.execute(status -> {
             ExamOrderEntity order = orderMapper.selectForUpdate(orderId);
             if (order == null) {
-                throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+                throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
             }
             if ("CANCELLED".equals(order.getCancelState())) {
                 return readOrderView(orderId);
@@ -1320,11 +1320,11 @@ public class ExamService {
         return idempotencyGuard.execute(actor.userId(), "SH-CHK-01", idempotencyKey, body, () -> {
             ExamRequestEntity preRequest = requestMapper.selectById(requestId);
             if (preRequest == null) {
-                throw new DomainExceptions.ResourceNotFoundException("检查分项不存在: " + requestId);
+                throw new DomainExceptions.ResourceNotFoundException("检查分项不存在");
             }
             ExamOrderEntity preOrder = orderMapper.selectById(preRequest.getExamOrderId());
             if (preOrder == null) {
-                throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + preRequest.getExamOrderId());
+                throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
             }
             Long operatorDoctorId = authorizeCheckIn(actor, preOrder);
             return transactionTemplate.execute(status -> checkInInTx(requestId, preOrder.getId(), operatorDoctorId));
@@ -1334,11 +1334,11 @@ public class ExamService {
     private ExamCheckInView checkInInTx(long requestId, long orderId, Long operatorDoctorId) {
         ExamOrderEntity order = orderMapper.selectForUpdate(orderId);
         if (order == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         ExamRequestEntity request = requestMapper.selectById(requestId);
         if (request == null || !orderIdEquals(request.getExamOrderId(), orderId)) {
-            throw new DomainExceptions.ResourceNotFoundException("检查分项不存在: " + requestId);
+            throw new DomainExceptions.ResourceNotFoundException("检查分项不存在");
         }
         if (!"PAID".equals(order.getPayStatus())) {
             throw new DomainExceptions.StateConflictException("检查申请未支付，不能签到");
@@ -1347,7 +1347,7 @@ public class ExamService {
             throw new DomainExceptions.StateConflictException("检查申请撤销中或已取消，不能签到");
         }
         if (!"PAID".equals(request.getExamState())) {
-            throw new DomainExceptions.StateConflictException("当前分项状态不可签到: " + request.getExamState());
+            throw new DomainExceptions.StateConflictException("当前分项状态不可签到");
         }
         LocalDateTime now = now();
         ExamCheckInEntity checkIn = new ExamCheckInEntity();
@@ -1390,11 +1390,11 @@ public class ExamService {
         long requestId = parseId(examRequestId, "检查分项编号");
         ExamRequestEntity request = requestMapper.selectById(requestId);
         if (request == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查分项不存在: " + requestId);
+            throw new DomainExceptions.ResourceNotFoundException("检查分项不存在");
         }
         ExamOrderEntity order = orderMapper.selectById(request.getExamOrderId());
         if (order == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + request.getExamOrderId());
+            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         ExamCheckInEntity checkIn = checkInMapper.selectOne(new LambdaQueryWrapper<ExamCheckInEntity>()
                 .eq(ExamCheckInEntity::getExamRequestId, requestId));
@@ -1435,7 +1435,7 @@ public class ExamService {
             ValidatedExecution valid = validateExecution(command);
             ExamRequestEntity preRequest = requestMapper.selectById(requestId);
             if (preRequest == null) {
-                throw new DomainExceptions.ResourceNotFoundException("检查分项不存在: " + requestId);
+                throw new DomainExceptions.ResourceNotFoundException("检查分项不存在");
             }
             long orderId = preRequest.getExamOrderId();
             ExecutionResult result = transactionTemplate.execute(status -> applyExecutionInTx(requestId, orderId, valid));
@@ -1450,7 +1450,7 @@ public class ExamService {
     private ExecutionResult applyExecutionInTx(long requestId, long orderId, ValidatedExecution valid) {
         ExamOrderEntity order = orderMapper.selectForUpdate(orderId);
         if (order == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         if (!"NONE".equals(order.getCancelState())) {
             throw new DomainExceptions.StateConflictException("检查申请撤销中或已取消，不能回写执行");
@@ -1460,7 +1460,7 @@ public class ExamService {
         }
         ExamRequestEntity request = requestMapper.selectById(requestId);
         if (request == null || !orderIdEquals(request.getExamOrderId(), orderId)) {
-            throw new DomainExceptions.ResourceNotFoundException("检查分项不存在: " + requestId);
+            throw new DomainExceptions.ResourceNotFoundException("检查分项不存在");
         }
         if (!"CHECKED_IN".equals(request.getCheckInStatus())) {
             throw new DomainExceptions.StateConflictException("检查分项尚未签到，不能回写执行");
@@ -1815,7 +1815,7 @@ public class ExamService {
     private ExamOrderView readOrderView(long orderId) {
         ExamOrderEntity order = orderMapper.selectById(orderId);
         if (order == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在: " + orderId);
+            throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         List<ExamRequestView> items = loadRequests(orderId).stream()
                 .map(this::toRequestView)
@@ -1844,7 +1844,7 @@ public class ExamService {
     private ExamRequestEntity requireRequest(long requestId) {
         ExamRequestEntity request = requestMapper.selectById(requestId);
         if (request == null) {
-            throw new DomainExceptions.ResourceNotFoundException("检查分项不存在: " + requestId);
+            throw new DomainExceptions.ResourceNotFoundException("检查分项不存在");
         }
         return request;
     }

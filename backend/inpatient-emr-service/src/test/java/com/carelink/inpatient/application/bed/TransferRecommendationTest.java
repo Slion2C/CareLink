@@ -222,6 +222,34 @@ class TransferRecommendationTest {
     }
 
     @Test
+    @DisplayName("当前/候选日费按实际床位定价：加床取 dailyFee 标记价而非房型标准价")
+    void feesUseActualAddedBedPrice() throws Exception {
+        Fixture f = fixture();
+        // 当前床房型标准价 120、加床定价 90；同科室候选床房型标准价 100、加床定价 55。
+        jdbcTemplate.update("UPDATE bed SET is_added_bed = 1, remark = ? WHERE id = ?",
+                "（临时床日费¥90.00/日）满床加床", f.currentBedId());
+        jdbcTemplate.update("UPDATE bed SET is_added_bed = 1, remark = ? WHERE id = ?",
+                "（临时床日费¥55.00/日）满床加床", f.sameBedId());
+
+        MvcResult result = mockMvc.perform(post(
+                        "/api/inpatient/v1/encounters/" + f.encounterId() + "/transfer-recommendations")
+                        .header("Authorization", f.headNurse())
+                        .header("Idempotency-Key", "idem-p2-fee-" + f.tag())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.currentDailyFee").value(90.00))
+                .andReturn();
+        JsonNode data = objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
+        JsonNode same = candidate(data, f.sameBedId());
+        assertThat(same).isNotNull();
+        assertThat(new BigDecimal(same.path("estimatedDailyFee").asText()))
+                .isEqualByComparingTo("55.00");
+        assertThat(new BigDecimal(same.path("dailyFeeDelta").asText()))
+                .isEqualByComparingTo("-35.00");
+    }
+
+    @Test
     @DisplayName("AI 排序成功为 HYBRID 并采纳理由；AI 抛错降级 RULE")
     void aiRerankHybridAndFailureDegrades() throws Exception {
         Fixture f = fixture();

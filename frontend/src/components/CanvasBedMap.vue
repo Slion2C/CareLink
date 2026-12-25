@@ -33,10 +33,10 @@
           <span class="tt-name">{{ hoveredBed.patientName || statusShort(hoveredBed.status) }}</span>
         </div>
         <div class="tt-meta mono">
-          {{ hoveredBed.roomNo }}室 · {{ hoveredBed.roomType }} · {{ hoveredBed.genderLimit }}
+          {{ hoveredBed.roomNo }}室 · {{ labelOf(hoveredBed.roomType) }} · {{ labelOf(hoveredBed.genderLimit) }}
         </div>
         <div class="tt-meta mono">
-          ¥{{ hoveredBed.dailyFee }}/日 · 乐观锁 v{{ hoveredBed.lockVersion }}
+          ¥{{ hoveredBed.dailyFee }}/日
         </div>
         <div v-if="isLocked(hoveredBed)" class="tt-lock">
           🔒 隔离/包房锁床（不可排新患者）
@@ -55,6 +55,7 @@
 <script setup lang="ts">
 // @ts-nocheck 原型 CAD 病床图移植，类型以 BedInfo 适配层为准
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { labelOf } from '@/utils/labels'
 import {
   computeCadLayoutMetrics,
   computeFitTransform,
