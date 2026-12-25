@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { fmtDateTime, labelOf } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import { listCriticalValues } from '@/api/clinicalSafety'
+import type { CriticalValueAlert } from '@/api/clinicalSafety'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import QcGatingPanel from '@/components/qc/QcGatingPanel.vue'
@@ -11,6 +12,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useWorkbench } from '@/composables/useWorkbench'
 import { useQualityControl, type QcRow } from '@/composables/useQualityControl'
+import { collectAndEmitProactiveBriefing } from '@/composables/proactiveUrgentBriefing'
 import { useInpatientContextStore } from '@/stores/inpatientContext'
 import { useEmrEditorStore } from '@/stores/emrEditor'
 import type { BedResource, Ward } from '@/api/config'
@@ -50,10 +52,33 @@ const {
 } = useRolePermissions()
 
 const criticalAlerts = ref(0)
+const unackedCriticalList = ref<CriticalValueAlert[]>([])
+const resolvedAlertWardIds = ref<string[]>([])
+const criticalAlertsLoadFailed = ref(false)
 const qcForSign = useQualityControl()
 const canSignInpatient = computed(() => auth.roles.includes('ATTENDING') || auth.roles.includes('CHIEF'))
+const needsQcSignData = computed(() => (
+  navQc.value
+  || canSignInpatient.value
+  || auth.roles.some((role) => ['RESIDENT', 'ATTENDING', 'CHIEF', 'QC_OFFICER'].includes(role))
+))
+const visibleWardAvailableBeds = computed<number | undefined>(() => {
+  const wards = workbench.wards.value ?? []
+  const beds = workbench.wardBeds.value ?? []
+  if (wards.length === 0 || beds.length === 0) {
+    return undefined
+  }
+  const visibleWardIds = new Set(wards.map((ward) => String(ward.wardId)))
+  return beds.filter((bed) => (
+    visibleWardIds.has(String(bed.wardId))
+    && String(bed.status ?? '').toUpperCase() === 'AVAILABLE'
+  )).length
+})
 const pendingSignCount = computed(() => qcForSign.rows.value.filter((r) => r.status === 'DRAFT' || r.status === 'PENDING_SIGN').length)
 let criticalAlertSeq = 0
+let proactiveSeq = 0
+let unmounted = false
+let qcReloadPromise: Promise<void> | null = null
 const filterStatus = ref<EncounterFilterCriteria['status']>('ALL')
 const keyword = ref('')
 const detailTab = ref('timeline')
@@ -288,6 +313,9 @@ async function loadCriticalAlerts() {
   if (wardIds.length === 0) {
     if (seq === criticalAlertSeq) {
       criticalAlerts.value = 0
+      unackedCriticalList.value = []
+      resolvedAlertWardIds.value = []
+      criticalAlertsLoadFailed.value = false
     }
     return
   }
@@ -297,16 +325,32 @@ async function loadCriticalAlerts() {
   if (seq !== criticalAlertSeq) {
     return
   }
-  let total = 0
+  const collected: CriticalValueAlert[] = []
+  let loadFailed = false
   for (const result of settled) {
     if (result.status === 'fulfilled' && Array.isArray(result.value)) {
-      total += result.value.length
+      collected.push(...result.value)
+    } else if (result.status === 'rejected') {
+      loadFailed = true
     }
   }
-  criticalAlerts.value = total
+  criticalAlertsLoadFailed.value = loadFailed
+  unackedCriticalList.value = collected
+  resolvedAlertWardIds.value = wardIds
+  criticalAlerts.value = collected.length
+}
+
+function ensureQcSignLoaded(): Promise<void> {
+  if (!qcReloadPromise) {
+    qcReloadPromise = qcForSign.reload().finally(() => {
+      qcReloadPromise = null
+    })
+  }
+  return qcReloadPromise
 }
 
 async function refreshAll() {
+  const seq = ++proactiveSeq
   try {
     await workbench.loadOverview()
   } catch {
@@ -317,11 +361,40 @@ async function refreshAll() {
   if (navQc.value) {
     await qcPanelRef.value?.refresh()
   }
+  if (needsQcSignData.value) {
+    // 每次刷新都重新拉取最新质控/审签数据（并发 Promise 去重，不因已有旧 rows 而跳过）
+    await ensureQcSignLoaded()
+  }
+  if (unmounted || seq !== proactiveSeq) {
+    return
+  }
+  const encounterIds = workbench.encounters.value
+    .filter((row) => row.status === 'IN_HOSPITAL')
+    .map((row) => String(row.encounterId))
+  void collectAndEmitProactiveBriefing({
+    userId: auth.userId,
+    roles: auth.roles,
+    workspace: auth.workspace,
+    wardIds: resolvedAlertWardIds.value,
+    encounterIds,
+    // 满床口径仅使用当前登录人可见病区的实际 AVAILABLE 床位数；未加载到病区/床位目录则 undefined 不虚报
+    emptyBedCount: visibleWardAvailableBeds.value,
+    criticalAlerts: unackedCriticalList.value,
+    criticalAlertsFailed: criticalAlertsLoadFailed.value,
+    getQcRows: () => qcForSign.rows.value,
+    ensureQcRowsLoaded: ensureQcSignLoaded,
+    forceReloadQc: false,
+    isStale: () => unmounted || seq !== proactiveSeq,
+  })
 }
 
-onMounted(() => { if (canSignInpatient.value) void qcForSign.reload() })
+onMounted(() => { if (needsQcSignData.value) void ensureQcSignLoaded() })
 onMounted(() => {
   void refreshAll()
+})
+onBeforeUnmount(() => {
+  unmounted = true
+  proactiveSeq += 1
 })
 
 async function openRow(row: Encounter) {

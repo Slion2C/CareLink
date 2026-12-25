@@ -18,6 +18,7 @@ const {
   sessions,
   sessionId,
   pendingAction,
+  activeProactiveCard,
   patients,
   selectedEncounterId,
   panelRef,
@@ -28,6 +29,7 @@ const {
   selectedPatient,
   filteredSessions,
   lastAssistantIndex,
+  hasUserTurn,
   patientHint,
   quickPrompts,
   confirming,
@@ -49,6 +51,8 @@ const {
   sendPrompt,
   confirmInChat,
   runAction,
+  runProactiveAction,
+  dismissProactiveCard,
   toggleCot,
   toolLabel,
   argsLabel,
@@ -158,7 +162,43 @@ void patientOptionLabel
       <span v-else class="ai-patient-empty">未选择患者</span>
     </div>
     <div ref="bodyRef" class="ai-panel__body">
-      <div v-if="turns.length === 0 && !loading" class="ai-welcome">
+      <section
+        v-if="activeProactiveCard"
+        class="ai-proactive-card"
+        role="alert"
+        aria-label="主动紧急播报卡片"
+      >
+        <header class="ai-proactive-card__head">
+          <div class="ai-proactive-card__title">
+            <span class="ai-proactive-card__badge" aria-hidden="true">!</span>
+            <strong>{{ activeProactiveCard.title }}</strong>
+          </div>
+          <button
+            type="button"
+            class="ai-proactive-card__close"
+            aria-label="关闭紧急提醒"
+            title="关闭紧急提醒"
+            @click="dismissProactiveCard"
+          >×</button>
+        </header>
+        <div
+          class="ai-proactive-card__body ai-md"
+          v-html="renderSafeMarkdown(sanitizeDisplayText(activeProactiveCard.markdown))"
+        ></div>
+        <div v-if="activeProactiveCard.actions.length" class="ai-action-group ai-proactive-card__actions">
+          <button
+            v-for="action in activeProactiveCard.actions"
+            :key="action.navigateTo"
+            class="ai-action-btn"
+            type="button"
+            @click="runProactiveAction(action)"
+          >
+            <span>前往 {{ action.label }}</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </section>
+      <div v-if="turns.length === 0 && !loading && !activeProactiveCard" class="ai-welcome">
         <div class="ai-welcome__icon" aria-hidden="true">✦</div>
         <h3>有什么可以帮您？</h3>
         <p>{{ patientHint }}</p>
@@ -212,7 +252,7 @@ void patientOptionLabel
               {{ copiedIndex === index ? '已复制' : '复制' }}
             </button>
             <button
-              v-if="!loading && index === lastAssistantIndex"
+              v-if="!loading && hasUserTurn && index === lastAssistantIndex"
               type="button"
               class="ai-bubble-act"
               @click="regenerateLast"
@@ -257,10 +297,12 @@ void patientOptionLabel
           <el-button size="small" link @click="dismissPendingAction">取消</el-button>
         </div>
       </div>
-      <button v-else-if="pendingAction" class="ai-action-btn" type="button" @click="runAction">
-        <span>前往 {{ pendingAction.label }}</span>
-        <span aria-hidden="true">→</span>
-      </button>
+      <div v-else-if="pendingAction" class="ai-action-group">
+        <button class="ai-action-btn" type="button" @click="runAction()">
+          <span>前往 {{ pendingAction.label }}</span>
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
     </div>
     <footer class="ai-panel__foot">
       <div class="ai-composer">
@@ -860,6 +902,89 @@ void patientOptionLabel
   0%, 80%, 100% { transform: translateY(0); opacity: 0.45; }
   40% { transform: translateY(-4px); opacity: 1; }
 }
+.ai-proactive-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in oklch, var(--danger) 35%, var(--border));
+  border-radius: 16px;
+  background: color-mix(in oklch, var(--danger) 4%, var(--surface));
+  box-shadow: 0 8px 24px rgb(15 23 42 / 8%);
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+.ai-proactive-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ai-proactive-card__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--danger);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.ai-proactive-card__badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 700;
+}
+.ai-proactive-card__close {
+  flex-shrink: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+.ai-proactive-card__close:hover {
+  color: var(--danger);
+  background: color-mix(in oklch, var(--danger) 10%, transparent);
+}
+.ai-proactive-card__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+.ai-proactive-card__body {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--fg);
+  word-break: break-word;
+}
+.ai-proactive-card__actions {
+  align-self: stretch;
+}
+.ai-proactive-card .ai-action-btn {
+  border-color: color-mix(in oklch, var(--danger) 45%, var(--accent));
+  background: color-mix(in oklch, var(--danger) 6%, var(--surface));
+}
+.ai-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-self: flex-start;
+}
 .ai-action-btn {
   align-self: flex-start;
   display: inline-flex;
@@ -885,6 +1010,13 @@ void patientOptionLabel
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   box-shadow: var(--focus-ring);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-proactive-card,
+  .ai-proactive-card__close {
+    transition: none;
+    animation: none;
+  }
 }
 .ai-panel__foot {
   padding: 12px 16px 10px;

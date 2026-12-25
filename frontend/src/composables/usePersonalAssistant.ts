@@ -20,6 +20,17 @@ import {
 } from '../api/assistant'
 import { useAuthStore } from '../stores/auth'
 import { labelOf, sanitizeDisplayText } from '../utils/labels'
+import {
+  PROACTIVE_NOTICE_EVENT,
+  clearActiveProactiveBriefing,
+  consumeProactiveAction,
+  markProactiveNoticeSeen,
+  setActiveProactiveBriefing,
+  useActiveProactiveBriefing,
+  type ActiveProactiveBriefing,
+  type ProactiveNoticeEventDetail,
+  type ProactiveNoticePayload,
+} from './proactiveUrgentBriefing'
 
 export { formatDurationSeconds, modelDisplayLabel }
 
@@ -127,6 +138,15 @@ export function usePersonalAssistant() {
   const sessions = ref<AssistantSessionInfo[]>([])
   const sessionId = ref('')
   const pendingAction = ref<AssistantAction | null>(null)
+  const proactiveActions = ref<AssistantAction[]>([])
+  const sharedProactiveBriefing = useActiveProactiveBriefing()
+  const activeProactiveCard = computed<ActiveProactiveBriefing | null>(() => {
+    const card = sharedProactiveBriefing.value
+    if (!card) return null
+    if (!auth.isAuthenticated || auth.canManageConfig || isOutpatient.value) return null
+    if (card.userId !== auth.userId) return null
+    return card
+  })
   const patients = ref<EmrPatientBox[]>([])
   const panelRef = ref<HTMLElement | null>(null)
   const panelPosition = ref<{ left: number; top: number } | null>(loadStoredPosition())
@@ -145,6 +165,10 @@ export function usePersonalAssistant() {
   let resizeHandler: (() => void) | null = null
   let activeStreamController: AbortController | null = null
   let copiedTimer: ReturnType<typeof setTimeout> | null = null
+  let proactiveNoticeHandler: ((event: Event) => void) | null = null
+  let hydratingCount = 0
+  let initialHydrating = false
+  let deferredProactiveNotice: ProactiveNoticePayload | null = null
 
   const panelStyle = computed(() => {
     if (panelPosition.value === null) return {}
@@ -169,6 +193,7 @@ export function usePersonalAssistant() {
     }
     return -1
   })
+  const hasUserTurn = computed(() => turns.value.some((t) => t.role === 'user'))
   const patientHint = computed(() => {
     if (isOutpatient.value) {
       return '当前为门诊医生工作站，可查询诊疗规范、过敏交叉反应或跳转门诊相关页面；不读取住院患者上下文。'
@@ -304,6 +329,7 @@ export function usePersonalAssistant() {
 
   function dismissPendingAction() {
     pendingAction.value = null
+    proactiveActions.value = []
   }
 
   async function scrollBottom() {
@@ -368,23 +394,29 @@ export function usePersonalAssistant() {
   }
 
   async function switchSession(id: string) {
-    abortActiveStream()
-    const seq = ++chatSeq
-    loading.value = false
-    sessionId.value = id
-    turns.value = []
-    pendingAction.value = null
-    sessionError.value = ''
-    if (!id) return
+    hydratingCount += 1
     try {
-      const result = await openAssistantSession(id)
-      if (seq !== chatSeq || id !== sessionId.value) return
-      turns.value = result.history
+      abortActiveStream()
+      const seq = ++chatSeq
+      loading.value = false
+      sessionId.value = id
+      turns.value = []
+      pendingAction.value = null
+      proactiveActions.value = []
       sessionError.value = ''
-      await scrollBottom()
-    } catch {
-      if (seq !== chatSeq || id !== sessionId.value) return
-      sessionError.value = '切换会话失败，请稍后重试'
+      if (!id) return
+      try {
+        const result = await openAssistantSession(id)
+        if (seq !== chatSeq || id !== sessionId.value) return
+        turns.value = result.history
+        sessionError.value = ''
+        await scrollBottom()
+      } catch {
+        if (seq !== chatSeq || id !== sessionId.value) return
+        sessionError.value = '切换会话失败，请稍后重试'
+      }
+    } finally {
+      hydratingCount = Math.max(0, hydratingCount - 1)
     }
   }
 
@@ -395,6 +427,7 @@ export function usePersonalAssistant() {
     sessionId.value = ''
     turns.value = []
     pendingAction.value = null
+    proactiveActions.value = []
     sessionError.value = ''
   }
 
@@ -492,9 +525,7 @@ export function usePersonalAssistant() {
     }
   }
 
-  async function runAction() {
-    if (!pendingAction.value) return
-    const action = pendingAction.value
+  async function navigateFromAction(action: AssistantAction) {
     const rawTarget = action.navigateTo
     const actionEncounterId = isOutpatient.value
       ? ''
@@ -504,6 +535,7 @@ export function usePersonalAssistant() {
       : withPatientContextQuery(rawTarget, actionEncounterId)
     sessionStorage.setItem('ai-pending-prefill', JSON.stringify(action))
     pendingAction.value = null
+    proactiveActions.value = []
     const currentRoute = router.currentRoute.value
     const currentFullPath = currentRoute.fullPath || currentRoute.path
     if (currentFullPath === target) {
@@ -517,6 +549,25 @@ export function usePersonalAssistant() {
       }
     }
     collapseExpandedAfterNavigation()
+  }
+
+  async function runAction(customAction?: AssistantAction | Event) {
+    const action = (customAction && 'navigateTo' in customAction)
+      ? customAction
+      : pendingAction.value
+    if (!action) return
+    await navigateFromAction(action)
+  }
+
+  /** 逐项消费共享紧急播报入口：仅移除当前点击项，剩余未处理卡片在路由切换后仍保留。 */
+  async function runProactiveAction(action: AssistantAction) {
+    if (!action) return
+    consumeProactiveAction(action.navigateTo)
+    await navigateFromAction(action)
+  }
+
+  function dismissProactiveCard() {
+    clearActiveProactiveBriefing()
   }
 
   function sendPrompt(prompt: string) {
@@ -574,6 +625,7 @@ export function usePersonalAssistant() {
     let expectedEncounterId = requestEncounterId
     input.value = ''
     pendingAction.value = null
+    proactiveActions.value = []
     confirmReason.value = ''
     turns.value.push({ role: 'user', text: message })
     loading.value = true
@@ -669,16 +721,85 @@ export function usePersonalAssistant() {
     }
   }
 
+  function canApplyProactiveNotice(payload: ProactiveNoticePayload | null | undefined): boolean {
+    if (!payload) return false
+    return Boolean(
+      auth.isAuthenticated
+      && !auth.canManageConfig
+      && !isOutpatient.value
+      && !loading.value
+      && !confirming.value
+      && !pendingAction.value?.confirmToken
+      && !(payload.userId && auth.userId !== payload.userId),
+    )
+  }
+
+  function applyProactiveNotice(payload: ProactiveNoticePayload): boolean {
+    if (!canApplyProactiveNotice(payload) || hydratingCount > 0) return false
+    const wasClosed = !open.value
+    open.value = true
+    sessionStorage.setItem('ai-assistant-open', '1')
+    if (wasClosed) {
+      void loadPatients()
+      void loadSessions()
+    }
+    // 播报与入口写入跨路由共享卡片，不混入会被历史会话覆盖/整体清空的局部 turns/pendingAction
+    setActiveProactiveBriefing(payload)
+    void scrollBottom()
+    return true
+  }
+
   onMounted(async () => {
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       resizeHandler = () => clampPositionToViewport()
       window.addEventListener('resize', resizeHandler)
+      proactiveNoticeHandler = (event: Event) => {
+        const custom = event as CustomEvent<ProactiveNoticeEventDetail>
+        const detail = custom?.detail
+        const payload = detail?.payload
+        if (!detail || !payload) return
+        if (!canApplyProactiveNotice(payload)) {
+          detail.accepted = false
+          return
+        }
+        if (hydratingCount > 0) {
+          // 初始历史会话恢复期间暂存，恢复结束后自动补发；用户手动切换会话期间仍直接拒绝，避免覆盖刚切的历史
+          if (initialHydrating) {
+            deferredProactiveNotice = payload
+          }
+          detail.accepted = false
+          return
+        }
+        detail.accepted = applyProactiveNotice(payload)
+      }
+      window.addEventListener(PROACTIVE_NOTICE_EVENT, proactiveNoticeHandler)
     }
-    await loadPatients()
+    const openAtMount = open.value
     const savedSession = sessionStorage.getItem('ai-assistant-session') || ''
-    if (open.value) {
-      await loadSessions()
-      if (savedSession) await switchSession(savedSession)
+    const shouldHydrateSaved = openAtMount && Boolean(savedSession)
+    initialHydrating = shouldHydrateSaved
+    if (shouldHydrateSaved) {
+      hydratingCount += 1
+    }
+    try {
+      await loadPatients()
+      // 仅按挂载时的初始开关决定是否恢复历史会话；中途主动播报打开面板不得触发 switchSession 覆盖播报
+      if (openAtMount) {
+        await loadSessions()
+        if (savedSession) await switchSession(savedSession)
+      }
+    } finally {
+      if (shouldHydrateSaved) {
+        hydratingCount = Math.max(0, hydratingCount - 1)
+      }
+      initialHydrating = false
+      if (hydratingCount === 0 && deferredProactiveNotice) {
+        const notice = deferredProactiveNotice
+        deferredProactiveNotice = null
+        if (applyProactiveNotice(notice)) {
+          markProactiveNoticeSeen(notice.userId, notice.fingerprint)
+        }
+      }
     }
   })
 
@@ -689,10 +810,14 @@ export function usePersonalAssistant() {
       clearTimeout(copiedTimer)
       copiedTimer = null
     }
-    if (resizeHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-      window.removeEventListener('resize', resizeHandler)
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      if (resizeHandler) window.removeEventListener('resize', resizeHandler)
+      if (proactiveNoticeHandler) window.removeEventListener(PROACTIVE_NOTICE_EVENT, proactiveNoticeHandler)
     }
     resizeHandler = null
+    proactiveNoticeHandler = null
+    deferredProactiveNotice = null
+    initialHydrating = false
   })
 
   return {
@@ -706,6 +831,8 @@ export function usePersonalAssistant() {
     sessions,
     sessionId,
     pendingAction,
+    proactiveActions,
+    activeProactiveCard,
     patients,
     selectedEncounterId,
     panelRef,
@@ -716,6 +843,7 @@ export function usePersonalAssistant() {
     selectedPatient,
     filteredSessions,
     lastAssistantIndex,
+    hasUserTurn,
     patientHint,
     quickPrompts,
     confirming,
@@ -737,6 +865,8 @@ export function usePersonalAssistant() {
     sendPrompt,
     confirmInChat,
     runAction,
+    runProactiveAction,
+    dismissProactiveCard,
     toggleCot,
     toolLabel,
     argsLabel,

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fmtDateTime, labelOf, sanitizeDisplayText } from '@/utils/labels'
 import dayjs from 'dayjs'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
 import {
   extractAllergyWarnings,
@@ -18,6 +18,7 @@ import type { CriticalValueAlert } from '@/api/clinicalSafety'
 const safety = useClinicalSafety()
 const { canAckCriticalValue } = useRolePermissions()
 const auth = useAuthStore()
+const route = useRoute()
 const router = useRouter()
 
 const activeTab = ref('critical')
@@ -41,7 +42,63 @@ const visibleWards = computed<Ward[]>(() => {
   return safety.wards.value.filter((ward) => allowed.has(ward.wardId) || allowed.has(ward.wardCode))
 })
 
+function normalizeStatusFilter(raw: unknown): '' | 'UNACKED' | 'CLOSED' | null {
+  const normalized = String(raw ?? '').trim().toUpperCase()
+  if (normalized === 'UNACKED' || normalized === 'CLOSED') return normalized
+  if (normalized === '') return ''
+  return null
+}
+
+function applyStatusFilter(raw: unknown, forceReload = false) {
+  const next = normalizeStatusFilter(raw)
+  if (next === null) return
+  activeTab.value = 'critical'
+  const changed = criticalFilter.value.status !== next
+  criticalFilter.value.status = next
+  if (selectedWardId.value && (changed || forceReload)) {
+    void reloadAlerts()
+  }
+}
+
+let prefillsHandler: (() => void) | null = null
+
+/** 主动播报同一 URL 再次点击时仅派发 ai-prefill：从 sessionStorage 读取目标 status 并重新应用筛选。 */
+function consumeAiPrefill() {
+  if (typeof sessionStorage === 'undefined') return
+  const raw = sessionStorage.getItem('ai-pending-prefill')
+  if (!raw) return
+  try {
+    const action = JSON.parse(raw)
+    const navigateTo = String(action?.navigateTo ?? '')
+    const [path, queryString = ''] = navigateTo.split('#')[0].split('?')
+    if (path !== '/handover') return
+    sessionStorage.removeItem('ai-pending-prefill')
+    let status = ''
+    if (queryString) {
+      status = new URLSearchParams(queryString).get('status') ?? ''
+    }
+    if (!status && action?.payload?.status) {
+      status = String(action.payload.status)
+    }
+    const normalized = normalizeStatusFilter(status)
+    if (normalized === 'UNACKED' || normalized === 'CLOSED') {
+      applyStatusFilter(normalized, true)
+    }
+  } catch {
+    // 预填内容非法时忽略
+  }
+}
+
 onMounted(async () => {
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    prefillsHandler = () => consumeAiPrefill()
+    window.addEventListener('ai-prefill', prefillsHandler)
+  }
+  consumeAiPrefill()
+  const initialStatus = String(route.query.status ?? '').trim().toUpperCase()
+  if (initialStatus === 'UNACKED' || initialStatus === 'CLOSED') {
+    criticalFilter.value.status = initialStatus
+  }
   try {
     await safety.loadWards()
     const first = visibleWards.value[0]
@@ -53,6 +110,23 @@ onMounted(async () => {
     safeMessage('error', safety.errorMessage.value || '病区列表加载失败')
   }
 })
+
+onBeforeUnmount(() => {
+  if (prefillsHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('ai-prefill', prefillsHandler)
+  }
+  prefillsHandler = null
+})
+
+watch(
+  () => route.query.status,
+  (nextStatus) => {
+    const normalized = String(nextStatus ?? '').trim().toUpperCase()
+    if (normalized === '' || normalized === 'UNACKED' || normalized === 'CLOSED') {
+      applyStatusFilter(normalized)
+    }
+  },
+)
 
 function currentAlertFilter() {
   return {

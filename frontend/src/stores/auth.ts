@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { ROLE_CODES, type RoleCode, type WorkstationMode } from '../types/api'
 import { sessionTokenUsable } from '../utils/jwt'
+import { resetAllProactiveNoticeState } from '../composables/proactiveNoticeState'
 
 const SESSION_KEY = 'carelink.inpatient.session'
 
@@ -51,6 +52,8 @@ export const useAuthStore = defineStore('auth', () => {
     departmentId.value = session.departmentId ?? null
     workspace.value = session.workspace ?? null
     writeSession()
+    // 重新登录 / 切换角色 / 切换工作站后清空主动播报去重指纹与旧卡片，确保紧急提醒立即重新弹出
+    resetAllProactiveNoticeState()
   }
 
   function clearSession() {
@@ -66,6 +69,8 @@ export const useAuthStore = defineStore('auth', () => {
     } catch {
       // 存储不可用时只清内存会话。
     }
+    // 退出登录清空主动播报去重指纹与共享紧急卡片
+    resetAllProactiveNoticeState()
   }
 
   function hasRole(role: RoleCode) {
