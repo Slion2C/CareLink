@@ -1422,7 +1422,7 @@ public class DemoFullScenarioSeeder {
                         "zone_code", "Z02",
                         "zone_name", "二病区责任组",
                         "primary_nurse_id", 4011L,
-                        "primary_nurse_name", "4011",
+                        "primary_nurse_name", "护士",
                         "allow_solo_high_risk", 1,
                         "status", "ACTIVE",
                         "created_at", now,

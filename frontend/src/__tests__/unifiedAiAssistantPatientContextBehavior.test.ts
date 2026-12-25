@@ -479,4 +479,46 @@ describe('Unified AI Assistant patient context behavior', () => {
     expect(bindings.loading.value).toBe(false)
     unmount()
   })
+
+  it('normalizes numeric encounter ids so selection state matches options and storage', async () => {
+    vi.spyOn(emrApi, 'fetchEmrPatients').mockResolvedValue([
+      patientOf({ encounterId: 12345 as unknown as string, patientId: 10001 as unknown as string }),
+    ])
+    const { bindings, unmount } = captureAssistant()
+    await bindings.loadPatients()
+    expect(bindings.patients.value[0].encounterId).toBe('12345')
+    bindings.onPatientChange(12345)
+    expect(bindings.selectedEncounterId.value).toBe('12345')
+    expect(bindings.selectedPatient.value?.encounterId).toBe('12345')
+    expect(storage.getItem('ai-assistant-patient')).toBe('12345')
+    // update:model-value + change 同值二次触发不重置会话
+    bindings.turns.value = [{ role: 'user', text: '已选患者提问' }]
+    bindings.sessionId.value = 'S1'
+    bindings.onPatientChange('12345')
+    expect(bindings.turns.value).toHaveLength(1)
+    expect(bindings.sessionId.value).toBe('S1')
+    unmount()
+  })
+
+  it('reloads patients when dropdown opens and stale load does not clear fresh selection', async () => {
+    const slow = deferred<EmrPatientBox[]>()
+    const spy = vi.spyOn(emrApi, 'fetchEmrPatients')
+      .mockImplementationOnce(() => slow.promise)
+      .mockResolvedValueOnce([patientOf(), patientOf({
+        patientId: '10005', patientName: '新入院', encounterId: 'E-NEW', inpatientNo: 'IP-NEW',
+      })])
+    const { bindings, unmount } = captureAssistant()
+    // 挂载时的首次 loadPatients 即慢请求（stale），展开下拉触发第二次刷新
+    bindings.onPatientDropdownVisible(true)
+    await vi.waitFor(() => expect(bindings.patients.value).toHaveLength(2))
+    bindings.onPatientChange('E-NEW')
+    expect(bindings.selectedPatient.value?.patientName).toBe('新入院')
+    slow.resolve([patientOf()])
+    await nextTick()
+    await Promise.resolve()
+    expect(bindings.patients.value).toHaveLength(2)
+    expect(bindings.selectedEncounterId.value).toBe('E-NEW')
+    expect(spy).toHaveBeenCalledTimes(2)
+    unmount()
+  })
 })

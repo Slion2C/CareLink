@@ -67,7 +67,30 @@ class RoleCodeAndPortContractTest {
         assertThat(BillingPort.mapSourceTypeToPayItemType("ORDER_ITEM")).isEqualTo("TREATMENT_FEE");
         assertThat(BillingPort.mapSourceTypeToPayItemType("EXECUTION")).isEqualTo("TREATMENT_FEE");
         assertThat(BillingPort.mapSourceTypeToPayItemType("PROCEDURE")).isEqualTo("TREATMENT_FEE");
+        assertThat(BillingPort.mapSourceTypeToPayItemType("NURSING_SERVICE")).isEqualTo("CARE_FEE");
         assertThat(BillingPort.mapSourceTypeToPayItemType("OTHER")).isEqualTo("OTHER");
+    }
+
+    @Test
+    @DisplayName("全部费用来源常量都必须能映射到 PAY-C01 itemType，新增来源漏映射即红灯")
+    void everyChargeSourceTypeMustBeMappable() {
+        // 与代码中实际写入 inpatient_charge_item.source_type 的常量全集对齐：
+        // DischargeRules.BED_DAILY/CARE_DAILY、OrderRules.ORDER_ITEM、
+        // NursingServiceCatalog.CHARGE_SOURCE_TYPE=NURSING_SERVICE，
+        // 以及 EXECUTION/PROCEDURE/OTHER。新增来源时必须同步补映射与本清单，
+        // 否则已提交费用建不出缴费单、出院死锁（2026-12-25 高危 1）。
+        java.util.Map<String, String> expected = java.util.Map.of(
+                "BED_DAILY", "BED_FEE",
+                "CARE_DAILY", "CARE_FEE",
+                "ORDER_ITEM", "TREATMENT_FEE",
+                "EXECUTION", "TREATMENT_FEE",
+                "PROCEDURE", "TREATMENT_FEE",
+                "NURSING_SERVICE", "CARE_FEE",
+                "OTHER", "OTHER");
+        expected.forEach((sourceType, payItemType) ->
+                assertThat(BillingPort.mapSourceTypeToPayItemType(sourceType))
+                        .as("费用来源 %s 必须可映射", sourceType)
+                        .isEqualTo(payItemType));
     }
 
     @Test

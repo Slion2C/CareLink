@@ -240,6 +240,7 @@ public class JointOutpatientAdapter implements OutpatientPort {
             next.calledAt = OffsetDateTime.now(ZoneOffset.UTC);
             next.calledBy = docId;
             next.callCount = 1;
+            next.arrivedAt = null;
             persistLocked(next);
             return callView(next);
         }
@@ -267,6 +268,7 @@ public class JointOutpatientAdapter implements OutpatientPort {
                 }
                 entry.status = "IN_PROGRESS";
                 entry.callCount = 1;
+                entry.arrivedAt = null;
             } else if ("IN_PROGRESS".equals(entry.status)) {
                 entry.callCount = entry.callCount + 1;
             } else {
@@ -292,6 +294,7 @@ public class JointOutpatientAdapter implements OutpatientPort {
                 throw new DomainExceptions.StateConflictException("当前挂号状态不可过号");
             }
             entry.status = "SKIPPED";
+            entry.arrivedAt = null;
             entry.skipReason = reason == null || reason.isBlank() ? null : reason.trim();
             persistLocked(entry);
             return callView(entry);
@@ -326,9 +329,37 @@ public class JointOutpatientAdapter implements OutpatientPort {
             }
             entry.status = "CHECKED_IN";
             entry.skipReason = null;
+            entry.arrivedAt = null;
             entry.calledAt = null;
             entry.calledBy = null;
             entry.callCount = 0;
+            persistLocked(entry);
+            return callView(entry);
+        }
+    }
+
+    /**
+     * N-08 确认到诊：仅当前叫号 IN_PROGRESS 可确认，arrivedAt 写穿落库
+     * （outpatient_call_queue.arrived_at），重登录/重启经 N-02 队列恢复；
+     * 重复确认幂等保留首次时刻。余组无对应接口，不同步。
+     */
+    @Override
+    public OutpatientCallView confirmArrival(String registrationId, String doctorId, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        String regId = requiredText(registrationId, "挂号单编号");
+        String docId = requiredText(doctorId, "医生编号");
+        QueueEntry ensured = ensureEntry(regId, docId);
+        reloadPersisted(docId, ensured.visitDate);
+        synchronized (lock) {
+            QueueEntry entry = queue.getOrDefault(regId, ensured);
+            requireOwnership(entry, docId);
+            if (!"IN_PROGRESS".equals(entry.status)) {
+                throw new DomainExceptions.StateConflictException("当前挂号不是叫号中状态，不能确认到诊");
+            }
+            if (entry.arrivedAt == null) {
+                entry.arrivedAt = OffsetDateTime.now(ZoneOffset.UTC)
+                        .truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+            }
             persistLocked(entry);
             return callView(entry);
         }
@@ -632,7 +663,8 @@ public class JointOutpatientAdapter implements OutpatientPort {
                 entry.calledAt,
                 entry.calledBy,
                 entry.callCount,
-                entry.skipReason
+                entry.skipReason,
+                entry.arrivedAt
         );
     }
 
@@ -666,8 +698,8 @@ public class JointOutpatientAdapter implements OutpatientPort {
                     INSERT INTO outpatient_call_queue
                       (registration_id, patient_id, doctor_id, department_id, visit_date, queue_no,
                        status, checked_in_at, called_at, called_by, call_count, skip_reason,
-                       check_in_synced, complete_synced, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       check_in_synced, complete_synced, arrived_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON DUPLICATE KEY UPDATE
                       patient_id = VALUES(patient_id), doctor_id = VALUES(doctor_id),
                       department_id = VALUES(department_id), visit_date = VALUES(visit_date),
@@ -675,13 +707,15 @@ public class JointOutpatientAdapter implements OutpatientPort {
                       checked_in_at = VALUES(checked_in_at), called_at = VALUES(called_at),
                       called_by = VALUES(called_by), call_count = VALUES(call_count),
                       skip_reason = VALUES(skip_reason), check_in_synced = VALUES(check_in_synced),
-                      complete_synced = VALUES(complete_synced), updated_at = VALUES(updated_at)
+                      complete_synced = VALUES(complete_synced), arrived_at = VALUES(arrived_at),
+                      updated_at = VALUES(updated_at)
                     """,
                     entry.registrationId, entry.patientId, entry.doctorId, entry.departmentId,
                     java.sql.Date.valueOf(entry.visitDate), entry.queueNo, entry.status,
                     toTimestamp(entry.checkedInAt), toTimestamp(entry.calledAt), entry.calledBy,
                     entry.callCount, entry.skipReason,
                     entry.checkInSynced ? 1 : 0, entry.completeSynced ? 1 : 0,
+                    toTimestamp(entry.arrivedAt),
                     Timestamp.valueOf(LocalDateTime.now(ZoneOffset.UTC)));
         } catch (RuntimeException ex) {
             log.warn("叫号队列落库失败，降级内存 registrationId={}: {}", entry.registrationId, ex.getMessage());
@@ -736,6 +770,11 @@ public class JointOutpatientAdapter implements OutpatientPort {
         entry.calledBy = rs.getString("called_by");
         entry.callCount = rs.getInt("call_count");
         entry.skipReason = rs.getString("skip_reason");
+        try {
+            entry.arrivedAt = toOffset(rs.getTimestamp("arrived_at"));
+        } catch (java.sql.SQLException ex) {
+            entry.arrivedAt = null; // V12 前旧表无 arrived_at 列时降级
+        }
         entry.checkInSynced = rs.getInt("check_in_synced") != 0;
         entry.completeSynced = rs.getInt("complete_synced") != 0;
         return entry;
@@ -762,6 +801,7 @@ public class JointOutpatientAdapter implements OutpatientPort {
         private String calledBy;
         private int callCount;
         private String skipReason;
+        private OffsetDateTime arrivedAt;
         private boolean checkInSynced;
         private boolean completeSynced;
 

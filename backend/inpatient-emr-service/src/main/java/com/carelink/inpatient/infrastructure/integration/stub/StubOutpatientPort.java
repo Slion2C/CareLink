@@ -3,10 +3,17 @@ package com.carelink.inpatient.infrastructure.integration.stub;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
 import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -20,6 +27,8 @@ import java.util.Map;
 @ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "local-stub", matchIfMissing = true)
 public class StubOutpatientPort implements OutpatientPort {
 
+    private static final Logger log = LoggerFactory.getLogger(StubOutpatientPort.class);
+
     static final String REGISTRATION_ID = "REG-10001";
     static final String PATIENT_ID = "P-10001";
     static final String NUMERIC_REGISTRATION_ID = "50001";
@@ -29,9 +38,25 @@ public class StubOutpatientPort implements OutpatientPort {
 
     private final Object lock = new Object();
     private final Map<String, QueueEntry> queue = new LinkedHashMap<>();
+    private final JdbcTemplate jdbc;
 
     public StubOutpatientPort() {
-        resetQueueForDate(LocalDate.now(SHANGHAI));
+        this((JdbcTemplate) null);
+    }
+
+    /**
+     * 叫号/到诊状态写穿本地队列表（V9 outpatient_call_queue + V12 arrived_at），
+     * 重登录经队列重载恢复当前叫号与到诊状态；无 JdbcTemplate 时纯内存（单测构造）。
+     * 构造期只重置内存种子，不清库中已落的当日进度（重启恢复靠它）。
+     */
+    @Autowired
+    public StubOutpatientPort(ObjectProvider<JdbcTemplate> jdbcProvider) {
+        this(jdbcProvider == null ? null : jdbcProvider.getIfAvailable());
+    }
+
+    private StubOutpatientPort(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+        resetMemoryQueueForDate(LocalDate.now(SHANGHAI));
     }
 
     /**
@@ -41,6 +66,11 @@ public class StubOutpatientPort implements OutpatientPort {
         if (visitDate == null) {
             throw new DomainExceptions.ValidationException("重置队列日期不能为空");
         }
+        clearPersistedForDate(visitDate);
+        resetMemoryQueueForDate(visitDate);
+    }
+
+    private void resetMemoryQueueForDate(LocalDate visitDate) {
         synchronized (lock) {
             queue.entrySet().removeIf(entry -> visitDate.equals(entry.getValue().visitDate));
             queue.put("60001", new QueueEntry(
@@ -60,6 +90,7 @@ public class StubOutpatientPort implements OutpatientPort {
             throw new DomainExceptions.ValidationException("初始化演示队列日期不能为空");
         }
         OffsetDateTime checkedInAt = OffsetDateTime.now(ZoneOffset.UTC);
+        clearPersistedForDate(visitDate);
         synchronized (lock) {
             queue.entrySet().removeIf(entry -> visitDate.equals(entry.getValue().visitDate));
             queue.put("60001", checkedInEntry("60001", "10001", "3001", "1001", visitDate, 1, checkedInAt));
@@ -126,6 +157,7 @@ public class StubOutpatientPort implements OutpatientPort {
                 entry.checkedInAt = OffsetDateTime.now(ZoneOffset.UTC);
             }
             queue.put(registrationId, entry);
+            persistLocked(entry);
             return checkInView(entry);
         }
     }
@@ -227,6 +259,7 @@ public class StubOutpatientPort implements OutpatientPort {
             }
             entry.status = "CHECKED_IN";
             entry.checkedInAt = OffsetDateTime.now(ZoneOffset.UTC);
+            persistLocked(entry);
             return checkInView(entry);
         }
     }
@@ -237,6 +270,8 @@ public class StubOutpatientPort implements OutpatientPort {
         if (visitDate == null) {
             throw new DomainExceptions.ValidationException("就诊日期不能为空");
         }
+        // 重登录/重启恢复：先从本地队列表重载当日叫号与到诊状态（库中进度为准）
+        reloadPersisted(docId, visitDate);
         // 跨日演示：查询今日队列但尚无当日种子时自动补种，避免次日打开门诊为空
         if (visitDate.equals(LocalDate.now(SHANGHAI))) {
             synchronized (lock) {
@@ -297,6 +332,8 @@ public class StubOutpatientPort implements OutpatientPort {
             next.calledAt = OffsetDateTime.now(ZoneOffset.UTC);
             next.calledBy = docId;
             next.callCount = 1;
+            next.arrivedAt = null;
+            persistLocked(next);
             return callView(next);
         }
     }
@@ -322,6 +359,7 @@ public class StubOutpatientPort implements OutpatientPort {
                 }
                 entry.status = "IN_PROGRESS";
                 entry.callCount = 1;
+                entry.arrivedAt = null;
             } else if ("IN_PROGRESS".equals(entry.status)) {
                 entry.callCount = entry.callCount + 1;
             } else {
@@ -329,6 +367,7 @@ public class StubOutpatientPort implements OutpatientPort {
             }
             entry.calledAt = OffsetDateTime.now(ZoneOffset.UTC);
             entry.calledBy = docId;
+            persistLocked(entry);
             return callView(entry);
         }
     }
@@ -347,7 +386,9 @@ public class StubOutpatientPort implements OutpatientPort {
                 throw new DomainExceptions.StateConflictException("当前挂号状态不可过号");
             }
             entry.status = "SKIPPED";
+            entry.arrivedAt = null;
             entry.skipReason = reason == null || reason.isBlank() ? null : reason.trim();
+            persistLocked(entry);
             return callView(entry);
         }
     }
@@ -376,9 +417,46 @@ public class StubOutpatientPort implements OutpatientPort {
             }
             entry.status = "CHECKED_IN";
             entry.skipReason = null;
+            entry.arrivedAt = null;
             entry.calledAt = null;
             entry.calledBy = null;
             entry.callCount = 0;
+            persistLocked(entry);
+            return callView(entry);
+        }
+    }
+
+    /**
+     * N-08 确认到诊：仅当前叫号 IN_PROGRESS 可确认，arrivedAt 写穿落库，
+     * 重登录经 N-02 队列恢复已到诊；重复确认幂等保留首次时刻。
+     */
+    @Override
+    public OutpatientCallView confirmArrival(String registrationId, String doctorId, String idempotencyKey) {
+        IdempotencyKeys.requireValid(idempotencyKey);
+        String regId = requireRegistrationId(registrationId);
+        String docId = requireText(doctorId, "医生编号");
+        synchronized (lock) {
+            QueueEntry entry = queue.get(regId);
+            if (entry == null) {
+                entry = loadPersisted(regId);
+                if (entry != null) {
+                    queue.put(regId, entry);
+                }
+            }
+            if (entry == null) {
+                throw new DomainExceptions.ResourceNotFoundException("挂号单不存在: " + regId);
+            }
+            if (!entry.doctorId.equals(docId)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
+            }
+            if (!"IN_PROGRESS".equals(entry.status)) {
+                throw new DomainExceptions.StateConflictException("当前挂号不是叫号中状态，不能确认到诊");
+            }
+            if (entry.arrivedAt == null) {
+                entry.arrivedAt = OffsetDateTime.now(ZoneOffset.UTC)
+                        .truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+            }
+            persistLocked(entry);
             return callView(entry);
         }
     }
@@ -408,6 +486,7 @@ public class StubOutpatientPort implements OutpatientPort {
                 throw new DomainExceptions.StateConflictException("当前挂号状态不可完成接诊");
             }
             entry.status = "VISITED";
+            persistLocked(entry);
             return callView(entry);
         }
     }
@@ -451,7 +530,8 @@ public class StubOutpatientPort implements OutpatientPort {
                 entry.calledAt,
                 entry.calledBy,
                 entry.callCount,
-                entry.skipReason
+                entry.skipReason,
+                entry.arrivedAt
         );
     }
 
@@ -497,6 +577,117 @@ public class StubOutpatientPort implements OutpatientPort {
         }
     }
 
+    // ---- 队列持久化（V9 outpatient_call_queue + V12 arrived_at，失败降级内存） ----
+
+    /** 调用方须持有 lock。 */
+    private void persistLocked(QueueEntry entry) {
+        if (jdbc == null || entry.doctorId == null || entry.visitDate == null) {
+            return;
+        }
+        try {
+            jdbc.update("""
+                    INSERT INTO outpatient_call_queue
+                      (registration_id, patient_id, doctor_id, department_id, visit_date, queue_no,
+                       status, checked_in_at, called_at, called_by, call_count, skip_reason,
+                       check_in_synced, complete_synced, arrived_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE
+                      patient_id = VALUES(patient_id), doctor_id = VALUES(doctor_id),
+                      department_id = VALUES(department_id), visit_date = VALUES(visit_date),
+                      queue_no = VALUES(queue_no), status = VALUES(status),
+                      checked_in_at = VALUES(checked_in_at), called_at = VALUES(called_at),
+                      called_by = VALUES(called_by), call_count = VALUES(call_count),
+                      skip_reason = VALUES(skip_reason), arrived_at = VALUES(arrived_at),
+                      updated_at = VALUES(updated_at)
+                    """,
+                    entry.registrationId, entry.patientId, entry.doctorId, entry.departmentId,
+                    java.sql.Date.valueOf(entry.visitDate), entry.queueNo, entry.status,
+                    toTimestamp(entry.checkedInAt), toTimestamp(entry.calledAt), entry.calledBy,
+                    entry.callCount, entry.skipReason, 0, 0, toTimestamp(entry.arrivedAt),
+                    Timestamp.valueOf(LocalDateTime.now(ZoneOffset.UTC)));
+        } catch (RuntimeException ex) {
+            log.warn("叫号队列落库失败，降级内存 registrationId={}: {}", entry.registrationId, ex.getMessage());
+        }
+    }
+
+    private QueueEntry loadPersisted(String registrationId) {
+        if (jdbc == null) {
+            return null;
+        }
+        try {
+            return jdbc.query(
+                    "SELECT * FROM outpatient_call_queue WHERE registration_id = ?",
+                    (rs, rowNum) -> fromRow(rs), registrationId).stream().findFirst().orElse(null);
+        } catch (RuntimeException ex) {
+            log.warn("叫号队列重载失败，降级内存 registrationId={}: {}", registrationId, ex.getMessage());
+            return null;
+        }
+    }
+
+    /** 队列操作前重载该医生当日条目：库中叫号/到诊进度覆盖内存，内存独有条目保留。 */
+    private void reloadPersisted(String doctorId, LocalDate visitDate) {
+        if (jdbc == null || doctorId == null || visitDate == null) {
+            return;
+        }
+        try {
+            var rows = jdbc.query(
+                    "SELECT * FROM outpatient_call_queue WHERE doctor_id = ? AND visit_date = ?",
+                    (rs, rowNum) -> fromRow(rs), doctorId, java.sql.Date.valueOf(visitDate));
+            synchronized (lock) {
+                for (QueueEntry row : rows) {
+                    queue.put(row.registrationId, row);
+                }
+            }
+        } catch (RuntimeException ex) {
+            log.warn("叫号队列重载失败，降级内存 doctorId={} visitDate={}: {}",
+                    doctorId, visitDate, ex.getMessage());
+        }
+    }
+
+    /** 显式重置/重种演示队列时清当日落库进度，避免旧叫号/到诊状态被重载复活。 */
+    private void clearPersistedForDate(LocalDate visitDate) {
+        if (jdbc == null || visitDate == null) {
+            return;
+        }
+        try {
+            jdbc.update("DELETE FROM outpatient_call_queue WHERE visit_date = ?",
+                    java.sql.Date.valueOf(visitDate));
+        } catch (RuntimeException ex) {
+            log.warn("叫号队列清表失败，降级内存 visitDate={}: {}", visitDate, ex.getMessage());
+        }
+    }
+
+    private static QueueEntry fromRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        QueueEntry entry = new QueueEntry(
+                rs.getString("registration_id"),
+                rs.getString("patient_id"),
+                rs.getString("doctor_id"),
+                rs.getString("department_id"),
+                rs.getDate("visit_date") == null ? null : rs.getDate("visit_date").toLocalDate(),
+                (Integer) rs.getObject("queue_no"),
+                rs.getString("status"));
+        entry.checkedInAt = toOffset(rs.getTimestamp("checked_in_at"));
+        entry.calledAt = toOffset(rs.getTimestamp("called_at"));
+        entry.calledBy = rs.getString("called_by");
+        entry.callCount = rs.getInt("call_count");
+        entry.skipReason = rs.getString("skip_reason");
+        try {
+            entry.arrivedAt = toOffset(rs.getTimestamp("arrived_at"));
+        } catch (java.sql.SQLException ex) {
+            entry.arrivedAt = null; // V12 前旧表无 arrived_at 列时降级
+        }
+        return entry;
+    }
+
+    private static Timestamp toTimestamp(OffsetDateTime value) {
+        return value == null ? null
+                : Timestamp.valueOf(value.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime());
+    }
+
+    private static OffsetDateTime toOffset(Timestamp value) {
+        return value == null ? null : value.toLocalDateTime().atOffset(ZoneOffset.UTC);
+    }
+
     private static String requireRegistrationId(String raw) {
         return requireText(raw, "挂号单编号");
     }
@@ -521,6 +712,7 @@ public class StubOutpatientPort implements OutpatientPort {
         private String calledBy;
         private int callCount;
         private String skipReason;
+        private OffsetDateTime arrivedAt;
 
         private QueueEntry(
                 String registrationId,

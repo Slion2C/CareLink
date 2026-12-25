@@ -164,13 +164,16 @@ class AdmissionPlacementRecommendationTest {
         String doctorRecId = data.path("doctorRecommendationId").asText();
         assertThat(data.path("doctorCandidates").findValuesAsText("doctorId")).contains("3003");
 
-        // 两条推荐：application_id=申请ID、encounter_id=null、status=GENERATED、expires_at 已设置
+        // 三条推荐快照：床位 + 主治医生 + 本科室住院医师（独立快照，接收时分别采纳）
         List<java.util.Map<String, Object>> recs = jdbcTemplate.queryForList(
                 "SELECT id, encounter_id, application_id, recommendation_type, status, expires_at FROM ai_recommendation WHERE application_id = ? ORDER BY recommendation_type",
                 appId);
-        assertThat(recs).hasSize(2);
+        assertThat(recs).hasSize(3);
         assertThat(recs).extracting(row -> row.get("recommendation_type"))
-                .containsExactly("BED_ASSIGNMENT", "DOCTOR_ASSIGNMENT");
+                .containsExactly("BED_ASSIGNMENT", "DOCTOR_ASSIGNMENT", "DOCTOR_ASSIGNMENT");
+        assertThat(data.path("residentDoctorCandidates").findValuesAsText("doctorId")).contains("3001");
+        assertThat(data.path("residentDoctorRecommendationId").asText()).isNotBlank()
+                .isNotEqualTo(doctorRecId);
         for (var row : recs) {
             assertThat(row.get("encounter_id")).isNull();
             assertThat(row.get("status")).isEqualTo("GENERATED");
@@ -678,8 +681,9 @@ class AdmissionPlacementRecommendationTest {
                 .andReturn();
         JsonNode recData = objectMapper.readTree(rec1.getResponse().getContentAsString()).path("data");
         assertThat(objectMapper.readTree(rec2.getResponse().getContentAsString()).path("data")).isEqualTo(recData);
+        // 床位 + 主治 + 住院医师三条快照，幂等重放不重复写
         assertThat(jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM ai_recommendation WHERE application_id = ?", Integer.class, appId)).isEqualTo(2);
+                "SELECT COUNT(*) FROM ai_recommendation WHERE application_id = ?", Integer.class, appId)).isEqualTo(3);
 
         String bedRecId = recData.path("bedRecommendationId").asText();
         String doctorRecId = recData.path("doctorRecommendationId").asText();
@@ -707,13 +711,16 @@ class AdmissionPlacementRecommendationTest {
         assertThat(encounterCount(appId)).isEqualTo(1L);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM bed_assignment WHERE encounter_id = ?", Integer.class, encounterId)).isEqualTo(1);
+        // 主治 + 默认本科室住院医师两条分配，幂等重放不重复写
+        assertThat(accData.path("residentDoctorId").asText()).isEqualTo("3001");
         assertThat(jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM doctor_assignment WHERE encounter_id = ?", Integer.class, encounterId)).isEqualTo(1);
+                "SELECT COUNT(*) FROM doctor_assignment WHERE encounter_id = ?", Integer.class, encounterId)).isEqualTo(2);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM ai_recommendation WHERE application_id = ? AND status = 'ACCEPTED'",
                 Integer.class, appId)).isEqualTo(2);
+        // 床位 + 主治 + 住院医师三条快照，幂等重放不重复写
         assertThat(jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM ai_recommendation WHERE application_id = ?", Integer.class, appId)).isEqualTo(2);
+                "SELECT COUNT(*) FROM ai_recommendation WHERE application_id = ?", Integer.class, appId)).isEqualTo(3);
     }
 
     @Test

@@ -240,6 +240,7 @@ public class DoctorIntentService {
             throw new DomainExceptions.ValidationException("必须勾选至少一个动作");
         }
         assertNoZeroPricedDuplicateDrafts(selected);
+        assertNoExistingUnconfirmedDuplicateDrafts(encounter, selected);
         ObjectNode result = writes.objectMapper.createObjectNode();
         var executed = result.putArray("executed");
         Long pathwayId = null;
@@ -680,6 +681,70 @@ public class DoctorIntentService {
                     throw new DomainExceptions.ValidationException(
                             "含零价重复草稿（" + textParam(drafts.get(j).parameters().get("itemName"))
                                     + "），请取消勾选零价重复项后再确认，避免重复计费");
+                }
+            }
+        }
+    }
+
+    /**
+     * 确认前查重：同 encounter 已有未确认（DRAFT）草稿与本次勾选草稿同药品+
+     * 频次+途径（去重键同 {@link #isSameOrderDraft}）时拒绝确认，避免重复解析/
+     * 重复确认落两条相同草稿后重复校对计费。医生先处理已有草稿（提交校对或
+     * 删除）或取消勾选本次重复项后再确认；不同频次/途径/剂量不拦截。
+     */
+    private void assertNoExistingUnconfirmedDuplicateDrafts(
+            InpatientEncounterEntity encounter, List<IntentAction> selected) {
+        List<IntentAction> drafts = new ArrayList<>();
+        for (IntentAction action : selected) {
+            if (!"CREATE_ORDER_DRAFT".equals(action.type())) {
+                continue;
+            }
+            Map<String, Object> parameters = new LinkedHashMap<>(
+                    action.parameters() == null ? Map.of() : action.parameters());
+            enrichPrice(parameters);
+            drafts.add(new IntentAction(action.actionId(), action.type(), action.label(),
+                    action.confidence(), action.requiresConfirmation(), action.evidence(), parameters));
+        }
+        if (drafts.isEmpty()) {
+            return;
+        }
+        List<InpatientOrderEntity> existingOrders = orderMapper.selectList(
+                new LambdaQueryWrapper<InpatientOrderEntity>()
+                        .eq(InpatientOrderEntity::getEncounterId, encounter.getId())
+                        .eq(InpatientOrderEntity::getStatus, "DRAFT"));
+        if (existingOrders == null || existingOrders.isEmpty()) {
+            return;
+        }
+        List<Long> orderIds = existingOrders.stream().map(InpatientOrderEntity::getId).toList();
+        List<OrderItemEntity> existingItems = orderItemMapper.selectList(
+                new LambdaQueryWrapper<OrderItemEntity>()
+                        .in(OrderItemEntity::getOrderId, orderIds)
+                        .eq(OrderItemEntity::getStatus, "ACTIVE"));
+        if (existingItems == null || existingItems.isEmpty()) {
+            return;
+        }
+        for (OrderItemEntity item : existingItems) {
+            Map<String, Object> parameters = new LinkedHashMap<>();
+            parameters.put("itemName", item.getItemName());
+            parameters.put("itemCode", item.getItemCode());
+            parameters.put("itemType", item.getItemType());
+            parameters.put("routeCode", item.getRouteCode());
+            parameters.put("frequencyCode", item.getFrequencyCode());
+            parameters.put("dosage", item.getDosage());
+            parameters.put("specification", item.getSpecification());
+            parameters.put("quantity", item.getQuantity());
+            enrichPrice(parameters);
+            IntentAction existing = new IntentAction(
+                    "existing-" + item.getId(), "CREATE_ORDER_DRAFT", "已有未确认草稿",
+                    1.0, true, List.of(), parameters);
+            for (IntentAction draft : drafts) {
+                if (isSameOrderDraft(existing, draft)) {
+                    throw new DomainExceptions.ValidationException(
+                            "该患者已有未确认的相同医嘱草稿（"
+                                    + textParam(draft.parameters().get("itemName"))
+                                    + (normalizedFrequency(draft.parameters()).isBlank()
+                                            ? "" : " " + normalizedFrequency(draft.parameters()))
+                                    + "），请先提交校对或删除已有草稿，或取消勾选本次重复项后再确认，避免重复开嘱计费");
                 }
             }
         }

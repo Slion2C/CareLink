@@ -30,6 +30,7 @@ const panelPosition = ref<{ left: number; top: number } | null>(loadStoredPositi
 const dragging = ref(false)
 const selectedEncounterId = ref(sessionStorage.getItem('ai-assistant-patient') || '')
 let chatSeq = 0
+let patientsLoadSeq = 0
 let dragState: { offsetX: number; offsetY: number; width: number; height: number } | null = null
 let moveHandler: ((event: PointerEvent) => void) | null = null
 let endHandler: ((event: PointerEvent) => void) | null = null
@@ -44,11 +45,11 @@ const panelStyle = computed(() => {
   }
 })
 const selectedPatient = computed(
-  () => patients.value.find((item) => item.encounterId === selectedEncounterId.value) || null,
+  () => patients.value.find((item) => String(item.encounterId) === selectedEncounterId.value) || null,
 )
 const filteredSessions = computed(() => sessions.value.filter((item) => (
   selectedEncounterId.value
-    ? item.encounterId === selectedEncounterId.value
+    ? String(item.encounterId ?? '') === selectedEncounterId.value
     : !item.encounterId
 )))
 const patientHint = computed(() => {
@@ -263,13 +264,24 @@ onBeforeUnmount(() => {
 })
 
 async function loadPatients() {
+  const loadSeq = ++patientsLoadSeq
   const selectionAtStart = selectedEncounterId.value
+  let rows: EmrPatientBox[]
   try {
-    const rows = await fetchEmrPatients()
-    patients.value = Array.isArray(rows) ? rows : []
+    const fetched = await fetchEmrPatients()
+    // 并发刷新（打开面板/展开下拉）时旧响应不得覆盖新列表或清掉刚选的患者
+    if (loadSeq !== patientsLoadSeq) return
+    rows = Array.isArray(fetched) ? fetched : []
   } catch {
-    patients.value = []
+    // 刷新失败保留已有列表与已选患者，避免下拉瞬间变空、选择丢失
+    return
   }
+  // ID 统一成字符串：后端 Long 序列化与 sessionStorage 类型不一致时严格相等会让已选状态对不上
+  patients.value = rows.map((item) => ({
+    ...item,
+    patientId: String(item.patientId),
+    encounterId: String(item.encounterId),
+  }))
   const saved = sessionStorage.getItem('ai-assistant-patient') || selectedEncounterId.value
   if (saved && patients.value.some((item) => item.encounterId === saved)) {
     selectedEncounterId.value = saved
@@ -279,15 +291,29 @@ async function loadPatients() {
   }
 }
 
+function onPatientDropdownVisible(visible: boolean) {
+  // 展开下拉时刷新，含刚入院/刚分床的本科室患者；选择状态由 loadPatients 的序号与保存值保护
+  if (visible) void loadPatients()
+}
+
 function patientOptionLabel(item: EmrPatientBox): string {
   const name = item.patientName || '患者'
   const diagnosis = item.admissionDiagnosisName || '诊断待补充'
   return `${name} · ${item.inpatientNo} · ${diagnosis}`
 }
 
-function onPatientChange(value: string | null | undefined) {
-  const nextId = value ? String(value) : ''
-  if (nextId === selectedEncounterId.value) return
+function onPatientChange(value: string | number | null | undefined) {
+  const nextId = value === null || value === undefined || value === '' ? '' : String(value)
+  // update:model-value 与 change 会先后触发同一值：第二次只同步持久化，不重复重置会话；
+  // 同值重选也走这里修复受控下拉显示与内部状态脱节，而不是直接 return。
+  if (nextId === selectedEncounterId.value) {
+    if (nextId) {
+      sessionStorage.setItem('ai-assistant-patient', nextId)
+    } else {
+      sessionStorage.removeItem('ai-assistant-patient')
+    }
+    return
+  }
   selectedEncounterId.value = nextId
   if (nextId) {
     sessionStorage.setItem('ai-assistant-patient', nextId)
@@ -450,10 +476,11 @@ async function send() {
     sessionStorage.setItem('ai-assistant-session', finalResult.sessionId)
     void loadSessions()
     pendingAction.value = finalResult.action ?? null
-    if (finalResult.encounterId && finalResult.encounterId !== selectedEncounterId.value
-        && patients.value.some((item) => item.encounterId === finalResult.encounterId)) {
-      selectedEncounterId.value = finalResult.encounterId
-      sessionStorage.setItem('ai-assistant-patient', finalResult.encounterId)
+    const replyEncounterId = finalResult.encounterId ? String(finalResult.encounterId) : ''
+    if (replyEncounterId && replyEncounterId !== selectedEncounterId.value
+        && patients.value.some((item) => item.encounterId === replyEncounterId)) {
+      selectedEncounterId.value = replyEncounterId
+      sessionStorage.setItem('ai-assistant-patient', replyEncounterId)
     }
     if (finalResult.navigateTo) {
       const target = withPatientContextQuery(finalResult.navigateTo, selectedEncounterId.value)
@@ -514,7 +541,7 @@ async function send() {
           size="small"
           class="ai-history-select"
           :no-data-text="selectedEncounterId ? '当前患者暂无历史会话' : '请先选择患者查看对应历史会话'"
-          @change="switchSession"
+          @update:model-value="switchSession"
         >
           <el-option v-for="item in filteredSessions" :key="item.sessionId" :label="item.title" :value="item.sessionId" />
         </el-select>
@@ -544,7 +571,9 @@ async function send() {
         placeholder="选择患者（可选）"
         size="small"
         class="ai-patient-select"
+        @update:model-value="onPatientChange"
         @change="onPatientChange"
+        @visible-change="onPatientDropdownVisible"
       >
         <el-option
           v-for="item in patients"

@@ -92,21 +92,44 @@ public final class OrderItemPriceCatalog {
     }
 
     private static Entry matchKeyword(String keyword) {
+        // 精确优先：途径词即项目名（雾化吸入治疗）/同名异类（心电监护 vs 心电图）不被包含匹配抢走。
+        for (Entry entry : ENTRIES) {
+            if (keyword.equals(entry.itemName().toLowerCase(Locale.ROOT))
+                    || keyword.equals(entry.itemCode().toLowerCase(Locale.ROOT))
+                    || entry.aliases().stream().anyMatch(a -> keyword.equals(a.toLowerCase(Locale.ROOT)))) {
+                return entry;
+            }
+        }
         Entry prefix = null;
         Entry contains = null;
+        int containsTokenLength = -1;
         for (Entry entry : ENTRIES) {
             String name = entry.itemName().toLowerCase(Locale.ROOT);
             String code = entry.itemCode().toLowerCase(Locale.ROOT);
             List<String> aliases = entry.aliases().stream().map(a -> a.toLowerCase(Locale.ROOT)).toList();
-            if (keyword.equals(name) || keyword.equals(code) || aliases.contains(keyword)) {
-                return entry;
-            }
             if (prefix == null && (name.startsWith(keyword) || code.startsWith(keyword)
                     || aliases.stream().anyMatch(a -> a.startsWith(keyword)))) {
                 prefix = entry;
             }
-            if (contains == null && (name.contains(keyword) || code.contains(keyword)
-                    || aliases.stream().anyMatch(a -> a.contains(keyword)))) {
+            // 包含双向：项目名含关键词（氯化钠注射液→0.9%氯化钠注射液），或关键词含
+            // 名称/别名（生理盐水输液含别名生理盐水、头孢曲松钠输液含头孢曲松钠）；
+            // 后者不匹配会让草稿零价且与目录名草稿判异、批量重复两条。
+            // 取命中词最长者，避免短别名（心电）抢长项目（心电监护）。
+            int tokenLength = -1;
+            if (name.contains(keyword) || code.contains(keyword)
+                    || aliases.stream().anyMatch(a -> a.contains(keyword))) {
+                tokenLength = keyword.length();
+            }
+            for (String token : aliases) {
+                if (token.length() >= 2 && keyword.contains(token)) {
+                    tokenLength = Math.max(tokenLength, token.length());
+                }
+            }
+            if (name.length() >= 2 && keyword.contains(name)) {
+                tokenLength = Math.max(tokenLength, name.length());
+            }
+            if (tokenLength > containsTokenLength) {
+                containsTokenLength = tokenLength;
                 contains = entry;
             }
         }

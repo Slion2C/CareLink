@@ -176,6 +176,51 @@ class BatchOrderDraftDedupeTest {
         assertThat(merged.get(2).type()).isEqualTo("QUERY");
     }
 
+    @Test
+    @DisplayName("生理盐水输液 Q8H 重复两条合并：含别名命名匹配目录，与氯化钠注射液判同")
+    void salineInfusionDuplicatesMerged() {
+        // 目录匹配：关键词含别名（生理盐水输液含生理盐水）也要命中带价。
+        OrderItemPriceCatalog.Entry entry = OrderItemPriceCatalog.match("生理盐水输液");
+        assertThat(entry).isNotNull();
+        assertThat(entry.itemCode()).isEqualTo("XY-NS109");
+        assertThat(entry.unitPrice()).isEqualByComparingTo("4.5");
+        // 长项目不被短别名抢走：心电监护仍是监护而非心电图。
+        assertThat(OrderItemPriceCatalog.match("心电监护").itemCode()).isEqualTo("TREAT-MON");
+        assertThat(OrderItemPriceCatalog.match("心电监护仪").itemCode()).isEqualTo("TREAT-MON");
+
+        IntentAction salineInfusion = draft("act-1", Map.of(
+                "itemName", "生理盐水输液", "orderType", "LONG", "itemType", "TREATMENT",
+                "routeCode", "IVGTT", "frequencyCode", "Q8H", "durationDays", 5));
+        IntentAction sodiumChloride = draft("act-2", Map.of(
+                "itemName", "0.9%氯化钠注射液", "orderType", "LONG", "itemType", "DRUG",
+                "routeCode", "IVGTT", "frequencyCode", "Q8H"));
+
+        List<IntentAction> merged =
+                DoctorIntentService.dedupeOrderDrafts(List.of(salineInfusion, sodiumChloride));
+
+        assertThat(merged).hasSize(1);
+        assertThat(merged.get(0).parameters().get("itemCode")).isEqualTo("XY-NS109");
+        assertThat(merged.get(0).parameters().get("frequencyCode")).isEqualTo("Q8H");
+        assertThat(merged.get(0).parameters().get("routeCode")).isEqualTo("IVGTT");
+        assertThat(new BigDecimal(String.valueOf(merged.get(0).parameters().get("unitPrice"))))
+                .isEqualByComparingTo("4.5");
+
+        // 同名同频次完全重复（生理盐水 Q8H 两条）同样只留一条；
+        // 不同频次确属两条不误合并。
+        IntentAction first = draft("act-3", Map.of(
+                "itemName", "生理盐水", "orderType", "LONG", "itemType", "DRUG",
+                "routeCode", "IVGTT", "frequencyCode", "Q8H"));
+        IntentAction second = draft("act-4", Map.of(
+                "itemName", "生理盐水输液", "orderType", "LONG", "itemType", "DRUG",
+                "routeCode", "IVGTT", "frequencyCode", "Q8H"));
+        assertThat(DoctorIntentService.dedupeOrderDrafts(List.of(first, second))).hasSize(1);
+
+        IntentAction q12h = draft("act-5", Map.of(
+                "itemName", "生理盐水", "orderType", "LONG", "itemType", "DRUG",
+                "routeCode", "IVGTT", "frequencyCode", "Q12H"));
+        assertThat(DoctorIntentService.dedupeOrderDrafts(List.of(first, q12h))).hasSize(2);
+    }
+
     private static void assertDraft(String segment, String itemName, String routeCode, String itemCode) {
         ParsedDraft draft = OrderDraftTextParser.parse(segment);
         assertThat(draft.itemName()).as(segment).isEqualTo(itemName);

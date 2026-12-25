@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { fmtDateTime, labelOf } from '@/utils/labels'
+import { allergySeverityLabel, allergyTypeLabel, fmtDateTime, labelOf } from '@/utils/labels'
 import { computed, ref } from 'vue'
 import type { EmrPatientBox, EmrTimelineItem } from '../../api/emr'
 import type { AllergyProfileView } from '../../api/allergy'
@@ -177,7 +177,7 @@ function handleKeydown(event: KeyboardEvent) {
                     <ul v-if="allergyProfile.items.length" class="emr-book__allergy-items">
                       <li v-for="allergy in allergyProfile.items" :key="allergy.allergyId">
                         <strong>{{ allergy.allergenName }}</strong>
-                        <span>{{ labelOf(allergy.allergyType) }} · {{ labelOf(allergy.severity) }} · {{ labelOf(allergy.status) }}</span>
+                        <span>{{ allergyTypeLabel(allergy.allergyType) }} · {{ allergySeverityLabel(allergy.severity) }} · {{ labelOf(allergy.status) }}</span>
                         <span>反应：{{ allergy.reaction || '未记录' }}</span>
                       </li>
                     </ul>

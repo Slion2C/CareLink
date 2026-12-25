@@ -127,6 +127,7 @@ public final class ChargeCatalog {
         return switch (sourceType.trim().toUpperCase(Locale.ROOT)) {
             case DischargeRules.BED_DAILY -> Category.BED;
             case DischargeRules.CARE_DAILY -> Category.CARE;
+            case "NURSING_SERVICE" -> Category.NURSING_SERVICE;
             case "PROCEDURE" -> Category.PROCEDURE;
             // EXECUTION 为医嘱执行产生的处置类费用，与 PROCEDURE 同类。
             case "EXECUTION" -> Category.PROCEDURE;

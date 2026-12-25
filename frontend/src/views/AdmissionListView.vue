@@ -51,6 +51,7 @@ const targetWardId = ref('')
 const triageNote = ref('')
 const selectedBedId = ref('')
 const selectedDoctorId = ref('')
+const selectedResidentDoctorId = ref('')
 const accepted = ref<{
   inpatientNo: string
   encounterId: string
@@ -58,6 +59,7 @@ const accepted = ref<{
   bedId?: string | null
   bedLabel?: string
   doctorLabel?: string
+  residentLabel?: string
 } | null>(null)
 const draftKey = reactive(emptyWriteKey())
 const submitKey = reactive(emptyWriteKey())
@@ -79,6 +81,25 @@ const selectedBed = computed(() => (
 const selectedDoctor = computed(() => (
   doctorCandidates.value.find((item) => item.doctorId === selectedDoctorId.value) ?? null
 ))
+// 住院医师候选：优先后端 residentDoctorCandidates；旧响应无此字段时从医生候选中筛住院医师职称兜底
+const residentDoctorCandidates = computed<DoctorCandidate[]>(() => {
+  const fromApi = recommendation.value?.residentDoctorCandidates
+  if (Array.isArray(fromApi) && fromApi.length) return fromApi
+  return doctorCandidates.value.filter((item) => item.title === 'RESIDENT' || (item.title || '').includes('住院医师'))
+})
+const selectedResidentDoctor = computed(() => (
+  residentDoctorCandidates.value.find((item) => item.doctorId === selectedResidentDoctorId.value) ?? null
+))
+function defaultResidentDoctorId(attendingDoctorId: string): string {
+  return residentDoctorCandidates.value.find((item) => item.doctorId !== attendingDoctorId)?.doctorId ?? ''
+}
+function selectAttendingDoctor(doctorId: string) {
+  selectedDoctorId.value = doctorId
+  // 主治与住院医师不能为同一人：冲突时自动改选下一位本科室住院医师（无则清空，后端默认补齐）
+  if (selectedResidentDoctorId.value === doctorId) {
+    selectedResidentDoctorId.value = defaultResidentDoctorId(doctorId)
+  }
+}
 const temporaryBedOptions = computed(() => recommendation.value?.temporaryBedOptions ?? null)
 const bedFull = computed(() => Boolean(recommendation.value)
   && (Boolean(recommendation.value?.bedFull) || bedCandidates.value.length === 0))
@@ -291,6 +312,7 @@ async function requestRecommendations(row: AdmissionApplication, forceNew = fals
   }
   selectedBedId.value = ''
   selectedDoctorId.value = ''
+  selectedResidentDoctorId.value = ''
   const body: PlacementRecommendationRequest = { includeWorkload: true }
   const key = stableWriteKey(recommendationKey, {
     id: row.applicationId,
@@ -304,6 +326,8 @@ async function requestRecommendations(row: AdmissionApplication, forceNew = fals
     }
     selectedBedId.value = result.bedCandidates?.[0]?.bedId ?? ''
     selectedDoctorId.value = result.doctorCandidates?.[0]?.doctorId ?? ''
+    // 默认本科室住院医师首选（排除已选主治），接收表单可改选
+    selectedResidentDoctorId.value = defaultResidentDoctorId(selectedDoctorId.value)
   } catch {
     // 推荐错误由 recommendationError 展示；保留弹窗与“重试/仅接收”分支
   }
@@ -323,6 +347,7 @@ function openAccept(row: AdmissionApplication) {
   triageNote.value = ''
   selectedBedId.value = ''
   selectedDoctorId.value = ''
+  selectedResidentDoctorId.value = ''
   recommendationNonce.value = 0
   resetWriteKey(recommendationKey)
   admissions.resetRecommendation()
@@ -338,6 +363,7 @@ function onAcceptDialogClosed() {
   activeApplication.value = null
   selectedBedId.value = ''
   selectedDoctorId.value = ''
+  selectedResidentDoctorId.value = ''
 }
 
 function buildAcceptPayload(forceOldOnly = false): AcceptApplicationBody {
@@ -348,7 +374,16 @@ function buildAcceptPayload(forceOldOnly = false): AcceptApplicationBody {
   }
   const bed = forceOldOnly ? null : selectedBed.value
   const doctor = selectedDoctor.value
+  const resident = selectedResidentDoctor.value
   const rec = recommendation.value
+  const applyResident = () => {
+    if (resident && resident.doctorId !== doctor?.doctorId) {
+      payload.residentDoctorId = resident.doctorId
+      if (rec?.residentDoctorRecommendationId) {
+        payload.residentDoctorRecommendationId = rec.residentDoctorRecommendationId
+      }
+    }
+  }
   if (bed) {
     const ward = bed.wardId || targetWardId.value.trim()
     if (ward) {
@@ -365,6 +400,7 @@ function buildAcceptPayload(forceOldOnly = false): AcceptApplicationBody {
         payload.doctorRecommendationId = rec.doctorRecommendationId
       }
     }
+    applyResident()
     return payload
   }
   const ward = targetWardId.value.trim()
@@ -377,6 +413,7 @@ function buildAcceptPayload(forceOldOnly = false): AcceptApplicationBody {
       payload.doctorRecommendationId = rec.doctorRecommendationId
     }
   }
+  applyResident()
   return payload
 }
 
@@ -407,11 +444,17 @@ async function confirmAccept(forceOldOnly = false) {
     resetWriteKey(acceptKey)
     const bed = forceOldOnly ? null : selectedBed.value
     const doctor = selectedDoctor.value
+    const resident = selectedResidentDoctor.value
     const bedLabel = result.bedId
       ? `${result.wardId ?? bed?.wardId ?? ''} 病区 / ${bed?.roomNo ? `${bed.roomNo} 房 / ` : ''}${bed?.bedCode ?? result.bedId} 床`
       : ''
     const doctorLabel = result.attendingDoctorId
       ? (doctor ? `${doctor.doctorName}（${doctor.title || '医生'}）` : result.attendingDoctorId)
+      : ''
+    const residentLabel = result.residentDoctorId
+      ? (resident && resident.doctorId === result.residentDoctorId
+        ? `${resident.doctorName}（住院医师）`
+        : '本科室住院医师')
       : ''
     accepted.value = {
       inpatientNo: result.inpatientNo,
@@ -420,6 +463,7 @@ async function confirmAccept(forceOldOnly = false) {
       bedId: result.bedId ?? null,
       bedLabel,
       doctorLabel,
+      residentLabel,
     }
     acceptOpen.value = false
     resultOpen.value = true
@@ -749,7 +793,7 @@ async function cancel(row: AdmissionApplication) {
               type="button"
               class="candidate-card doctor-card"
               :class="{ active: selectedDoctorId === doctor.doctorId }"
-              @click="selectedDoctorId = doctor.doctorId"
+              @click="selectAttendingDoctor(doctor.doctorId)"
             >
               <span class="candidate-rank">#{{ doctor.rank }}</span>
               <span class="candidate-main">
@@ -762,6 +806,33 @@ async function cancel(row: AdmissionApplication) {
             </button>
           </div>
           <p v-else class="hint">暂无推荐医生；可不指定医生直接接收，或稍后处理医生分配。</p>
+
+          <div class="recommend-head doctor-head">
+            <h4>住院医师</h4>
+            <span class="hint">默认本科室住院医师首选，可改选；分床接收时同时指派</span>
+          </div>
+          <div v-if="residentDoctorCandidates.length" class="candidate-list">
+            <button
+              v-for="doctor in residentDoctorCandidates"
+              :key="`resident-${doctor.doctorId}`"
+              type="button"
+              class="candidate-card resident-card"
+              :class="{ active: selectedResidentDoctorId === doctor.doctorId }"
+              :disabled="doctor.doctorId === selectedDoctorId"
+              @click="selectedResidentDoctorId = doctor.doctorId"
+            >
+              <span class="candidate-rank">#{{ doctor.rank }}</span>
+              <span class="candidate-main">
+                <strong>{{ doctor.doctorName }} · 住院医师</strong>
+                <span class="candidate-meta">
+                  专科匹配：{{ (doctor.specialtyMatch || []).join('、') || '—' }} · 在管患者 {{ doctor.activePatientCount ?? '—' }} · 评分 {{ doctor.score }}
+                  <template v-if="doctor.doctorId === selectedDoctorId"> · 已选为主治，不能兼任</template>
+                </span>
+                <span class="candidate-reasons">{{ (doctor.reasons || []).join('；') }}</span>
+              </span>
+            </button>
+          </div>
+          <p v-else class="hint">本科室暂无住院医师候选；接收后可稍后指派住院医师。</p>
         </template>
 
         <div class="accept-manual">
@@ -797,6 +868,7 @@ async function cancel(row: AdmissionApplication) {
       <p>住院号 {{ accepted?.inpatientNo }}</p>
       <p v-if="accepted?.bedLabel">已预留床位：{{ accepted.bedLabel }}</p>
       <p v-if="accepted?.doctorLabel">已指派医生：{{ accepted.doctorLabel }}</p>
+      <p v-if="accepted?.residentLabel">已指派住院医师：{{ accepted.residentLabel }}</p>
       <template #footer>
         <el-button @click="resultOpen = false">关闭</el-button>
         <el-button @click="goEmr">查看病历</el-button>

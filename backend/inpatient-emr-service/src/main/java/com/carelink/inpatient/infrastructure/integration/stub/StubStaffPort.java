@@ -39,8 +39,8 @@ public class StubStaffPort implements StaffPort {
             nurse("N-INP", "U-NURSE-INP", "INPATIENT"),
             nurse("N-BOTH", "U-NURSE-BOTH", "BOTH"),
             nurse("N-OUT", "U-NURSE-OUT", "OUTPATIENT"),
-            numericNurse("4010", "2010", "护士长", "HEAD_NURSE", "INPATIENT"),
-            numericNurse("4011", "2011", "护士", "NURSE", "INPATIENT"),
+            numericNurse("4010", "90006", "护士长", "HEAD_NURSE", "INPATIENT"),
+            numericNurse("4011", "90005", "护士", "NURSE", "INPATIENT"),
             numericNurse("4012", "2012", "住院护士", "NURSE", "BOTH"),
             numericNurse("4013", "2013", "门诊护士", "NURSE", "OUTPATIENT")
     );
@@ -215,9 +215,10 @@ public class StubStaffPort implements StaffPort {
 
     @Override
     public NurseIdentity getNurseByUser(String userId) {
+        // 目录 userId 已与演示账号对齐（4011↔90005、4010↔90006）；旧账号 2011/2010 保留别名兼容
         String effectiveUserId = switch (userId == null ? "" : userId) {
-            case "90005" -> "2011";
-            case "90006" -> "2010";
+            case "2011" -> "90005";
+            case "2010" -> "90006";
             default -> userId;
         };
         NurseBrief nurse = nurses.stream()

@@ -119,8 +119,31 @@ public class DoctorAssignmentService {
         });
     }
 
-    /** 申请级医生推荐结果：含推荐 DTO 与引擎（RULE/HYBRID），供申请级组合推荐返回。 */
-    public record ApplicationRecommendation(DoctorRecommendation recommendation, String engine) {
+    /** 申请级医生推荐结果：主治候选 + 本科室住院医师候选（独立推荐快照，避免同一推荐被采纳两次）。 */
+    public record ApplicationRecommendation(
+            DoctorRecommendation recommendation,
+            String engine,
+            DoctorRecommendation residentRecommendation
+    ) {
+        public ApplicationRecommendation(DoctorRecommendation recommendation, String engine) {
+            this(recommendation, engine, null);
+        }
+    }
+
+    /** 住院医师职称识别：兼容职称码与中文职称，未知职称不冒充住院医师。 */
+    static boolean isResidentTitle(String title) {
+        return title != null && ("RESIDENT".equalsIgnoreCase(title.trim()) || title.contains("住院医师"));
+    }
+
+    /** 从已排序候选中筛本科室住院医师并重排 rank，顺序沿用专科/负荷评分。 */
+    static List<DoctorCandidate> residentCandidates(List<DoctorCandidate> candidates) {
+        List<DoctorCandidate> residents = new ArrayList<>();
+        for (DoctorCandidate candidate : candidates == null ? List.<DoctorCandidate>of() : candidates) {
+            if (isResidentTitle(candidate.title())) {
+                residents.add(copyRank(candidate, residents.size() + 1));
+            }
+        }
+        return List.copyOf(residents);
     }
 
     /**
@@ -144,8 +167,35 @@ public class DoctorAssignmentService {
         DoctorScoreContext context = applicationContext(application, departmentId);
         List<DoctorCandidate> candidates = scoreDoctors(context, specialtyCode, !Boolean.FALSE.equals(includeWorkload));
         Ranked ranked = rerankDoctors(context, candidates);
-        return write(() -> storeApplicationRecommendation(
-                application, departmentId, specialtyCode, includeWorkload, ranked));
+        List<DoctorCandidate> residents = residentCandidates(ranked.candidates);
+        return write(() -> {
+            ApplicationRecommendation attending = storeApplicationRecommendation(
+                    application, departmentId, specialtyCode, includeWorkload, ranked);
+            DoctorRecommendation resident = residents.isEmpty() ? null : storeApplicationRecommendation(
+                    application, departmentId, specialtyCode, includeWorkload,
+                    new Ranked(residents, ranked.engine, ranked.modelName, ranked.promptVersion, ranked.confidence))
+                    .recommendation();
+            return new ApplicationRecommendation(attending.recommendation(), attending.engine(), resident);
+        });
+    }
+
+    /**
+     * 接收分床未显式选住院医师时的默认人选：拟收治科室住院医师中评分最高者（排除已选主治本人）。
+     * 无本科室住院医师时返回 null，不跨科室凑人。
+     */
+    public Long defaultResidentDoctorId(InpatientApplicationEntity application, Long excludeDoctorId) {
+        if (application == null || application.getTargetDepartmentId() == null) {
+            return null;
+        }
+        String departmentId = text(application.getTargetDepartmentId());
+        DoctorScoreContext context = applicationContext(application, departmentId);
+        for (DoctorCandidate candidate : residentCandidates(scoreDoctors(context, null, true))) {
+            Long doctorId = optionalId(candidate.doctorId(), "医生编号");
+            if (doctorId != null && !doctorId.equals(excludeDoctorId)) {
+                return doctorId;
+            }
+        }
+        return null;
     }
 
     /**

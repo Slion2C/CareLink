@@ -60,8 +60,11 @@ describe('EMR on-demand editor behavior', () => {
     expect(archiveStart).toBeGreaterThan(createStart)
 
     const openBlock = view.slice(openStart, createStart)
-    expect(openBlock).toContain("editor.store.category === 'INPATIENT' && !editor.store.encounterId.trim()")
-    expect(openBlock).toContain("safeMessage('warning', '请先选择患者')")
+    // 新建病历带患者选择：住院轨以本科室在院盒子为可选范围，无患者时才拦截
+    expect(openBlock).toContain("editor.store.category === 'INPATIENT'")
+    expect(openBlock).toContain('timelineStation.patients.value')
+    expect(openBlock).toContain("safeMessage('warning', '当前暂无本科室在院患者，无法新建病历')")
+    expect(openBlock).toContain('createEncounterId.value = current.encounterId')
     expect(openBlock).toContain("editor.store.category === 'OUTPATIENT' && !editor.store.registrationId.trim()")
     expect(openBlock).toContain("safeMessage('warning', '请先填写挂号单号')")
     expect(openBlock).toContain('templateId.value = visibleTemplates.value[0]?.templateId ?? \'\'')
@@ -162,7 +165,8 @@ describe('EMR on-demand editor behavior', () => {
     expect(syncBlock).toContain('editor.store.encounterId = box.encounterId')
 
     const openBlock = view.slice(openStart, view.indexOf('async function createRecord()', openStart))
-    expect(openBlock).toContain("editor.store.category === 'INPATIENT' && !editor.store.encounterId.trim()")
+    expect(openBlock).toContain("editor.store.category === 'INPATIENT'")
+    expect(openBlock).toContain('createEncounterId.value = current.encounterId')
     expect(openBlock).toContain('createDialogOpen.value = true')
 
     const selectEnd = view.indexOf('function timelineRecordTrack', selectStart)

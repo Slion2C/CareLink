@@ -23,6 +23,8 @@ export interface OutpatientCallView {
   calledBy: string | null
   callCount: number
   skipReason: string | null
+  /** 确认到诊时刻（服务端落库）；重登录经队列恢复，未到诊为 null */
+  arrivedAt?: string | null
 }
 
 export interface OutpatientCallQueueView {
@@ -103,4 +105,16 @@ export function completeOutpatientVisit(
   idempotencyKey?: string,
 ): Promise<OutpatientCallView> {
   return apiPost<OutpatientCallView>(`/outpatient-visits/${registrationId}/complete`, {}, idempotencyKey)
+}
+
+/** N-08 确认到诊：服务端落库保存到诊时刻，重登录恢复当前叫号与到诊状态。 */
+export function confirmArrivalOutpatient(
+  registrationId: string,
+  idempotencyKey?: string,
+): Promise<OutpatientCallView> {
+  return apiPost<OutpatientCallView>(
+    `/outpatient-visits/${registrationId}/confirm-arrival`,
+    {},
+    idempotencyKey,
+  )
 }

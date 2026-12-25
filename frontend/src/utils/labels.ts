@@ -200,6 +200,24 @@ export function chargeCategoryLabel(
   return '其他费用'
 }
 
+/**
+ * 过敏类型中文名：DRUG 在通用 LABELS 中是费用语境「药品费」，
+ * 过敏语境必须覆盖为「药物过敏」，不可直接用 labelOf。
+ */
+export const ALLERGY_TYPE_LABELS: Record<string, string> = {
+  DRUG: '药物过敏', FOOD: '食物过敏', OTHER: '其他过敏',
+}
+export function allergyTypeLabel(value?: string | null): string {
+  if (!value) return '—'
+  return ALLERGY_TYPE_LABELS[value] ?? '其他过敏'
+}
+/** 过敏严重度中文名（MODERATE→中度等）；未知编码兜底中文，英文码不上 UI。 */
+export function allergySeverityLabel(value?: string | null): string {
+  if (!value) return '—'
+  const mapped = labelOf(value)
+  return mapped === '未知状态' ? '未知' : mapped
+}
+
 /** 病情分期中文名（issue #23）；未知编码兜底中文，英文码不上 UI。 */
 export const CARE_STAGE_LABELS: Record<string, string> = {
   EARLY: '初期',

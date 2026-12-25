@@ -40,7 +40,7 @@ class JointQueuePersistenceAndCompleteTest {
                   checked_in_at DATETIME(3), called_at DATETIME(3), called_by VARCHAR(64),
                   call_count INT NOT NULL DEFAULT 0, skip_reason VARCHAR(255),
                   check_in_synced TINYINT NOT NULL DEFAULT 0,
-                  complete_synced TINYINT NOT NULL DEFAULT 0,
+                  complete_synced TINYINT NOT NULL DEFAULT 0, arrived_at DATETIME(3),
                   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
                   PRIMARY KEY (registration_id))""");
         registration = mock(RegistrationInternalFeignClient.class);
@@ -126,5 +126,24 @@ class JointQueuePersistenceAndCompleteTest {
         // 重放重试未成功的同步
         assertThat(adapter.completeVisit("60001", "3001", "k-complete-1").status()).isEqualTo("VISITED");
         verify(registration, times(2)).visitCompleteOrder(anyString(), anyString(), any());
+    }
+
+    @Test
+    void confirmArrivalPersistsAndSurvivesRelogin() {
+        JointOutpatientAdapter first = new JointOutpatientAdapter(registration, jdbc);
+        first.checkIn("60001", "3001", "k-check-arr");
+        first.callNext("3001", TODAY, "k-call-arr");
+        OutpatientPort.OutpatientCallView arrived = first.confirmArrival("60001", "3001", "k-arr-1");
+        assertThat(arrived.arrivedAt()).isNotNull();
+        // 重复确认幂等保留首次到诊时刻
+        assertThat(first.confirmArrival("60001", "3001", "k-arr-2").arrivedAt())
+                .isEqualTo(arrived.arrivedAt());
+
+        // 模拟重登录/重启：新实例经队列恢复当前叫号与到诊状态
+        JointOutpatientAdapter restarted = new JointOutpatientAdapter(registration, jdbc);
+        OutpatientPort.OutpatientCallQueueView queue = restarted.getCallQueue("3001", TODAY);
+        assertThat(queue.currentCall()).isNotNull();
+        assertThat(queue.currentCall().registrationId()).isEqualTo("60001");
+        assertThat(queue.currentCall().arrivedAt()).isEqualTo(arrived.arrivedAt());
     }
 }

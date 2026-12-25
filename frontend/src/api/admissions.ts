@@ -111,6 +111,8 @@ export interface PlacementRecommendation {
   engine: string
   bedCandidates: BedCandidate[]
   doctorCandidates: DoctorCandidate[]
+  residentDoctorRecommendationId?: string | null
+  residentDoctorCandidates?: DoctorCandidate[]
   bedFull: boolean
   temporaryBedOptions: TemporaryBedOptions
   expiresAt?: string | null
@@ -125,6 +127,8 @@ export interface AcceptApplicationBody {
   attendingDoctorId?: string
   bedRecommendationId?: string
   doctorRecommendationId?: string
+  residentDoctorId?: string
+  residentDoctorRecommendationId?: string
 }
 
 export interface AdmissionAcceptResult {
@@ -140,6 +144,8 @@ export interface AdmissionAcceptResult {
   bedAssignmentId?: string | null
   attendingDoctorId?: string | null
   doctorAssignmentId?: string | null
+  residentDoctorId?: string | null
+  residentAssignmentId?: string | null
 }
 
 export function fetchApplications(query?: AdmissionQuery): Promise<PageResult<AdmissionApplication>> {

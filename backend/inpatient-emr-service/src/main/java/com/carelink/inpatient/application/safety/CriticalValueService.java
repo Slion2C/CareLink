@@ -11,12 +11,14 @@ import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
 import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CriticalValueAlertEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrTemplateEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CriticalValueAlertMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
@@ -76,6 +78,7 @@ public class CriticalValueService {
     private final CriticalValueAlertMapper alertMapper;
     private final WardMapper wardMapper;
     private final InpatientEncounterMapper encounterMapper;
+    private final BedMapper bedMapper;
     private final EmrRecordMapper recordMapper;
     private final EmrRecordVersionMapper versionMapper;
     private final EmrTemplateMapper templateMapper;
@@ -91,6 +94,7 @@ public class CriticalValueService {
             CriticalValueAlertMapper alertMapper,
             WardMapper wardMapper,
             InpatientEncounterMapper encounterMapper,
+            BedMapper bedMapper,
             EmrRecordMapper recordMapper,
             EmrRecordVersionMapper versionMapper,
             EmrTemplateMapper templateMapper,
@@ -105,6 +109,7 @@ public class CriticalValueService {
         this.alertMapper = alertMapper;
         this.wardMapper = wardMapper;
         this.encounterMapper = encounterMapper;
+        this.bedMapper = bedMapper;
         this.recordMapper = recordMapper;
         this.versionMapper = versionMapper;
         this.templateMapper = templateMapper;
@@ -151,7 +156,15 @@ public class CriticalValueService {
         if (source != null) {
             query.eq(CriticalValueAlertEntity::getSourceType, source);
         }
-        return alertMapper.selectList(query).stream().map(CriticalValueService::toView).toList();
+        Map<Long, InpatientEncounterEntity> encounterById = new LinkedHashMap<>();
+        for (InpatientEncounterEntity encounter : encounters) {
+            encounterById.put(encounter.getId(), encounter);
+        }
+        Map<Long, String> bedNoByEncounterId = currentBedNos(encounters);
+        return alertMapper.selectList(query).stream()
+                .map(row -> toView(row, currentBedNo(row, encounterById.get(row.getEncounterId()),
+                        bedNoByEncounterId.get(row.getEncounterId()))))
+                .toList();
     }
 
     public CriticalValueAlert ack(String alertId, String idempotencyKey, CriticalValueAckRequest command) {
@@ -278,7 +291,8 @@ public class CriticalValueService {
         }
         flush();
         CriticalValueAlertEntity fresh = alertMapper.selectById(alertId);
-        return toView(fresh == null ? alert : fresh);
+        CriticalValueAlertEntity view = fresh == null ? alert : fresh;
+        return toView(view, currentBedNo(view, encounter));
     }
 
     private long createDraftEmr(
@@ -312,7 +326,7 @@ public class CriticalValueService {
         int recordSeq = latest.isEmpty() || latest.get(0).getRecordSeq() == null
                 ? 1
                 : latest.get(0).getRecordSeq() + 1;
-        String plainText = dispositionText(alert, actionNote, now);
+        String plainText = dispositionText(alert, currentBedNo(alert, encounter), actionNote, now);
         String contentJson = contentJson(alert, plainText, now);
         EmrRecordEntity record = new EmrRecordEntity();
         record.setVersion(0);
@@ -359,7 +373,8 @@ public class CriticalValueService {
         return record.getId();
     }
 
-    private String dispositionText(CriticalValueAlertEntity alert, String actionNote, LocalDateTime now) {
+    private String dispositionText(
+            CriticalValueAlertEntity alert, String bedNo, String actionNote, LocalDateTime now) {
         StringBuilder text = new StringBuilder();
         text.append("危急值处置记录\n")
                 .append("危急值报告号：").append(nullToEmpty(alert.getAlertNo())).append('\n')
@@ -368,8 +383,8 @@ public class CriticalValueService {
         if (alert.getRefRange() != null && !alert.getRefRange().isBlank()) {
             text.append("参考范围：").append(alert.getRefRange()).append('\n');
         }
-        if (alert.getBedNo() != null && !alert.getBedNo().isBlank()) {
-            text.append("床位号：").append(alert.getBedNo()).append('\n');
+        if (bedNo != null && !bedNo.isBlank()) {
+            text.append("床位号：").append(bedNo).append('\n');
         }
         text.append("报告时间（UTC）：").append(alert.getReportedAt()).append('\n')
                 .append("签收处置时间（UTC）：").append(now).append('\n')
@@ -440,7 +455,11 @@ public class CriticalValueService {
                 String alertIdText = String.valueOf(target.alertId());
                 Map<String, String> params = new LinkedHashMap<>();
                 params.put("alertNo", nullToEmpty(target.alertNo()));
-                params.put("bedCode", nullToEmpty(target.bedCode()));
+                // 升级通知同样取当前床位，避免转床后按存量快照找错床。
+                String bedCode = encounter == null || encounter.getBedId() == null
+                        ? target.bedCode()
+                        : currentBedNo(null, encounter);
+                params.put("bedCode", nullToEmpty(bedCode == null ? target.bedCode() : bedCode));
                 params.put("itemName", nullToEmpty(target.itemName()));
                 params.put("eventType", EVENT_TYPE_ESCALATION);
                 notificationPort.sendBatch(
@@ -556,13 +575,57 @@ public class CriticalValueService {
         }
     }
 
-    private static CriticalValueAlert toView(CriticalValueAlertEntity row) {
+    /**
+     * 危急值展示床号取患者当前床位（encounter.bedId），不用告警行存量快照：
+     * 转床/换床后快照床号会串到其他患者（存量串扰）。当前无床位（已出院等）
+     * 才回退告警快照，保留历史定位信息。
+     */
+    private String currentBedNo(CriticalValueAlertEntity alert, InpatientEncounterEntity encounter) {
+        if (encounter == null || encounter.getBedId() == null) {
+            return alert == null ? null : alert.getBedNo();
+        }
+        BedEntity bed = bedMapper.selectById(encounter.getBedId());
+        return currentBedNo(alert, encounter, bed == null ? null : bed.getBedNo());
+    }
+
+    private static String currentBedNo(
+            CriticalValueAlertEntity alert, InpatientEncounterEntity encounter, String currentBedNo) {
+        if (encounter != null && encounter.getBedId() != null
+                && currentBedNo != null && !currentBedNo.isBlank()) {
+            return currentBedNo;
+        }
+        return alert == null ? currentBedNo : alert.getBedNo();
+    }
+
+    private Map<Long, String> currentBedNos(List<InpatientEncounterEntity> encounters) {
+        List<Long> bedIds = encounters.stream()
+                .map(InpatientEncounterEntity::getBedId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (bedIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> bedNoByBedId = new LinkedHashMap<>();
+        for (BedEntity bed : bedMapper.selectBatchIds(bedIds)) {
+            bedNoByBedId.put(bed.getId(), bed.getBedNo());
+        }
+        Map<Long, String> bedNoByEncounterId = new LinkedHashMap<>();
+        for (InpatientEncounterEntity encounter : encounters) {
+            if (encounter.getBedId() != null) {
+                bedNoByEncounterId.put(encounter.getId(), bedNoByBedId.get(encounter.getBedId()));
+            }
+        }
+        return bedNoByEncounterId;
+    }
+
+    private static CriticalValueAlert toView(CriticalValueAlertEntity row, String bedNo) {
         return new CriticalValueAlert(
                 text(row.getId()),
                 row.getAlertNo(),
                 text(row.getEncounterId()),
                 row.getInpatientNo(),
-                row.getBedNo(),
+                bedNo,
                 row.getSourceType(),
                 row.getItemName(),
                 row.getValueText(),

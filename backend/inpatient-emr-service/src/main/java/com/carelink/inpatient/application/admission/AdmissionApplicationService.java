@@ -222,7 +222,9 @@ public class AdmissionApplicationService {
         boolean placementPath = Boolean.TRUE.equals(safe.reserveBed())
                 || AdmissionRules.blankToNull(safe.attendingDoctorId()) != null
                 || AdmissionRules.blankToNull(safe.bedRecommendationId()) != null
-                || AdmissionRules.blankToNull(safe.doctorRecommendationId()) != null;
+                || AdmissionRules.blankToNull(safe.doctorRecommendationId()) != null
+                || AdmissionRules.blankToNull(safe.residentDoctorId()) != null
+                || AdmissionRules.blankToNull(safe.residentDoctorRecommendationId()) != null;
         AuthenticatedActor actor = placementPath
                 ? ActorContext.requireRole(RoleCode.HEAD_NURSE, RoleCode.CHIEF)
                 : ActorContext.requireRole(RoleCode.HEAD_NURSE);
@@ -231,6 +233,9 @@ public class AdmissionApplicationService {
         Long attendingDoctorId = AdmissionRules.optionalId(safe.attendingDoctorId(), "医生编号");
         Long bedRecommendationId = AdmissionRules.optionalId(safe.bedRecommendationId(), "床位推荐编号");
         Long doctorRecommendationId = AdmissionRules.optionalId(safe.doctorRecommendationId(), "医生推荐编号");
+        Long residentDoctorId = AdmissionRules.optionalId(safe.residentDoctorId(), "住院医师编号");
+        Long residentDoctorRecommendationId = AdmissionRules.optionalId(
+                safe.residentDoctorRecommendationId(), "住院医师推荐编号");
         boolean reserveBed = Boolean.TRUE.equals(safe.reserveBed());
         if (reserveBed) {
             if (bedId == null) {
@@ -243,6 +248,12 @@ public class AdmissionApplicationService {
         if (doctorRecommendationId != null && attendingDoctorId == null) {
             throw new DomainExceptions.ValidationException("医生推荐编号必须与 attendingDoctorId 同时提供");
         }
+        if (residentDoctorRecommendationId != null && residentDoctorId == null) {
+            throw new DomainExceptions.ValidationException("住院医师推荐编号必须与 residentDoctorId 同时提供");
+        }
+        if (residentDoctorId != null && residentDoctorId.equals(attendingDoctorId)) {
+            throw new DomainExceptions.ValidationException("住院医师不能与主治医生为同一人");
+        }
         return idempotencyGuard.execute(actor.userId(), "A-05:" + id, idempotencyKey, canonical(safe), () -> {
             if (!placementPath) {
                 // 旧路径：行为完全不变（preferredBedId 仅用于校验/取病区，不锁床）
@@ -252,7 +263,8 @@ public class AdmissionApplicationService {
                 return write(() -> acceptInTransaction(actor, entity, wardId, bedId));
             }
             return write(() -> acceptWithPlacementInTransaction(
-                    actor, id, wardId, bedId, attendingDoctorId, bedRecommendationId, doctorRecommendationId, reserveBed));
+                    actor, id, wardId, bedId, attendingDoctorId, bedRecommendationId, doctorRecommendationId,
+                    reserveBed, residentDoctorId, residentDoctorRecommendationId));
         });
     }
 
@@ -382,7 +394,9 @@ public class AdmissionApplicationService {
             Long attendingDoctorId,
             Long bedRecommendationId,
             Long doctorRecommendationId,
-            boolean reserveBed
+            boolean reserveBed,
+            Long residentDoctorId,
+            Long residentDoctorRecommendationId
     ) {
         if (bedAllocationService == null || doctorAssignmentService == null) {
             throw new IllegalStateException("住院安置编排服务未配置");
@@ -464,6 +478,22 @@ public class AdmissionApplicationService {
                     actorId);
             doctorAssignmentId = assignment.assignmentId();
         }
+        // 分床/指派主治的同时指派住院医师：前端已选则用所选，未选默认本科室住院医师首选，
+        // 使新患者进入住院医师管辖（病历盒子/助手可见），无本科室住院医师时不跨科凑人。
+        Long resolvedResidentDoctorId = residentDoctorId != null
+                ? residentDoctorId
+                : doctorAssignmentService.defaultResidentDoctorId(application, attendingDoctorId);
+        String residentAssignmentId = null;
+        if (resolvedResidentDoctorId != null) {
+            DoctorAssignment residentAssignment = doctorAssignmentService.assignForApplication(
+                    encounter.getId(),
+                    resolvedResidentDoctorId,
+                    "RESIDENT",
+                    AdmissionRules.text(residentDoctorRecommendationId),
+                    application.getId(),
+                    actorId);
+            residentAssignmentId = residentAssignment.assignmentId();
+        }
         application.setStatus("ACCEPTED");
         application.setCurrentEncounterId(encounter.getId());
         application.setAcceptedAt(now);
@@ -482,7 +512,9 @@ public class AdmissionApplicationService {
                 finalBedId,
                 bedAssignmentId,
                 AdmissionRules.text(attendingDoctorId),
-                doctorAssignmentId
+                doctorAssignmentId,
+                AdmissionRules.text(resolvedResidentDoctorId),
+                residentAssignmentId
         );
     }
 

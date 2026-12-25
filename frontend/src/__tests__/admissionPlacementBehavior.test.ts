@@ -491,6 +491,37 @@ describe('Admission placement recommendation and reserve-bed accept behavior', (
     expect(source).toContain('overLimitRequiresChief')
   })
 
+  it('defaults resident doctor from resident candidates and sends residentDoctorId on accept', async () => {
+    vi.spyOn(admissionApi, 'fetchPlacementRecommendations').mockResolvedValue(recommendationOf({
+      residentDoctorRecommendationId: 'rec-resident',
+      residentDoctorCandidates: [
+        {
+          rank: 1, doctorId: '3001', doctorName: '王建军', departmentId: '1001', title: 'RESIDENT',
+          specialtyMatch: ['心内'], activePatientCount: 1, score: 60, reasons: ['职称住院医师'],
+        },
+      ],
+    }))
+    vi.spyOn(admissionApi, 'acceptApplication').mockResolvedValue(acceptedOf({
+      residentDoctorId: '3001', residentAssignmentId: 'RA1',
+    }))
+    const { bindings, unmount } = captureAdmissionView()
+    await vi.waitFor(() => expect(bindings.admissions.applications.value).toHaveLength(1))
+    bindings.openAccept(bindings.admissions.applications.value[0])
+    await vi.waitFor(() => expect(bindings.selectedResidentDoctorId.value).toBe('3001'))
+    expect(bindings.selectedDoctorId.value).toBe('3003')
+    expect(bindings.residentDoctorCandidates.value).toHaveLength(1)
+
+    await bindings.confirmAccept()
+    const acceptSpy = admissionApi.acceptApplication as unknown as ReturnType<typeof vi.fn>
+    expect(acceptSpy.mock.calls[0][1]).toMatchObject({
+      attendingDoctorId: '3003',
+      residentDoctorId: '3001',
+      residentDoctorRecommendationId: 'rec-resident',
+    })
+    expect(bindings.accepted.value.residentLabel).toContain('王建军')
+    unmount()
+  })
+
   it('grants accept admission permission to CHIEF/HEAD_NURSE only and keeps ordinary nurse/doctor forbidden', () => {
     expect(rolePermissions(['HEAD_NURSE']).canAcceptAdmission).toBe(true)
     expect(rolePermissions(['CHIEF']).canAcceptAdmission).toBe(true)

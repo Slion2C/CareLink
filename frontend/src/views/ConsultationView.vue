@@ -400,10 +400,7 @@ function goOutpatientStation() {
                   <span class="past-history-label">既往史</span>
                   <div class="past-history-meta">
                     <template v-if="page.pastHistoryTrace.value">
-                      <span class="trace-tool">
-                        {{ page.pastHistoryTrace.value.toolName || 'get_emr_history' }}
-                        · 调用编号 {{ page.pastHistoryTrace.value.toolCallId || '—' }}
-                      </span>
+                      <span class="trace-tool">已参考历史病历</span>
                       <span
                         class="trace-mode"
                         :class="{ fallback: page.pastHistoryTrace.value.synthesisMode !== 'AI_FUNCTION_CALLING' }"

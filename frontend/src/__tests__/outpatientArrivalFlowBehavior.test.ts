@@ -257,7 +257,7 @@ describe('Outpatient Arrival Flow Behavior', () => {
     http.defaults.adapter = undefined
   })
 
-  it('isolates arrival markers per doctor account in sessionStorage and rejects mismatched dates', () => {
+  it('isolates arrival markers per doctor account in sessionStorage and rejects mismatched dates', async () => {
     const storage = memoryStorage()
     vi.stubGlobal('window', { sessionStorage: storage })
     vi.stubGlobal('sessionStorage', storage)
@@ -281,11 +281,11 @@ describe('Outpatient Arrival Flow Behavior', () => {
     ]))
 
     // 日期与当前上下文不一致时拒绝确认到达
-    expect(station.confirmArrival(callViewOf({
+    await expect(station.confirmArrival(callViewOf({
       doctorId: '3001',
       registrationId: '60001',
       visitDate: '2026-12-23',
-    }))).toBeNull()
+    }))).resolves.toBeNull()
 
     // 清除一个医生的到达态不影响另一医生
     station.clearArrival(call3001)

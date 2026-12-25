@@ -54,11 +54,12 @@ class ThreeGroupV2ReleaseAuditContractTest {
 
         // 165（既有基线）+ N-06 完成接诊 (1) + Phase1 申请级床位/医生推荐 (1)
         // + Phase2 跨病区调配推荐 (1) + Phase4 护理级别分期评估 (2) + 按病情服务推荐/确认 (2)
-        // + Phase5 住院检查/检验回写 (1) + N-07 过号恢复 (1) = 精确共 174 个业务端点
-        assertThat(businessRoutes).hasSize(174);
+        // + Phase5 住院检查/检验回写 (1) + N-07 过号恢复 (1) + N-08 确认到诊 (1) = 精确共 175 个业务端点
+        assertThat(businessRoutes).hasSize(175);
         assertThat(businessRoutes).contains(
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/complete",
-                "POST /api/inpatient/v1/outpatient-visits/{registrationId}/restore-skipped");
+                "POST /api/inpatient/v1/outpatient-visits/{registrationId}/restore-skipped",
+                "POST /api/inpatient/v1/outpatient-visits/{registrationId}/confirm-arrival");
 
         // 逐一断言 Wave 7A~7C 全部 30 个三组联合增量接口（6 过敏 + 5 叫号 + 8 检查 + 11 处方与病历共享）
         assertThat(businessRoutes).contains(

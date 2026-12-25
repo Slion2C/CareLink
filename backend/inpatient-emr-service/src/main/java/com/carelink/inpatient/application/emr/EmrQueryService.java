@@ -144,10 +144,17 @@ public class EmrQueryService {
         LambdaQueryWrapper<InpatientEncounterEntity> query = new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .in(InpatientEncounterEntity::getStatus, List.of("IN_HOSPITAL", "PENDING_DISCHARGE"));
         if (doctorRole) {
-            query.and(wrapper -> wrapper
-                    .eq(InpatientEncounterEntity::getAttendingDoctorId, doctorId)
-                    .or()
-                    .eq(InpatientEncounterEntity::getResidentDoctorId, doctorId));
+            // 管辖 ∪ 本科室在院：新入院患者主治为他人时，本科室住院医师盒子/助手也能看到；
+            // 本科室只取登录科室+主科室（EmrPatientScope），不放大到全部授权科室。
+            Set<Long> departmentIds = EmrPatientScope.departmentIds(actor, doctorId, staffPort);
+            query.and(wrapper -> {
+                wrapper.eq(InpatientEncounterEntity::getAttendingDoctorId, doctorId)
+                        .or()
+                        .eq(InpatientEncounterEntity::getResidentDoctorId, doctorId);
+                if (!departmentIds.isEmpty()) {
+                    wrapper.or().in(InpatientEncounterEntity::getAdmittingDepartmentId, departmentIds);
+                }
+            });
         }
         query.orderByDesc(InpatientEncounterEntity::getAdmissionTime)
                 .orderByDesc(InpatientEncounterEntity::getId);
@@ -175,7 +182,7 @@ public class EmrQueryService {
         boolean doctorRole = isDoctorRole(actor);
         Long doctorId = doctorRole ? resolveDoctorId(actor) : null;
         if (doctorRole) {
-            if (doctorId == null || !doctorHasPatientRelationship(pid, doctorId)) {
+            if (doctorId == null || !doctorHasPatientRelationship(actor, pid, doctorId)) {
                 throw new DomainExceptions.AccessDeniedForResourceException("无权查看该患者病历时间轴");
             }
         } else if (!actor.hasRole(RoleCode.ADMIN) && !actor.hasRole(RoleCode.QC_OFFICER)) {
@@ -326,7 +333,7 @@ public class EmrQueryService {
         return null;
     }
 
-    private boolean doctorHasPatientRelationship(long patientId, long doctorId) {
+    private boolean doctorHasPatientRelationship(AuthenticatedActor actor, long patientId, long doctorId) {
         Long encounterCount = encounterMapper.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getPatientId, patientId)
                 .and(wrapper -> wrapper
@@ -335,6 +342,17 @@ public class EmrQueryService {
                         .eq(InpatientEncounterEntity::getResidentDoctorId, doctorId)));
         if (encounterCount != null && encounterCount > 0) {
             return true;
+        }
+        // 与盒子同口径：本科室在院患者可看时间轴；已出院的本科室患者不因科室放行。
+        Set<Long> departmentIds = EmrPatientScope.departmentIds(actor, doctorId, staffPort);
+        if (!departmentIds.isEmpty()) {
+            Long departmentCount = encounterMapper.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
+                    .eq(InpatientEncounterEntity::getPatientId, patientId)
+                    .in(InpatientEncounterEntity::getStatus, List.of("IN_HOSPITAL", "PENDING_DISCHARGE"))
+                    .in(InpatientEncounterEntity::getAdmittingDepartmentId, departmentIds));
+            if (departmentCount != null && departmentCount > 0) {
+                return true;
+            }
         }
         Long recordCount = recordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getPatientId, patientId)

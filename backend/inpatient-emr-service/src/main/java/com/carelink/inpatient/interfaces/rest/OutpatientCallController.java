@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 门诊签到与候诊叫号 N-01～N-07（N-07 过号恢复为沈组本地增量）。
+ * 门诊签到与候诊叫号 N-01～N-08（N-07 过号恢复、N-08 确认到诊为沈组本地增量）。
  */
 @RestController
 @RequestMapping("/api/inpatient/v1/outpatient-visits")
@@ -83,6 +83,15 @@ public class OutpatientCallController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
         return ok(calls.restoreSkipped(registrationId, idempotencyKey));
+    }
+
+    /** N-08 确认到诊：落库保存到诊时刻，重登录恢复。 */
+    @PostMapping("/{registrationId}/confirm-arrival")
+    public ApiResponse<OutpatientCallView> confirmArrival(
+            @PathVariable String registrationId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
+    ) {
+        return ok(calls.confirmArrival(registrationId, idempotencyKey));
     }
 
     @PostMapping("/{registrationId}/complete")

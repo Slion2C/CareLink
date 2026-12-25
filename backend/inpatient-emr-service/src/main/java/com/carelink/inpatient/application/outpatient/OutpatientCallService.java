@@ -117,6 +117,18 @@ public class OutpatientCallService {
         });
     }
 
+    /** N-08 确认到诊：落本地队列表，重登录经队列恢复当前叫号与到诊状态。 */
+    public OutpatientCallView confirmArrival(String registrationId, String idempotencyKey) {
+        AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
+        String doctorId = requireDoctorId(actor);
+        String body = canonical("N-08", doctorId, registrationId == null ? "" : registrationId.trim());
+        return idempotencyGuard.execute(actor.userId(), "N-08", idempotencyKey, body, () -> {
+            String regId = required(registrationId, "挂号单编号");
+            requireRegistrationEligibility(regId, doctorId);
+            return outpatientPort.confirmArrival(regId, doctorId, idempotencyKey);
+        });
+    }
+
     /** N-06 完成接诊：置 VISITED 释放叫号位（joint 同步 R021，失败降级不阻断）。 */
     public OutpatientCallView completeVisit(String registrationId, String idempotencyKey) {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);

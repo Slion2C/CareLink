@@ -12,6 +12,7 @@ import com.carelink.inpatient.application.discharge.DischargeModels.GenerateChar
 import com.carelink.inpatient.application.discharge.DischargeModels.SubmitChargeRequest;
 import com.carelink.inpatient.application.discharge.DischargeModels.VoidChargeRequest;
 import com.carelink.inpatient.application.bed.BedModels;
+import com.carelink.inpatient.application.config.PersistenceFailures;
 import com.carelink.inpatient.application.nursing.CareLevelAssessmentService;
 import com.carelink.inpatient.application.nursing.NursingServiceCatalog;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
@@ -494,11 +495,28 @@ public class ChargeService {
         if (prep.zero() || (prep.payOrderNo() != null && !prep.payOrderNo().isBlank())) {
             return prep.result();
         }
-        PayOrderView pay = callBilling(() -> billingPort.createPayOrder(prep.payment(), IdempotencyKeys.fit(prep.batchNo())));
+        PayOrderView pay;
+        try {
+            // payment() 的本地校验（来源映射/金额勾稽）与缴费端确定性拒绝都属
+            // 「缴费单确定未建成」：回退批次到未提交，费用可作废/修正后重提，
+            // 不让已提交批次永久卡死出院（高危 1 死锁恢复路径）。
+            // 外部服务不可用（结果不确定）不回退：保留批次号与幂等键重试，
+            // 避免缴费端已建单时换批次重复建单。
+            pay = callBilling(() -> billingPort.createPayOrder(prep.payment(), IdempotencyKeys.fit(prep.batchNo())));
+        } catch (DomainExceptions.ValidationException ex) {
+            rollbackSubmittedBatch(prep.encounterId(), prep.batchNo(), actor);
+            throw ex;
+        }
         if (pay == null || pay.payOrderNo() == null || pay.payOrderNo().isBlank()) {
             throw new DomainExceptions.ExternalServiceException("公共缴费服务不可用");
         }
-        transactionTemplate.executeWithoutResult(status -> backfillPayOrder(prep.encounterId(), prep.batchNo(), pay.payOrderNo(), actor));
+        // 回填撞 uk_discharge_pay_order_no（缴费端返回的单号已被其他结算
+        // 记录占用）转 409/50005 业务冲突，不以 500 暴露唯一键异常；事务
+        // 已回滚，批次保持已提交可核查后重提。
+        PersistenceFailures.run(
+                () -> transactionTemplate.executeWithoutResult(
+                        status -> backfillPayOrder(prep.encounterId(), prep.batchNo(), pay.payOrderNo(), actor)),
+                "缴费单号已被其他结算记录占用，结算未完成，请刷新后重试");
         notifySettlement(payerUserId, prep);
         return new ChargeSubmitResult(
                 text(prep.encounterId()),
@@ -570,6 +588,13 @@ public class ChargeService {
             discharge.setUpdatedBy(actorId);
             touch(discharge);
             return SubmitPrep.zero(encounter, payerUserId, batchNo, unbilled.size(), BigDecimal.ZERO.setScale(2));
+        }
+        // 标记已提交前先校验每行费用来源可映射到缴费类型：未知来源在事务内
+        // 直接失败、费用保持未提交可作废修正，不再提交后建单失败死锁出院。
+        for (InpatientChargeItemEntity row : unbilled) {
+            if (row.getAmount() != null && row.getAmount().signum() > 0) {
+                BillingPort.mapSourceTypeToPayItemType(row.getSourceType());
+            }
         }
         for (InpatientChargeItemEntity row : unbilled) {
             row.setStatus(DischargeRules.SUBMITTED);
@@ -671,6 +696,56 @@ public class ChargeService {
                 row.setUpdatedBy(actorId);
                 touch(row);
             }
+        }
+    }
+
+    /**
+     * 结算建单确定性失败的恢复路径：批次费用回退未提交、出院流程回退未结算，
+     * 费用可作废/修正后重新提交，不再因已提交不可作废而死锁出院。
+     * 仅当批次仍为当前批次、尚未回写缴费单时执行；状态已变化则不回退，
+     * 避免覆盖并发的成功结算。回退本身失败不掩盖原始建单失败原因。
+     */
+    private void rollbackSubmittedBatch(long encounterId, String batchNo, AuthenticatedActor actor) {
+        try {
+            transactionTemplate.executeWithoutResult(status -> {
+                sqlSession.clearCache();
+                InpatientEncounterEntity preview = encounterMapper.selectById(encounterId);
+                if (preview != null && preview.getWardId() != null) {
+                    lockWard(preview.getWardId());
+                }
+                lockEncounter(encounterId);
+                InpatientDischargeEntity discharge = lockDischarge(encounterId);
+                if (discharge == null || !batchNo.equals(discharge.getSettlementNo())
+                        || !DischargeRules.SETTLEMENT_PENDING.equals(discharge.getStatus())
+                        || !DischargeRules.SETTLING.equals(discharge.getSettlementStatus())
+                        || (discharge.getPayOrderNo() != null && !discharge.getPayOrderNo().isBlank())) {
+                    return;
+                }
+                long actorId = actorId(actor);
+                for (InpatientChargeItemEntity row : chargeMapper.selectByEncounterForUpdate(encounterId)) {
+                    if (!batchNo.equals(row.getSettlementNo())
+                            || !DischargeRules.SUBMITTED.equals(row.getStatus())) {
+                        continue;
+                    }
+                    row.setStatus(DischargeRules.UNBILLED);
+                    row.setSettlementNo(null);
+                    row.setPayOrderNo(null);
+                    row.setSubmittedAt(null);
+                    row.setUpdatedBy(actorId);
+                    touch(row);
+                }
+                discharge.setSettlementNo(null);
+                discharge.setPayOrderNo(null);
+                discharge.setPayerUserId(null);
+                discharge.setSettlementAmount(null);
+                discharge.setSettledAt(null);
+                discharge.setSettlementStatus(DischargeRules.UNSETTLED);
+                discharge.setStatus(DischargeRules.PLANNED);
+                discharge.setUpdatedBy(actorId);
+                touch(discharge);
+            });
+        } catch (RuntimeException ignored) {
+            // 回退失败时保留原批次，原始校验失败仍向上抛出供定位。
         }
     }
 

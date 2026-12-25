@@ -49,6 +49,15 @@ public interface OutpatientPort {
     }
 
     /**
+     * N-08 确认到诊（沈组本地增量）：当前叫号 IN_PROGRESS 时记录 arrivedAt 并落本地
+     * 队列表（outpatient_call_queue.arrived_at），重登录/重启后经 N-02 队列恢复
+     * 已到诊状态；重复确认幂等保留首次到诊时刻。余组无对应接口，不同步。
+     */
+    default OutpatientCallView confirmArrival(String registrationId, String doctorId, String idempotencyKey) {
+        throw new UnsupportedOperationException("当前适配器未实现确认到诊");
+    }
+
+    /**
      * N-06 完成接诊：本地置 VISITED 释放叫号位，joint 同步余组 R021，
      * 同步失败降级本地不阻断；重复调用幂等并重试未成功的同步。
      */
@@ -105,8 +114,18 @@ public interface OutpatientPort {
             OffsetDateTime calledAt,
             String calledBy,
             int callCount,
-            String skipReason
+            String skipReason,
+            /** 确认到诊时刻（N-08 落库）；未到诊为 null，重登录经队列恢复。 */
+            OffsetDateTime arrivedAt
     ) {
+        /** 兼容旧构造：未确认到诊。 */
+        public OutpatientCallView(
+                String registrationId, String patientId, String doctorId, String departmentId,
+                LocalDate visitDate, Integer queueNo, String status, OffsetDateTime calledAt,
+                String calledBy, int callCount, String skipReason) {
+            this(registrationId, patientId, doctorId, departmentId, visitDate, queueNo, status,
+                    calledAt, calledBy, callCount, skipReason, null);
+        }
     }
 
     record OutpatientCallQueueView(

@@ -207,7 +207,8 @@ describe('Consultation History Split Pane Contract', () => {
     expect(view).toContain('保存问诊草稿')
     expect(view).toContain('保存并生成 AI 病历')
     expect(view).toContain('v-if="!page.lockedTrack.value"')
-    expect(view).toContain('get_emr_history')
+    expect(view).not.toContain('get_emr_history')
+    expect(view).not.toContain('调用编号')
     expect(view).not.toContain('AI 调取历史病历填写')
 
     // 响应式折叠与安全红线

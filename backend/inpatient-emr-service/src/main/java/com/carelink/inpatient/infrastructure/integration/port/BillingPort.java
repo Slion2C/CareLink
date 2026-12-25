@@ -68,7 +68,9 @@ public interface BillingPort {
         }
         return switch (sourceType) {
             case "BED_DAILY" -> "BED_FEE";
-            case "CARE_DAILY" -> "CARE_FEE";
+            // 护理服务推荐计费（NURSING_SERVICE）与按日护理费同归护理费，
+            // 漏映射会让已提交费用永远建不出缴费单、出院门禁死锁。
+            case "CARE_DAILY", "NURSING_SERVICE" -> "CARE_FEE";
             case "ORDER_ITEM", "EXECUTION", "PROCEDURE" -> "TREATMENT_FEE";
             case "OTHER" -> "OTHER";
             default -> throw new DomainExceptions.ValidationException("未知费用来源类型: " + sourceType);

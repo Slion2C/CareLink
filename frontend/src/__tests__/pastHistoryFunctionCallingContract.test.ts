@@ -132,10 +132,12 @@ describe('Past History AI Function Calling Frontend Contract', () => {
     const aiApi = readFileSync(resolve(srcRoot, 'api/ai.ts'), 'utf8')
 
     expect(section).toContain('查看完整病历')
-    expect(section).toContain('get_emr_history')
+    expect(section).not.toContain('get_emr_history')
+    expect(section).not.toContain('调用编号')
     expect(section).not.toContain('AI 调取历史病历填写')
     expect(view).toContain('查看完整病历')
-    expect(view).toContain('get_emr_history')
+    expect(view).not.toContain('get_emr_history')
+    expect(view).not.toContain('调用编号')
     expect(view).not.toContain('AI 调取历史病历填写')
     expect(aiApi).toContain('/internal/inpatient/v1/ai/tools/get_emr_history:execute')
 

@@ -107,7 +107,11 @@ public class AdmissionPlacementService {
                     bedFull,
                     options,
                     bed.expiresAt(),
-                    bed.generatedAt()
+                    bed.generatedAt(),
+                    doctor.residentRecommendation() == null
+                            ? null : doctor.residentRecommendation().recommendationId(),
+                    doctor.residentRecommendation() == null
+                            ? java.util.List.of() : doctor.residentRecommendation().candidates()
             );
         });
         if (result == null) {

@@ -7,16 +7,27 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 按 (bizType, bizOrderNo) 幂等。同内容返回原单，金额、明细、患者或付款人变化返回 50008。
  * 内容指纹是字段分开的不可变对象，不用分隔符拼接，避免标题里的竖线造成碰撞。
+ * <p>
+ * 缴费单号由 (bizType, bizOrderNo) 确定性派生（SHA-256 前 24 位十六进制），
+ * 不用内存自增序列：进程重启后序列重置会重新生成已被已出院患者占用的
+ * PAY-1，回填 inpatient_discharge.pay_order_no 撞唯一键死锁。批次号本身
+ * 全局唯一（住院结算为雪花批次号、检查为检查单号），派生单号随之全局
+ * 唯一；同批次跨重启重试仍得到同一单号，不重复建单、不撞唯一键。
+ * 单号长 28 位，不超过 pay_order_no 的 VARCHAR(32)，退款号 RF- 前缀后
+ * 31 位同样不超列宽。
  */
 @Component
 @ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "local-stub", matchIfMissing = true)
@@ -25,7 +36,6 @@ public class StubBillingPort implements BillingPort {
     private final ConcurrentHashMap<String, Order> byBatch = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Order> byPayOrderNo = new ConcurrentHashMap<>();
     private final java.util.Set<String> failNextRefundPayOrderNos = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private final AtomicLong sequence = new AtomicLong(1);
 
     @Override
     public PayOrderView createPayOrder(PaymentCreateRequest request, String idempotencyKey) {
@@ -36,12 +46,17 @@ public class StubBillingPort implements BillingPort {
         if (existing != null) {
             return replay(existing, fingerprint);
         }
-        Order created = new Order(request, fingerprint, "PAY-" + sequence.getAndIncrement());
+        Order created = new Order(request, fingerprint, payOrderNoFor(request.bizType(), request.bizOrderNo()));
         Order raced = byBatch.putIfAbsent(batchKey, created);
         if (raced != null) {
             return replay(raced, fingerprint);
         }
-        byPayOrderNo.put(created.payOrderNo, created);
+        Order payRaced = byPayOrderNo.putIfAbsent(created.payOrderNo, created);
+        if (payRaced != null && payRaced != created) {
+            // 理论上的哈希碰撞：宁可业务冲突报错，也不能覆盖另一批次的单据索引。
+            byBatch.remove(batchKey, created);
+            throw new DomainExceptions.StateConflictException("缴费单号冲突，请稍后重试");
+        }
         synchronized (created) {
             return created.view();
         }
@@ -166,6 +181,16 @@ public class StubBillingPort implements BillingPort {
 
     private static String batchKey(String bizType, String bizOrderNo) {
         return bizType + "\n" + bizOrderNo;
+    }
+
+    static String payOrderNoFor(String bizType, String bizOrderNo) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(batchKey(bizType, bizOrderNo).getBytes(StandardCharsets.UTF_8));
+            return "PAY-" + HexFormat.of().withUpperCase().formatHex(digest).substring(0, 24);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 不可用", ex);
+        }
     }
 
     private static ChargeFingerprint fingerprint(PaymentCreateRequest request) {

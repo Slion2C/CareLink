@@ -157,6 +157,13 @@ public class EmrCommandService {
             InpatientEncounterEntity encounter = requireOpenEncounter(encounterKey);
             EmrTemplateEntity template = requireActiveTemplate(templateId, recordType);
             StaffPort.DoctorBrief doctor = requireDoctor(actor, encounter.getAdmittingDepartmentId());
+            // 新建病历患者选择权限校验：仅本人管辖或本科室在院患者可写，
+            // 与病历盒子/助手同一口径（EmrPatientScope）；跨科室非管辖即使有科室授权也拒绝。
+            Long authorDoctorId = EmrRules.parseId(doctor.doctorId(), "医生编号");
+            if (!EmrPatientScope.doctorCanAccess(actor, authorDoctorId, encounter, staffPort)) {
+                throw new DomainExceptions.AccessDeniedForResourceException(
+                        "无权为该患者新建病历：仅可为本人管辖或本科室在院患者书写");
+            }
             if (encounter.getPatientId() == null || encounter.getAdmittingDepartmentId() == null) {
                 throw new DomainExceptions.StateConflictException("住院记录缺少患者或科室");
             }

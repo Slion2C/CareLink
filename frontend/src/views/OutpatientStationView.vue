@@ -232,7 +232,7 @@ async function confirmSelectedArrival(callOverride?: OutpatientCallView | null) 
   if (!canAccessOutpatientStation.value || !call) {
     return
   }
-  const arrivedAt = callStation.confirmArrival(call)
+  const arrivedAt = await callStation.confirmArrival(call)
   if (!arrivedAt) {
     return
   }

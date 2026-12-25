@@ -108,7 +108,7 @@ public class NursingCommandService {
         }
         NursingRules.requireVersion(command.version());
         long id = NursingRules.parseId(taskId, "护理任务编号");
-        long nurseId = NursingRules.nurseKey(command.nurseId());
+        long nurseId = resolveAssignNurseId(command.nurseId());
         String shift = NursingRules.oneOf(command.shiftCode(), NursingRules.SHIFTS, "班次");
         return idempotencyGuard.execute(actor.userId(), "E-02:" + id, idempotencyKey, canonical(command), () -> {
             previewAssign(actor, id, nurseId, command.version());
@@ -157,6 +157,28 @@ public class NursingCommandService {
             assertExpectedStatus(id, command.expectedStatus());
             return named(write(() -> applySkip(actor, id, command.version(), reason, command.expectedStatus())));
         });
+    }
+
+    /**
+     * 派工护士编号解析：目录护士 ID（4011）与演示账号 ID（90005）指向同一护士时
+     * 统一落目录 ID，避免按账号派工 404、任务与护士目录不一致。
+     */
+    private long resolveAssignNurseId(String rawNurseId) {
+        long parsed = NursingRules.nurseKey(rawNurseId);
+        try {
+            staffPort.getNurse(Long.toString(parsed));
+            return parsed;
+        } catch (RuntimeException notInDirectory) {
+            try {
+                StaffPort.NurseIdentity identity = staffPort.getNurseByUser(Long.toString(parsed));
+                if (identity != null && identity.nurseId() != null && !identity.nurseId().isBlank()) {
+                    return NursingRules.nurseKey(identity.nurseId());
+                }
+            } catch (RuntimeException ignored) {
+                // 落回原编号，由 previewAssign 的资格校验给出护士不存在错误
+            }
+            return parsed;
+        }
     }
 
     private void previewAssign(AuthenticatedActor actor, long id, long nurseId, Long version) {

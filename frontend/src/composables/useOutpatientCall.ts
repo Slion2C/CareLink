@@ -136,6 +136,7 @@ export function useOutpatientCall() {
   const callPatientBag: WriteKeyBag = emptyWriteKey()
   const skipBag: WriteKeyBag = emptyWriteKey()
   const restoreBag: WriteKeyBag = emptyWriteKey()
+  const arrivalBag: WriteKeyBag = emptyWriteKey()
   let writeSeq = 0
 
   function persistArrivedMap() {
@@ -150,6 +151,10 @@ export function useOutpatientCall() {
     if (!call || call.status !== 'IN_PROGRESS') {
       return false
     }
+    // 服务端落库的 arrivedAt 为准（重登录恢复），本地标记仅作降级缓存
+    if (call.arrivedAt) {
+      return true
+    }
     const key = callArrivalKey(call)
     return Boolean(key && arrivedMap.value[key])
   }
@@ -158,10 +163,17 @@ export function useOutpatientCall() {
     if (!call) {
       return null
     }
-    return arrivedMap.value[callArrivalKey(call)] ?? null
+    return call.arrivedAt ?? arrivedMap.value[callArrivalKey(call)] ?? null
   }
 
-  function confirmArrival(call: OutpatientCallView | null | undefined): string | null {
+  /**
+   * 确认到诊：先乐观写本地标记即时反馈，再调服务端落库（N-08）；
+   * 服务端 arrivedAt 回填队列与本地标记，重登录经 loadQueue 恢复。
+   * 服务端保存失败时保留本地标记降级并记 errorMessage，不阻断接诊。
+   */
+  async function confirmArrival(
+    call: OutpatientCallView | null | undefined,
+  ): Promise<string | null> {
     if (!call || call.status !== 'IN_PROGRESS') {
       return null
     }
@@ -171,14 +183,37 @@ export function useOutpatientCall() {
       return null
     }
     const key = callArrivalKey(call)
-    const existing = arrivedMap.value[key]
-    if (existing) {
-      return existing
+    const existing = call.arrivedAt ?? arrivedMap.value[key]
+    const arrivedAt = existing ?? new Date().toISOString()
+    if (!existing) {
+      arrivedMap.value = { ...arrivedMap.value, [key]: arrivedAt }
+      persistArrivedMap()
     }
-    const arrivedAt = new Date().toISOString()
-    arrivedMap.value = { ...arrivedMap.value, [key]: arrivedAt }
-    persistArrivedMap()
-    return arrivedAt
+    if (call.arrivedAt) {
+      return call.arrivedAt
+    }
+    try {
+      const writeKey = stableWriteKey(arrivalBag, {
+        action: 'confirmArrival',
+        registrationId: call.registrationId,
+        visitDate: callDate,
+      })
+      const view = await callApi.confirmArrivalOutpatient(call.registrationId, writeKey)
+      resetWriteKey(arrivalBag)
+      const serverArrivedAt = view.arrivedAt ?? arrivedAt
+      arrivedMap.value = { ...arrivedMap.value, [key]: serverArrivedAt }
+      persistArrivedMap()
+      if (queue.value?.currentCall?.registrationId === view.registrationId) {
+        queue.value = { ...queue.value, currentCall: view }
+      }
+      if (lastCall.value?.registrationId === view.registrationId) {
+        lastCall.value = view
+      }
+      return serverArrivedAt
+    } catch (error) {
+      errorMessage.value = toErrorMessage(error, '到诊确认保存失败，已本地记录')
+      return arrivedAt
+    }
   }
 
   function clearArrival(
@@ -325,6 +360,14 @@ export function useOutpatientCall() {
         return null
       }
       queue.value = view
+      // 重登录恢复：服务端当前叫号已到诊时回填本地标记
+      if (view.currentCall?.arrivedAt) {
+        const key = callArrivalKey(view.currentCall)
+        if (arrivedMap.value[key] !== view.currentCall.arrivedAt) {
+          arrivedMap.value = { ...arrivedMap.value, [key]: view.currentCall.arrivedAt }
+          persistArrivedMap()
+        }
+      }
       pruneArrivals(view)
       if (lastCall.value && lastCall.value.visitDate === view.visitDate) {
         const currentReg = view.currentCall?.registrationId

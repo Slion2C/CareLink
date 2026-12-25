@@ -154,6 +154,58 @@ class StubBillingPortSafetyTest {
         assertThat(replay.payOrderNo()).isEqualTo(first.payOrderNo());
     }
 
+    @Test
+    void payOrderNoSurvivesRestartWithoutCollidingWithEarlierPatients() {
+        BillingPort.PaymentItem item = line("100.00", "2", "200.00");
+        // 重启前：已出院患者占用了他的缴费单号（旧实现即 PAY-1）。
+        StubBillingPort beforeRestart = new StubBillingPort();
+        BillingPort.PayOrderView discharged = beforeRestart.createPayOrder(
+                order("SET20261225DISCHARGED", "U-10001", "P-10001", "住院结算费用", item));
+
+        // 重启后内存清空：新批次不得重新生成已占用的单号（旧序列重置为 1
+        // 会撞 uk_discharge_pay_order_no 死锁），同批次重试仍返回同一单号。
+        StubBillingPort afterRestart = new StubBillingPort();
+        BillingPort.PayOrderView nextPatient = afterRestart.createPayOrder(
+                order("SET20261225NEXT", "U-10002", "P-10002", "住院结算费用", item));
+        assertThat(nextPatient.payOrderNo()).isNotEqualTo(discharged.payOrderNo());
+        assertThat(nextPatient.payOrderNo()).isNotEqualTo("PAY-1");
+        assertThat(nextPatient.payOrderNo()).hasSizeLessThanOrEqualTo(32);
+
+        BillingPort.PayOrderView sameBatchAfterRestart = afterRestart.createPayOrder(
+                order("SET20261225DISCHARGED", "U-10001", "P-10001", "住院结算费用", item));
+        assertThat(sameBatchAfterRestart.payOrderNo()).isEqualTo(discharged.payOrderNo());
+
+        // 不同业务类型即使批次号相同也不得同号。
+        BillingPort.PaymentItem examItem = new BillingPort.PaymentItem(
+                "9001", "EXAM_FEE", "胸部CT", new BigDecimal("260.00"), BigDecimal.ONE, new BigDecimal("260.00"));
+        BillingPort.PayOrderView exam = afterRestart.createPayOrder(new BillingPort.PaymentCreateRequest(
+                BillingPort.BIZ_TYPE_EXAM_ORDER, "SET20261225NEXT", "U-10002", "P-10002",
+                "门诊检查费用", new BigDecimal("260.00"), List.of(examItem)));
+        assertThat(exam.payOrderNo()).isNotEqualTo(nextPatient.payOrderNo());
+    }
+
+    @Test
+    void sameBatchRetryReturnsSamePayOrderNoWithoutDuplicating() {
+        BillingPort.PaymentItem item = line("100.00", "2", "200.00");
+        BillingPort.PaymentCreateRequest request =
+                order("SET20261225RETRY", "U-10001", "P-10001", "住院结算费用", item);
+
+        BillingPort.PayOrderView first = port.createPayOrder(request);
+        BillingPort.PayOrderView retry = port.createPayOrder(request);
+        BillingPort.PayOrderView retryWithKey = port.createPayOrder(request, "retry-key-1");
+
+        assertThat(retry.payOrderNo()).isEqualTo(first.payOrderNo());
+        assertThat(retryWithKey.payOrderNo()).isEqualTo(first.payOrderNo());
+        assertThat(port.queryPayOrder(first.payOrderNo()).bizOrderNo()).isEqualTo("SET20261225RETRY");
+
+        // 退款号 RF- 前缀后仍不超 refund_no 的 VARCHAR(32)。
+        port.markPaid(first.payOrderNo());
+        BillingPort.RefundView refund = port.refundPayOrder(new BillingPort.RefundRequest(
+                first.payOrderNo(), BillingPort.BIZ_TYPE_INPATIENT_SETTLEMENT, "SET20261225RETRY",
+                BillingPort.REFUND_REASON_INPATIENT_CANCEL, "取消"));
+        assertThat(refund.refundNo()).hasSizeLessThanOrEqualTo(32);
+    }
+
     private static BillingPort.PaymentItem line(String price, String quantity, String amount) {
         return new BillingPort.PaymentItem("81001", "BED_FEE", "床位费",
                 new BigDecimal(price), new BigDecimal(quantity), new BigDecimal(amount));

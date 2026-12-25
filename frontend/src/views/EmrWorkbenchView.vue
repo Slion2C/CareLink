@@ -48,6 +48,7 @@ const recordDate = ref(new Date().toISOString().slice(0, 10))
 const patientId = ref('')
 const archiveOpen = ref(false)
 const createDialogOpen = ref(false)
+const createEncounterId = ref('')
 const exportFormat = ref<'PDF' | 'JSON'>('PDF')
 const attestation = ref('已阅读并确认病历内容')
 const fromVersion = ref(1)
@@ -222,10 +223,24 @@ function switchCategory(value: string | number | boolean | undefined) {
   }
 }
 
+function createPatientLabel(box: EmrPatientBox): string {
+  const name = box.patientName || '患者未命名'
+  const diagnosis = box.admissionDiagnosisName || '诊断待补充'
+  return `${name} · ${box.inpatientNo} · ${diagnosis}`
+}
+
 function openCreateDialog() {
-  if (editor.store.category === 'INPATIENT' && !editor.store.encounterId.trim()) {
-    safeMessage('warning', '请先选择患者')
-    return
+  if (editor.store.category === 'INPATIENT') {
+    // 患者选择范围与盒子一致：本人管辖 ∪ 本科室在院（后端新建时再做权限校验）
+    const boxes = timelineStation.patients.value
+    if (!boxes.length) {
+      safeMessage('warning', '当前暂无本科室在院患者，无法新建病历')
+      return
+    }
+    const current = boxes.find((box) => box.encounterId === editor.store.encounterId)
+      ?? timelineStation.selectedPatient.value
+      ?? boxes[0]
+    createEncounterId.value = current.encounterId
   }
   if (editor.store.category === 'OUTPATIENT' && !editor.store.registrationId.trim()) {
     safeMessage('warning', '请先填写挂号单号')
@@ -254,6 +269,18 @@ async function createRecord() {
   }
   const previousRecordId = editor.store.current?.recordId ?? ''
   try {
+    if (editor.store.category === 'INPATIENT') {
+      const box = timelineStation.patients.value.find((item) => item.encounterId === createEncounterId.value)
+      if (!box) {
+        safeMessage('warning', '请选择本科室在院患者')
+        return
+      }
+      // 先切换到所选患者（同步编辑器 encounter 与盒子/时间轴），再按该患者新建
+      if (editor.store.encounterId !== box.encounterId
+        || timelineStation.selectedPatientId.value !== box.patientId) {
+        await selectPatientBox(box)
+      }
+    }
     await editor.createRecord({
       templateId: template.templateId,
       recordType: template.recordType,
@@ -544,6 +571,21 @@ async function exportRecord() {
 
     <el-dialog v-model="createDialogOpen" title="新建病历" width="460px">
       <el-form label-position="top">
+        <el-form-item v-if="editor.store.category === 'INPATIENT'" label="患者（本科室在院）">
+          <el-select
+            v-model="createEncounterId"
+            filterable
+            placeholder="选择患者"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="box in timelineStation.patients.value"
+              :key="box.encounterId"
+              :label="createPatientLabel(box)"
+              :value="box.encounterId"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="模板">
           <el-select v-model="templateId" placeholder="请选择模板">
             <el-option v-for="item in visibleTemplates" :key="item.templateId" :label="item.name" :value="item.templateId" />

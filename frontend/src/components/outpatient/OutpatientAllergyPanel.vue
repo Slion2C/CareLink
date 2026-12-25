@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { fmtDateTime, labelOf } from '@/utils/labels'
+import { allergySeverityLabel, allergyTypeLabel, fmtDateTime, labelOf } from '@/utils/labels'
 import { ElMessage } from 'element-plus'
 import type { AllergyItemView } from '@/api/allergy'
 import type { AllergyStation } from '@/composables/useAllergy'
@@ -49,6 +49,7 @@ const historyPage = ref(1)
 const historySize = ref(10)
 const historyTotal = ref(0)
 const reviewLoading = ref(false)
+const reviewLoadingId = ref('')
 
 watch([() => props.patientId, () => props.registrationId], () => {
   if (!props.managedContext) {
@@ -67,6 +68,7 @@ watch([() => props.patientId, () => props.registrationId], () => {
 
 const excludedItems = computed(() =>
   (props.station.profile.value?.items ?? []).filter((item) => item.status === 'EXCLUDED'))
+const reviewableItems = computed(() => props.station.profile.value?.items ?? [])
 const profileVersion = computed(() => props.station.profile.value?.version ?? 0)
 const statusLabel = computed(() => {
   const status = props.station.profile.value?.allergyStatus
@@ -177,9 +179,18 @@ async function submitReview() {
       purpose: 'OUTPATIENT',
       registrationId: props.registrationId,
     })
-    ElMessage.success('复核已提交')
+    ElMessage.success(
+      reviewForm.decision === 'CONFIRMED'
+        ? '过敏已确认'
+        : reviewForm.decision === 'EXCLUDED'
+          ? '过敏已排除'
+          : reviewForm.decision === 'NONE_KNOWN'
+            ? '已确认无已知过敏'
+            : '复核已提交',
+    )
     reviewForm.reason = ''
     reviewForm.allergyId = ''
+    await loadAll()
   } catch {
     ElMessage.error(props.station.errorMessage.value || '复核失败')
   } finally {
@@ -187,9 +198,23 @@ async function submitReview() {
   }
 }
 
-function pickReview(item: AllergyItemView, decision: string) {
+/**
+ * 行内确认/排除/撤回：自动带入该行过敏明细 ID 并直接调用复核接口生效，
+ * 成功 toast + 刷新档案（submitReview 内 loadAll），失败 toast 报错，
+ * 不再只是把 ID 填进下方复核表单等二次提交。
+ */
+async function inlineReview(item: AllergyItemView, decision: string) {
+  if (!canReviewAllergy.value || reviewLoading.value) {
+    return
+  }
   reviewForm.allergyId = item.allergyId
   reviewForm.decision = decision
+  reviewLoadingId.value = item.allergyId
+  try {
+    await submitReview()
+  } finally {
+    reviewLoadingId.value = ''
+  }
 }
 
 function openUpdate(item: AllergyItemView) {
@@ -281,7 +306,7 @@ async function loadHistoryPage(page: number) {
       :closable="false"
       show-icon
       title="过敏史未核实，禁开正式处方"
-      description="当前患者过敏档案为 UNKNOWN，请先核实或复核后再开具处方。"
+      description="当前患者过敏档案尚未核实，请先核实或复核后再开具处方。"
     />
     <el-alert
       v-else-if="station.profile.value?.allergyStatus === 'HAS_ALLERGY'"
@@ -302,12 +327,12 @@ async function loadHistoryPage(page: number) {
       <el-card shadow="never" header="已确认过敏明细">
         <el-table :data="station.confirmedItems.value" border size="small">
           <el-table-column prop="allergenName" label="过敏原" />
-          <el-table-column label="类型" width="90"><template #default="{ row }">{{ labelOf(row.allergyType) }}</template></el-table-column>
+          <el-table-column label="类型" width="90"><template #default="{ row }">{{ allergyTypeLabel(row.allergyType) }}</template></el-table-column>
           <el-table-column prop="reaction" label="反应" />
-          <el-table-column prop="severity" label="严重度" width="100" />
+          <el-table-column label="严重度" width="100"><template #default="{ row }">{{ allergySeverityLabel(row.severity) }}</template></el-table-column>
           <el-table-column label="操作" width="170">
             <template #default="{ row }">
-              <el-button size="small" :disabled="!canReviewAllergy" @click="pickReview(row, 'PENDING')">撤回</el-button>
+              <el-button size="small" :loading="reviewLoadingId === row.allergyId" :disabled="!canReviewAllergy || reviewLoading" @click="inlineReview(row, 'PENDING')">撤回</el-button>
               <el-button size="small" :disabled="!canReviewAllergy" @click="openUpdate(row)">更正</el-button>
             </template>
           </el-table-column>
@@ -316,11 +341,13 @@ async function loadHistoryPage(page: number) {
       <el-card shadow="never" header="待核 / 排除明细">
         <el-table :data="station.pendingItems.value" border size="small">
           <el-table-column prop="allergenName" label="待核过敏原" />
+          <el-table-column label="类型" width="90"><template #default="{ row }">{{ allergyTypeLabel(row.allergyType) }}</template></el-table-column>
           <el-table-column prop="reaction" label="反应" />
+          <el-table-column label="严重度" width="90"><template #default="{ row }">{{ allergySeverityLabel(row.severity) }}</template></el-table-column>
           <el-table-column label="操作" width="180">
             <template #default="{ row }">
-              <el-button size="small" type="success" :disabled="!canReviewAllergy" @click="pickReview(row, 'CONFIRMED')">确认</el-button>
-              <el-button size="small" type="warning" :disabled="!canReviewAllergy" @click="pickReview(row, 'EXCLUDED')">排除</el-button>
+              <el-button size="small" type="success" :loading="reviewLoadingId === row.allergyId" :disabled="!canReviewAllergy || reviewLoading" @click="inlineReview(row, 'CONFIRMED')">确认</el-button>
+              <el-button size="small" type="warning" :loading="reviewLoadingId === row.allergyId" :disabled="!canReviewAllergy || reviewLoading" @click="inlineReview(row, 'EXCLUDED')">排除</el-button>
               <el-button size="small" :disabled="!canReviewAllergy" @click="openUpdate(row)">更正</el-button>
             </template>
           </el-table-column>
@@ -365,7 +392,20 @@ async function loadHistoryPage(page: number) {
           <el-option label="无已知过敏" value="NONE_KNOWN" />
           <el-option label="撤回复核" value="PENDING" />
         </el-select>
-        <el-input v-model="reviewForm.allergyId" placeholder="过敏明细ID" style="width: 180px" />
+        <el-select
+          v-model="reviewForm.allergyId"
+          placeholder="选择过敏明细"
+          clearable
+          :disabled="reviewForm.decision === 'NONE_KNOWN'"
+          style="width: 220px"
+        >
+          <el-option
+            v-for="item in reviewableItems"
+            :key="item.allergyId"
+            :label="`${item.allergenName}（${labelOf(item.status)}）`"
+            :value="item.allergyId"
+          />
+        </el-select>
         <el-input v-model="reviewForm.reason" placeholder="复核说明" style="width: 220px" />
         <el-button
           type="primary"
