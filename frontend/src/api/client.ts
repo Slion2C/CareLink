@@ -128,10 +128,19 @@ export async function apiStream(
   url: string,
   body: unknown,
   onEvent: (event: string, data: unknown) => void,
+  options?: { signal?: AbortSignal },
 ): Promise<void> {
+  const externalSignal = options?.signal
+  if (externalSignal?.aborted) {
+    const error = new Error('Aborted')
+    error.name = 'AbortError'
+    throw error
+  }
   const base = import.meta.env.VITE_API_BASE_URL || '/api/inpatient/v1'
   const token = tokenProvider?.()
   const controller = new AbortController()
+  const onExternalAbort = () => controller.abort()
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true })
   const timer = setTimeout(() => controller.abort(), 120_000)
   try {
     const response = await fetch(`${base}${url}`, {
@@ -184,6 +193,7 @@ export async function apiStream(
     if (buffer.trim()) dispatch(buffer)
   } finally {
     clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
   }
 }
 

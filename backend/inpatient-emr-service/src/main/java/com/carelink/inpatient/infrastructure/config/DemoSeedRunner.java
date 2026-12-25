@@ -104,6 +104,7 @@ public class DemoSeedRunner implements ApplicationRunner {
 
         template("TPL_ADMISSION", "ADMISSION", "标准入院记录");
         template("TPL_FIRST_COURSE", "FIRST_COURSE", "首次病程记录");
+        template("TPL_DAILY_COURSE", "DAILY_COURSE", "日常病程记录");
         template("TPL_DISCHARGE", "DISCHARGE", "出院小结");
         outpatientTemplate("TPL_OUTPATIENT_INITIAL", "OUTPATIENT_INITIAL", "门诊初诊病历");
         outpatientTemplate("TPL_OUTPATIENT_FOLLOWUP", "OUTPATIENT_FOLLOWUP", "门诊复诊病历");

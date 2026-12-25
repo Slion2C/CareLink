@@ -57,29 +57,55 @@ public class AiController {
         var emitter = new org.springframework.web.servlet.mvc.method.annotation.SseEmitter(120_000L);
         var authentication = org.springframework.security.core.context.SecurityContextHolder
                 .getContext().getAuthentication();
+        String traceId = TraceContext.currentTraceId();
+        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        emitter.onCompletion(() -> cancelled.set(true));
+        emitter.onTimeout(() -> cancelled.set(true));
+        emitter.onError(ex -> cancelled.set(true));
         Thread.ofVirtual().start(() -> {
             org.springframework.security.core.context.SecurityContextHolder.getContext()
                     .setAuthentication(authentication);
+            org.slf4j.MDC.put(TraceContext.MDC_TRACE_ID, traceId);
             try {
                 AssistantChatService.ChatReply reply = assistantChat.chat(command, event -> {
+                    if (cancelled.get()) {
+                        return;
+                    }
                     try {
                         emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter
                                 .event().name(event.type()).data(event));
                     } catch (java.io.IOException ex) {
+                        cancelled.set(true);
                         throw new IllegalStateException(ex);
                     }
-                });
-                emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter
-                        .event().name("done").data(reply));
-                emitter.complete();
-            } catch (Exception ex) {
+                }, cancelled::get);
+                if (cancelled.get()) {
+                    return;
+                }
                 try {
                     emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter
-                            .event().name("error").data(java.util.Map.of("message", "助手暂时不可用，请重试")));
-                } catch (Exception ignored) {
+                            .event().name("done").data(reply));
+                } catch (java.io.IOException ex) {
+                    cancelled.set(true);
+                    return;
                 }
                 emitter.complete();
+            } catch (Exception ex) {
+                if (!cancelled.get()) {
+                    try {
+                        emitter.send(org.springframework.web.servlet.mvc.method.annotation.SseEmitter
+                                .event().name("error")
+                                .data(java.util.Map.of("message", "助手暂时不可用，请重试")));
+                    } catch (Exception ignored) {
+                        cancelled.set(true);
+                    }
+                    try {
+                        emitter.complete();
+                    } catch (Exception ignored) {
+                    }
+                }
             } finally {
+                org.slf4j.MDC.remove(TraceContext.MDC_TRACE_ID);
                 org.springframework.security.core.context.SecurityContextHolder.clearContext();
             }
         });
