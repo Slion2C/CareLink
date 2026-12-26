@@ -3,6 +3,7 @@ package com.carelink.inpatient.application.share;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.carelink.inpatient.application.common.NaturalOrder;
+import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.application.config.ConfigModels.BedView;
 import com.carelink.inpatient.application.emr.EmrModels.EmrRecord;
 import com.carelink.inpatient.application.emr.EmrRecordOrdering;
@@ -166,8 +167,8 @@ public class OpenShareService {
         OpenShareRules.assertScope(actor, OpenShareRules.SCOPE_BED_READ);
         long wardKey = OpenShareRules.parseId(wardId, "病区编号");
         flush();
-        WardEntity ward = requireWard(wardKey);
-        OpenShareRules.assertWardAccess(actor, ward);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         if (!ACTIVE.equals(ward.getStatus())) {
             return List.of();
         }
@@ -275,8 +276,8 @@ public class OpenShareService {
         LocalDate day = OpenShareRules.dateOrToday(date, clock);
         String shift = OpenShareRules.optionalOneOf(shiftCode, OpenShareRules.SHIFTS, "班次");
         flush();
-        WardEntity ward = requireWard(wardKey);
-        OpenShareRules.assertWardAccess(actor, ward);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         LambdaQueryWrapper<NurseWorkloadDailyEntity> query = new LambdaQueryWrapper<NurseWorkloadDailyEntity>()
                 .eq(NurseWorkloadDailyEntity::getWardId, wardKey)
                 .eq(NurseWorkloadDailyEntity::getStatDate, day);
@@ -424,23 +425,12 @@ public class OpenShareService {
         return encounter;
     }
 
-    private WardEntity requireWard(long wardId) {
-        WardEntity ward = wardMapper.selectById(wardId);
-        if (ward == null) {
-            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
-        }
-        return ward;
-    }
-
     private void assertEncounterWard(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         if (encounter.getWardId() == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
-        WardEntity ward = wardMapper.selectById(encounter.getWardId());
-        if (ward == null) {
-            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
-        }
-        OpenShareRules.assertWardAccess(actor, ward);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, encounter.getWardId());
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
     }
 
     private void requireActiveCareLevel(long careLevelId) {

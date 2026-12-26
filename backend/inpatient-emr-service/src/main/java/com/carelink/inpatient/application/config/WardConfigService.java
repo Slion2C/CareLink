@@ -3,6 +3,7 @@ package com.carelink.inpatient.application.config;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.bed.BedModels;
 import com.carelink.inpatient.application.common.DisplayNameResolver;
+import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.application.common.NaturalOrder;
 import com.carelink.inpatient.application.config.ConfigModels.BedLayoutCommand;
 import com.carelink.inpatient.application.config.ConfigModels.BedLayoutView;
@@ -124,7 +125,7 @@ public class WardConfigService {
         return idempotencyGuard.execute(actor.userId(), "I-14:" + id, idempotencyKey, ConfigChecks.canonical(objectMapper, command),
                 () -> {
                     requireDepartment(command);
-                    WardEntity entity = requireWard(id);
+                    WardEntity entity = WardAccessGuard.requireWard(wardMapper, id);
                     ensureWardCode(command.wardCode(), id);
                     return write(() -> updateWard(actor, entity, command));
                 });
@@ -143,9 +144,7 @@ public class WardConfigService {
     public List<BedView> listBeds(String wardId, String status, String roomTypeId, String bedType) {
         ActorContext.requireStaff();
         long id = ConfigChecks.requiredId(wardId, "病区编号");
-        if (wardMapper.selectById(id) == null) {
-            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
-        }
+        WardAccessGuard.requireWard(wardMapper, id);
         Long typeFilter = roomTypeId == null || roomTypeId.isBlank() ? null : ConfigChecks.requiredId(roomTypeId, "房型编号");
         Map<Long, RoomEntity> rooms = roomsOf(id);
         Map<Long, RoomTypeEntity> types = roomTypes(rooms.values());
@@ -216,7 +215,7 @@ public class WardConfigService {
 
     private LayoutPlan prepareLayout(AuthenticatedActor actor, long wardId, WardLayoutCommand command) {
         sqlSession.clearCache();
-        WardEntity ward = requireWard(wardId);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardId);
         if (command == null || command.rooms() == null) {
             throw new DomainExceptions.ValidationException("病房布局不能为空");
         }
@@ -551,14 +550,6 @@ public class WardConfigService {
             }
         }
         return found;
-    }
-
-    private WardEntity requireWard(long id) {
-        WardEntity ward = wardMapper.selectById(id);
-        if (ward == null) {
-            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
-        }
-        return ward;
     }
 
     private WardView toWard(WardEntity entity) {

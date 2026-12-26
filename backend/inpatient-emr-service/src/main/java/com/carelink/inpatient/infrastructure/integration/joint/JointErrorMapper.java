@@ -36,7 +36,7 @@ public final class JointErrorMapper {
         if (status == 409) {
             return new DomainExceptions.IdempotencyConflictException(text(message, "外部服务幂等冲突"));
         }
-        return new DomainExceptions.ExternalServiceException(text(message, "外部服务调用失败 HTTP " + status));
+        return new DomainExceptions.ExternalServiceException(text(message, "外部服务暂时不可用，请稍后重试"));
     }
 
     public static RuntimeException fromBusinessCode(int code, String message) {
@@ -53,7 +53,7 @@ public final class JointErrorMapper {
         if (mapped == 409) {
             return new DomainExceptions.IdempotencyConflictException(text(message, "外部服务幂等冲突"));
         }
-        return new DomainExceptions.ExternalServiceException(text(message, "外部服务业务失败 code=" + code));
+        return new DomainExceptions.ExternalServiceException(text(message, "外部服务处理失败，请稍后重试"));
     }
 
     /**

@@ -316,10 +316,10 @@ public class DemoFullScenarioSeeder {
         long app1 = upsertApplication(1, "ZYSQ-DEMO-001", 10001L, "INTERNAL", "J18.9", "社区获得性肺炎",
                 "社区获得性肺炎收住院治疗", "NORMAL", "STABLE", "EMPLOYEE_MI", "ADMITTED",
                 shanghaiAt(today.minusDays(2), 8, 30), shanghaiAt(today.minusDays(2), 8, 50), null, null, null, null, now);
-        long app2 = upsertApplication(2, "ZYSQ-DEMO-002", 10002L, "INTERNAL", "R50.9", "发热待查",
+        long app2 = upsertApplication(2, "ZYSQ-DEMO-002", 10006L, "INTERNAL", "R50.9", "发热待查",
                 "发热伴咳嗽待查，申请住院进一步评估", "URGENT", "STABLE", null, "SUBMITTED",
                 DemoSeedTimes.pastCapped(shanghaiAt(today, 7, 30), now, 50), null, null, null, null, null, now);
-        upsertApplication(3, "ZYSQ-DEMO-003", 10005L, "INTERNAL", "J44.1", "慢性阻塞性肺疾病急性加重",
+        upsertApplication(3, "ZYSQ-DEMO-003", 10007L, "INTERNAL", "J44.1", "慢性阻塞性肺疾病急性加重",
                 "慢阻肺急性加重，拟住院治疗", "NORMAL", "SERIOUS", "RESIDENT_MI", "DRAFT",
                 null, null, null, null, null, null, now);
         long app4 = upsertApplication(4, "ZYSQ-DEMO-004", 10002L, "INTERNAL", "J18.9", "社区获得性肺炎",
@@ -664,7 +664,8 @@ public class DemoFullScenarioSeeder {
     private void seedOrders(LocalDate today, LocalDateTime now) {
         Long e1 = seedEncounterId(1, "IP-DEMO-001");
         Long e2 = seedEncounterId(2, "IP-DEMO-002");
-        if (e1 == null || e2 == null) {
+        Long wardId = queryId("SELECT id FROM ward WHERE ward_code = ?", "W01");
+        if (e1 == null || e2 == null || wardId == null) {
             return;
         }
         BigDecimal nsPrice = new BigDecimal("5.00");
@@ -742,8 +743,14 @@ public class DemoFullScenarioSeeder {
         );
         upsertOrderItem(consultOrder, "CONSULT-CARDIO", "CONSULT", "心内科会诊",
                 BigDecimal.ONE, "次", new BigDecimal("50.00"), null, null, null, null, null, 0, 0, null, "ACTIVE", null, now);
-        upsertOrderItem(consultOrder, "NURSING-CARE-1", "NURSING", "一级护理常规",
+        long nursingCareItem = upsertOrderItem(consultOrder, "NURSING-CARE-1", "NURSING", "一级护理常规",
                 BigDecimal.ONE, "日", new BigDecimal("80.00"), null, null, "QD", null, 3, 0, 0, null, "ACTIVE", null, now);
+        LocalDateTime carePlannedAt = DemoSeedTimes.futureToday(shanghaiAt(today, 9, 0), now, 30, 40);
+        long carePlan = upsertPlan(consultOrder, nursingCareItem, today, carePlannedAt,
+                1, "QD", BigDecimal.ONE, "TASK_CREATED", now);
+        upsertNursingTask(carePlan, e1, wardId, "NURSING_CARE", "一级护理常规",
+                "按医嘱执行一级护理常规", 4012L, "DAY", carePlannedAt, "ASSIGNED",
+                null, null, null, null, 0, new BigDecimal("1.00"), now);
 
         // 周过敏（住院号序号 2，青霉素过敏）：待校对阿莫西林 + 安全用药 ACTIVE 医嘱
         // 过敏单必须带 startTime：为空时校对先报「开始时间不能为空」，掩盖过敏拦截演示。
@@ -760,8 +767,28 @@ public class DemoFullScenarioSeeder {
                 now.minusDays(1), now.minusDays(1), null, null, null,
                 now.minusDays(1).plusMinutes(30), DEMO_NURSE_ID, null, null, null, null, null, now
         );
-        upsertOrderItem(safeOrder, "DRUG-IPRA-2ML", "DRUG", "吸入用异丙托溴铵溶液 2ml",
+        long ipraItem = upsertOrderItem(safeOrder, "DRUG-IPRA-2ML", "DRUG", "吸入用异丙托溴铵溶液 2ml",
                 BigDecimal.ONE, "支", new BigDecimal("15.00"), "2ml", "ml", "TID", "INHALE", 3, 0, 0, null, "ACTIVE", null, now);
+        LocalDateTime ipraFirstPlannedAt = DemoSeedTimes.pastToday(shanghaiAt(today, 8, 0), now, 120, 5);
+        LocalDateTime ipraSecondPlannedAt = DemoSeedTimes.futureToday(shanghaiAt(today, 12, 30), now, 20, 30);
+        LocalDateTime ipraThirdPlannedAt = DemoSeedTimes.futureToday(shanghaiAt(today, 18, 0), now, 45, 15);
+        long ipraPlan1 = upsertPlan(safeOrder, ipraItem, today, ipraFirstPlannedAt,
+                1, "TID", BigDecimal.ONE, "EXECUTED", now);
+        long ipraPlan2 = upsertPlan(safeOrder, ipraItem, today, ipraSecondPlannedAt,
+                2, "TID", BigDecimal.ONE, "TASK_CREATED", now);
+        long ipraPlan3 = upsertPlan(safeOrder, ipraItem, today, ipraThirdPlannedAt,
+                3, "TID", BigDecimal.ONE, "TASK_CREATED", now);
+        upsertNursingTask(ipraPlan1, e2, wardId, "MEDICATION", "雾化吸入给药：吸入用异丙托溴铵溶液 2ml",
+                "按医嘱雾化吸入给药", 4012L, "DAY", ipraFirstPlannedAt, "COMPLETED",
+                DemoSeedTimes.earlier(ipraFirstPlannedAt.plusMinutes(5), now),
+                DemoSeedTimes.earlier(ipraFirstPlannedAt.plusMinutes(15), now),
+                "已完成雾化吸入给药", null, 0, new BigDecimal("1.20"), now);
+        upsertNursingTask(ipraPlan2, e2, wardId, "MEDICATION", "雾化吸入给药：吸入用异丙托溴铵溶液 2ml",
+                "按医嘱雾化吸入给药", 4012L, "DAY", ipraSecondPlannedAt, "ASSIGNED",
+                null, null, null, null, 0, new BigDecimal("1.20"), now);
+        upsertNursingTask(ipraPlan3, e2, wardId, "MEDICATION", "雾化吸入给药：吸入用异丙托溴铵溶液 2ml",
+                "按医嘱雾化吸入给药", null, "DAY", ipraThirdPlannedAt, "PENDING",
+                null, null, null, null, 0, new BigDecimal("1.20"), now);
     }
 
     private long upsertOrder(
@@ -876,7 +903,7 @@ public class DemoFullScenarioSeeder {
                 new Object[]{orderId, itemCode}, values);
     }
 
-    private void upsertPlan(
+    private long upsertPlan(
             long orderId,
             long orderItemId,
             LocalDate planDate,
@@ -906,7 +933,7 @@ public class DemoFullScenarioSeeder {
                 "updated_at", now,
                 "version", 0
         );
-        upsert("order_execution_plan",
+        return upsert("order_execution_plan",
                 "order_item_id = ? AND plan_date = ? AND sequence_no = ?",
                 new Object[]{orderItemId, planDate, sequenceNo}, values);
     }
@@ -1172,7 +1199,7 @@ public class DemoFullScenarioSeeder {
                 "PENDING_SIGN", "ATTENDING_REVIEW", "ON_TIME",
                 "首次病程记录 8 小时内完成", shanghaiAt(today.minusDays(4), 19, 0),
                 null, null, null, null,
-                "PENDING_SIGN", List.of(
+                "DRAFT", List.of(
                         new DemoSection("chiefComplaint", "病例特点",
                                 "中年男性，急性起病，发作性胸痛 1 天，心肌酶升高，心电图提示 ST-T 改变。"),
                         new DemoSection("diagnosis", "初步诊断", "非ST段抬高型急性冠脉综合征"),
@@ -1221,7 +1248,8 @@ public class DemoFullScenarioSeeder {
                                 "患者今日诉胸痛明显缓解，生命体征平稳。"),
                         new DemoSection("diagnosis", "目前诊断", "非ST段抬高型急性冠脉综合征"),
                         new DemoSection("treatmentPlan", "处理计划",
-                                "继续当前治疗方案，择期行冠脉评估。")
+                                "继续当前治疗方案，择期行冠脉评估。"),
+                        new DemoSection("auxiliaryExam", "辅助检查与诊断依据", "")
                 ), now
         );
 

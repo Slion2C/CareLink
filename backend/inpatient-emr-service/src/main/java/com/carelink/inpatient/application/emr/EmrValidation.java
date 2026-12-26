@@ -99,10 +99,37 @@ public final class EmrValidation {
             }
             String code = node.path("code").asText("");
             if (EmrDocuments.contentOf(sections, code).isBlank()) {
-                String title = node.path("title").asText(code);
+                String title = resolveSectionTitle(node, code);
                 issues.add(issue(EmrRules.BLOCKING, "MISSING_REQUIRED_SECTION", code, "必填章节未填写：" + title));
             }
         }
+    }
+
+    private static String resolveSectionTitle(JsonNode node, String code) {
+        String rawTitle = node == null ? "" : node.path("title").asText("").trim();
+        String normalizedCode = code == null ? "" : code.trim();
+        boolean hasChinese = rawTitle.matches(".*[\\u4e00-\\u9fa5].*");
+        boolean englishIdentifier = rawTitle.matches("[A-Za-z][A-Za-z0-9_]*");
+        if (!rawTitle.isEmpty() && !rawTitle.equals(normalizedCode)
+                && (hasChinese || !englishIdentifier)) {
+            return rawTitle;
+        }
+        return switch (normalizedCode) {
+            case "chiefComplaint" -> "主诉";
+            case "presentIllness" -> "现病史";
+            case "pastHistory" -> "既往史";
+            case "physicalExam" -> "体格检查";
+            case "diagnosis", "initialDiagnosis" -> "初步诊断";
+            case "admissionDiagnosis" -> "入院诊断";
+            case "dischargeDiagnosis" -> "出院诊断";
+            case "treatmentPlan" -> "处理计划";
+            case "auxiliaryExam" -> "辅助检查";
+            case "allergyHistory" -> "过敏史";
+            case "diagnosticBasis" -> "诊断依据";
+            case "qcSupplement" -> "质控补充说明";
+            case "note" -> "病程记录";
+            default -> "病历章节";
+        };
     }
 
     private void checkAllergy(

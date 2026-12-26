@@ -57,10 +57,10 @@ public final class DischargeRules {
 
     public static void requireDateRange(LocalDate fromDate, LocalDate toDate) {
         if (fromDate == null || toDate == null) {
-            throw new DomainExceptions.ValidationException("fromDate 与 toDate 不能为空");
+            throw new DomainExceptions.ValidationException("计费开始日期与结束日期不能为空");
         }
         if (fromDate.isAfter(toDate)) {
-            throw new DomainExceptions.ValidationException("fromDate 不能晚于 toDate");
+            throw new DomainExceptions.ValidationException("开始日期不能晚于结束日期");
         }
     }
 
@@ -152,7 +152,7 @@ public final class DischargeRules {
         }
         if ("AGAINST_ADVICE".equals(type)
                 && (consentDocRef == null || consentDocRef.isBlank())) {
-            throw new DomainExceptions.ValidationException("自动离院必须提供告知书签字引用（consentDocRef）");
+            throw new DomainExceptions.ValidationException("自动离院必须提供告知书签字凭证");
         }
         if (consentDocRef != null && consentDocRef.trim().length() > 128) {
             throw new DomainExceptions.ValidationException("告知书签字引用长度不能超过 128");

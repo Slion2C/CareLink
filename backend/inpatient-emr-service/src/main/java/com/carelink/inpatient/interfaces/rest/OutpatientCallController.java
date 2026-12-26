@@ -1,9 +1,10 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallDto;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallQueueDto;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCheckInDto;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.RegistrationSummaryDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallService;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.OutpatientCallQueueView;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.OutpatientCallView;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.OutpatientCheckInView;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,7 +29,7 @@ public class OutpatientCallController {
     }
 
     @PostMapping("/{registrationId}/check-in")
-    public ApiResponse<OutpatientCheckInView> checkIn(
+    public ApiResponse<OutpatientCheckInDto> checkIn(
             @PathVariable String registrationId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
@@ -36,21 +37,21 @@ public class OutpatientCallController {
     }
 
     @GetMapping("/call-queue")
-    public ApiResponse<OutpatientCallQueueView> callQueue(
+    public ApiResponse<OutpatientCallQueueDto> callQueue(
             @RequestParam(required = false) String visitDate
     ) {
         return ok(calls.getCallQueue(visitDate));
     }
 
     @GetMapping("/by-patient")
-    public ApiResponse<com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.RegistrationSummary> byPatient(
+    public ApiResponse<RegistrationSummaryDto> byPatient(
             @RequestParam String patientId
     ) {
         return ok(calls.findTodayRegistrationByPatient(patientId));
     }
 
     @PostMapping("/call-next")
-    public ApiResponse<OutpatientCallView> callNext(
+    public ApiResponse<OutpatientCallDto> callNext(
             @RequestParam(required = false) String visitDate,
             @RequestBody(required = false) CallNextRequest body,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
@@ -60,7 +61,7 @@ public class OutpatientCallController {
     }
 
     @PostMapping("/{registrationId}/call")
-    public ApiResponse<OutpatientCallView> call(
+    public ApiResponse<OutpatientCallDto> call(
             @PathVariable String registrationId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
@@ -68,7 +69,7 @@ public class OutpatientCallController {
     }
 
     @PostMapping("/{registrationId}/skip")
-    public ApiResponse<OutpatientCallView> skip(
+    public ApiResponse<OutpatientCallDto> skip(
             @PathVariable String registrationId,
             @RequestBody(required = false) SkipRequest body,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
@@ -78,7 +79,7 @@ public class OutpatientCallController {
 
     /** N-07 过号恢复：回到候诊队列尾部（新排队号），恢复后可叫号。 */
     @PostMapping("/{registrationId}/restore-skipped")
-    public ApiResponse<OutpatientCallView> restoreSkipped(
+    public ApiResponse<OutpatientCallDto> restoreSkipped(
             @PathVariable String registrationId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
@@ -87,7 +88,7 @@ public class OutpatientCallController {
 
     /** N-08 确认到诊：落库保存到诊时刻，重登录恢复。 */
     @PostMapping("/{registrationId}/confirm-arrival")
-    public ApiResponse<OutpatientCallView> confirmArrival(
+    public ApiResponse<OutpatientCallDto> confirmArrival(
             @PathVariable String registrationId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
@@ -95,7 +96,7 @@ public class OutpatientCallController {
     }
 
     @PostMapping("/{registrationId}/complete")
-    public ApiResponse<OutpatientCallView> complete(
+    public ApiResponse<OutpatientCallDto> complete(
             @PathVariable String registrationId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {

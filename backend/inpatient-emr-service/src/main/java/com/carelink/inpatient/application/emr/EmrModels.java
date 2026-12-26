@@ -202,10 +202,21 @@ public final class EmrModels {
     }
 
     public record EmrTimelineItem(
-            EmrRecord record, int latestVersionNo, List<EmrSection> sections
+            EmrRecord record,
+            int latestVersionNo,
+            List<EmrSection> sections,
+            int unresolvedConflictCount,
+            List<String> unresolvedConflictSummaries
     ) {
         public EmrTimelineItem {
             sections = sections == null ? List.of() : List.copyOf(sections);
+            unresolvedConflictCount = Math.max(0, unresolvedConflictCount);
+            unresolvedConflictSummaries = unresolvedConflictSummaries == null
+                    ? List.of() : List.copyOf(unresolvedConflictSummaries);
+        }
+
+        public EmrTimelineItem(EmrRecord record, int latestVersionNo, List<EmrSection> sections) {
+            this(record, latestVersionNo, sections, 0, List.of());
         }
     }
 

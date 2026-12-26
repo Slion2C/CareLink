@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.exam;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.config.PersistenceFailures;
 import com.carelink.inpatient.application.exam.ExamModels.ExamExecutionRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
@@ -103,7 +104,7 @@ public class InpatientExamExecutionService {
         if (!actor.isStaff() || !actor.hasScope(SCOPE_SHEN_EXAM_WRITE)) {
             throw new DomainExceptions.AccessDeniedForResourceException("缺少内部服务 scope");
         }
-        long id = parseId(planId);
+        long id = ClinicalIds.parseId(planId, "执行计划编号");
         String examState = validate(command);
         String body = canonical(command);
         return idempotencyGuard.execute(actor.userId(), "SH-EXAM-05-INPATIENT:" + id, idempotencyKey, body,
@@ -214,17 +215,6 @@ public class InpatientExamExecutionService {
             throw new DomainExceptions.ValidationException("examState 必须为 ASSIGNED、EXECUTING 或 DONE");
         }
         return examState;
-    }
-
-    private static long parseId(String raw) {
-        if (raw == null || raw.isBlank()) {
-            throw new DomainExceptions.ValidationException("执行计划编号不能为空");
-        }
-        try {
-            return Long.parseLong(raw.trim());
-        } catch (NumberFormatException ex) {
-            throw new DomainExceptions.ValidationException("执行计划编号格式错误");
-        }
     }
 
     private static Long actorId(AuthenticatedActor actor) {

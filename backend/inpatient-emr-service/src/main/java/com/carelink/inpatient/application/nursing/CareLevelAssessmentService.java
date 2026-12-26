@@ -429,7 +429,7 @@ public class CareLevelAssessmentService {
         }
         String stage = raw.trim().toUpperCase(Locale.ROOT);
         if (!STAGES.contains(stage)) {
-            throw new DomainExceptions.ValidationException("病情分期只能为 EARLY/PROGRESSIVE/LATE");
+            throw new DomainExceptions.ValidationException("请选择有效的病情分期（初期、进展期或晚期）");
         }
         return stage;
     }

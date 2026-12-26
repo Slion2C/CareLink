@@ -1,13 +1,14 @@
 package com.carelink.inpatient.application.outpatient;
 
 import com.carelink.inpatient.application.common.DisplayNameResolver;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallDto;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallQueueDto;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCheckInDto;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.RegistrationSummaryDto;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.OutpatientCallQueueView;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.OutpatientCallView;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.OutpatientCheckInView;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
@@ -82,104 +83,112 @@ public class OutpatientCallService {
         this(outpatientPort, staffPort, idempotencyGuard, clock, null, null, null, null);
     }
 
-    public OutpatientCheckInView checkIn(String registrationId, String idempotencyKey) {
+    public OutpatientCheckInDto checkIn(String registrationId, String idempotencyKey) {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
         String body = canonical("N-01", doctorId, registrationId == null ? "" : registrationId.trim());
-        OutpatientCheckInView view = idempotencyGuard.execute(actor.userId(), "N-01", idempotencyKey, body, () -> {
-            String regId = required(registrationId, "挂号单编号");
-            requireRegistrationEligibility(regId, doctorId);
-            return outpatientPort.checkIn(regId, doctorId, idempotencyKey);
-        });
+        OutpatientCheckInDto view = OutpatientCheckInDto.from(idempotencyGuard.execute(
+                actor.userId(), "N-01", idempotencyKey, body, () -> {
+                    String regId = required(registrationId, "挂号单编号");
+                    requireRegistrationEligibility(regId, doctorId);
+                    return outpatientPort.checkIn(regId, doctorId, idempotencyKey);
+                }));
         return withPatientName(view);
     }
 
-    public OutpatientCallQueueView getCallQueue(String visitDate) {
+    public OutpatientCallQueueDto getCallQueue(String visitDate) {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
         LocalDate date = parseVisitDate(visitDate);
         staffPort.requireAnyOutpatientDoctor(doctorId);
-        return withPatientNames(outpatientPort.getCallQueue(doctorId, date));
+        return withPatientNames(OutpatientCallQueueDto.from(outpatientPort.getCallQueue(doctorId, date)));
     }
 
-    public OutpatientPort.RegistrationSummary findTodayRegistrationByPatient(String patientId) {
-        return outpatientPort.findTodayRegistrationByPatient(patientId);
+    public RegistrationSummaryDto findTodayRegistrationByPatient(String patientId) {
+        return RegistrationSummaryDto.from(outpatientPort.findTodayRegistrationByPatient(patientId));
     }
 
-    public OutpatientCallView callNext(String visitDate, String idempotencyKey) {
+    public OutpatientCallDto callNext(String visitDate, String idempotencyKey) {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
         String rawDate = visitDate == null ? "" : visitDate.trim();
         String body = canonical("N-03", doctorId, rawDate);
-        return withPatientName(idempotencyGuard.execute(actor.userId(), "N-03", idempotencyKey, body, () -> {
-            LocalDate date = parseVisitDate(visitDate);
-            staffPort.requireAnyOutpatientDoctor(doctorId);
-            return outpatientPort.callNext(doctorId, date, idempotencyKey);
-        }));
+        return withPatientName(OutpatientCallDto.from(idempotencyGuard.execute(
+                actor.userId(), "N-03", idempotencyKey, body, () -> {
+                    LocalDate date = parseVisitDate(visitDate);
+                    staffPort.requireAnyOutpatientDoctor(doctorId);
+                    return outpatientPort.callNext(doctorId, date, idempotencyKey);
+                })));
     }
 
-    public OutpatientCallView callPatient(String registrationId, String idempotencyKey) {
+    public OutpatientCallDto callPatient(String registrationId, String idempotencyKey) {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
         String body = canonical("N-04", doctorId, registrationId == null ? "" : registrationId.trim());
-        return withPatientName(idempotencyGuard.execute(actor.userId(), "N-04", idempotencyKey, body, () -> {
-            String regId = required(registrationId, "挂号单编号");
-            requireRegistrationEligibility(regId, doctorId);
-            return outpatientPort.callPatient(regId, doctorId, idempotencyKey);
-        }));
+        return withPatientName(OutpatientCallDto.from(idempotencyGuard.execute(
+                actor.userId(), "N-04", idempotencyKey, body, () -> {
+                    String regId = required(registrationId, "挂号单编号");
+                    requireRegistrationEligibility(regId, doctorId);
+                    return outpatientPort.callPatient(regId, doctorId, idempotencyKey);
+                })));
     }
 
-    public OutpatientCallView skipPatient(String registrationId, String reason, String idempotencyKey) {
+    public OutpatientCallDto skipPatient(String registrationId, String reason, String idempotencyKey) {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
         String rawReason = reason == null ? "" : reason.trim();
         String body = canonical("N-05", doctorId,
                 registrationId == null ? "" : registrationId.trim(), rawReason);
-        return withPatientName(idempotencyGuard.execute(actor.userId(), "N-05", idempotencyKey, body, () -> {
-            String regId = required(registrationId, "挂号单编号");
-            requireRegistrationEligibility(regId, doctorId);
-            return outpatientPort.skipPatient(regId, doctorId, rawReason.isEmpty() ? null : rawReason, idempotencyKey);
-        }));
+        return withPatientName(OutpatientCallDto.from(idempotencyGuard.execute(
+                actor.userId(), "N-05", idempotencyKey, body, () -> {
+                    String regId = required(registrationId, "挂号单编号");
+                    requireRegistrationEligibility(regId, doctorId);
+                    return outpatientPort.skipPatient(
+                            regId, doctorId, rawReason.isEmpty() ? null : rawReason, idempotencyKey);
+                })));
     }
 
     /** N-07 过号恢复：SKIPPED 回到候诊队列尾部，恢复后可叫号/重呼。 */
-    public OutpatientCallView restoreSkipped(String registrationId, String idempotencyKey) {
+    public OutpatientCallDto restoreSkipped(String registrationId, String idempotencyKey) {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
         String body = canonical("N-07", doctorId, registrationId == null ? "" : registrationId.trim());
-        return withPatientName(idempotencyGuard.execute(actor.userId(), "N-07", idempotencyKey, body, () -> {
-            String regId = required(registrationId, "挂号单编号");
-            requireRegistrationEligibility(regId, doctorId);
-            return outpatientPort.restoreSkipped(regId, doctorId, idempotencyKey);
-        }));
+        return withPatientName(OutpatientCallDto.from(idempotencyGuard.execute(
+                actor.userId(), "N-07", idempotencyKey, body, () -> {
+                    String regId = required(registrationId, "挂号单编号");
+                    requireRegistrationEligibility(regId, doctorId);
+                    return outpatientPort.restoreSkipped(regId, doctorId, idempotencyKey);
+                })));
     }
 
     /** N-08 确认到诊：落本地队列表，重登录经队列恢复当前叫号与到诊状态。 */
-    public OutpatientCallView confirmArrival(String registrationId, String idempotencyKey) {
+    public OutpatientCallDto confirmArrival(String registrationId, String idempotencyKey) {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
         String body = canonical("N-08", doctorId, registrationId == null ? "" : registrationId.trim());
-        return withPatientName(idempotencyGuard.execute(actor.userId(), "N-08", idempotencyKey, body, () -> {
-            String regId = required(registrationId, "挂号单编号");
-            requireRegistrationEligibility(regId, doctorId);
-            return outpatientPort.confirmArrival(regId, doctorId, idempotencyKey);
-        }));
+        return withPatientName(OutpatientCallDto.from(idempotencyGuard.execute(
+                actor.userId(), "N-08", idempotencyKey, body, () -> {
+                    String regId = required(registrationId, "挂号单编号");
+                    requireRegistrationEligibility(regId, doctorId);
+                    return outpatientPort.confirmArrival(regId, doctorId, idempotencyKey);
+                })));
     }
 
     /** N-06 完成接诊：置 VISITED 释放叫号位（joint 同步 R021，失败降级不阻断）。 */
-    public OutpatientCallView completeVisit(String registrationId, String idempotencyKey) {
+    public OutpatientCallDto completeVisit(String registrationId, String idempotencyKey) {
         AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
         String body = canonical("N-06", doctorId, registrationId == null ? "" : registrationId.trim());
-        return withPatientName(idempotencyGuard.execute(actor.userId(), "N-06", idempotencyKey, body, () -> {
-            String regId = required(registrationId, "挂号单编号");
-            requireRegistrationEligibility(regId, doctorId);
-            return outpatientPort.completeVisit(regId, doctorId, idempotencyKey);
-        }));
+        return withPatientName(OutpatientCallDto.from(idempotencyGuard.execute(
+                actor.userId(), "N-06", idempotencyKey, body, () -> {
+                    String regId = required(registrationId, "挂号单编号");
+                    requireRegistrationEligibility(regId, doctorId);
+                    return outpatientPort.completeVisit(regId, doctorId, idempotencyKey);
+                })));
     }
 
     /** 补患者展示姓名（purpose=OUTPATIENT + 挂号单号）；解析失败保留 null，不阻断叫号。 */
-    private OutpatientCallView withPatientName(OutpatientCallView view) {
+    private OutpatientCallDto withPatientName(OutpatientCallDto view) {
         if (view == null || displayNames == null || view.patientName() != null) {
             return view;
         }
@@ -190,7 +199,7 @@ public class OutpatientCallService {
         return name == null ? view : view.withPatientName(name);
     }
 
-    private OutpatientCheckInView withPatientName(OutpatientCheckInView view) {
+    private OutpatientCheckInDto withPatientName(OutpatientCheckInDto view) {
         if (view == null || displayNames == null || view.patientName() != null) {
             return view;
         }
@@ -198,16 +207,14 @@ public class OutpatientCallService {
                 new PatientPort.PatientAccessContext(
                         PatientPort.PatientAccessContext.PURPOSE_OUTPATIENT, null, null,
                         view.registrationId()));
-        return name == null ? view : new OutpatientCheckInView(
-                view.registrationId(), view.patientId(), view.doctorId(), view.departmentId(),
-                view.visitDate(), view.queueNo(), view.status(), view.checkedInAt(), name);
+        return name == null ? view : view.withPatientName(name);
     }
 
-    private OutpatientCallQueueView withPatientNames(OutpatientCallQueueView queue) {
+    private OutpatientCallQueueDto withPatientNames(OutpatientCallQueueDto queue) {
         if (queue == null || displayNames == null) {
             return queue;
         }
-        List<OutpatientCallView> all = new ArrayList<>();
+        List<OutpatientCallDto> all = new ArrayList<>();
         if (queue.currentCall() != null) {
             all.add(queue.currentCall());
         }
@@ -217,14 +224,14 @@ public class OutpatientCallService {
                 PatientPort.PatientAccessContext.PURPOSE_OUTPATIENT,
                 all.stream().map(row -> new PatientPort.PatientBatchItem(
                         row.patientId(), row.registrationId(), null, null)).toList());
-        java.util.function.Function<OutpatientCallView, OutpatientCallView> enrich = row -> {
+        java.util.function.Function<OutpatientCallDto, OutpatientCallDto> enrich = row -> {
             if (row == null || row.patientName() != null) {
                 return row;
             }
             String name = names.get(row.patientId());
             return name == null ? row : row.withPatientName(name);
         };
-        return new OutpatientCallQueueView(
+        return new OutpatientCallQueueDto(
                 queue.doctorId(), queue.visitDate(),
                 enrich.apply(queue.currentCall()),
                 queue.waiting().stream().map(enrich).toList(),

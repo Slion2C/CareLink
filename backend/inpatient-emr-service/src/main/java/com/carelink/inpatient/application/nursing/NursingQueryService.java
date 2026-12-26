@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.nursing;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
 import com.carelink.inpatient.application.nursing.NursingModels.NurseWorkload;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
@@ -79,8 +80,8 @@ public class NursingQueryService {
         int pageSize = NursingRules.size(size);
         sqlSession.flushStatements();
         sqlSession.clearCache();
-        WardEntity ward = requireWard(wardKey);
-        assertWard(actor, ward);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         Long selfNurse = selfOnlyNurseId(actor);
         Long nurse = selfNurse != null ? selfNurse : NursingRules.optionalNurseFilter(nurseId);
         // 后端排序为准：状态权重（逾期→待执行→执行中→已完成沉底）+ 计划时间升序，
@@ -108,8 +109,8 @@ public class NursingQueryService {
         String shift = NursingRules.optionalOneOf(shiftCode, NursingRules.SHIFTS, "班次");
         sqlSession.flushStatements();
         sqlSession.clearCache();
-        WardEntity ward = requireWard(wardKey);
-        assertWard(actor, ward);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         Long selfNurse = selfOnlyNurseId(actor);
         Long actorId = NursingRules.actorId(actor);
         List<NurseWorkload> rows = transactionTemplate.execute(status -> workload.recompute(wardKey, day, shift, actorId));
@@ -165,21 +166,6 @@ public class NursingQueryService {
             query.eq(ExecutionTaskEntity::getAssignedNurseId, nurseId);
         }
         return query;
-    }
-
-    private WardEntity requireWard(long wardId) {
-        WardEntity ward = wardMapper.selectById(wardId);
-        if (ward == null) {
-            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
-        }
-        return ward;
-    }
-
-    private static void assertWard(AuthenticatedActor actor, WardEntity ward) {
-        String id = Long.toString(ward.getId());
-        if (!actor.canAccessWard(id) && !actor.canAccessWard(ward.getWardCode())) {
-            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
-        }
     }
 
     private String nurseName(Long nurseId, Map<Long, String> names) {

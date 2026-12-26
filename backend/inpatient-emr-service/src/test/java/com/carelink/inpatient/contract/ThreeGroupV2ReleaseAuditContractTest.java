@@ -15,8 +15,9 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * AGY Wave 7D-2 三组联合设计 v2.0 全量端点覆盖审计契约测试：
- * 校验沈组 150 个三组联合契约接口（v1.4 120 + Wave 7A~7C 30）+ Wave 5 补充 H-02b = 151 业务端点全部准确注册。
+ * AGY Wave 7D-2 三组联合设计 v2.0 及后续增量全量端点覆盖审计契约测试：
+ * 校验沈组 v2.0 基线 150 个三组联合契约接口（v1.4 120 + Wave 7A~7C 30）+ H-02b = 151 业务端点全部注册，
+ * 并锁定含后续增量（助手/病历时间轴/推荐/护理评估/门诊叫号恢复与到诊/皮试与撤回审签/医生确认与拒接）共 180 个业务端点。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -27,7 +28,7 @@ class ThreeGroupV2ReleaseAuditContractTest {
     private RequestMappingHandlerMapping handlerMapping;
 
     @Test
-    @DisplayName("v2.0 全量业务端点覆盖审计：150 三组契约接口 + H-02b 全部准确注册，Wave 7 全部 30 个增量端点无遗漏")
+    @DisplayName("全量业务端点覆盖审计：v2.0 151 基线 + 增量共 180 个业务端点全部准确注册，Wave 7 全部 30 个增量端点无遗漏")
     void shouldRegisterAllThreeGroupV2BusinessEndpoints() {
         Set<String> businessRoutes = new HashSet<>();
         for (RequestMappingInfo info : handlerMapping.getHandlerMethods().keySet()) {

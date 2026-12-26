@@ -7,6 +7,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
@@ -38,6 +40,7 @@ import java.util.Map;
 @ConditionalOnExpression("'${carelink.integration.mode:local-stub}' == 'local-stub' and '${carelink.local-ai.enabled:false}' == 'true'")
 public class LocalOpenAiCompatibleAiPort implements AiPort {
 
+    private static final Logger log = LoggerFactory.getLogger(LocalOpenAiCompatibleAiPort.class);
     private static final String PROMPT_VERSION = "local-openai-v1";
     private static final ParameterizedTypeReference<ServerSentEvent<String>> SSE_TYPE =
             new ParameterizedTypeReference<>() {
@@ -323,7 +326,7 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
                     }
                     sink.complete();
                 } catch (Exception ex) {
-                    System.err.println("local ai stream failed: " + ex);
+                    log.warn("local ai stream failed: {}", ex.getClass().getSimpleName());
                     sink.error(new DomainExceptions.ExternalServiceException("本地真实 AI 流式请求失败"));
                 }
             });

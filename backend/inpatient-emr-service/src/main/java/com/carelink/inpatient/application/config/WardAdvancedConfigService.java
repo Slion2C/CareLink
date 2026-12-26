@@ -7,6 +7,7 @@ import com.carelink.inpatient.application.config.AdvancedConfigModels.NurseZoneR
 import com.carelink.inpatient.application.config.AdvancedConfigModels.NurseZoneView;
 import com.carelink.inpatient.application.config.AdvancedConfigModels.WardFloorLayoutRequest;
 import com.carelink.inpatient.application.config.AdvancedConfigModels.WardFloorLayoutView;
+import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
@@ -98,8 +99,8 @@ public class WardAdvancedConfigService {
         if (floor != null && floor.length() > 16) {
             throw new DomainExceptions.ValidationException("楼层编码不能超过 16 个字符");
         }
-        WardEntity ward = requireWard(wardKey);
-        assertWardRead(actor, ward);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         flush();
         LambdaQueryWrapper<WardFloorLayoutEntity> query = new LambdaQueryWrapper<WardFloorLayoutEntity>()
                 .eq(WardFloorLayoutEntity::getWardId, wardKey)
@@ -125,7 +126,7 @@ public class WardAdvancedConfigService {
             throw new DomainExceptions.ValidationException("楼层编码不能超过 16 个字符");
         }
         validateFloorLayout(command);
-        WardEntity ward = requireWard(wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
         requireWardWriter(actor, ward);
         return idempotencyGuard.execute(
                 actor.userId(),
@@ -139,8 +140,8 @@ public class WardAdvancedConfigService {
     public List<NurseZoneView> listNurseZones(String wardId) {
         AuthenticatedActor actor = ActorContext.requireStaff();
         long wardKey = ConfigChecks.requiredId(wardId, "病区编号");
-        WardEntity ward = requireWard(wardKey);
-        assertWardRead(actor, ward);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         flush();
         List<NurseZoneEntity> zones = zoneMapper.selectList(new LambdaQueryWrapper<NurseZoneEntity>()
                 .eq(NurseZoneEntity::getWardId, wardKey)
@@ -166,7 +167,7 @@ public class WardAdvancedConfigService {
     public NurseZoneView createNurseZone(String wardId, String idempotencyKey, NurseZoneRequest command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.ADMIN, RoleCode.HEAD_NURSE);
         long wardKey = ConfigChecks.requiredId(wardId, "病区编号");
-        WardEntity ward = requireWard(wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
         requireWardWriter(actor, ward);
         ZoneSpec spec = validateZoneRequest(command);
         return idempotencyGuard.execute(
@@ -192,7 +193,7 @@ public class WardAdvancedConfigService {
         if (existing.getWardId() == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
-        WardEntity ward = requireWard(existing.getWardId());
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, existing.getWardId());
         requireWardWriter(actor, ward);
         return idempotencyGuard.execute(
                 actor.userId(),
@@ -461,14 +462,6 @@ public class WardAdvancedConfigService {
         return value;
     }
 
-    private WardEntity requireWard(long wardId) {
-        WardEntity ward = wardMapper.selectById(wardId);
-        if (ward == null) {
-            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
-        }
-        return ward;
-    }
-
     private WardEntity lockWard(long wardId) {
         WardEntity ward = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getId, wardId)
@@ -479,22 +472,14 @@ public class WardAdvancedConfigService {
         return ward;
     }
 
-    private static void assertWardRead(AuthenticatedActor actor, WardEntity ward) {
-        String id = ConfigChecks.idText(ward.getId());
-        if (!actor.canAccessWard(id) && !actor.canAccessWard(ward.getWardCode())) {
-            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
-        }
-    }
-
     private static void requireWardWriter(AuthenticatedActor actor, WardEntity ward) {
-        if (actor.hasRole(RoleCode.ADMIN)) {
+        if (actor != null && actor.hasRole(RoleCode.ADMIN)) {
             return;
         }
-        String id = ConfigChecks.idText(ward.getId());
-        if (!actor.hasRole(RoleCode.HEAD_NURSE)
-                || (!actor.canAccessWard(id) && !actor.canAccessWard(ward.getWardCode()))) {
+        if (actor == null || !actor.hasRole(RoleCode.HEAD_NURSE)) {
             throw new DomainExceptions.AccessDeniedForResourceException("无权修改该病区高级配置");
         }
+        WardAccessGuard.assertWardAccess(actor, ward, "无权修改该病区高级配置");
     }
 
     private WardFloorLayoutView toLayoutView(WardFloorLayoutEntity row) {

@@ -17,16 +17,20 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.PathwayItemMappe
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.infrastructure.persistence.type.JsonDocumentTypeHandler;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.sql.PreparedStatement;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -47,6 +51,7 @@ public class DemoSeedRunner implements ApplicationRunner {
     private final ClinicalPathwayMapper pathwayMapper;
     private final PathwayItemMapper pathwayItemMapper;
     private final ObjectMapper objectMapper;
+    private final JdbcTemplate jdbcTemplate;
     private final ObjectProvider<DemoSeedRunner> self;
 
     public DemoSeedRunner(
@@ -60,6 +65,7 @@ public class DemoSeedRunner implements ApplicationRunner {
             ClinicalPathwayMapper pathwayMapper,
             PathwayItemMapper pathwayItemMapper,
             ObjectMapper objectMapper,
+            JdbcTemplate jdbcTemplate,
             ObjectProvider<DemoSeedRunner> self
     ) {
         this.enabled = enabled;
@@ -72,6 +78,7 @@ public class DemoSeedRunner implements ApplicationRunner {
         this.pathwayMapper = pathwayMapper;
         this.pathwayItemMapper = pathwayItemMapper;
         this.objectMapper = objectMapper;
+        this.jdbcTemplate = jdbcTemplate;
         this.self = self;
     }
 
@@ -209,54 +216,185 @@ public class DemoSeedRunner implements ApplicationRunner {
         }
     }
 
+    private record TemplateSection(String code, String title, boolean required) {
+    }
+
+    private List<TemplateSection> inpatientTemplateSections(String recordType) {
+        String type = recordType == null ? "" : recordType.trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (type) {
+            case "FIRST_COURSE", "DAILY_COURSE" -> List.of(
+                    new TemplateSection("chiefComplaint", "病情变化", true),
+                    new TemplateSection("presentIllness", "病情变化经过", false),
+                    new TemplateSection("physicalExam", "体格检查", false),
+                    new TemplateSection("diagnosis", "目前诊断", false),
+                    new TemplateSection("treatmentPlan", "处理计划", false)
+            );
+            case "DISCHARGE" -> List.of(
+                    new TemplateSection("chiefComplaint", "入院情况", true),
+                    new TemplateSection("presentIllness", "诊疗经过", false),
+                    new TemplateSection("diagnosis", "出院诊断", false),
+                    new TemplateSection("treatmentPlan", "出院医嘱与随访", false)
+            );
+            default -> List.of(
+                    new TemplateSection("chiefComplaint", "主诉", true),
+                    new TemplateSection("presentIllness", "现病史", false),
+                    new TemplateSection("pastHistory", "既往史", false),
+                    new TemplateSection("physicalExam", "体格检查", false),
+                    new TemplateSection("diagnosis", "初步诊断", false),
+                    new TemplateSection("treatmentPlan", "处理计划", false)
+            );
+        };
+    }
+
+    private List<TemplateSection> outpatientTemplateSections() {
+        return List.of(
+                new TemplateSection("chiefComplaint", "主诉", true),
+                new TemplateSection("presentIllness", "现病史", true),
+                new TemplateSection("pastHistory", "既往史", false),
+                new TemplateSection("physicalExam", "体格检查", false),
+                new TemplateSection("diagnosis", "初步诊断", true),
+                new TemplateSection("treatmentPlan", "处理计划", false)
+        );
+    }
+
+    private String sectionSchemaJson(List<TemplateSection> sections) {
+        ObjectNode schema = objectMapper.createObjectNode();
+        var array = schema.putArray("sections");
+        for (TemplateSection section : sections) {
+            array.addObject()
+                    .put("code", section.code())
+                    .put("title", section.title())
+                    .put("required", section.required());
+        }
+        return schema.toString();
+    }
+
+    private String defaultContentJson(List<TemplateSection> sections) {
+        ObjectNode content = objectMapper.createObjectNode();
+        var array = content.putArray("sections");
+        for (TemplateSection section : sections) {
+            ObjectNode node = array.addObject();
+            node.put("code", section.code());
+            node.put("title", section.title());
+            node.put("content", "");
+            node.putObject("fields");
+        }
+        return content.toString();
+    }
+
+    private boolean schemaNeedsChineseTitleRepair(String raw) {
+        try {
+            JsonNode root = objectMapper.readTree(raw == null ? "" : raw);
+            JsonNode sections = root == null ? null : root.get("sections");
+            if (sections == null || !sections.isArray() || sections.isEmpty()) {
+                return true;
+            }
+            for (JsonNode node : sections) {
+                String sectionCode = node.path("code").asText("");
+                String title = node.path("title").asText("").trim();
+                if (title.isEmpty() || title.equals(sectionCode) || !title.matches(".*[\\u4e00-\\u9fa5].*")) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception ex) {
+            return true;
+        }
+    }
+
+    private boolean defaultContentEmpty(String raw) {
+        if (raw == null) {
+            return true;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || "{}".equals(trimmed)) {
+            return true;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(trimmed);
+            JsonNode sections = root == null ? null : root.get("sections");
+            return sections == null || !sections.isArray() || sections.isEmpty();
+        } catch (Exception ex) {
+            return true;
+        }
+    }
+
+    private void writeTemplateJson(long templateId, String schemaJson, String defaultJson) {
+        jdbcTemplate.update(connection -> {
+            PreparedStatement ps = connection.prepareStatement(
+                    "UPDATE emr_template SET section_schema_json = ?, default_content_json = ? WHERE id = ?");
+            JsonDocumentTypeHandler handler = new JsonDocumentTypeHandler();
+            handler.setNonNullParameter(ps, 1, schemaJson, null);
+            handler.setNonNullParameter(ps, 2, defaultJson, null);
+            ps.setLong(3, templateId);
+            return ps;
+        });
+    }
+
     private void template(String code, String recordType, String name) {
+        List<TemplateSection> sections = inpatientTemplateSections(recordType);
+        String schemaJson = sectionSchemaJson(sections);
+        String defaultJson = defaultContentJson(sections);
         EmrTemplateEntity existing = emrTemplateMapper.selectOne(new LambdaQueryWrapper<EmrTemplateEntity>()
                 .eq(EmrTemplateEntity::getCode, code)
                 .eq(EmrTemplateEntity::getTemplateVersion, "1.0"));
         if (existing != null) {
+            boolean schemaChanged = schemaNeedsChineseTitleRepair(existing.getSectionSchemaJson());
+            boolean defaultChanged = defaultContentEmpty(existing.getDefaultContentJson());
+            if (schemaChanged || defaultChanged) {
+                writeTemplateJson(
+                        existing.getId(),
+                        schemaChanged ? schemaJson : existing.getSectionSchemaJson(),
+                        defaultChanged ? defaultJson : existing.getDefaultContentJson()
+                );
+            }
             return;
         }
-        ObjectNode schema = objectMapper.createObjectNode();
-        schema.putArray("sections").addObject().put("code", "chiefComplaint").put("required", true);
         EmrTemplateEntity entity = new EmrTemplateEntity();
         entity.setVersion(0);
         entity.setCode(code);
         entity.setRecordType(recordType);
         entity.setName(name);
         entity.setTemplateVersion("1.0");
-        entity.setSectionSchemaJson(schema.toString());
-        entity.setDefaultContentJson("{}");
+        entity.setSectionSchemaJson(schemaJson);
+        entity.setDefaultContentJson(defaultJson);
         entity.setStatus("ACTIVE");
         entity.setEffectiveFrom(LocalDate.of(2026, 12, 20));
         emrTemplateMapper.insert(entity);
+        writeTemplateJson(entity.getId(), schemaJson, defaultJson);
     }
 
     private void outpatientTemplate(String code, String recordType, String name) {
+        List<TemplateSection> sections = outpatientTemplateSections();
+        String schemaJson = sectionSchemaJson(sections);
+        String defaultJson = defaultContentJson(sections);
         EmrTemplateEntity existing = emrTemplateMapper.selectOne(new LambdaQueryWrapper<EmrTemplateEntity>()
                 .eq(EmrTemplateEntity::getCode, code)
                 .eq(EmrTemplateEntity::getTemplateVersion, "1.0"));
         if (existing != null) {
+            boolean schemaChanged = schemaNeedsChineseTitleRepair(existing.getSectionSchemaJson());
+            boolean defaultChanged = defaultContentEmpty(existing.getDefaultContentJson());
+            if (schemaChanged || defaultChanged) {
+                writeTemplateJson(
+                        existing.getId(),
+                        schemaChanged ? schemaJson : existing.getSectionSchemaJson(),
+                        defaultChanged ? defaultJson : existing.getDefaultContentJson()
+                );
+            }
             return;
         }
-        ObjectNode schema = objectMapper.createObjectNode();
-        var sections = schema.putArray("sections");
-        sections.addObject().put("code", "chiefComplaint").put("title", "主诉").put("required", true);
-        sections.addObject().put("code", "presentIllness").put("title", "现病史").put("required", true);
-        sections.addObject().put("code", "pastHistory").put("title", "既往史").put("required", false);
-        sections.addObject().put("code", "physicalExam").put("title", "体格检查").put("required", false);
-        sections.addObject().put("code", "diagnosis").put("title", "初步诊断").put("required", true);
-        sections.addObject().put("code", "treatmentPlan").put("title", "处理计划").put("required", false);
         EmrTemplateEntity entity = new EmrTemplateEntity();
         entity.setVersion(0);
         entity.setCode(code);
         entity.setRecordType(recordType);
         entity.setName(name);
         entity.setTemplateVersion("1.0");
-        entity.setSectionSchemaJson(schema.toString());
-        entity.setDefaultContentJson("{}");
+        entity.setSectionSchemaJson(schemaJson);
+        entity.setDefaultContentJson(defaultJson);
         entity.setStatus("ACTIVE");
         entity.setEffectiveFrom(LocalDate.of(2026, 12, 20));
         emrTemplateMapper.insert(entity);
+        writeTemplateJson(entity.getId(), schemaJson, defaultJson);
     }
 
     private void pathway(String code, String name, long departmentId, String diagnosisCode, String diagnosisName, List<PathwayItemEntity> items) {

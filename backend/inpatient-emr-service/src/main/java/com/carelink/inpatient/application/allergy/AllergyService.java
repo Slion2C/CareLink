@@ -13,6 +13,7 @@ import com.carelink.inpatient.application.allergy.AllergyModels.AllergyReviewVie
 import com.carelink.inpatient.application.allergy.AllergyModels.AllergyUpdateRequest;
 import com.carelink.inpatient.application.allergy.AllergyModels.InternalAllergyItem;
 import com.carelink.inpatient.application.allergy.AllergyModels.InternalAllergyView;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
@@ -126,14 +127,14 @@ public class AllergyService {
             String applicationId
     ) {
         AuthenticatedActor actor = ActorContext.requireActor();
-        long pid = parseId(patientId, "患者编号");
+        long pid = ClinicalIds.parsePositiveId(patientId, "患者编号");
         authorizeReadable(actor, patientId, pid, purpose, encounterId, registrationId, applicationId);
         return readProfileView(pid);
     }
 
     public AllergyCreateView create(String patientId, String idempotencyKey, AllergyCreateRequest command) {
         AuthenticatedActor actor = ActorContext.requireActor();
-        long pid = parseId(patientId, "患者编号");
+        long pid = ClinicalIds.parsePositiveId(patientId, "患者编号");
         boolean patient = actor.hasRole(RoleCode.PATIENT);
         String sourceType;
         if (patient) {
@@ -160,7 +161,7 @@ public class AllergyService {
         if (!isDoctor(actor)) {
             throw new DomainExceptions.AccessDeniedForResourceException("仅医生三角色可以复核过敏史");
         }
-        long pid = parseId(patientId, "患者编号");
+        long pid = ClinicalIds.parsePositiveId(patientId, "患者编号");
         verifyStaffAccess(actor, patientId.trim(), command == null ? null : command.purpose(),
                 command == null ? null : command.encounterId(),
                 command == null ? null : command.registrationId(),
@@ -180,8 +181,8 @@ public class AllergyService {
             AllergyUpdateRequest command
     ) {
         AuthenticatedActor actor = ActorContext.requireActor();
-        long pid = parseId(patientId, "患者编号");
-        long aid = parseId(allergyId, "过敏明细编号");
+        long pid = ClinicalIds.parsePositiveId(patientId, "患者编号");
+        long aid = ClinicalIds.parsePositiveId(allergyId, "过敏明细编号");
         boolean patient = actor.hasRole(RoleCode.PATIENT);
         if (patient) {
             requireSelf(actor, patientId.trim());
@@ -214,7 +215,7 @@ public class AllergyService {
         if (!isDoctor(actor)) {
             throw new DomainExceptions.AccessDeniedForResourceException("仅医生三角色可以查询过敏史历史");
         }
-        long pid = parseId(patientId, "患者编号");
+        long pid = ClinicalIds.parsePositiveId(patientId, "患者编号");
         verifyStaffAccess(actor, patientId.trim(), purpose, encounterId, registrationId, applicationId);
         int safePage = page == null ? 1 : page;
         int safeSize = size == null ? 20 : size;
@@ -226,7 +227,7 @@ public class AllergyService {
                 .orderByDesc(AllergyEventEntity::getProfileVersion)
                 .orderByDesc(AllergyEventEntity::getId);
         if (allergyId != null && !allergyId.isBlank()) {
-            query.eq(AllergyEventEntity::getAllergyId, parseId(allergyId, "过敏明细编号"));
+            query.eq(AllergyEventEntity::getAllergyId, ClinicalIds.parsePositiveId(allergyId, "过敏明细编号"));
         }
         Page<AllergyEventEntity> result = eventMapper.selectPage(new Page<>(safePage, safeSize), query);
         List<AllergyEventView> items = result.getRecords().stream().map(this::toEventView).toList();
@@ -238,12 +239,12 @@ public class AllergyService {
         if (!actor.hasScope(SCOPE_SHEN_EMR_READ) && !actor.hasScope(SCOPE_INPATIENT_EMR_READ)) {
             throw new DomainExceptions.AccessDeniedForResourceException("缺少内部服务 scope: " + SCOPE_SHEN_EMR_READ);
         }
-        String trimmedPurpose = required(purpose, "purpose");
+        String trimmedPurpose = ClinicalIds.requiredText(purpose, "purpose");
         if (!INTERNAL_PURPOSES.contains(trimmedPurpose)) {
             throw new DomainExceptions.ValidationException("purpose 必须为 EXAM_DIAGNOSIS 或 PHARMACY_REVIEW");
         }
-        required(registrationId, "registrationId");
-        long pid = parseId(patientId, "患者编号");
+        ClinicalIds.requiredText(registrationId, "registrationId");
+        long pid = ClinicalIds.parsePositiveId(patientId, "患者编号");
         AllergyProfileEntity profile = profileMapper.selectById(pid);
         List<PatientAllergyEntity> confirmed = allergyMapper.selectList(new LambdaQueryWrapper<PatientAllergyEntity>()
                 .eq(PatientAllergyEntity::getPatientId, pid)
@@ -308,7 +309,7 @@ public class AllergyService {
             }
             targetStatus = STATUS_NONE_KNOWN;
         } else {
-            long allergyId = parseId(valid.allergyId(), "过敏明细编号");
+            long allergyId = ClinicalIds.parsePositiveId(valid.allergyId(), "过敏明细编号");
             PatientAllergyEntity row = allergyMapper.selectById(allergyId);
             if (row == null || !Long.valueOf(patientId).equals(row.getPatientId())) {
                 throw new DomainExceptions.ResourceNotFoundException("过敏明细不存在: " + valid.allergyId());
@@ -647,13 +648,13 @@ public class AllergyService {
             String registrationId,
             String applicationId
     ) {
-        String normalizedPurpose = required(purpose, "purpose");
+        String normalizedPurpose = ClinicalIds.requiredText(purpose, "purpose");
         WorkstationGuard.assertAllergyPurposeAllowed(actor, normalizedPurpose);
         PatientAccessContext context;
         switch (normalizedPurpose) {
             case PatientAccessContext.PURPOSE_INPATIENT_RECORD, PatientAccessContext.PURPOSE_NURSING -> {
-                String encText = required(encounterId, "encounterId");
-                long encId = parseId(encText, "住院记录编号");
+                String encText = ClinicalIds.requiredText(encounterId, "encounterId");
+                long encId = ClinicalIds.parsePositiveId(encText, "住院记录编号");
                 InpatientEncounterEntity encounter = encounterMapper.selectById(encId);
                 if (encounter == null) {
                     throw new DomainExceptions.ValidationException("住院记录不存在或编号无效");
@@ -671,12 +672,12 @@ public class AllergyService {
                 context = new PatientAccessContext(normalizedPurpose, null, encText, null);
             }
             case PatientAccessContext.PURPOSE_OUTPATIENT -> {
-                String regText = required(registrationId, "registrationId");
+                String regText = ClinicalIds.requiredText(registrationId, "registrationId");
                 context = new PatientAccessContext(normalizedPurpose, null, null, regText);
             }
             case PatientAccessContext.PURPOSE_INPATIENT_APPLICATION -> {
-                String appText = required(applicationId, "applicationId");
-                long appId = parseId(appText, "住院申请编号");
+                String appText = ClinicalIds.requiredText(applicationId, "applicationId");
+                long appId = ClinicalIds.parsePositiveId(appText, "住院申请编号");
                 InpatientApplicationEntity application = applicationMapper.selectById(appId);
                 if (application == null) {
                     throw new DomainExceptions.ValidationException("住院申请不存在或编号无效");
@@ -769,7 +770,7 @@ public class AllergyService {
             throw new DomainExceptions.ValidationException("过敏记录请求不能为空");
         }
         String allergyType = oneOf(command.allergyType(), ALLERGY_TYPES, "过敏类型");
-        String allergenName = required(command.allergenName(), "过敏原名称");
+        String allergenName = ClinicalIds.requiredText(command.allergenName(), "过敏原名称");
         if (allergenName.length() > 128) {
             throw new DomainExceptions.ValidationException("过敏原名称不能超过 128 字");
         }
@@ -821,7 +822,7 @@ public class AllergyService {
                 ? null : oneOf(command.allergyType(), ALLERGY_TYPES, "过敏类型");
         String allergenName = null;
         if (command.allergenName() != null) {
-            allergenName = required(command.allergenName(), "过敏原名称");
+            allergenName = ClinicalIds.requiredText(command.allergenName(), "过敏原名称");
             if (allergenName.length() > 128) {
                 throw new DomainExceptions.ValidationException("过敏原名称不能超过 128 字");
             }
@@ -867,26 +868,6 @@ public class AllergyService {
         return id == null ? null : Long.toString(id);
     }
 
-    private static long parseId(String raw, String label) {
-        String text = required(raw, label);
-        try {
-            long value = Long.parseLong(text);
-            if (value <= 0) {
-                throw new NumberFormatException("non-positive");
-            }
-            return value;
-        } catch (NumberFormatException ex) {
-            throw new DomainExceptions.ValidationException(label + "格式错误");
-        }
-    }
-
-    private static String required(String value, String label) {
-        if (value == null || value.isBlank()) {
-            throw new DomainExceptions.ValidationException(label + "不能为空");
-        }
-        return value.trim();
-    }
-
     private static String optional(String value) {
         if (value == null || value.isBlank()) {
             return null;
@@ -895,7 +876,7 @@ public class AllergyService {
     }
 
     private static String oneOf(String value, Set<String> allowed, String label) {
-        String text = required(value, label);
+        String text = ClinicalIds.requiredText(value, label);
         if (!allowed.contains(text)) {
             throw new DomainExceptions.ValidationException(label + "不在允许范围内");
         }

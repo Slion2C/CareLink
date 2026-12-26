@@ -4,6 +4,8 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
 import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -15,6 +17,8 @@ import java.util.function.Supplier;
 @Component
 @ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "joint")
 public class JointLiExamAdapter implements LiExamPort {
+
+    private static final Logger log = LoggerFactory.getLogger(JointLiExamAdapter.class);
 
     private final LiInternalFeignClient li;
 
@@ -82,6 +86,9 @@ public class JointLiExamAdapter implements LiExamPort {
                     false,
                     "DISABLED"
             );
+        }
+        if (source.enabled() && source.orderable() == null) {
+            log.warn("LI-CAT 响应缺少 orderable 字段，已按 enabled 回退可开: techId={}", source.medicalTechnologyId());
         }
         if (source.isOrderable()) {
             return new MedicalTechItem(

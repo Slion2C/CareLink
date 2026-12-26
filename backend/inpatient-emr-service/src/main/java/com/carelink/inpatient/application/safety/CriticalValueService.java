@@ -2,6 +2,8 @@ package com.carelink.inpatient.application.safety;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.carelink.inpatient.application.common.ClinicalIds;
+import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.application.config.PersistenceFailures;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.CriticalValueAckRequest;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.CriticalValueAlert;
@@ -127,13 +129,13 @@ public class CriticalValueService {
         AuthenticatedActor actor = ActorContext.requireRole(
                 RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
                 RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER);
-        long wardKey = parseId(wardId, "病区编号");
+        long wardKey = ClinicalIds.parseId(wardId, "病区编号");
         String state = optionalOneOf(status, STATUSES, "危急值状态");
         String source = optionalOneOf(sourceType, SOURCE_TYPES, "危急值来源");
         Long encounterFilter = optionalId(encounterId, "住院记录编号");
         flush();
-        WardEntity ward = requireWard(wardKey);
-        assertWard(actor, ward);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         List<InpatientEncounterEntity> encounters = encounterMapper.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getWardId, wardKey));
@@ -183,7 +185,7 @@ public class CriticalValueService {
 
     public CriticalValueAlert ack(String alertId, String idempotencyKey, CriticalValueAckRequest command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
-        long alertKey = parseId(alertId, "危急值编号");
+        long alertKey = ClinicalIds.parseId(alertId, "危急值编号");
         if (command == null) {
             throw new DomainExceptions.ValidationException("请求体不能为空");
         }
@@ -227,8 +229,8 @@ public class CriticalValueService {
         if (encounter.getWardId() == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
-        WardEntity ward = requireWard(encounter.getWardId());
-        assertWard(actor, ward);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, encounter.getWardId());
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         long doctorId = resolveDoctorId(actor);
         Long wardId = ward.getId();
         Long encounterId = encounter.getId();
@@ -281,7 +283,7 @@ public class CriticalValueService {
         if (!Objects.equals(encounter.getWardId(), wardId)) {
             throw new DomainExceptions.StateConflictException("患者病区已变更，请刷新后重试");
         }
-        assertWard(actor, ward);
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         if (!UNACKED.equals(alert.getStatus())) {
             throw new DomainExceptions.StateConflictException("危急值已签收或已关闭，不能重复签收");
         }
@@ -430,7 +432,7 @@ public class CriticalValueService {
      * wardId 为空时不限病区；返回本次升级的告警数量。通知失败不回滚升级状态。
      */
     public int escalateOverdue(String wardId) {
-        Long wardFilter = wardId == null || wardId.isBlank() ? null : parseId(wardId, "病区编号");
+        Long wardFilter = wardId == null || wardId.isBlank() ? null : ClinicalIds.parseId(wardId, "病区编号");
         LocalDateTime now = utcNow();
         flush();
         LambdaQueryWrapper<CriticalValueAlertEntity> query = new LambdaQueryWrapper<CriticalValueAlertEntity>()
@@ -439,9 +441,7 @@ public class CriticalValueService {
                 .lt(CriticalValueAlertEntity::getDeadlineAt, now)
                 .orderByAsc(CriticalValueAlertEntity::getId);
         if (wardFilter != null) {
-            if (wardMapper.selectById(wardFilter) == null) {
-                throw new DomainExceptions.ResourceNotFoundException("病区不存在");
-            }
+            WardAccessGuard.requireWard(wardMapper, wardFilter);
             List<Long> encounterIds = encounterMapper.selectList(
                     new LambdaQueryWrapper<InpatientEncounterEntity>()
                             .eq(InpatientEncounterEntity::getWardId, wardFilter))
@@ -574,21 +574,6 @@ public class CriticalValueService {
         }
     }
 
-    private WardEntity requireWard(long wardId) {
-        WardEntity ward = wardMapper.selectById(wardId);
-        if (ward == null) {
-            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
-        }
-        return ward;
-    }
-
-    private static void assertWard(AuthenticatedActor actor, WardEntity ward) {
-        String id = Long.toString(ward.getId());
-        if (!actor.canAccessWard(id) && !actor.canAccessWard(ward.getWardCode())) {
-            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
-        }
-    }
-
     /**
      * 危急值展示床号取患者当前床位（encounter.bedId），不用告警行存量快照：
      * 转床/换床后快照床号会串到其他患者（存量串扰）。当前无床位（已出院等）
@@ -669,22 +654,11 @@ public class CriticalValueService {
         }
     }
 
-    private static long parseId(String raw, String label) {
-        if (raw == null || raw.isBlank()) {
-            throw new DomainExceptions.ValidationException(label + "不能为空");
-        }
-        try {
-            return Long.parseLong(raw.trim());
-        } catch (NumberFormatException ex) {
-            throw new DomainExceptions.ValidationException(label + "格式错误");
-        }
-    }
-
     private static Long optionalId(String raw, String label) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        return parseId(raw, label);
+        return ClinicalIds.parseId(raw, label);
     }
 
     private static String optionalOneOf(String raw, Set<String> allowed, String label) {

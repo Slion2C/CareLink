@@ -3,6 +3,7 @@ package com.carelink.inpatient.application.safety;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.common.NaturalOrder;
 import com.carelink.inpatient.application.emr.EmrRecordOrdering;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.HandoverItem;
@@ -110,7 +111,7 @@ public class HandoverService {
         AuthenticatedActor actor = ActorContext.requireRole(
                 RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
                 RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER);
-        long wardKey = parseId(wardId, "病区编号");
+        long wardKey = ClinicalIds.parseId(wardId, "病区编号");
         String shift = shiftOrCurrent(shiftCode);
         LocalDate day = dateOrToday(date);
         flush();
@@ -650,17 +651,6 @@ public class HandoverService {
             return LocalDate.parse(raw.trim());
         } catch (DateTimeParseException ex) {
             throw new DomainExceptions.ValidationException("日期格式必须为 YYYY-MM-DD");
-        }
-    }
-
-    private static long parseId(String raw, String label) {
-        if (raw == null || raw.isBlank()) {
-            throw new DomainExceptions.ValidationException(label + "不能为空");
-        }
-        try {
-            return Long.parseLong(raw.trim());
-        } catch (NumberFormatException ex) {
-            throw new DomainExceptions.ValidationException(label + "格式错误");
         }
     }
 

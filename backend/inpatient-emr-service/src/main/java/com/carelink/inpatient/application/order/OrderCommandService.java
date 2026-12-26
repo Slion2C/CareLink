@@ -718,7 +718,7 @@ public class OrderCommandService {
         }
         if (warning != null && (confirmationReason == null || confirmationReason.isBlank())) {
             throw new DomainExceptions.StateConflictException(
-                    "过敏交叉警告：" + warning + "。如确认校对，请填写确认理由后重试");
+                    "过敏交叉警告：存在中/轻度过敏交叉风险（" + warning + "），如确认继续，请填写确认理由后重试");
         }
     }
 
@@ -1047,7 +1047,7 @@ public class OrderCommandService {
         long itemKey = OrderRules.parseId(itemId, "医嘱明细编号");
         String result = command.result() == null ? "" : command.result().trim().toUpperCase(Locale.ROOT);
         if (!"NEGATIVE".equals(result) && !"POSITIVE".equals(result)) {
-            throw new DomainExceptions.ValidationException("皮试结果只能为 NEGATIVE（阴性）或 POSITIVE（阳性）");
+            throw new DomainExceptions.ValidationException("皮试结果只能选择阴性或阳性");
         }
         return idempotencyGuard.execute(actor.userId(), "D-SKIN:" + id + ":" + itemKey, idempotencyKey, canonical(command), () -> {
             flush();

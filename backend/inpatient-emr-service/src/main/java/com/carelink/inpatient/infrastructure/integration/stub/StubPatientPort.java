@@ -53,6 +53,9 @@ public class StubPatientPort implements PatientPort {
         if (FAIL.equals(patientId)) {
             throw new DomainExceptions.ExternalServiceException("患者访问校验失败");
         }
+        if ("10006".equals(patientId) || "10007".equals(patientId)) {
+            return new AccessCheckResult(true, patientId, "SELF");
+        }
         return new AccessCheckResult(true, patientId, "SELF");
     }
 
@@ -82,7 +85,7 @@ public class StubPatientPort implements PatientPort {
         if (patientId == null || patientId.isBlank()) {
             throw new DomainExceptions.ValidationException("患者编号不能为空");
         }
-        if (FAIL.equals(patientId) || "10004".equals(patientId)) {
+        if (FAIL.equals(patientId)) {
             throw new DomainExceptions.ExternalServiceException("过敏查询失败");
         }
         if (FORBIDDEN.equals(patientId) || "10003".equals(patientId)) {
@@ -94,10 +97,14 @@ public class StubPatientPort implements PatientPort {
                 return local;
             }
         }
+        if ("10004".equals(patientId)) {
+            throw new DomainExceptions.ExternalServiceException("过敏查询失败");
+        }
         if (UNKNOWN.equals(patientId) || "10002".equals(patientId)) {
             return new AllergyProfile("UNKNOWN", List.of());
         }
-        if (NORMAL.equals(patientId) || "10001".equals(patientId)) {
+        if (NORMAL.equals(patientId) || "10001".equals(patientId)
+                || "10006".equals(patientId) || "10007".equals(patientId)) {
             return new AllergyProfile("NONE_KNOWN", List.of());
         }
         if ("10005".equals(patientId)) {
@@ -169,6 +176,12 @@ public class StubPatientPort implements PatientPort {
         }
         if ("10005".equals(patientId)) {
             return new PatientBasic("10005", "PT-10005", "周过敏", "FEMALE", null, null, null, "EMPLOYEE_MI");
+        }
+        if ("10006".equals(patientId)) {
+            return new PatientBasic("10006", "PT-10006", "陈待入", "MALE", null, null, null, "RESIDENT_MI");
+        }
+        if ("10007".equals(patientId)) {
+            return new PatientBasic("10007", "PT-10007", "林新收", "FEMALE", null, null, null, "EMPLOYEE_MI");
         }
         throw new DomainExceptions.ResourceNotFoundException("患者不存在: " + patientId);
     }

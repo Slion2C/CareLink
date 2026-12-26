@@ -654,6 +654,33 @@ public class AiGenerationService {
         return secrets;
     }
 
+    public static String resolveSectionTitle(JsonNode node, String code) {
+        String rawTitle = node == null ? "" : node.path("title").asText("").trim();
+        String normalizedCode = code == null ? "" : code.trim();
+        boolean hasChinese = rawTitle.matches(".*[\\u4e00-\\u9fa5].*");
+        boolean englishIdentifier = rawTitle.matches("[A-Za-z][A-Za-z0-9_]*");
+        if (!rawTitle.isEmpty() && !rawTitle.equals(normalizedCode)
+                && (hasChinese || !englishIdentifier)) {
+            return rawTitle;
+        }
+        return switch (normalizedCode) {
+            case "chiefComplaint" -> "主诉";
+            case "presentIllness" -> "现病史";
+            case "pastHistory" -> "既往史";
+            case "physicalExam" -> "体格检查";
+            case "diagnosis", "initialDiagnosis" -> "初步诊断";
+            case "admissionDiagnosis" -> "入院诊断";
+            case "dischargeDiagnosis" -> "出院诊断";
+            case "treatmentPlan" -> "处理计划";
+            case "auxiliaryExam" -> "辅助检查";
+            case "allergyHistory" -> "过敏史";
+            case "diagnosticBasis" -> "诊断依据";
+            case "qcSupplement" -> "质控补充说明";
+            case "note" -> "病程记录";
+            default -> "病历章节";
+        };
+    }
+
     private List<SectionView> sectionsFrom(EmrTemplateEntity template, String diagnosis, String instruction, String draftText) {
         List<SectionView> sections = new ArrayList<>();
         JsonNode schema = ConfigJson.read(writes.objectMapper, template.getSectionSchemaJson());
@@ -661,7 +688,7 @@ public class AiGenerationService {
         if (nodes != null && nodes.isArray() && !nodes.isEmpty()) {
             for (JsonNode node : nodes) {
                 String code = node.path("code").asText("section");
-                String title = node.path("title").asText(code);
+                String title = resolveSectionTitle(node, code);
                 sections.add(new SectionView(code, title, body(code, diagnosis, instruction)));
             }
         } else {
@@ -1066,7 +1093,7 @@ public class AiGenerationService {
         if (nodes != null && nodes.isArray() && !nodes.isEmpty()) {
             for (JsonNode node : nodes) {
                 String code = node.path("code").asText("section");
-                String title = node.path("title").asText(code);
+                String title = resolveSectionTitle(node, code);
                 String content = consultationSectionContent(
                         code, consultation, secrets, draftText, aiSections, allergyStatus);
                 sections.add(new SectionView(code, title, content));

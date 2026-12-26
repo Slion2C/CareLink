@@ -208,19 +208,94 @@ public class EmrQueryService {
                 .ne(EmrRecordEntity::getStatus, EmrRules.VOID)));
         // 病历书从左到右最新→最旧，与所有病历列表共用 EmrRecordOrdering。
         EmrRecordOrdering.sort(records);
+        Map<Long, List<EmrConflictEntity>> unresolvedByRecord = unresolvedConflictsByRecord(records);
         List<EmrTimelineItem> items = new ArrayList<>();
         for (EmrRecordEntity record : records) {
             EmrVersion version = latestVersion(record);
             List<EmrSection> sections = version == null ? List.of() : version.sections();
+            List<EmrConflictEntity> conflicts = unresolvedByRecord.getOrDefault(record.getId(), List.of());
             items.add(new EmrTimelineItem(
                     EmrViews.record(record, notice(record)),
                     version == null ? 0 : version.versionNo(),
-                    sections));
+                    sections,
+                    conflicts.size(),
+                    conflictSummaries(conflicts)));
         }
         return new PatientEmrTimeline(
                 EmrRules.text(pid),
                 resolvePatientName(pid, encounters, records),
                 items);
+    }
+
+    private static final Map<String, String> CONFLICT_SECTION_LABELS = Map.of(
+            "diagnosis", "诊断",
+            "chiefComplaint", "主诉",
+            "presentIllness", "现病史",
+            "pastHistory", "既往史",
+            "allergyHistory", "过敏史",
+            "physicalExam", "体格检查",
+            "auxiliaryExam", "辅助检查",
+            "treatmentPlan", "处理计划"
+    );
+
+    /** 一次批量查询病历时间轴下所有病历的未解冲突，避免按病历 N+1 查询。 */
+    private Map<Long, List<EmrConflictEntity>> unresolvedConflictsByRecord(List<EmrRecordEntity> records) {
+        if (records.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> recordIds = records.stream()
+                .map(EmrRecordEntity::getId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (recordIds.isEmpty()) {
+            return Map.of();
+        }
+        List<EmrConflictEntity> conflicts = conflictMapper.selectList(
+                new LambdaQueryWrapper<EmrConflictEntity>()
+                        .in(EmrConflictEntity::getRecordId, recordIds)
+                        .eq(EmrConflictEntity::getResolved, 0)
+                        .orderByAsc(EmrConflictEntity::getId));
+        if (conflicts == null || conflicts.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<EmrConflictEntity>> grouped = new HashMap<>();
+        for (EmrConflictEntity conflict : conflicts) {
+            if (conflict.getRecordId() != null) {
+                grouped.computeIfAbsent(conflict.getRecordId(), key -> new ArrayList<>()).add(conflict);
+            }
+        }
+        return grouped;
+    }
+
+    private static List<String> conflictSummaries(List<EmrConflictEntity> conflicts) {
+        if (conflicts == null || conflicts.isEmpty()) {
+            return List.of();
+        }
+        List<String> summaries = new ArrayList<>();
+        for (EmrConflictEntity conflict : conflicts) {
+            if (summaries.size() >= 3) {
+                break;
+            }
+            summaries.add(conflictSummary(conflict));
+        }
+        return List.copyOf(summaries);
+    }
+
+    private static String conflictSummary(EmrConflictEntity conflict) {
+        String rawCode = conflict.getSectionCode();
+        String code = rawCode == null || rawCode.isBlank() ? null : rawCode.trim();
+        String section = code == null ? "病历章节" : CONFLICT_SECTION_LABELS.getOrDefault(code, code);
+        String wrong = textOrPlaceholder(conflict.getWrongText());
+        String actual = textOrPlaceholder(conflict.getActualFact());
+        return "「" + section + "」正文「" + wrong + "」与「" + actual + "」不一致";
+    }
+
+    private static String textOrPlaceholder(String text) {
+        if (text == null || text.isBlank()) {
+            return "未记录";
+        }
+        String trimmed = text.trim();
+        return trimmed.length() <= 40 ? trimmed : trimmed.substring(0, 40) + "…";
     }
 
     /** 同日临床发生顺序权重，统一实现见 {@link EmrRecordOrdering}。 */

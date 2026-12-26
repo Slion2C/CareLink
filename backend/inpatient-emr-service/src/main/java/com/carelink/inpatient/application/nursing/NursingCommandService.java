@@ -2,6 +2,7 @@ package com.carelink.inpatient.application.nursing;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.admission.AdmissionRules;
+import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.PersistenceFailures;
 import com.carelink.inpatient.application.discharge.ChargeVoidPolicy;
@@ -425,8 +426,8 @@ public class NursingCommandService {
     ) {
         refreshSession();
         ExecutionTaskEntity task = requireTask(id);
-        WardEntity ward = requireWard(task.getWardId());
-        assertWard(actor, ward);
+        WardEntity ward = WardAccessGuard.requireWard(wardMapper, task.getWardId());
+        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         NursingRules.assertStatus(task, allowed, message);
         NursingRules.requireMatch(task.getVersion(), version);
         return new Loaded(task, ward);
@@ -738,24 +739,6 @@ public class NursingCommandService {
             throw new DomainExceptions.ResourceNotFoundException("护理任务不存在");
         }
         return task;
-    }
-
-    private WardEntity requireWard(Long wardId) {
-        if (wardId == null) {
-            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
-        }
-        WardEntity ward = wardMapper.selectById(wardId);
-        if (ward == null) {
-            throw new DomainExceptions.ResourceNotFoundException("病区不存在");
-        }
-        return ward;
-    }
-
-    private static void assertWard(AuthenticatedActor actor, WardEntity ward) {
-        String id = Long.toString(ward.getId());
-        if (!actor.canAccessWard(id) && !actor.canAccessWard(ward.getWardCode())) {
-            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
-        }
     }
 
     private static String departmentOf(WardEntity ward) {

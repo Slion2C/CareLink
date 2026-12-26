@@ -1,8 +1,8 @@
 package com.carelink.inpatient.application.ai;
 
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
+import com.carelink.inpatient.application.common.JsonTextSupport;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.util.*;
 
@@ -1088,18 +1088,7 @@ public final class AssistantClinicalFormatter {
     }
 
     public static String jsonText(Object value) {
-        if (value == null) return "{}";
-        String text = value instanceof byte[] bytes
-                ? new String(bytes, java.nio.charset.StandardCharsets.UTF_8)
-                : String.valueOf(value);
-        // H2 JSON 列可能返回被引号包裹转义的字符串
-        if (text.length() > 1 && text.startsWith("\"") && text.endsWith("\"")) {
-            try {
-                return new ObjectMapper().readValue(text, String.class);
-            } catch (Exception ignored) {
-            }
-        }
-        return text;
+        return JsonTextSupport.unwrapJsonText(value);
     }
 
     public static String structuredModelText(JsonNode output) {

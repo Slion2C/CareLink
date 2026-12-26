@@ -338,6 +338,7 @@ public class EmrCommandService {
             }
             assertAuthorOrResponsible(actor, record);
             EmrRules.requireVersion(record.getVersion(), command.version());
+            assertDraftVersion(requireCurrent(record));
             return write(() -> {
                 flush();
                 EmrRecordEntity fresh = requireRecord(id);
@@ -347,6 +348,7 @@ public class EmrCommandService {
                 }
                 assertAuthorOrResponsible(actor, fresh);
                 EmrRules.requireVersion(fresh.getVersion(), command.version());
+                assertDraftVersion(requireCurrent(fresh));
                 fresh.setStatus(EmrRules.PENDING_SIGN);
                 fresh.setReviewStage(EmrRules.ATTENDING_REVIEW);
                 fresh.setUpdatedBy(EmrRules.actorId(actor));
@@ -407,7 +409,7 @@ public class EmrCommandService {
             throw new DomainExceptions.ValidationException("请求体不能为空");
         }
         if (!Boolean.TRUE.equals(command.reviewed()) || command.attestation() == null || command.attestation().isBlank()) {
-            throw new DomainExceptions.ValidationException("签名前必须确认已审阅并填写 attestation");
+            throw new DomainExceptions.ValidationException("签名前请确认已审阅并填写签名确认声明");
         }
         String attestation = EmrRules.limit(command.attestation(), 500, "签名声明", true);
         long id = EmrRules.parseId(recordId, "病历编号");
@@ -869,7 +871,7 @@ public class EmrCommandService {
             throw new DomainExceptions.StateConflictException("病历存在阻断性问题或未解决冲突，不能签名");
         }
         if (outcome.warningCount() > 0 && (overrideReason == null || overrideReason.isBlank())) {
-            throw new DomainExceptions.ValidationException("存在警告，签名前必须填写 overrideReason");
+            throw new DomainExceptions.ValidationException("病历存在警告，签名前请填写放行说明");
         }
     }
 

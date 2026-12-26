@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.ai;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.carelink.inpatient.application.common.JsonTextSupport;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -9,7 +10,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -269,16 +269,6 @@ public class AssistantConfirmStore {
     }
 
     private static String jsonText(Object value) {
-        if (value == null) return "{}";
-        String text = value instanceof byte[] bytes
-                ? new String(bytes, StandardCharsets.UTF_8)
-                : String.valueOf(value);
-        if (text.length() > 1 && text.startsWith("\"") && text.endsWith("\"")) {
-            try {
-                return new ObjectMapper().readValue(text, String.class);
-            } catch (Exception ignored) {
-            }
-        }
-        return text;
+        return JsonTextSupport.unwrapJsonText(value);
     }
 }
