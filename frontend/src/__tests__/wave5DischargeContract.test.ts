@@ -281,25 +281,34 @@ describe('Wave 5 Discharge & Settlement Frontend Contract (T5B)', () => {
     expect(paidVis.canComplete).toBe(true)
     expect(paidVis.canCancel).toBe(true)
 
-    // 错误码语义格式化
-    expect(formatDischargeError(new ApiError({
+    // 错误码语义格式化：面向用户展示友好中文，不暴露裸错误码或英文状态码
+    const stateErr = formatDischargeError(new ApiError({
       code: InpatientErrorCode.STATE_CONFLICT,
       message: '出院小结尚未签名',
       traceId: 't1',
       timestamp: '2026-12-21T00:00:00Z',
-    }))).toContain('50005')
-    expect(formatDischargeError(new ApiError({
+    }))
+    expect(stateErr).toContain('出院小结尚未签名')
+    expect(stateErr).not.toContain('50005')
+
+    const idemErr = formatDischargeError(new ApiError({
       code: InpatientErrorCode.IDEMPOTENCY_CONFLICT,
       message: '同一结算批次的付款人发生变化',
       traceId: 't2',
       timestamp: '2026-12-21T00:00:00Z',
-    }))).toContain('50008')
-    expect(formatDischargeError(new ApiError({
+    }))
+    expect(idemErr).toContain('同一结算批次的付款人发生变化')
+    expect(idemErr).not.toContain('50008')
+
+    const extErr = formatDischargeError(new ApiError({
       code: InpatientErrorCode.EXTERNAL_DEPENDENCY_UNAVAILABLE,
       message: '退款接口超时',
       traceId: 't3',
       timestamp: '2026-12-21T00:00:00Z',
-    }))).toContain('50010')
+    }))
+    expect(extErr).toContain('退款接口超时')
+    expect(extErr).toContain('退款处理中')
+    expect(extErr).not.toMatch(/50010|REFUND_PENDING/)
   })
 
   it('executes Scenario 5 & Scenario 6 E2E flows with Idempotency-Key and without forging SETTLED', async () => {
@@ -448,11 +457,12 @@ describe('Wave 5 Discharge & Settlement Frontend Contract (T5B)', () => {
     expect(vm.account.value?.payStatus).toBe('PAID')
     expect(vm.account.value?.settlementStatus).toBe('SETTLING')
 
-    // 场景 6：已付发起撤销遇 50010 超时 -> 提示 50010 且费用进入 REFUND_PENDING -> 重试成功置 CANCELLED/VOID
+    // 场景 6：已付发起撤销遇 50010 超时 -> 保留 lastErrorCode=50010、展示友好中文提示且费用进入 REFUND_PENDING -> 重试成功置 CANCELLED/VOID
     const failedCancel = await vm.cancel('病情变化暂缓出院')
     expect(failedCancel).toBeNull()
     expect(vm.lastErrorCode.value).toBe(InpatientErrorCode.EXTERNAL_DEPENDENCY_UNAVAILABLE)
-    expect(vm.errorMessage.value).toContain('50010')
+    expect(vm.errorMessage.value).toContain('退款处理中')
+    expect(vm.errorMessage.value).not.toMatch(/50010|REFUND_PENDING/)
     expect(vm.charges.value[0]?.status).toBe('REFUND_PENDING')
 
     const cancelled = await vm.cancel('病情变化暂缓出院')

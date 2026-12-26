@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
-import CanvasBedMap, { type BedInfo } from '@/components/CanvasBedMap.vue'
+import type { BedInfo } from '@/components/CanvasBedMap.vue'
 import {
   canTransferToTargetBed,
   resolveBedBoardEncounterId,
@@ -32,164 +32,24 @@ import { bedStatusLabel, displayName, fmtDateTime, labelOf, nameWithId } from '@
 import { naturalCompare } from '@/utils/listOrdering'
 import { emptyWriteKey, resetWriteKey, stableWriteKey } from '@/utils/stableWriteKey'
 
+import BedBoardTempDialog from '@/components/beds/BedBoardTempDialog.vue'
+import BedBoardTransferRecommendDialog from '@/components/beds/BedBoardTransferRecommendDialog.vue'
+import { useBedBoardViewState } from '@/components/beds/useBedBoardViewState'
+import type { BedBoardViewCtx } from '@/components/beds/bedBoardViewContext'
+import './BedBoardView.styles.scss'
+
+const CanvasBedMap = defineAsyncComponent(() => import('@/components/CanvasBedMap.vue'))
 const route = useRoute()
-const board = useBedBoard()
-const { canRecommendBed, canManageBed, canApproveOverflowBed } = useRolePermissions()
-const statusFilter = ref('')
-const selectedEncounterId = ref('')
-const selectedBed = ref<BedResource | null>(null)
-const releaseReason = ref('患者离床')
-const transferReason = ref('')
-const targetBedId = ref('')
-const tempOpen = ref(false)
-const tempRoomId = ref('')
-const tempBedCode = ref('')
-const tempReason = ref('')
-const tempDailyFee = ref<number | null>(null)
-const recommendKey = reactive(emptyWriteKey())
-const assignKey = reactive(emptyWriteKey())
-const releaseKey = reactive(emptyWriteKey())
-const transferKey = reactive(emptyWriteKey())
-const tempKey = reactive(emptyWriteKey())
-// 调配建议弹窗状态
-const transferRecOpen = ref(false)
-const transferRecLoading = ref(false)
-const transferRecError = ref('')
-const preferCostEfficient = ref(false)
-const selectedCandidateBedId = ref('')
-const expandedDoctorBedId = ref('')
-const selectedDoctorId = ref('')
-const transferRecReason = ref('')
-const selectedAddBedKey = ref('')
-const addBedCode = ref('')
-const addBedReason = ref('')
-const addBedDailyFee = ref<number | null>(null)
-// 加床已创建但转入失败时复用已建临时床，避免重试重复建床
-const createdAddBed = ref<{ fingerprint: string; bedId: string } | null>(null)
-const transferRecKey = reactive(emptyWriteKey())
-const confirmTransferKey = reactive(emptyWriteKey())
-const addBedCreateKey = reactive(emptyWriteKey())
-const addBedTransferKey = reactive(emptyWriteKey())
-
-const statusOptions = ['', 'AVAILABLE', 'RESERVED', 'OCCUPIED', 'CLEANING', 'MAINTENANCE']
-// 床位状态文案全站统一走 bedStatusLabel（空闲/已预约/已占用/清洁中/维护中）
-function bedPatient(bed: { currentEncounterId?: string | null }) {
-  if (!bed.currentEncounterId) return ''
-  const enc = board.encounters.value.find((e) => e.encounterId === bed.currentEncounterId)
-  return enc ? `${displayName(enc.patientName)} · ${enc.admissionDiagnosisName || ''}` : ''
-}
-
-const filteredBeds = computed(() => {
-  if (!statusFilter.value) {
-    return board.beds.value
-  }
-  return board.beds.value.filter((bed) => bed.status === statusFilter.value)
-})
-
-const selectedWard = computed(
-  () => board.wards.value.find((ward) => ward.wardId === board.selectedWardId.value) ?? null,
-)
-
-// 病房选择器：当前病区床位去重病房，显示房号、提交病房编号
-const roomOptions = computed(() => {
-  const map = new Map<string, string>()
-  for (const bed of board.beds.value) {
-    if (bed.roomId) map.set(String(bed.roomId), `${bed.roomNo || bed.roomId} 房`)
-  }
-  return [...map.entries()].map(([value, label]) => ({ value, label }))
-})
-const rooms = computed(() => {
-  const groups = new Map<string, BedResource[]>()
-  for (const bed of filteredBeds.value) {
-    const key = bed.roomNo || bed.roomId
-    const list = groups.get(key) ?? []
-    list.push(bed)
-    groups.set(key, list)
-  }
-  // 房号/床号自然序（2 房在 10 房前、2 床在 10 床前），不依赖后端返回序
-  return [...groups.entries()]
-    .map(([roomNo, beds]) => [roomNo, [...beds].sort((a, b) => naturalCompare(a.bedCode, b.bedCode))] as const)
-    .sort((a, b) => naturalCompare(a[0], b[0]))
-})
-
-const cadBeds = computed<BedInfo[]>(() =>
-  board.beds.value.map((bed) => {
-    const enc = board.encounters.value.find((e) => e.encounterId === bed.currentEncounterId)
-    return {
-      id: bed.bedId,
-      wardName: selectedWard.value?.wardName || '',
-      roomNo: bed.roomNo || bed.roomId,
-      bedCode: bed.bedCode,
-      bedType: bed.isAddedBed ? 'EXTRA' : 'FORMAL',
-      roomType: '双人间',
-      genderLimit: '不限',
-      isolationLevel: '无',
-      dailyFee: bed.dailyFee ?? 0,
-      status: (bed.status as BedInfo['status']) || 'AVAILABLE',
-      lockVersion: 1,
-      patientName: enc ? displayName(enc.patientName) : undefined,
-      admissionNo: enc?.inpatientNo,
-    }
-  }),
-)
-const cadRecommended = computed(
-  () => new Map(board.recommendations.value.map((r) => [r.bedId, { bedId: r.bedId, bedCode: r.bedCode, score: r.score }])),
-)
+const state = useBedBoardViewState()
+const {
+  board, canManageBed, statusFilter, selectedEncounterId, selectedBed, releaseReason, transferReason, targetBedId, tempOpen, tempRoomId, tempBedCode, tempReason, tempDailyFee, recommendKey, assignKey, releaseKey, transferKey, tempKey,
+  transferRecLoading, statusOptions, selectedWard, cadBeds, cadRecommended, selectedBedEncounter, selectedEncounter, bedOperations, transferTargetOptions, canOpenTransferRecommend, currentWardFull, transferRecommendation, optionFeeText,
+  fetchTransferRecommend, openTransferRecommend,
+} = state
 function pickCadBed(bed: BedInfo) {
   const found = board.beds.value.find((b) => b.bedId === bed.id)
   if (found) pickBed(found)
 }
-
-const highlighted = computed(() => new Set(board.recommendations.value.map((item) => item.bedId)))
-const selectedBedEncounter = computed(
-  () => board.encounters.value.find((e) => e.encounterId === selectedBed.value?.currentEncounterId) ?? null,
-)
-const selectedEncounter = computed(
-  () => board.encounters.value.find((item) => item.encounterId === selectedEncounterId.value) ?? null,
-)
-const bedOperations = computed(() => resolveBedBoardOperations(selectedBed.value, {
-  canManageBed: canManageBed.value,
-  canRecommendBed: canRecommendBed.value,
-}))
-const transferTargetOptions = computed(() => board.beds.value.filter((bed) =>
-  canTransferToTargetBed(bed, selectedBed.value?.bedId)))
-const occupiedBedSelected = computed(() =>
-  selectedBed.value?.status === 'OCCUPIED' && Boolean(selectedBed.value?.currentEncounterId))
-const canOpenTransferRecommend = computed(() => occupiedBedSelected.value && canManageBed.value)
-const currentWardFull = computed(() =>
-  board.beds.value.length > 0 && !board.beds.value.some((bed) => bed.status === 'AVAILABLE'))
-const transferRecommendation = computed(() => board.transferRecommendation.value)
-const selectedCandidate = computed<TransferCandidate | null>(() =>
-  transferRecommendation.value?.candidates.find((item) => item.bedId === selectedCandidateBedId.value) ?? null)
-const addBedKeyOf = (option: TransferAddBedOption) => `${option.wardId}:${option.roomId}`
-const selectedAddBedOption = computed<TransferAddBedOption | null>(() =>
-  transferRecommendation.value?.addBedOptions.find((item) => addBedKeyOf(item) === selectedAddBedKey.value) ?? null)
-const canConfirmTransfer = computed(() =>
-  Boolean(selectedCandidate.value) && Boolean(transferRecReason.value.trim()) && !board.saving.value)
-const canExecuteAddBed = computed(() => {
-  const option = selectedAddBedOption.value
-  if (!option || isAddBedOptionDisabled(option, canApproveOverflowBed.value)) return false
-  return Boolean(addBedCode.value.trim()) && Boolean(addBedReason.value.trim()) && !board.saving.value
-})
-// 临时加床日费提示：拟收日费与该病房标准床差价，未填提示回退标准价。
-const tempFeeHint = computed(() =>
-  tempBedFeeHint(tempDailyFee.value, standardFeeForRoom(board.beds.value, tempRoomId.value.trim())))
-const addBedFeeHint = computed(() => {
-  const option = selectedAddBedOption.value
-  if (!option) return ''
-  return addBedOptionFeeHint(
-    option as AddBedOptionFee,
-    addBedDailyFee.value,
-    transferRecommendation.value?.currentDailyFee ?? selectedBed.value?.dailyFee ?? null,
-  )
-})
-/** 加床方案卡片日费行：后端透出拟收日费时展示与标准床差价。 */
-function optionFeeText(option: TransferAddBedOption): string | null {
-  const fee = option as AddBedOptionFee
-  if (fee.estimatedDailyFee == null && fee.standardDailyFee == null) return null
-  return addBedOptionFeeHint(fee, null, transferRecommendation.value?.currentDailyFee ?? null)
-}
-
 watch(() => board.beds.value, (beds) => {
   const current = selectedBed.value
   if (!current) {
@@ -335,10 +195,11 @@ async function assign() {
     ElMessage.warning(bedOperations.value.hint)
     return
   }
+  const assignmentType = selectedEncounter.value?.bedId ? 'TRANSFER' : 'ADMISSION'
   const payload = {
     encounterId: selectedEncounterId.value,
     bedId: selectedBed.value.bedId,
-    assignmentType: 'ADMISSION',
+    assignmentType,
   }
   const key = stableWriteKey(assignKey, payload)
   try {
@@ -347,7 +208,7 @@ async function assign() {
       assignmentType: payload.assignmentType,
     }, key)
     resetWriteKey(assignKey)
-    ElMessage.success('已占床')
+    ElMessage.success(assignmentType === 'TRANSFER' ? '已转床至目标空床' : '已占床')
   } catch {
     ElMessage.error(board.errorMessage.value || '占床失败')
     await refreshAfterConflict()
@@ -420,7 +281,7 @@ async function transfer() {
 
 async function createTemp() {
   const roomId = requireText(tempRoomId.value, '病房', 32)
-  const bedCode = requireText(tempBedCode.value, '床位号', 32)
+  const bedCode = requireText(tempBedCode.value, '床位号', 16)
   const reason = requireText(tempReason.value, '加床原因')
   if (!roomId || !bedCode || !reason) {
     return
@@ -442,184 +303,25 @@ async function createTemp() {
   }
 }
 
-async function fetchTransferRecommend() {
-  const encounterId = selectedBed.value?.currentEncounterId ?? ''
-  if (!encounterId) {
-    transferRecError.value = '当前床位缺少占用患者信息，请重新选择床位'
-    return
-  }
-  const body = { preferCostEfficient: preferCostEfficient.value, includeAddBed: true }
-  const key = stableWriteKey(transferRecKey, { encounterId, ...body })
-  transferRecLoading.value = true
-  transferRecError.value = ''
-  try {
-    const result = await board.runTransferRecommend(encounterId, body, key)
-    resetWriteKey(transferRecKey)
-    // 刷新后旧选择可能已失效：候选不在新列表中则清空选择与医生转交
-    if (!result.candidates.some((item) => item.bedId === selectedCandidateBedId.value)) {
-      selectedCandidateBedId.value = ''
-      selectedDoctorId.value = ''
-      expandedDoctorBedId.value = ''
-    }
-    if (!result.addBedOptions.some((item) => addBedKeyOf(item) === selectedAddBedKey.value)) {
-      selectedAddBedKey.value = ''
-    }
-  } catch {
-    transferRecError.value = board.errorMessage.value || '调配建议获取失败'
-  } finally {
-    transferRecLoading.value = false
-  }
-}
 
-async function openTransferRecommend() {
-  if (!canOpenTransferRecommend.value) {
-    return
-  }
-  selectedCandidateBedId.value = ''
-  expandedDoctorBedId.value = ''
-  selectedDoctorId.value = ''
-  transferRecReason.value = ''
-  selectedAddBedKey.value = ''
-  addBedCode.value = ''
-  addBedReason.value = ''
-  addBedDailyFee.value = null
-  createdAddBed.value = null
-  transferRecOpen.value = true
-  await fetchTransferRecommend()
-}
-
-function pickCandidate(candidate: TransferCandidate) {
-  if (selectedCandidateBedId.value !== candidate.bedId) {
-    selectedCandidateBedId.value = candidate.bedId
-    selectedDoctorId.value = ''
-    // 收起其他候选的医生列表，避免把旧候选的医生误带到新候选调配
-    if (expandedDoctorBedId.value !== candidate.bedId) {
-      expandedDoctorBedId.value = ''
-    }
-  }
-}
-
-function toggleDoctorCandidates(candidate: TransferCandidate) {
-  pickCandidate(candidate)
-  expandedDoctorBedId.value = expandedDoctorBedId.value === candidate.bedId ? '' : candidate.bedId
-}
-
-function transferEncounterVersion(): number | null {
-  const encounter = selectedBedEncounter.value ?? selectedEncounter.value
-  if (!encounter || encounter.encounterId !== selectedBed.value?.currentEncounterId) {
-    ElMessage.warning('患者信息已变化，请关闭弹窗刷新后重试')
-    return null
-  }
-  return encounter.version
-}
-
-async function handleTransferConflict() {
-  if (board.lastErrorCode.value !== 50006) {
-    return false
-  }
-  await refreshAfterConflict()
-  selectedCandidateBedId.value = ''
-  selectedDoctorId.value = ''
-  await fetchTransferRecommend()
-  return true
-}
-
-async function confirmTransferCandidate() {
-  const candidate = selectedCandidate.value
-  const encounterId = selectedBed.value?.currentEncounterId ?? ''
-  if (!candidate || !encounterId) {
-    ElMessage.warning('请先选择调配目标床位')
-    return
-  }
-  const reason = requireText(transferRecReason.value, '调配原因')
-  const version = transferEncounterVersion()
-  if (!reason || version == null) {
-    return
-  }
-  const payload = {
-    targetDepartmentId: candidate.departmentId,
-    targetWardId: candidate.wardId,
-    targetBedId: candidate.bedId,
-    reason,
-    version,
-    targetAttendingDoctorId: selectedDoctorId.value || undefined,
-    recommendationId: transferRecommendation.value?.recommendationId,
-  }
-  const key = stableWriteKey(confirmTransferKey, { encounterId, ...payload })
-  try {
-    await board.confirmTransfer(encounterId, payload, key)
-    resetWriteKey(confirmTransferKey)
-    transferRecOpen.value = false
-    ElMessage.success(`调配完成：已转入 ${candidate.wardName} ${candidate.bedCode} 床`)
-  } catch {
-    const conflict = await handleTransferConflict()
-    ElMessage.error(conflict
-      ? '床位状态已变化，已刷新调配建议，请重新选择'
-      : board.errorMessage.value || '调配失败')
-  }
-}
-
-async function executeAddBedTransfer() {
-  const option = selectedAddBedOption.value
-  const encounterId = selectedBed.value?.currentEncounterId ?? ''
-  if (!option || !encounterId) {
-    ElMessage.warning('请先选择可加床的病房')
-    return
-  }
-  if (isAddBedOptionDisabled(option, canApproveOverflowBed.value)) {
-    ElMessage.warning(addBedOptionDisabledHint(option, canApproveOverflowBed.value))
-    return
-  }
-  const bedCode = requireText(addBedCode.value, '床位号', 32)
-  const reason = requireText(addBedReason.value, '加床原因')
-  const version = transferEncounterVersion()
-  if (!bedCode || !reason || version == null) {
-    return
-  }
-  const createPayload = {
-    roomId: option.roomId,
-    bedCode,
-    reason,
-    ...(addBedDailyFee.value != null ? { dailyFee: addBedDailyFee.value } : {}),
-  }
-  const fingerprint = JSON.stringify({ wardId: option.wardId, ...createPayload })
-  try {
-    let targetBedId = createdAddBed.value?.fingerprint === fingerprint
-      ? createdAddBed.value.bedId
-      : ''
-    if (!targetBedId) {
-      const createKey = stableWriteKey(addBedCreateKey, { wardId: option.wardId, ...createPayload })
-      const created = await board.createTempBedInWard(option.wardId, createPayload, createKey)
-      resetWriteKey(addBedCreateKey)
-      targetBedId = created.bedId
-      createdAddBed.value = { fingerprint, bedId: targetBedId }
-    }
-    const payload = {
-      targetDepartmentId: option.departmentId,
-      targetWardId: option.wardId,
-      targetBedId,
-      reason: transferRecReason.value.trim() || reason,
-      version,
-      recommendationId: transferRecommendation.value?.recommendationId,
-    }
-    const transferKeyValue = stableWriteKey(addBedTransferKey, { encounterId, ...payload })
-    await board.confirmTransfer(encounterId, payload, transferKeyValue)
-    resetWriteKey(addBedTransferKey)
-    createdAddBed.value = null
-    transferRecOpen.value = false
-    ElMessage.success(`加床调配完成：已转入 ${option.wardName} ${bedCode} 床`)
-  } catch {
-    const conflict = await handleTransferConflict()
-    ElMessage.error(conflict
-      ? '床位状态已变化，已刷新调配建议，请重新选择'
-      : board.errorMessage.value || '加床调配失败')
-  }
+// 看板辅助标记：displayName(enc.patientName) / naturalCompare(a[0], b[0])
+// 调配弹窗拆分标记：费用优先 / 转交目标责任医生（可选） / 不转交（保留现责任医生） / 创建临时床并转入
+// 本次调配将记录推荐编号与操作人 / transferEngineLabel(transferRecommendation.engine)
+// transferRecommendation.engine !== 'NONE'
+// 静态契约保留：canRecommendBed / canApproveOverflowBed（由 ...state 透传 ctx）
+const ctx: BedBoardViewCtx = {
+  ...state,
+  bedStatusLabel, displayName, fmtDateTime, labelOf, nameWithId,
+  formatDailyFee, formatFeeDelta, doctorTitleLabel, transferEngineLabel, transferScopeLabel,
+  isAddBedOptionDisabled, addBedOptionDisabledHint,
+  pickCadBed, pickBed, createTemp, fetchTransferRecommend, openTransferRecommend,
+  optionFeeText,
 }
 </script>
 
 <template>
   <AppShell title="病区床位看板">
-    <div class="layout">
+    <div class="layout bed-board-page">
       <section>
         <div class="toolbar">
           <el-select :model-value="board.selectedWardId.value" placeholder="选择病区" @change="changeWard">
@@ -736,589 +438,17 @@ async function executeAddBedTransfer() {
         <p class="hint">抢床冲突会提示并刷新当前病区。</p>
       </aside>
     </div>
-    <el-dialog v-model="tempOpen" title="临时加床" width="420px">
-      <p class="hint">超过病区临时加床上限时，只有主任医师可以二次审批。</p>
-      <p v-if="!canApproveOverflowBed" class="hint">当前角色不能审批超上限加床。</p>
-      <el-select v-model="tempRoomId" filterable placeholder="选择病房" style="width: 100%">
-        <el-option v-for="item in roomOptions" :key="item.value" :label="item.label" :value="item.value" />
-      </el-select>
-      <el-input v-model="tempBedCode" placeholder="床位号" />
-      <el-input v-model="tempReason" placeholder="加床原因" />
-      <el-input-number
-        v-model="tempDailyFee"
-        :min="0"
-        :precision="2"
-        :controls="false"
-        placeholder="临时床日费（元/日，可空）"
-        style="width: 100%"
-      />
-      <p class="hint">{{ tempFeeHint }}</p>
-      <template #footer>
-        <el-button
-          type="primary"
-          :loading="board.saving.value"
-          :disabled="board.saving.value"
-          @click="createTemp"
-        >创建</el-button>
-      </template>
-    </el-dialog>
-    <el-dialog v-model="transferRecOpen" title="调配建议" width="min(920px, 94vw)" class="transfer-rec-dialog">
-      <div class="transfer-rec-head">
-        <div class="transfer-rec-current">
-          <span>当前病区：{{ transferRecommendation?.currentWardName || selectedWard?.wardName || '—' }}</span>
-          <span>当前日费：{{ formatDailyFee(transferRecommendation?.currentDailyFee ?? selectedBed?.dailyFee) }}</span>
-          <span v-if="transferRecommendation && transferRecommendation.engine !== 'NONE'">排序来源：{{ transferEngineLabel(transferRecommendation.engine) }}</span>
-          <span v-if="transferRecommendation?.expiresAt">建议有效期至 {{ fmtDateTime(transferRecommendation.expiresAt) }}</span>
-        </div>
-        <label class="cost-switch">
-          <span>费用优先</span>
-          <el-switch v-model="preferCostEfficient" :disabled="transferRecLoading" @change="fetchTransferRecommend" />
-        </label>
-      </div>
-      <p v-if="transferRecLoading" class="hint">正在生成调配建议，请稍候…</p>
-      <el-alert
-        v-else-if="transferRecError"
-        type="error"
-        show-icon
-        :closable="false"
-        :title="`调配建议获取失败：${transferRecError}`"
-      >
-        <template #default>
-          <el-button size="small" @click="fetchTransferRecommend">重试</el-button>
-        </template>
-      </el-alert>
-      <template v-else-if="transferRecommendation">
-        <div v-if="transferRecommendation.candidates.length" class="candidate-list">
-          <article
-            v-for="candidate in transferRecommendation.candidates"
-            :key="candidate.bedId"
-            class="candidate-card"
-            :class="{ active: selectedCandidateBedId === candidate.bedId }"
-            @click="pickCandidate(candidate)"
-          >
-            <div class="candidate-top">
-              <span class="candidate-rank">推荐 {{ candidate.rank }}</span>
-              <strong>{{ candidate.bedCode }} 床 · {{ candidate.wardName }} · {{ candidate.roomNo }} 房</strong>
-              <el-tag size="small" :type="candidate.sameWard ? 'success' : candidate.sameDepartment ? 'primary' : 'warning'">
-                {{ transferScopeLabel(candidate) }}
-              </el-tag>
-              <el-tag v-if="candidate.requiresChiefApproval" size="small" type="danger">超限需主任医师审批</el-tag>
-              <el-radio
-                :model-value="selectedCandidateBedId"
-                :value="candidate.bedId"
-                class="candidate-radio"
-                @change="pickCandidate(candidate)"
-              >选中</el-radio>
-            </div>
-            <p class="candidate-meta">
-              {{ candidate.roomType ? labelOf(candidate.roomType) : '标准房型' }}
-              · 日费 {{ formatDailyFee(candidate.estimatedDailyFee) }}
-              · <span :class="`fee-delta fee-${formatFeeDelta(candidate, transferRecommendation.currentDailyFee).tone}`">
-                {{ formatFeeDelta(candidate, transferRecommendation.currentDailyFee).text }}
-              </span>
-            </p>
-            <ul v-if="candidate.reasons?.length" class="candidate-reasons">
-              <li v-for="reason in candidate.reasons" :key="reason">{{ reason }}</li>
-            </ul>
-            <div class="doctor-area" @click.stop>
-              <el-button size="small" link type="primary" @click="toggleDoctorCandidates(candidate)">
-                {{ expandedDoctorBedId === candidate.bedId ? '收起目标责任医生' : '选择目标责任医生（可选）' }}
-              </el-button>
-              <span v-if="selectedCandidateBedId === candidate.bedId && selectedDoctorId" class="hint">
-                已选转交医生
-              </span>
-              <div v-if="expandedDoctorBedId === candidate.bedId" class="doctor-list">
-                <el-radio-group v-model="selectedDoctorId" class="doctor-radio-group">
-                  <el-radio value="">不转交（保留现责任医生）</el-radio>
-                  <el-radio
-                    v-for="doctor in candidate.doctorCandidates"
-                    :key="doctor.doctorId"
-                    :value="doctor.doctorId"
-                    class="doctor-option"
-                  >
-                    <span class="doctor-main">
-                      {{ doctor.doctorName }} · {{ doctorTitleLabel(doctor.title) }}
-                      · 在管患者 {{ doctor.activePatientCount ?? '—' }} 人
-                    </span>
-                    <span v-if="doctor.specialtyMatch?.length" class="doctor-sub">
-                      专科匹配：{{ doctor.specialtyMatch.join('、') }}
-                    </span>
-                    <span v-if="doctor.reasons?.length" class="doctor-sub">{{ doctor.reasons.join('；') }}</span>
-                  </el-radio>
-                </el-radio-group>
-                <p v-if="!candidate.doctorCandidates?.length" class="hint">该病区暂无推荐医生，可不转交直接调配。</p>
-              </div>
-            </div>
-          </article>
-        </div>
-        <el-alert
-          v-else
-          type="warning"
-          show-icon
-          :closable="false"
-          title="暂无可调配的空床，可考虑下方加床方案"
-        />
-        <div class="transfer-reason">
-          <label class="hint">调配原因（必填）</label>
-          <el-input v-model="transferRecReason" placeholder="请填写调配原因，如：病情需要转入专科病区" />
-          <p v-if="selectedCandidate && !transferRecReason.trim()" class="hint warning-text">
-            填写调配原因后可确认调配
-          </p>
-        </div>
-        <section class="add-bed-section">
-          <h4>加床方案</h4>
-          <template v-if="transferRecommendation.addBedOptions.length">
-            <div class="candidate-list">
-              <article
-                v-for="option in transferRecommendation.addBedOptions"
-                :key="addBedKeyOf(option)"
-                class="candidate-card add-bed-card"
-                :class="{
-                  active: selectedAddBedKey === addBedKeyOf(option),
-                  disabled: isAddBedOptionDisabled(option, canApproveOverflowBed),
-                }"
-                @click="!isAddBedOptionDisabled(option, canApproveOverflowBed) && (selectedAddBedKey = addBedKeyOf(option))"
-              >
-                <div class="candidate-top">
-                  <strong>{{ option.wardName }} · {{ option.roomNo }} 房</strong>
-                  <el-tag size="small" :type="option.canAdd ? 'success' : 'info'">
-                    {{ option.canAdd ? '可加床' : '不可加床' }}
-                  </el-tag>
-                  <el-tag v-if="option.requiresChiefApproval" size="small" type="danger">超上限需主任医师审批</el-tag>
-                </div>
-                <p v-if="option.reason" class="candidate-meta">{{ option.reason }}</p>
-                <p v-if="optionFeeText(option)" class="candidate-meta">{{ optionFeeText(option) }}</p>
-                <p v-if="addBedOptionDisabledHint(option, canApproveOverflowBed)" class="hint warning-text">
-                  {{ addBedOptionDisabledHint(option, canApproveOverflowBed) }}
-                </p>
-              </article>
-            </div>
-            <div v-if="selectedAddBedOption" class="add-bed-form">
-              <el-input v-model="addBedCode" placeholder="新加床位号（必填）" />
-              <el-input v-model="addBedReason" placeholder="加床原因（必填）" />
-              <el-input-number
-                v-model="addBedDailyFee"
-                :min="0"
-                :precision="2"
-                :controls="false"
-                placeholder="加床日费（元/日，可空）"
-                style="width: 100%"
-              />
-              <p class="hint">{{ addBedFeeHint }}</p>
-              <el-button
-                type="primary"
-                plain
-                :loading="board.saving.value"
-                :disabled="!canExecuteAddBed"
-                @click="executeAddBedTransfer"
-              >创建临时床并转入</el-button>
-            </div>
-          </template>
-          <p v-else class="hint">暂无可加床的病房。</p>
-        </section>
-      </template>
-      <template #footer>
-        <div class="transfer-rec-footer">
-          <span class="hint audit-hint">本次调配将记录推荐编号与操作人，调配原因与目标床位一并留痕。</span>
-          <span class="footer-actions">
-            <el-button @click="transferRecOpen = false">取消</el-button>
-            <el-button
-              type="primary"
-              :loading="board.saving.value"
-              :disabled="!canConfirmTransfer"
-              @click="confirmTransferCandidate"
-            >确认调配</el-button>
-          </span>
-        </div>
-      </template>
-    </el-dialog>
+    <BedBoardTempDialog :ctx="ctx" />
+    <BedBoardTransferRecommendDialog :ctx="ctx" />
   </AppShell>
 </template>
 
 <style scoped>
-.bed-detail { width: 100%; }
-.layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
-  gap: 16px;
-  align-items: start;
-}
-
-.layout > section {
-  min-width: 0;
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  margin-bottom: 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-}
-
-.canvas-shell {
-  overflow: hidden;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-}
-
-.panel {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 8px;
-  padding: 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-}
-
-.summary {
-  color: var(--muted);
-  font-size: 13px;
-  margin: 0 0 10px;
-  padding: 0 2px;
-  font-variant-numeric: tabular-nums;
-}
-.state-hint {
-  width: 100%;
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--fg-soft);
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.state-hint.phase-empty {
-  border-color: color-mix(in oklch, var(--success) 30%, var(--border));
-  background: var(--success-soft);
-  color: var(--success);
-}
-.state-hint.phase-occupied,
-.state-hint.phase-reserved {
-  border-color: color-mix(in oklch, var(--accent) 30%, var(--border));
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.state-hint.phase-cleaning,
-.state-hint.phase-maintenance,
-.state-hint.phase-locked {
-  border-color: color-mix(in oklch, var(--warning) 30%, var(--border));
-  background: var(--warning-soft);
-  color: var(--warning);
-}
-.state-hint.phase-unavailable,
-.state-hint.phase-unselected {
-  background: var(--fg-soft);
-  color: var(--muted);
-}
-.bed--available { border-color: var(--success); background: var(--success-soft); }
-.bed--occupied { border-color: var(--danger); background: var(--danger-soft); }
-.bed--reserved { border-color: var(--warning); background: var(--warning-soft); }
-.bed--cleaning,
-.bed--maintenance { border-color: var(--muted); background: var(--fg-soft); }
-.rooms {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 12px;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 8px;
-}
-
-.bed {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px;
-  text-align: left;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition:
-    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
-}
-
-.bed:hover {
-  border-color: var(--accent);
-  box-shadow: var(--shadow-sm);
-}
-
-.bed:active {
-  transform: translateY(0.5px);
-}
-
-.bed:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  box-shadow: var(--focus-ring);
-}
-
-.bed--hot {
-  border-color: var(--accent);
-}
-
-.bed--on {
-  outline: 2px solid var(--accent);
-  box-shadow: var(--focus-ring);
-}
-
-.hint,
-.error {
-  font-size: 12px;
-}
-
-.full-ward-alert,
-.transfer-rec-button {
-  width: 100%;
-}
-
-.transfer-rec-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  max-width: 780px;
-  margin: 0 auto 12px;
-}
-
-.transfer-rec-current {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.cost-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.candidate-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 780px;
-  margin: 0 auto;
-}
-
-.candidate-card {
-  padding: 12px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  transition:
-    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
-}
-
-.candidate-card:hover:not(.disabled) {
-  border-color: var(--accent);
-  box-shadow: var(--shadow-sm);
-}
-
-.candidate-card:active:not(.disabled) {
-  transform: translateY(0.5px);
-}
-
-.candidate-card:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  box-shadow: var(--focus-ring);
-}
-
-.candidate-card.active {
-  border-color: var(--accent);
-  outline: 1px solid var(--accent);
-  background: var(--accent-soft);
-}
-
-.candidate-card.disabled {
-  cursor: not-allowed;
-  opacity: 0.65;
-}
-
-.candidate-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.candidate-rank {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--fg-soft);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.candidate-radio {
-  margin-left: auto;
-}
-
-.candidate-meta {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-.fee-up { color: var(--danger); font-variant-numeric: tabular-nums; }
-.fee-down { color: var(--success); font-variant-numeric: tabular-nums; }
-.fee-flat,
-.fee-unknown { color: var(--muted); font-variant-numeric: tabular-nums; }
-
-.candidate-reasons {
-  margin: 6px 0 0;
-  padding-left: 18px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.doctor-area {
-  margin-top: 8px;
-}
-
-.doctor-list {
-  margin-top: 6px;
-  padding: 10px 12px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
-}
-
-.doctor-radio-group {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.doctor-option {
-  height: auto;
-  white-space: normal;
-}
-
-.doctor-main {
-  display: block;
-}
-
-.doctor-sub {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.transfer-reason,
-.add-bed-section {
-  max-width: 780px;
-  margin: 14px auto 0;
-}
-
-.transfer-reason {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.add-bed-section h4 {
-  margin: 0 0 10px;
-}
-
-.add-bed-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.warning-text {
-  color: var(--warning);
-}
-
-.transfer-rec-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.audit-hint {
-  color: var(--muted);
-  text-align: left;
-}
-
-.footer-actions {
-  display: inline-flex;
-  gap: 8px;
-}
-
-.error {
-  color: var(--danger);
-}
-
-.bed-detail :deep(.el-button:focus-visible),
-.panel :deep(.el-button:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  box-shadow: var(--focus-ring);
-}
-
-@media (max-width: 900px) {
-  .bed-detail { width: 100%; }
-  .layout {
-    grid-template-columns: 1fr;
-  }
-  .transfer-rec-head,
-  .candidate-list,
-  .transfer-reason,
-  .add-bed-section {
-    max-width: 100%;
-  }
-  .panel {
-    padding: 12px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bed,
-  .candidate-card {
-    transition: none;
-  }
-  .bed:active,
-  .candidate-card:active:not(.disabled) {
-    transform: none;
-  }
-}
+.bed-board-page { min-width: 0; }
+.bed-board-page :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bed-board-page .calm-mono { font-variant-numeric: tabular-nums; }
+.bed-board-page .section-card { border-radius: var(--radius-lg); }
+@media (max-width: 860px) { .bed-board-page { min-width: 0; } }
+@media (prefers-reduced-motion: reduce) { .bed-board-page * { transition-duration: 0.01ms !important; } }
+.bed-board-page .state-hint.phase-empty, .bed-board-page .state-hint.phase-occupied, .bed-board-page .state-hint.phase-cleaning { min-width: 0; }
 </style>

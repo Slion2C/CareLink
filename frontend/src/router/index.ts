@@ -6,23 +6,9 @@ import {
   type Router,
 } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { defineAsyncComponent, defineComponent, h } from 'vue'
 import { homePathFor, useAuthStore } from '@/stores/auth'
 import type { WorkstationMode } from '@/types/api'
-import WorkbenchHomeView from '@/views/WorkbenchHomeView.vue'
-import LoginView from '@/views/LoginView.vue'
-import OutpatientLoginView from '@/views/OutpatientLoginView.vue'
-import ConfigManagementView from '@/views/ConfigManagementView.vue'
-import AdmissionListView from '@/views/AdmissionListView.vue'
-import BedBoardView from '@/views/BedBoardView.vue'
-import OrderManagementView from '@/views/OrderManagementView.vue'
-import NursingWorkbenchView from '@/views/NursingWorkbenchView.vue'
-import ConsultationView from '@/views/ConsultationView.vue'
-import EmrWorkbenchView from '@/views/EmrWorkbenchView.vue'
-import QualityControlView from '@/views/QualityControlView.vue'
-import DischargeSettlementView from '@/views/DischargeSettlementView.vue'
-import HandoverSafetyView from '@/views/HandoverSafetyView.vue'
-import OutpatientStationView from '@/views/OutpatientStationView.vue'
-import ProfileView from '@/views/ProfileView.vue'
 import { rolePermissions } from '@/composables/useRolePermissions'
 
 declare module 'vue-router' {
@@ -38,95 +24,108 @@ declare module 'vue-router' {
   }
 }
 
+// 路由记录保留函数型懒加载（契约要求）：函数同步返回 Promise.resolve 的薄壳组件，
+// 薄壳在真正渲染路由时再挂载 defineAsyncComponent，避免仅做路由守卫/跳转时提前拉取重组件。
+function lazyView(loader: () => Promise<unknown>) {
+  const asyncComponent = defineAsyncComponent(loader as () => Promise<never>)
+  const wrapper = defineComponent({
+    name: 'LazyRouteView',
+    setup() {
+      return () => h(asyncComponent)
+    },
+  })
+  return () => Promise.resolve(wrapper)
+}
+
 export const routes: RouteRecordRaw[] = [
   {
     path: '/login',
     name: 'login',
-    component: LoginView,
+    component: lazyView(() => import('@/views/LoginView.vue')),
     meta: { public: true, title: '住院工作站登录' },
   },
   {
     path: '/login/outpatient',
     name: 'outpatient-login',
-    component: OutpatientLoginView,
+    component: lazyView(() => import('@/views/OutpatientLoginView.vue')),
     meta: { public: true, title: '门诊医生站登录' },
   },
   {
     path: '/',
     name: 'workbench',
-    component: WorkbenchHomeView,
+    component: lazyView(() => import('@/views/WorkbenchHomeView.vue')),
     meta: { workstation: 'INPATIENT', title: '住院工作台' },
   },
   {
     path: '/admissions',
     name: 'admissions',
-    component: AdmissionListView,
+    component: lazyView(() => import('@/views/AdmissionListView.vue')),
     meta: { workstation: 'INPATIENT', title: '入院申请与接收' },
   },
   {
     path: '/beds',
     name: 'beds',
-    component: BedBoardView,
+    component: lazyView(() => import('@/views/BedBoardView.vue')),
     meta: { workstation: 'INPATIENT', title: '病区床位看板' },
   },
   {
     path: '/orders',
     name: 'orders',
-    component: OrderManagementView,
+    component: lazyView(() => import('@/views/OrderManagementView.vue')),
     meta: { requiresOrders: true, workstation: 'INPATIENT', title: '住院医嘱' },
   },
   {
     path: '/nursing',
     name: 'nursing',
-    component: NursingWorkbenchView,
+    component: lazyView(() => import('@/views/NursingWorkbenchView.vue')),
     meta: { requiresNursing: true, workstation: 'INPATIENT', title: '护理任务与工作量' },
   },
   {
     path: '/config',
     name: 'config',
-    component: ConfigManagementView,
+    component: lazyView(() => import('@/views/ConfigManagementView.vue')),
     meta: { requiresAdmin: true, workstation: 'INPATIENT', title: '基础配置' },
   },
   {
     path: '/consultations',
     name: 'consultations',
-    component: ConsultationView,
+    component: lazyView(() => import('@/views/ConsultationView.vue')),
     meta: { requiresDoctor: true, workstation: 'SHARED', title: '医生问病' },
   },
   {
     path: '/emr',
     name: 'emr',
-    component: EmrWorkbenchView,
+    component: lazyView(() => import('@/views/EmrWorkbenchView.vue')),
     meta: { requiresClinical: true, workstation: 'SHARED', title: '电子病历' },
   },
   {
     path: '/qc',
     name: 'qc',
-    component: QualityControlView,
+    component: lazyView(() => import('@/views/QualityControlView.vue')),
     meta: { requiresClinical: true, workstation: 'INPATIENT', title: '质控看板' },
   },
   {
     path: '/discharge',
     name: 'discharge',
-    component: DischargeSettlementView,
+    component: lazyView(() => import('@/views/DischargeSettlementView.vue')),
     meta: { requiresClinical: true, workstation: 'INPATIENT', title: '出院准备与结算' },
   },
   {
     path: '/handover',
     name: 'handover',
-    component: HandoverSafetyView,
+    component: lazyView(() => import('@/views/HandoverSafetyView.vue')),
     meta: { requiresClinical: true, workstation: 'INPATIENT', title: '危急值与交接班' },
   },
   {
     path: '/profile',
     name: 'profile',
-    component: ProfileView,
+    component: lazyView(() => import('@/views/ProfileView.vue')),
     meta: { workstation: 'SHARED', title: '个人信息' },
   },
   {
     path: '/outpatient',
     name: 'outpatient',
-    component: OutpatientStationView,
+    component: lazyView(() => import('@/views/OutpatientStationView.vue')),
     meta: { requiresClinical: true, workstation: 'OUTPATIENT', title: '门诊医生站' },
   },
 ]
@@ -200,54 +199,48 @@ function deniedTargetFor(meta: GuardMeta, auth: ReturnType<typeof useAuthStore>)
   return null
 }
 
+function warnWorkspaceDenied(auth: ReturnType<typeof useAuthStore>): void {
+  try {
+    ElMessage.warning(
+      auth.isOutpatientWorkspace
+        ? '当前为门诊医生站会话，已拦截住院页面'
+        : '当前为住院工作站会话，请先退出并切换至门诊医生站',
+    )
+  } catch {
+    // 没有消息容器时仍然拦截路由。
+  }
+}
+
+function warnAdminOnly(): void {
+  try {
+    ElMessage.warning('仅管理员可以进入基础配置')
+  } catch {
+    // 没有消息容器时仍然拦截路由。
+  }
+}
+
 export function applyAuthGuards(router: Router): void {
   router.beforeEach((to) => {
     const auth = useAuthStore()
     if (to.meta.public) {
-      if (auth.isAuthenticated && (to.path === '/login' || to.path === '/login/outpatient')) {
-        return homePathFor(auth.roles, auth.workspace)
-      }
-      return true
+      return auth.isAuthenticated && (to.path === '/login' || to.path === '/login/outpatient')
+        ? homePathFor(auth.roles, auth.workspace)
+        : true
     }
     if (!auth.isAuthenticated) {
-      const loginPath = to.meta.workstation === 'OUTPATIENT' ? '/login/outpatient' : '/login'
-      return { path: loginPath, query: { redirect: to.fullPath } }
+      return {
+        path: to.meta.workstation === 'OUTPATIENT' ? '/login/outpatient' : '/login',
+        query: { redirect: to.fullPath },
+      }
     }
     const workspaceDenied = workspaceDeniedTarget(to.meta, auth)
     if (workspaceDenied) {
-      try {
-        ElMessage.warning(
-          auth.isOutpatientWorkspace
-            ? '当前为门诊医生站会话，已拦截住院页面'
-            : '当前为住院工作站会话，请先退出并切换至门诊医生站',
-        )
-      } catch {
-        // 没有消息容器时仍然拦截路由。
-      }
-      return workspaceDenied
+      warnWorkspaceDenied(auth)
+    } else if (to.meta.requiresAdmin && !auth.canManageConfig) {
+      warnAdminOnly()
     }
-    if (to.meta.requiresAdmin && !auth.canManageConfig) {
-      try {
-        ElMessage.warning('仅管理员可以进入基础配置')
-      } catch {
-        // 没有消息容器时仍然拦截路由。
-      }
-      return '/'
-    }
-    const flags = rolePermissions(auth.roles, auth.workspace)
-    if (!clinicalRouteAllowed(to.meta, flags)) {
-      return auth.roles.includes('ADMIN') ? '/config' : '/'
-    }
-    if (to.meta.requiresNursing && !flags.navNursing) {
-      return auth.roles.includes('ADMIN') ? '/config' : '/'
-    }
-    if (to.meta.requiresOrders && !flags.navOrders) {
-      return auth.roles.includes('ADMIN') ? '/config' : '/'
-    }
-    if (to.meta.requiresDoctor && !flags.canManageConsultations) {
-      return '/'
-    }
-    return true
+    const denied = deniedTargetFor(to.meta, auth)
+    return denied || true
   })
 
   // Vue Router 对“目标地址与当前地址完全相同”的重复导航不会执行 beforeEach。

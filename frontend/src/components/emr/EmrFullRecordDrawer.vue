@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { labelOf, sanitizeDisplayText } from '@/utils/labels'
+import { emrSectionTitle, labelOf, sanitizeDisplayText } from '@/utils/labels'
 import type { EmrFullViewer } from '@/composables/useEmrFullViewer'
 
 const props = defineProps<{
@@ -99,7 +99,7 @@ function goEdit() {
             class="emr-section-card"
           >
             <header class="section-head">
-              <strong>{{ section.title || '病历章节' }}</strong>
+              <strong>{{ emrSectionTitle(section) }}</strong>
             </header>
             <p v-if="section.content && section.content.trim()" class="section-content">
               {{ section.content }}

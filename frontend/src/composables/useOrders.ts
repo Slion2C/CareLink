@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { ApiError } from '../api/client'
 import * as encounterApi from '../api/encounters'
+import { toUserErrorMessage } from '../utils/userErrorMessage'
 import * as orderApi from '../api/orders'
 import type { Encounter } from '../api/encounters'
 import type { Order, OrderCreateRequest, OrderExecutionPlan } from '../api/orders'
@@ -41,13 +42,6 @@ export function orderActionVisibility(flags: RolePermissionFlags, status: string
   }
 }
 
-function messageOf(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.message
-  }
-  return error instanceof Error ? error.message : '请求失败'
-}
-
 export function useOrders() {
   const encounters = ref<Encounter[]>([])
   const selectedEncounterId = ref('')
@@ -72,7 +66,7 @@ export function useOrders() {
 
   function remember(error: unknown) {
     lastErrorCode.value = error instanceof ApiError ? error.code : null
-    errorMessage.value = messageOf(error)
+    errorMessage.value = toUserErrorMessage(error, '请求失败')
   }
 
   async function loadEncounters() {
@@ -191,13 +185,21 @@ export function useOrders() {
     }
   }
 
-  async function submitOrder(order: Order) {
-    return writeOrder(submitBag, { orderId: order.orderId, version: order.version, action: 'submit' }, () =>
-      orderApi.submitOrder(order.orderId, order.version, stableWriteKey(submitBag, {
-        orderId: order.orderId,
-        version: order.version,
-        action: 'submit',
-      })),
+  async function submitOrder(order: Order, comment?: string) {
+    const normalizedComment = comment?.trim()
+    const payload = {
+      orderId: order.orderId,
+      version: order.version,
+      action: 'submit',
+      ...(normalizedComment ? { comment: normalizedComment } : {}),
+    }
+    return writeOrder(submitBag, payload, () =>
+      orderApi.submitOrder(
+        order.orderId,
+        order.version,
+        stableWriteKey(submitBag, payload),
+        normalizedComment,
+      ),
     )
   }
 

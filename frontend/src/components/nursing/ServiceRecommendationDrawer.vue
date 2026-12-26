@@ -64,6 +64,7 @@ async function generateRecommendation() {
   } catch {
     if (props.encounterId !== encounterId) return
     recommendError.value = care.errorMessage.value || '服务推荐生成失败'
+    ElMessage.error(recommendError.value)
   }
 }
 
@@ -92,6 +93,7 @@ async function confirmRecommendation() {
     emit('tasksCreated', result.createdCount)
   } catch {
     recommendError.value = care.errorMessage.value || '生成护理任务失败'
+    ElMessage.error(recommendError.value)
   }
 }
 </script>

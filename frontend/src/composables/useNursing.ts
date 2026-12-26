@@ -2,6 +2,7 @@ import { reactive, ref } from 'vue'
 import dayjs from 'dayjs'
 import { ApiError } from '../api/client'
 import * as configApi from '../api/config'
+import { toUserErrorMessage } from '../utils/userErrorMessage'
 import * as nursingApi from '../api/nursing'
 import type { Ward } from '../api/config'
 import type { ExecutionTask, NurseWorkload, TaskAssignRequest } from '../api/nursing'
@@ -102,13 +103,6 @@ export function workloadChartOption(rows: NurseWorkload[]) {
   }
 }
 
-function messageOf(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.message
-  }
-  return error instanceof Error ? error.message : '请求失败'
-}
-
 export function useNursing() {
   const wards = ref<Ward[]>([])
   const selectedWardId = ref('')
@@ -131,7 +125,7 @@ export function useNursing() {
 
   function remember(error: unknown) {
     lastErrorCode.value = error instanceof ApiError ? error.code : null
-    errorMessage.value = messageOf(error)
+    errorMessage.value = toUserErrorMessage(error, '请求失败')
   }
 
   function taskQuery(page = 1) {

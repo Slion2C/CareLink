@@ -1,0 +1,344 @@
+.consultation-section {
+  padding: 16px 20px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.consultation-section .section-toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.consultation-section .section-toolbar h2 {
+  margin: 6px 0 0;
+  font: 700 17px/1.2 var(--font-display);
+}
+
+.consultation-section .toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.consultation-section .status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.consultation-section .status-dot.readonly {
+  background: var(--warning);
+}
+
+.consultation-section .consult-status {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.consultation-section .section-alert {
+  margin-bottom: 10px;
+}
+
+.consultation-section .consult-form.is-readonly {
+  opacity: 0.88;
+}
+
+.consultation-section .form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.consultation-section .form-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.consultation-section .form-field--full {
+  grid-column: 1 / -1;
+}
+
+.consultation-section .form-field > span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.consultation-section .form-field > span.required::after {
+  content: ' *';
+  color: var(--danger);
+}
+
+.consultation-section .past-history-box {
+  display: grid;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.consultation-section .past-history-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.consultation-section .past-history-box.is-readonly {
+  opacity: 0.88;
+}
+
+.consultation-section .past-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklch, var(--bg) 55%, var(--surface));
+  font-size: 11px;
+}
+
+.consultation-section .past-history-label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.consultation-section .past-history-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.consultation-section .trace-tool {
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.consultation-section .trace-mode {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.consultation-section .trace-mode.fallback {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.consultation-section .trace-loading {
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.consultation-section .head-undo-btn {
+  padding: 0;
+  height: auto;
+}
+
+.consultation-section .past-history-box textarea.past-history-input {
+  width: 100%;
+  min-height: 112px;
+  resize: vertical;
+  padding: 10px 11px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font: 13px/1.6 var(--font-body);
+  outline: none;
+  box-shadow: none;
+}
+
+.consultation-section .past-history-box textarea.past-history-input:focus {
+  border: 0;
+  box-shadow: none;
+}
+
+.consultation-section .past-history-box textarea.past-history-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+
+.consultation-section .past-history-sources {
+  display: grid;
+  gap: 3px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.consultation-section .past-source-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.consultation-section .trace-tier {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--fg-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.consultation-section .past-source-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.consultation-section .trace-view-btn {
+  flex: 0 0 auto;
+  padding: 0;
+  height: auto;
+}
+
+.consultation-section .past-history-foot {
+  display: grid;
+  gap: 5px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in oklch, var(--accent-soft) 30%, var(--surface));
+  font-size: 11px;
+}
+
+.consultation-section .trace-degraded {
+  margin: 0;
+  color: var(--warning);
+}
+
+.consultation-section .trace-warnings {
+  display: grid;
+  gap: 2px;
+}
+
+.consultation-section .trace-warnings span {
+  color: var(--warning);
+}
+
+.consultation-section .preview-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.consultation-section .preview-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--fg);
+  line-height: 1.5;
+}
+
+.consultation-section .preview-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.consultation-section .past-history-retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--warning);
+}
+
+.consultation-section .form-field textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg);
+  font: 13px/1.55 var(--font-body);
+  outline: none;
+}
+
+.consultation-section .form-field textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.consultation-section .form-field textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.consultation-section .form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.consultation-section .template-group, .consultation-section .action-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.consultation-section .template-group label {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.consultation-section .date-input {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--fg);
+  font: 12px/1.4 var(--font-mono);
+  outline: none;
+}
+
+.consultation-section .date-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.consultation-section .generation-line {
+  margin: 10px 0 0;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+@media (max-width: 720px) {
+  .consultation-section .form-grid {
+    grid-template-columns: 1fr;
+  }
+}

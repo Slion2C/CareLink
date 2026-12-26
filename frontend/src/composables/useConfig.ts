@@ -1,6 +1,7 @@
 import { ref } from 'vue'
-import { ApiError } from '../api/client'
 import * as configApi from '../api/config'
+import { toUserErrorMessage } from '../utils/userErrorMessage'
+import { getActiveClinicalCache } from '../stores/clinicalCache'
 import type {
   BedResource,
   CareLevel,
@@ -31,20 +32,29 @@ export function useConfig() {
     loading.value = true
     errorMessage.value = ''
     try {
-      const [types, levels, wardRows, templates, pathways] = await Promise.all([
-        configApi.fetchRoomTypes(),
-        configApi.fetchCareLevels(),
-        configApi.fetchWards(),
-        configApi.fetchEmrTemplates(),
-        configApi.fetchClinicalPathways(),
-      ])
+      const cache = getActiveClinicalCache()
+      const [types, levels, wardRows, templates, pathways] = cache
+        ? await Promise.all([
+            cache.getRoomTypes({ force: true }),
+            cache.getCareLevels({ force: true }),
+            cache.getWards({ force: true }),
+            cache.getEmrTemplates({ force: true }),
+            cache.getClinicalPathways({ force: true }),
+          ])
+        : await Promise.all([
+            configApi.fetchRoomTypes(),
+            configApi.fetchCareLevels(),
+            configApi.fetchWards(),
+            configApi.fetchEmrTemplates(),
+            configApi.fetchClinicalPathways(),
+          ])
       roomTypes.value = types
       careLevels.value = levels
       wards.value = wardRows
       emrTemplates.value = templates
       clinicalPathways.value = pathways
     } catch (error) {
-      errorMessage.value = messageOf(error, '配置加载失败')
+      errorMessage.value = toUserErrorMessage(error, '配置加载失败')
       throw error
     } finally {
       loading.value = false
@@ -52,40 +62,46 @@ export function useConfig() {
   }
 
   async function saveRoomType(body: RoomTypeWrite & { roomTypeId?: string }, idempotencyKey?: string) {
-    return persist(async () => {
+    const result = await persist(async () => {
       if (body.roomTypeId) {
         const { roomTypeId, ...payload } = body
         return configApi.updateRoomType(roomTypeId, payload, idempotencyKey)
       }
       return configApi.createRoomType(body, idempotencyKey)
     })
+    getActiveClinicalCache()?.invalidate('roomTypes')
+    return result
   }
 
   async function saveCareLevel(body: CareLevelWrite & { careLevelId?: string }, idempotencyKey?: string) {
-    return persist(async () => {
+    const result = await persist(async () => {
       if (body.careLevelId) {
         const { careLevelId, ...payload } = body
         return configApi.updateCareLevel(careLevelId, payload, idempotencyKey)
       }
       return configApi.createCareLevel(body, idempotencyKey)
     })
+    getActiveClinicalCache()?.invalidate('careLevels')
+    return result
   }
 
   async function saveWard(body: WardWrite & { wardId?: string }, idempotencyKey?: string) {
-    return persist(async () => {
+    const result = await persist(async () => {
       if (body.wardId) {
         const { wardId, ...payload } = body
         return configApi.updateWard(wardId, payload, idempotencyKey)
       }
       return configApi.createWard(body, idempotencyKey)
     })
+    getActiveClinicalCache()?.invalidate('wards')
+    return result
   }
 
   async function loadWardBeds(wardId: string): Promise<BedResource[]> {
     try {
       return await configApi.fetchWardBeds(wardId)
     } catch (error) {
-      errorMessage.value = messageOf(error, '床位加载失败')
+      errorMessage.value = toUserErrorMessage(error, '床位加载失败')
       throw error
     }
   }
@@ -95,23 +111,27 @@ export function useConfig() {
   }
 
   async function saveEmrTemplate(body: EmrTemplateWrite & { templateId?: string }, idempotencyKey?: string) {
-    return persist(async () => {
+    const result = await persist(async () => {
       if (body.templateId) {
         const { templateId, ...payload } = body
         return configApi.updateEmrTemplate(templateId, payload, idempotencyKey)
       }
       return configApi.createEmrTemplate(body, idempotencyKey)
     })
+    getActiveClinicalCache()?.invalidate('emrTemplates')
+    return result
   }
 
   async function saveClinicalPathway(body: ClinicalPathwayWrite & { pathwayId?: string }, idempotencyKey?: string) {
-    return persist(async () => {
+    const result = await persist(async () => {
       if (body.pathwayId) {
         const { pathwayId, ...payload } = body
         return configApi.updateClinicalPathway(pathwayId, payload, idempotencyKey)
       }
       return configApi.createClinicalPathway(body, idempotencyKey)
     })
+    getActiveClinicalCache()?.invalidate('clinicalPathways')
+    return result
   }
 
   async function persist<T>(action: () => Promise<T>): Promise<T> {
@@ -120,7 +140,7 @@ export function useConfig() {
     try {
       return await action()
     } catch (error) {
-      errorMessage.value = messageOf(error, '保存失败')
+      errorMessage.value = toUserErrorMessage(error, '保存失败')
       throw error
     } finally {
       saving.value = false
@@ -145,11 +165,4 @@ export function useConfig() {
     saveEmrTemplate,
     saveClinicalPathway,
   }
-}
-
-function messageOf(error: unknown, fallback: string): string {
-  if (error instanceof ApiError && error.message) {
-    return error.message
-  }
-  return fallback
 }

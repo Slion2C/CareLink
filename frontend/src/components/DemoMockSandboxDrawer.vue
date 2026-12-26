@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { labelOf } from '@/utils/labels'
+import { toUserErrorMessage } from '@/utils/userErrorMessage'
 import { DEPARTMENT_OPTIONS, DOCTOR_OPTIONS } from '@/utils/clinicalDictionaries'
 import {
   completeMockExamRequest,
@@ -70,7 +71,7 @@ async function loadScenarios() {
   try {
     scenarios.value = await fetchMockScenarios()
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '联调场景加载失败'
+    errorMessage.value = toUserErrorMessage(error, '联调场景加载失败')
   } finally {
     loadingScenarios.value = false
   }
@@ -85,7 +86,7 @@ async function runAction(key: string, action: () => Promise<void>) {
   try {
     await action()
   } catch (error) {
-    const message = error instanceof Error ? error.message : '联调操作失败'
+    const message = toUserErrorMessage(error, '联调操作失败')
     errorMessage.value = message
     ElMessage.error(message)
   } finally {

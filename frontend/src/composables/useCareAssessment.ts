@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { ApiError } from '../api/client'
 import * as careAssessmentApi from '../api/careAssessment'
+import { toUserErrorMessage } from '../utils/userErrorMessage'
 import * as configApi from '../api/config'
 import * as encounterApi from '../api/encounters'
 import type {
@@ -21,13 +22,6 @@ export type {
   CareLevelAssessmentOverview,
   Encounter,
   ServiceRecommendation,
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.message
-  }
-  return error instanceof Error ? error.message : '请求失败'
 }
 
 /**
@@ -53,7 +47,7 @@ export function useCareAssessment() {
 
   function remember(error: unknown) {
     lastErrorCode.value = error instanceof ApiError ? error.code : null
-    errorMessage.value = messageOf(error)
+    errorMessage.value = toUserErrorMessage(error, '请求失败')
   }
 
   function clearError() {

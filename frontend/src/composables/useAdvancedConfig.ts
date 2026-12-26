@@ -1,5 +1,4 @@
 import { getCurrentInstance, onUnmounted, ref } from 'vue'
-import { ApiError } from '../api/client'
 import * as configApi from '../api/config'
 import * as advancedConfigApi from '../api/advancedConfig'
 import type { Ward } from '../api/config'
@@ -22,6 +21,7 @@ import {
   nextAsyncToken,
 } from './clinicalAsync'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
+import { toUserErrorMessage } from '../utils/userErrorMessage'
 
 export interface ParsedJson<T> {
   value: T | null
@@ -52,7 +52,7 @@ export function parseJsonObjectText(
 }
 
 /** RAG Skill 范围必须是含至少一个元素/键的 JSON 数组或对象。 */
-export function parseJsonScopeText(text: string, label = 'ragScope'): ParsedJson<JsonScope> {
+export function parseJsonScopeText(text: string, label = '检索范围'): ParsedJson<JsonScope> {
   const trimmed = text.trim()
   if (!trimmed) {
     return { value: null, error: `${label}不能为空` }
@@ -75,16 +75,6 @@ export function parseJsonScopeText(text: string, label = 'ragScope'): ParsedJson
   } catch {
     return { value: null, error: `${label}不是合法 JSON` }
   }
-}
-
-function messageOf(error: unknown, fallback: string): string {
-  if (error instanceof ApiError && error.message) {
-    return error.message
-  }
-  if (error instanceof Error && error.message) {
-    return error.message
-  }
-  return fallback
 }
 
 function isNonEmptyObject(value: unknown): value is Record<string, unknown> {
@@ -161,7 +151,7 @@ export function useAdvancedConfig() {
       return rows
     } catch (error) {
       if (!lifecycle.disposed) {
-        errorMessage.value = messageOf(error, '病区列表加载失败')
+        errorMessage.value = toUserErrorMessage(error, '病区列表加载失败')
       }
       throw error
     }
@@ -184,7 +174,7 @@ export function useAdvancedConfig() {
         return
       }
       floorLayouts.value = []
-      errorMessage.value = messageOf(error, '楼层布局加载失败')
+      errorMessage.value = toUserErrorMessage(error, '楼层布局加载失败')
       throw error
     } finally {
       endLoad()
@@ -207,7 +197,7 @@ export function useAdvancedConfig() {
         return
       }
       nurseZones.value = []
-      errorMessage.value = messageOf(error, '责任护士分区加载失败')
+      errorMessage.value = toUserErrorMessage(error, '责任护士分区加载失败')
       throw error
     } finally {
       endLoad()
@@ -231,7 +221,7 @@ export function useAdvancedConfig() {
         return
       }
       ragDocs.value = []
-      errorMessage.value = messageOf(error, 'RAG 知识文档加载失败')
+      errorMessage.value = toUserErrorMessage(error, 'RAG 知识文档加载失败')
       throw error
     } finally {
       endLoad()
@@ -253,7 +243,7 @@ export function useAdvancedConfig() {
         return
       }
       ragSkills.value = []
-      errorMessage.value = messageOf(error, 'RAG Skill 加载失败')
+      errorMessage.value = toUserErrorMessage(error, 'RAG Skill 加载失败')
       throw error
     } finally {
       endLoad()
@@ -277,7 +267,7 @@ export function useAdvancedConfig() {
       return saved
     } catch (error) {
       if (!lifecycle.disposed && isStillCurrent()) {
-        errorMessage.value = messageOf(error, '保存失败')
+        errorMessage.value = toUserErrorMessage(error, '保存失败')
       }
       throw error
     } finally {
@@ -451,11 +441,11 @@ export function useAdvancedConfig() {
       throw new Error(errorMessage.value)
     }
     if (!['GUIDELINE', 'DRUG_KB', 'QC_RULE'].includes(payload.sourceType)) {
-      errorMessage.value = '文档来源必须是 GUIDELINE、DRUG_KB 或 QC_RULE'
+      errorMessage.value = '文档来源只能选择临床指南、药品知识库或质控规则'
       throw new Error(errorMessage.value)
     }
     if (!['DRAFT', 'ACTIVE', 'DEPRECATED'].includes(payload.status)) {
-      errorMessage.value = '文档状态必须是 DRAFT、ACTIVE 或 DEPRECATED'
+      errorMessage.value = '文档状态只能选择草稿、启用或已废弃'
       throw new Error(errorMessage.value)
     }
     if (typeof payload.authorityScore !== 'number' || Number.isNaN(payload.authorityScore)
@@ -472,7 +462,7 @@ export function useAdvancedConfig() {
   function validateSkillPayload(payload: RagSkillRequest) {
     const keywords = (payload.triggerKeywords ?? []).map((item) => item.trim()).filter(Boolean)
     if (!payload.skillCode?.trim() || !payload.skillName?.trim() || !payload.abstractText?.trim()) {
-      errorMessage.value = 'Skill 编码、名称与摘要不能为空'
+      errorMessage.value = '技能编码、名称与摘要不能为空'
       throw new Error(errorMessage.value)
     }
     if (keywords.length === 0) {
@@ -484,16 +474,16 @@ export function useAdvancedConfig() {
       throw new Error(errorMessage.value)
     }
     if (payload.topK != null && (!Number.isInteger(payload.topK) || payload.topK < 1 || payload.topK > 50)) {
-      errorMessage.value = 'topK 必须为 1～50 的整数'
+      errorMessage.value = '召回条数必须为 1～50 的整数'
       throw new Error(errorMessage.value)
     }
     if (payload.minScore != null && (typeof payload.minScore !== 'number' || Number.isNaN(payload.minScore)
       || payload.minScore < 0 || payload.minScore > 1)) {
-      errorMessage.value = 'minScore 必须在 0～1 之间'
+      errorMessage.value = '最低相关度阈值必须在 0～1 之间'
       throw new Error(errorMessage.value)
     }
     if (!['ACTIVE', 'DISABLED'].includes(payload.status)) {
-      errorMessage.value = 'Skill 状态必须是 ACTIVE 或 DISABLED'
+      errorMessage.value = '技能状态只能选择启用或停用'
       throw new Error(errorMessage.value)
     }
   }

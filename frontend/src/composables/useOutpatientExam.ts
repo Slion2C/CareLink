@@ -1,6 +1,7 @@
 import { getCurrentInstance, onUnmounted, ref } from 'vue'
 import { ApiError } from '../api/client'
 import * as examApi from '../api/outpatientExam'
+import { getActiveClinicalCache } from '../stores/clinicalCache'
 import type {
   ExamCancelRequest,
   ExamCatalogItem,
@@ -35,6 +36,8 @@ export function useOutpatientExam() {
   const submitting = ref(false)
   const errorMessage = ref('')
   const catalogItems = ref<ExamCatalogItem[]>([])
+  const catalogTotal = ref(0)
+  const catalogComplete = ref(false)
   const catalogLoading = ref(false)
   const catalogError = ref('')
 
@@ -75,6 +78,8 @@ export function useOutpatientExam() {
     loading.value = false
     submitting.value = false
     errorMessage.value = ''
+    catalogTotal.value = 0
+    catalogComplete.value = false
     resetWriteKey(createBag)
     resetWriteKey(submitBag)
     resetWriteKey(syncBag)
@@ -382,17 +387,27 @@ export function useOutpatientExam() {
     }
   }
 
-  async function loadCatalog(query?: ExamCatalogQuery): Promise<void> {
+  async function loadCatalog(query?: ExamCatalogQuery, options?: { force?: boolean }): Promise<void> {
     const token = nextAsyncToken(catalogScope)
     catalogLoading.value = true
     catalogError.value = ''
+    catalogComplete.value = false
     try {
-      const page = await examApi.fetchExamCatalog(query ?? {})
+      const cache = getActiveClinicalCache()
+      const page = cache
+        ? await cache.getExamCatalogPage(query, { force: options?.force ?? true })
+        : await examApi.fetchExamCatalog(query ?? {})
       if (asyncScopeAllows(catalogScope, token, true)) {
-        catalogItems.value = Array.isArray(page?.items) ? page.items : []
+        const items = Array.isArray(page?.items) ? page.items : []
+        const total = typeof page?.total === 'number' ? page.total : items.length
+        const hasFilter = Boolean(query?.techType?.trim() || query?.keyword?.trim())
+        catalogItems.value = items
+        catalogTotal.value = total
+        catalogComplete.value = !hasFilter && items.length >= total
       }
     } catch (error) {
       if (asyncScopeAllows(catalogScope, token, true)) {
+        catalogComplete.value = false
         catalogError.value = toErrorMessage(error, '检查项目目录加载失败')
       }
     } finally {
@@ -410,6 +425,8 @@ export function useOutpatientExam() {
     submitting,
     errorMessage,
     catalogItems,
+    catalogTotal,
+    catalogComplete,
     catalogLoading,
     catalogError,
     createOrder,

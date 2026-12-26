@@ -1,0 +1,212 @@
+.outpatient-exam-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.outpatient-exam-panel .panel-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.outpatient-exam-panel .item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.outpatient-exam-panel .item-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.outpatient-exam-panel .muted {
+  color: var(--muted);
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+
+.outpatient-exam-panel.calm-panel .el-card {
+  border-color: var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  background: var(--surface);
+}
+
+.outpatient-exam-panel.calm-panel .el-card__header {
+  padding: 14px 18px;
+  border-bottom-color: var(--border);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.outpatient-exam-panel.calm-panel .el-card__body {
+  padding: 14px 18px 18px;
+}
+
+.outpatient-exam-panel.calm-panel .el-table th {
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.outpatient-exam-panel.calm-panel .el-descriptions__content,
+.outpatient-exam-panel.calm-panel .el-table td .cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.outpatient-exam-panel.calm-panel .el-tag {
+  border-radius: 999px;
+}
+
+.outpatient-exam-panel.calm-panel .el-button {
+  border-radius: var(--radius-md);
+}
+
+.outpatient-exam-panel .catalog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.outpatient-exam-panel .catalog-error {
+  width: 100%;
+  margin: 0 0 8px;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.outpatient-exam-panel .quick-list {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+
+.outpatient-exam-panel .quick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  text-align: left;
+}
+
+.outpatient-exam-panel .quick-row.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.outpatient-exam-panel .quick-row--disabled,
+.outpatient-exam-panel .quick-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+  background: var(--fg-soft);
+}
+
+.outpatient-exam-panel .quick-check {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.outpatient-exam-panel .quick-row.selected .quick-check {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
+.outpatient-exam-panel .quick-name {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.outpatient-exam-panel .quick-open {
+  color: var(--success);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.outpatient-exam-panel .quick-unavailable {
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.outpatient-exam-panel .quick-price {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.outpatient-exam-panel .quick-info {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.outpatient-exam-panel .quick-id {
+  margin-left: auto;
+  color: var(--muted);
+  font: 11px var(--font-mono);
+}
+
+.outpatient-exam-panel .item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.outpatient-exam-panel .item-head,
+.outpatient-exam-panel .item-row {
+  display: grid;
+  grid-template-columns: 190px 140px minmax(180px, 1fr) 130px 52px;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+.outpatient-exam-panel .item-head {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 2px;
+}
+
+.outpatient-exam-panel .item-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .outpatient-exam-panel .item-head {
+    display: none;
+  }
+
+  .outpatient-exam-panel .item-row {
+    grid-template-columns: 1fr;
+  }
+}

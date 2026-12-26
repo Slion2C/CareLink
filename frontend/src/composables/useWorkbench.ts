@@ -1,6 +1,6 @@
 import { ref } from 'vue'
-import { ApiError } from '../api/client'
 import * as admissionApi from '../api/admissions'
+import { toUserErrorMessage } from '../utils/userErrorMessage'
 import * as bedApi from '../api/beds'
 import * as configApi from '../api/config'
 import * as encounterApi from '../api/encounters'
@@ -21,13 +21,6 @@ import type {
 function writeKey(prefix: string): string {
   const random = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}${Math.random()}`
   return `${prefix}${random}`.replace(/[^A-Za-z0-9]/g, '').slice(0, 64)
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.message
-  }
-  return error instanceof Error ? error.message : '请求失败'
 }
 
 function clockText(): string {
@@ -57,6 +50,7 @@ export function useWorkbench() {
   const saving = ref(false)
   const errorMessage = ref('')
   let wardDirectorySeq = 0
+  let lastAllowedWardIds: readonly string[] | undefined
 
   async function loadOverview() {
     loading.value = true
@@ -75,7 +69,7 @@ export function useWorkbench() {
       encounters.value = [...inHospital.items, ...preAdmission.items]
       lastLoadedAt.value = clockText()
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       loading.value = false
@@ -83,6 +77,7 @@ export function useWorkbench() {
   }
 
   async function loadWardBedDirectory(allowedWardIds?: readonly string[]) {
+    lastAllowedWardIds = allowedWardIds ? [...allowedWardIds] : undefined
     const seq = ++wardDirectorySeq
     try {
       const allWards = await configApi.fetchWards()
@@ -143,7 +138,7 @@ export function useWorkbench() {
       doctorAssignments.value = doctors
       summary.value = overview
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       loading.value = false
@@ -161,6 +156,7 @@ export function useWorkbench() {
     } catch {
       errorMessage.value = ''
     }
+    void loadWardBedDirectory(lastAllowedWardIds)
   }
 
   async function admit(encounterId: string, body: AdmitEncounterBody, idempotencyKey?: string) {
@@ -172,7 +168,7 @@ export function useWorkbench() {
       await refreshAfterWrite(updated.encounterId)
       return updated
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -188,7 +184,7 @@ export function useWorkbench() {
       await refreshAfterWrite(updated.encounterId)
       return updated
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -209,7 +205,7 @@ export function useWorkbench() {
       await refreshAfterWrite(created.encounterId)
       return created
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -230,7 +226,7 @@ export function useWorkbench() {
       recommendation.value = await encounterApi.recommendDoctors(encounterId, request, idempotencyKey ?? writeKey('drc'))
       return recommendation.value
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -253,7 +249,7 @@ export function useWorkbench() {
       doctorAssignments.value = doctors
       return assigned
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -277,7 +273,7 @@ export function useWorkbench() {
       doctorAssignments.value = doctors
       return accepted
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -301,7 +297,7 @@ export function useWorkbench() {
       doctorAssignments.value = doctors
       return confirmed
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -331,7 +327,7 @@ export function useWorkbench() {
       doctorAssignments.value = doctors
       return rejected
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false

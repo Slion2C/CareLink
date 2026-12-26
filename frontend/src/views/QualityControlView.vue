@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
 import { fmtDateTime, labelOf } from '@/utils/labels'
+import { toUserErrorMessage } from '@/utils/userErrorMessage'
 import {
   filterQcRows,
   qcDefects,
@@ -23,6 +24,7 @@ import {
 } from '@/composables/useQualityControl'
 import { safeMessage } from '@/composables/clinicalAsync'
 import { useRolePermissions } from '@/composables/useRolePermissions'
+import { consumePendingAiPrefill } from '@/stores/aiPrefill'
 
 const router = useRouter()
 const qc = useQualityControl()
@@ -82,26 +84,19 @@ onMounted(async () => {
 
 /** AI 助手跳转预填：定位患者病历并打开退回弹窗填入原因，等质控员确认。 */
 function consumeAiPrefill() {
-  const raw = sessionStorage.getItem('ai-pending-prefill')
-  if (!raw) return
-  try {
-    const action = JSON.parse(raw)
-    if (action?.payload?.form !== 'qc-return') return
-    sessionStorage.removeItem('ai-pending-prefill')
-    const recordId = action.payload.recordId || ''
-    const encounterId = action.payload.encounterId || ''
-    const row = qc.rows.value.find((r) => (recordId && r.recordId === recordId)
-      || (encounterId && r.encounterId === encounterId))
-    if (!row) {
-      ElMessage.warning('未在质控列表定位到该病历，请手动选择')
-      return
-    }
-    if (row) {
-      active.value = row
-      reason.value = action.payload.reason || ''
-      returnOpen.value = true
-    }
-  } catch { /* 预填解析失败忽略 */ }
+  const action = consumePendingAiPrefill((item) => item.payload?.form === 'qc-return')
+  if (!action) return
+  const recordId = action.payload.recordId || ''
+  const encounterId = action.payload.encounterId || ''
+  const row = qc.rows.value.find((r) => (recordId && r.recordId === recordId)
+    || (encounterId && r.encounterId === encounterId))
+  if (!row) {
+    ElMessage.warning('未在质控列表定位到该病历，请手动选择')
+    return
+  }
+  active.value = row
+  reason.value = action.payload.reason || ''
+  returnOpen.value = true
 }
 
 function openRecord(row: QcRow) {
@@ -131,7 +126,7 @@ async function submitReturn() {
       returnOpen.value = false
     }
   } catch (error) {
-    safeMessage('error', error instanceof Error ? error.message : '质控退回失败')
+    safeMessage('error', toUserErrorMessage(error, '质控退回失败'))
   }
 }
 
@@ -299,7 +294,7 @@ function rowLevel(row: QcRow): QcLevel {
           <template #default="{ row }">
             <div class="cell-stack">
               <span class="gate-badge" :class="dueClass(row)">{{ qcDueLabel(row, nowMs) }}</span>
-              <span class="cell-sub">{{ row.dueRule || row.dueAt || '未设时限' }}</span>
+              <span class="cell-sub">{{ row.dueRule || (row.dueAt ? fmtDateTime(row.dueAt) : '未设时限') }}</span>
             </div>
           </template>
         </el-table-column>

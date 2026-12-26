@@ -288,7 +288,8 @@ describe('useDischarge race and boundary regressions', () => {
 
     expect(await vm.submitCharges('88001')).toBeNull()
     expect(vm.lastErrorCode.value).toBe(50010)
-    expect(vm.errorMessage.value).toContain('50010')
+    expect(vm.errorMessage.value).toContain('缴费服务超时')
+    expect(vm.errorMessage.value).not.toMatch(/50010|REFUND_PENDING/)
 
     const firstKey = String(submit.mock.calls[0]?.[2] ?? '')
     const accepted = await vm.submitCharges('88001')
@@ -320,7 +321,8 @@ describe('useDischarge race and boundary regressions', () => {
     expect(await vm.submitCharges('02001')).toBeNull()
     expect(submit).not.toHaveBeenCalled()
     expect(vm.lastErrorCode.value).toBe(50001)
-    expect(vm.errorMessage.value).toContain('50001')
+    expect(vm.errorMessage.value).toBeTruthy()
+    expect(vm.errorMessage.value).not.toContain('50001')
   })
 
   it('guards H-09/H-10 optimistic versions and validates adjust amounts locally', async () => {
@@ -341,7 +343,8 @@ describe('useDischarge race and boundary regressions', () => {
 
     expect(await vm.voidCharge('C-A', '重复计费', 2)).toBeNull()
     expect(vm.lastErrorCode.value).toBe(50007)
-    expect(vm.errorMessage.value).toContain('50007')
+    expect(vm.errorMessage.value).toContain('费用版本已变化')
+    expect(vm.errorMessage.value).not.toContain('50007')
     const firstVoidKey = String(voidCall.mock.calls[0]?.[2] ?? '')
     const voided = await vm.voidCharge('C-A', '重复计费', 2)
     const retriedVoidKey = String(voidCall.mock.calls[1]?.[2] ?? '')
@@ -355,13 +358,15 @@ describe('useDischarge race and boundary regressions', () => {
     })).toBeNull()
     expect(adjustCall).not.toHaveBeenCalled()
     expect(vm.lastErrorCode.value).toBe(50001)
-    expect(vm.errorMessage.value).toContain('50001')
+    expect(vm.errorMessage.value).toBeTruthy()
+    expect(vm.errorMessage.value).not.toContain('50001')
 
     expect(await vm.adjustCharge('C-A', {
       quantity: '2', unitPrice: '10.50', amount: '21.00', reason: '补录', version: 2,
     })).toBeNull()
     expect(vm.lastErrorCode.value).toBe(50007)
-    expect(vm.errorMessage.value).toContain('50007')
+    expect(vm.errorMessage.value).toContain('费用版本已变化')
+    expect(vm.errorMessage.value).not.toContain('50007')
     const firstAdjustKey = String(adjustCall.mock.calls[0]?.[2] ?? '')
     const adjusted = await vm.adjustCharge('C-A', {
       quantity: '2', unitPrice: '10.50', amount: '21.00', reason: '补录', version: 2,

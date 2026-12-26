@@ -19,6 +19,7 @@ import {
 import { rolePermissions, type RolePermissionFlags } from './useRolePermissions'
 import { useAuthStore } from '../stores/auth'
 import { useEmrEditorStore } from '../stores/emrEditor'
+import { getActiveClinicalCache } from '../stores/clinicalCache'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
 import type { WorkstationMode } from '../types/api'
 import { sortEmrRecords } from '../components/emr/emrPatientTimeline'
@@ -124,7 +125,8 @@ export function evidenceDegraded(items: { supportStatus?: string | null; ragDocV
   if (items.length === 0) {
     return true
   }
-  return items.some((item) => item.supportStatus === 'MISSING' || item.supportStatus === 'CONFLICTED' || !item.ragDocVersion)
+  const degradedStatuses = new Set(['MISSING', 'CONFLICTED', 'NOT_FOUND', 'CONFLICT', 'UNSUPPORTED'])
+  return items.some((item) => degradedStatuses.has(item.supportStatus ?? '') || !item.ragDocVersion)
 }
 
 export function useEmrEditor() {
@@ -153,6 +155,10 @@ export function useEmrEditor() {
   const confirmationId = ref('')
   const toolCallId = ref('')
   const boundArchiveType = ref<'' | 'PDF' | 'JSON'>('')
+  const signOverrideOpen = ref(false)
+  const signOverrideWarnings = ref<string[]>([])
+  const signOverrideReason = ref('')
+  const signOverrideAttestation = ref('')
   const templates = ref<emrApi.EmrTemplate[]>([])
   const loads = createAsyncScope()
   let archiveSeq = 0
@@ -218,9 +224,17 @@ export function useEmrEditor() {
     clearArchiveToken()
   }
 
+  function closeSignOverride() {
+    signOverrideOpen.value = false
+    signOverrideWarnings.value = []
+    signOverrideReason.value = ''
+    signOverrideAttestation.value = ''
+  }
+
   function invalidateLoads() {
     nextAsyncToken(loads)
     dropArchiveBinding()
+    closeSignOverride()
   }
 
   function placeMatches(snapshot: Pick<WriteSnapshot, 'category' | 'encounterId' | 'registrationId'>): boolean {
@@ -247,7 +261,10 @@ export function useEmrEditor() {
 
   async function loadTemplates(recordType?: string) {
     try {
-      templates.value = await emrApi.fetchEmrTemplates(recordType)
+      const cache = getActiveClinicalCache()
+      templates.value = cache
+        ? await cache.getEmrTemplates({ recordType })
+        : await emrApi.fetchEmrTemplates(recordType)
     } catch (error) {
       report(error, '病历模板加载失败')
     }
@@ -316,9 +333,11 @@ export function useEmrEditor() {
   }
 
   async function openRecord(recordId: string) {
+    store.errorMessage = ''
     const token = nextAsyncToken(loads)
     if (store.current?.recordId && store.current.recordId !== recordId) {
       dropArchiveBinding()
+      closeSignOverride()
     }
     const startedCategory = store.category
     const startedEncounterId = store.encounterId
@@ -422,6 +441,7 @@ export function useEmrEditor() {
     if (!store.current || !visibility.value?.canSaveDraft) {
       return
     }
+    store.errorMessage = ''
     const latest = store.versions[store.versions.length - 1]
     const recordId = store.current.recordId
     const snapshot = captureWrite(recordId)
@@ -434,6 +454,7 @@ export function useEmrEditor() {
         return
       }
       store.current = saved
+      safeMessage('success', '草稿已保存')
       await openRecord(recordId)
     } catch (error) {
       if (writeAlive(snapshot)) {
@@ -446,12 +467,20 @@ export function useEmrEditor() {
     if (!store.current?.currentVersionId) {
       return null
     }
+    store.errorMessage = ''
     const snapshot = captureWrite(store.current.recordId)
     const versionId = store.current.currentVersionId
     try {
       const result = await emrApi.validateEmr(snapshot.recordId, versionId)
       if (!writeAlive(snapshot)) {
         return null
+      }
+      if (result.valid && result.warningCount === 0) {
+        safeMessage('success', '病历校验通过，无异常')
+      } else if (result.blockingCount > 0) {
+        safeMessage('error', `病历校验发现 ${result.blockingCount} 项阻断问题，请修正后再提交`)
+      } else if (result.warningCount > 0) {
+        safeMessage('warning', `病历校验存在 ${result.warningCount} 项警告，提交前请确认`)
       }
       return result
     } catch (error) {
@@ -466,6 +495,7 @@ export function useEmrEditor() {
     if (!store.current) {
       return
     }
+    store.errorMessage = ''
     const recordId = store.current.recordId
     const version = store.current.version
     const snapshot = captureWrite(recordId)
@@ -477,6 +507,7 @@ export function useEmrEditor() {
         return
       }
       store.current = saved
+      safeMessage('success', '已提交审核')
       await openRecord(recordId)
     } catch (error) {
       if (writeAlive(snapshot)) {
@@ -489,6 +520,7 @@ export function useEmrEditor() {
     if (!store.current) {
       return
     }
+    store.errorMessage = ''
     const recordId = store.current.recordId
     const version = store.current.version
     const snapshot = captureWrite(recordId)
@@ -500,6 +532,7 @@ export function useEmrEditor() {
         return
       }
       store.current = saved
+      safeMessage('success', '已撤回审签')
       await openRecord(recordId)
     } catch (error) {
       if (writeAlive(snapshot)) {
@@ -508,13 +541,20 @@ export function useEmrEditor() {
     }
   }
 
-  async function sign(attestation: string) {
+  async function sign(attestation: string, overrideReason?: string) {
     if (!store.current?.currentVersionId || !visibility.value?.canSign) {
       return
     }
     const recordId = store.current.recordId
+    const versionId = store.current.currentVersionId
     const snapshot = captureWrite(recordId)
-    const body = { versionId: store.current.currentVersionId, attestation, reviewed: true }
+    const trimmedOverride = overrideReason?.trim() ?? ''
+    const body = {
+      versionId,
+      attestation,
+      reviewed: true,
+      ...(trimmedOverride ? { overrideReason: trimmedOverride } : {}),
+    }
     const key = stableWriteKey(actionBag, { action: 'sign', recordId, ...body })
     try {
       await emrApi.signEmr(recordId, body, key)
@@ -522,18 +562,56 @@ export function useEmrEditor() {
       if (!writeAlive(snapshot)) {
         return
       }
+      closeSignOverride()
+      safeMessage('success', '病历签名成功')
       await openRecord(recordId)
     } catch (error) {
-      if (writeAlive(snapshot)) {
-        report(error, '签名失败')
+      if (!writeAlive(snapshot)) {
+        return
       }
+      const message = toErrorMessage(error, '签名失败')
+      if (!trimmedOverride && (message.includes('overrideReason') || message.includes('存在警告'))) {
+        let warnings: string[] = []
+        try {
+          const validation = await emrApi.validateEmr(recordId, versionId)
+          warnings = (validation.issues ?? [])
+            .filter((issue) => !issue.blocking)
+            .map((issue) => issue.message?.trim() ?? '')
+            .filter(Boolean)
+        } catch {
+          warnings = []
+        }
+        if (!writeAlive(snapshot)) {
+          return
+        }
+        if (warnings.length === 0) {
+          warnings = [toErrorMessage(error, '存在警告，签名前必须填写放行原因')]
+        }
+        signOverrideWarnings.value = warnings
+        signOverrideAttestation.value = attestation
+        signOverrideReason.value = ''
+        signOverrideOpen.value = true
+        store.errorMessage = ''
+        return
+      }
+      report(error, '签名失败')
     }
+  }
+
+  async function confirmSignWithOverride() {
+    const reason = signOverrideReason.value.trim()
+    if (!reason) {
+      safeMessage('warning', '请填写知情放行原因')
+      return
+    }
+    await sign(signOverrideAttestation.value || '已阅读并确认病历内容', reason)
   }
 
   async function amend(changeReason: string) {
     if (!store.current || !visibility.value?.canAmend) {
       return
     }
+    store.errorMessage = ''
     const recordId = store.current.recordId
     const snapshot = captureWrite(recordId)
     const latest = store.versions[store.versions.length - 1]
@@ -546,6 +624,7 @@ export function useEmrEditor() {
         return
       }
       store.current = saved
+      safeMessage('success', '病历修订已保存')
       await openRecord(recordId)
     } catch (error) {
       if (writeAlive(snapshot)) {
@@ -676,13 +755,19 @@ export function useEmrEditor() {
     }
   }
 
-  async function resolveConflict(conflictId: string, applySuggestedFix: boolean) {
+  async function resolveConflict(conflictId: string, applySuggestedFix: boolean, note?: string) {
     if (!store.current) {
       return
     }
+    store.errorMessage = ''
     const recordId = store.current.recordId
     const snapshot = captureWrite(recordId)
-    const body = { applySuggestedFix, version: store.current.version }
+    const trimmedNote = note?.trim() ?? ''
+    const body = {
+      applySuggestedFix,
+      version: store.current.version,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+    }
     const key = stableWriteKey(conflictBag, { conflictId, ...body })
     try {
       await emrApi.resolveEmrConflict(conflictId, body, key)
@@ -690,10 +775,16 @@ export function useEmrEditor() {
       if (!writeAlive(snapshot)) {
         return
       }
+      safeMessage('success', '冲突已解决')
       await openRecord(recordId)
     } catch (error) {
       if (writeAlive(snapshot)) {
-        report(error, '解决冲突失败')
+        const message = toErrorMessage(error, '解决冲突失败')
+        if (message.includes('建议替换未命中章节正文')) {
+          report(new Error('当前冲突无法自动替换建议，可改用「不采纳并填理由」或在病历中已手工处理后重试'), '解决冲突失败')
+        } else {
+          report(error, '解决冲突失败')
+        }
       }
     }
   }
@@ -757,6 +848,12 @@ export function useEmrEditor() {
     submitReview,
     withdrawReview,
     sign,
+    signOverrideOpen,
+    signOverrideWarnings,
+    signOverrideReason,
+    signOverrideAttestation,
+    closeSignOverride,
+    confirmSignWithOverride,
     amend,
     proposeArchive,
     selectArchiveType,

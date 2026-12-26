@@ -1,457 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { fmtDateTime, labelOf } from '@/utils/labels'
-import { safeMessage } from '@/composables/clinicalAsync'
 import { DEPARTMENT_OPTIONS, NURSE_OPTIONS } from '@/utils/clinicalDictionaries'
-import {
-  parseJsonObjectText,
-  parseJsonScopeText,
-  useAdvancedConfig,
-} from '@/composables/useAdvancedConfig'
-import type {
-  NurseZone,
-  RagKnowledgeDoc,
-  RagSkill,
-  WardFloorLayout,
-} from '@/api/advancedConfig'
+import { useAdvancedConfigPanels } from '@/components/config/useAdvancedConfigPanels'
+import type { AdvancedConfigPanelsProps } from '@/components/config/advancedConfigPanelsContext'
+import './AdvancedConfigPanels.styles.scss'
 
-const props = defineProps<{ mode: 'floor' | 'zone' | 'rag' }>()
-
-
-const adv = useAdvancedConfig()
-
-const selectedWardId = ref('')
-const floorCodeFilter = ref('')
-const docSourceTypeFilter = ref('')
-const docStatusFilter = ref('')
-
-const floorDialogOpen = ref(false)
-const floorViewOpen = ref(false)
-const viewingFloor = ref<WardFloorLayout | null>(null)
-const floorJsonError = ref('')
-const floorForm = reactive({
-  floorCode: '',
-  layoutText: '{\n  "scale": 1,\n  "rooms": []\n}',
-  active: true,
-})
-
-const zoneDialogOpen = ref(false)
-const zoneForm = reactive({
-  zoneId: '',
-  zoneCode: '',
-  zoneName: '',
-  primaryNurseId: '',
-  allowSoloHighRisk: false,
-  status: 'ACTIVE',
-  roomIdsText: '',
-})
-
-const docDialogOpen = ref(false)
-const docForm = reactive({
-  docId: '',
-  docCode: '',
-  docTitle: '',
-  sourceType: 'GUIDELINE',
-  version: '',
-  abstractText: '',
-  departmentScope: '',
-  icdCodesText: '',
-  riskTagsText: '',
-  authorityScore: 0.8,
-  ownerDept: '',
-  fileId: '',
-  chromaCollection: '',
-  status: 'DRAFT',
-})
-// 适用科室多选 <-> 后端逗号分隔字符串
-const departmentScopeList = computed<string[]>({
-  get: () => docForm.departmentScope.split(',').map((item) => item.trim()).filter(Boolean),
-  set: (value) => { docForm.departmentScope = value.join(',') },
-})
-
-const skillDialogOpen = ref(false)
-const skillScopeError = ref('')
-const skillForm = reactive({
-  skillId: '',
-  skillCode: '',
-  skillName: '',
-  abstractText: '',
-  triggerKeywordsText: '',
-  ragScopeText: '{\n  "sourceTypes": ["GUIDELINE"]\n}',
-  topK: 5,
-  minScore: null as number | null,
-  status: 'ACTIVE',
-})
-
-const DOC_SOURCE_TYPES = ['GUIDELINE', 'DRUG_KB', 'QC_RULE']
-const DOC_STATUSES = ['DRAFT', 'ACTIVE', 'DEPRECATED']
-const SKILL_STATUSES = ['ACTIVE', 'DISABLED']
-const ZONE_STATUSES = ['ACTIVE', 'INACTIVE']
-
-onMounted(async () => {
-  await initialize()
-})
-
-watch(() => props.mode, async () => {
-  await initialize()
-})
-
-async function initialize() {
-  try {
-    await adv.loadWards()
-    if (!selectedWardId.value) {
-      selectedWardId.value = adv.wards.value[0]?.wardId ?? ''
-    }
-  } catch {
-    // errorMessage 已由 useAdvancedConfig 写入。
-  }
-  await loadModeData()
-}
-
-async function loadModeData() {
-  if (props.mode === 'floor' && selectedWardId.value) {
-    await reloadFloorLayouts()
-    return
-  }
-  if (props.mode === 'zone' && selectedWardId.value) {
-    await reloadNurseZones()
-    return
-  }
-  if (props.mode === 'rag') {
-    await Promise.all([reloadRagDocs(), reloadRagSkills()])
-  }
-}
-
-async function changeWard(wardId: string) {
-  selectedWardId.value = wardId
-  await loadModeData()
-}
-
-async function reloadFloorLayouts() {
-  if (!selectedWardId.value) {
-    return
-  }
-  try {
-    await adv.loadFloorLayouts(selectedWardId.value, floorCodeFilter.value.trim() || undefined)
-  } catch {
-    safeMessage('error', adv.errorMessage.value || '楼层布局加载失败')
-  }
-}
-
-async function reloadNurseZones() {
-  if (!selectedWardId.value) {
-    return
-  }
-  try {
-    await adv.loadNurseZones(selectedWardId.value)
-  } catch {
-    safeMessage('error', adv.errorMessage.value || '责任护士分区加载失败')
-  }
-}
-
-async function reloadRagDocs() {
-  try {
-    await adv.loadRagDocs({
-      sourceType: docSourceTypeFilter.value || undefined,
-      status: docStatusFilter.value || undefined,
-    })
-  } catch {
-    safeMessage('error', adv.errorMessage.value || 'RAG 知识文档加载失败')
-  }
-}
-
-async function reloadRagSkills() {
-  try {
-    await adv.loadRagSkills()
-  } catch {
-    safeMessage('error', adv.errorMessage.value || 'RAG Skill 加载失败')
-  }
-}
-
-function openFloorView(row: WardFloorLayout) {
-  viewingFloor.value = row
-  floorViewOpen.value = true
-}
-
-function openFloorCreate() {
-  floorForm.floorCode = floorCodeFilter.value.trim()
-  floorForm.layoutText = '{\n  "scale": 1,\n  "rooms": []\n}'
-  floorForm.active = true
-  floorJsonError.value = ''
-  floorDialogOpen.value = true
-}
-
-function openFloorEdit(row: WardFloorLayout) {
-  floorForm.floorCode = row.floorCode
-  floorForm.layoutText = JSON.stringify(row.layout, null, 2)
-  floorForm.active = true
-  floorJsonError.value = ''
-  floorDialogOpen.value = true
-}
-
-function formatFloorJson() {
-  const parsed = parseJsonObjectText(floorForm.layoutText, '楼层布局')
-  floorJsonError.value = parsed.error
-  if (parsed.value) {
-    floorForm.layoutText = JSON.stringify(parsed.value, null, 2)
-  }
-}
-
-async function submitFloor() {
-  if (!selectedWardId.value) {
-    safeMessage('warning', '请先选择病区')
-    return
-  }
-  const code = floorForm.floorCode.trim()
-  if (!code || code.length > 16) {
-    safeMessage('warning', '楼层编码不能为空且不超过 16 个字符')
-    return
-  }
-  const parsed = parseJsonObjectText(floorForm.layoutText, '楼层布局')
-  floorJsonError.value = parsed.error
-  if (parsed.error || !parsed.value) {
-    safeMessage('warning', parsed.error || '楼层布局不合法')
-    return
-  }
-  try {
-    await adv.saveFloorLayout(selectedWardId.value, code, {
-      layout: parsed.value,
-      active: floorForm.active,
-    })
-    floorDialogOpen.value = false
-    safeMessage('success', '楼层布局新版本已保存')
-    await reloadFloorLayouts()
-  } catch {
-    safeMessage('error', adv.errorMessage.value || '楼层布局保存失败')
-  }
-}
-
-function openZoneCreate() {
-  zoneForm.zoneId = ''
-  zoneForm.zoneCode = ''
-  zoneForm.zoneName = ''
-  zoneForm.primaryNurseId = ''
-  zoneForm.allowSoloHighRisk = false
-  zoneForm.status = 'ACTIVE'
-  zoneForm.roomIdsText = ''
-  zoneDialogOpen.value = true
-}
-
-function openZoneEdit(row: NurseZone) {
-  zoneForm.zoneId = row.zoneId
-  zoneForm.zoneCode = row.zoneCode
-  zoneForm.zoneName = row.zoneName
-  zoneForm.primaryNurseId = row.primaryNurseId ?? ''
-  zoneForm.allowSoloHighRisk = row.allowSoloHighRisk
-  zoneForm.status = row.status
-  zoneForm.roomIdsText = row.rooms.map((room) => room.roomId).join(', ')
-  zoneDialogOpen.value = true
-}
-
-function parseIdList(text: string): string[] {
-  return text
-    .split(/[,，\s]+/)
-    .map((item) => item.trim())
-    .filter(Boolean)
-}
-
-async function submitZone() {
-  if (!selectedWardId.value) {
-    safeMessage('warning', '请先选择病区')
-    return
-  }
-  if (!zoneForm.zoneCode.trim() || !zoneForm.zoneName.trim()) {
-    safeMessage('warning', '请填写分区编码与名称')
-    return
-  }
-  const roomIds = parseIdList(zoneForm.roomIdsText)
-  if (roomIds.some((id) => !/^[1-9]\d*$/.test(id))) {
-    safeMessage('warning', '所辖病房 ID 必须为正整数，建议使用英文逗号分隔')
-    return
-  }
-  const payload = {
-    zoneCode: zoneForm.zoneCode.trim(),
-    zoneName: zoneForm.zoneName.trim(),
-    primaryNurseId: zoneForm.primaryNurseId.trim() || null,
-    allowSoloHighRisk: zoneForm.allowSoloHighRisk,
-    status: zoneForm.status,
-    roomIds,
-  }
-  try {
-    if (zoneForm.zoneId) {
-      await adv.updateNurseZone(zoneForm.zoneId, payload)
-      safeMessage('success', '责任护士分区已更新')
-    } else {
-      await adv.createNurseZone(selectedWardId.value, payload)
-      safeMessage('success', '责任护士分区已创建')
-    }
-    zoneDialogOpen.value = false
-  } catch {
-    safeMessage('error', adv.errorMessage.value || '责任护士分区保存失败')
-  }
-}
-
-function openDocCreate() {
-  docForm.docId = ''
-  docForm.docCode = ''
-  docForm.docTitle = ''
-  docForm.sourceType = docSourceTypeFilter.value || 'GUIDELINE'
-  docForm.version = ''
-  docForm.abstractText = ''
-  docForm.departmentScope = ''
-  docForm.icdCodesText = ''
-  docForm.riskTagsText = ''
-  docForm.authorityScore = 0.8
-  docForm.ownerDept = ''
-  docForm.fileId = ''
-  docForm.chromaCollection = ''
-  docForm.status = 'DRAFT'
-  docDialogOpen.value = true
-}
-
-function openDocEdit(row: RagKnowledgeDoc) {
-  docForm.docId = row.docId
-  docForm.docCode = row.docCode
-  docForm.docTitle = row.docTitle
-  docForm.sourceType = row.sourceType
-  docForm.version = row.version
-  docForm.abstractText = row.abstractText
-  docForm.departmentScope = row.departmentScope ?? ''
-  docForm.icdCodesText = (row.icdCodes ?? []).join(', ')
-  docForm.riskTagsText = (row.riskTags ?? []).join(', ')
-  docForm.authorityScore = Number(row.authorityScore)
-  docForm.ownerDept = row.ownerDept
-  docForm.fileId = row.fileId ?? ''
-  docForm.chromaCollection = row.chromaCollection ?? ''
-  docForm.status = row.status
-  docDialogOpen.value = true
-}
-
-async function submitDoc() {
-  if (!docForm.docCode.trim() || !docForm.docTitle.trim() || !docForm.version.trim()
-    || !docForm.abstractText.trim() || !docForm.ownerDept.trim()) {
-    safeMessage('warning', '请补全文档编码、标题、版本、摘要与维护科室')
-    return
-  }
-  const fileId = docForm.fileId.trim()
-  if (fileId && !/^[1-9]\d*$/.test(fileId)) {
-    safeMessage('warning', '受控文件 ID 必须为正整数')
-    return
-  }
-  const payload = {
-    docCode: docForm.docCode.trim(),
-    docTitle: docForm.docTitle.trim(),
-    sourceType: docForm.sourceType,
-    version: docForm.version.trim(),
-    abstractText: docForm.abstractText.trim(),
-    departmentScope: docForm.departmentScope.trim() || null,
-    icdCodes: parseIdList(docForm.icdCodesText),
-    riskTags: parseIdList(docForm.riskTagsText),
-    authorityScore: Number(docForm.authorityScore),
-    ownerDept: docForm.ownerDept.trim(),
-    fileId: fileId || null,
-    chromaCollection: docForm.chromaCollection.trim() || null,
-    status: docForm.status,
-  }
-  try {
-    if (docForm.docId) {
-      await adv.updateRagDoc(docForm.docId, payload)
-      safeMessage('success', 'RAG 知识文档已更新')
-    } else {
-      await adv.createRagDoc(payload)
-      safeMessage('success', 'RAG 知识文档已创建')
-    }
-    docDialogOpen.value = false
-    await reloadRagDocs()
-  } catch {
-    safeMessage('error', adv.errorMessage.value || 'RAG 知识文档保存失败')
-  }
-}
-
-function openSkillCreate() {
-  skillForm.skillId = ''
-  skillForm.skillCode = ''
-  skillForm.skillName = ''
-  skillForm.abstractText = ''
-  skillForm.triggerKeywordsText = ''
-  skillForm.ragScopeText = '{\n  "sourceTypes": ["GUIDELINE"]\n}'
-  skillForm.topK = 5
-  skillForm.minScore = null
-  skillForm.status = 'ACTIVE'
-  skillScopeError.value = ''
-  skillDialogOpen.value = true
-}
-
-function openSkillEdit(row: RagSkill) {
-  skillForm.skillId = row.skillId
-  skillForm.skillCode = row.skillCode
-  skillForm.skillName = row.skillName
-  skillForm.abstractText = row.abstractText
-  skillForm.triggerKeywordsText = (row.triggerKeywords ?? []).join(', ')
-  skillForm.ragScopeText = JSON.stringify(row.ragScope ?? {}, null, 2)
-  skillForm.topK = row.topK
-  skillForm.minScore = row.minScore == null ? null : Number(row.minScore)
-  skillForm.status = row.status
-  skillScopeError.value = ''
-  skillDialogOpen.value = true
-}
-
-function formatSkillScope() {
-  const parsed = parseJsonScopeText(skillForm.ragScopeText, 'ragScope')
-  skillScopeError.value = parsed.error
-  if (parsed.value) {
-    skillForm.ragScopeText = JSON.stringify(parsed.value, null, 2)
-  }
-}
-
-async function submitSkill() {
-  if (!skillForm.skillCode.trim() || !skillForm.skillName.trim() || !skillForm.abstractText.trim()) {
-    safeMessage('warning', '请填写 Skill 编码、名称与摘要')
-    return
-  }
-  const keywords = parseIdList(skillForm.triggerKeywordsText)
-  if (keywords.length === 0) {
-    safeMessage('warning', '触发关键词至少填写 1 个')
-    return
-  }
-  const parsedScope = parseJsonScopeText(skillForm.ragScopeText, 'ragScope')
-  skillScopeError.value = parsedScope.error
-  if (parsedScope.error || !parsedScope.value) {
-    safeMessage('warning', parsedScope.error || 'ragScope 不合法')
-    return
-  }
-  if (typeof skillForm.topK !== 'number' || !Number.isInteger(skillForm.topK)
-    || skillForm.topK < 1 || skillForm.topK > 50) {
-    safeMessage('warning', 'topK 必须为 1～50 的整数')
-    return
-  }
-  const payload = {
-    skillCode: skillForm.skillCode.trim(),
-    skillName: skillForm.skillName.trim(),
-    abstractText: skillForm.abstractText.trim(),
-    triggerKeywords: keywords,
-    ragScope: parsedScope.value,
-    topK: skillForm.topK,
-    minScore: skillForm.minScore == null ? null : Number(skillForm.minScore),
-    status: skillForm.status,
-  }
-  try {
-    if (skillForm.skillId) {
-      await adv.updateRagSkill(skillForm.skillId, payload)
-      safeMessage('success', 'RAG Skill 已更新')
-    } else {
-      await adv.createRagSkill(payload)
-      safeMessage('success', 'RAG Skill 已创建')
-    }
-    skillDialogOpen.value = false
-  } catch {
-    safeMessage('error', adv.errorMessage.value || 'RAG Skill 保存失败')
-  }
-}
-
-function prettyJson(value: unknown): string {
-  return JSON.stringify(value ?? {}, null, 2)
-}
+const props = defineProps<AdvancedConfigPanelsProps>()
+const state = useAdvancedConfigPanels(props)
+const {
+  adv, selectedWardId, wardRoomOptions, floorCodeFilter, docSourceTypeFilter, docStatusFilter, floorDialogOpen, floorViewOpen, viewingFloor, floorJsonError, floorForm, zoneDialogOpen, zoneForm, docDialogOpen, docForm, departmentScopeList, skillDialogOpen, skillScopeError, skillForm, DOC_SOURCE_TYPES, DOC_STATUSES, SKILL_STATUSES, ZONE_STATUSES, changeWard, reloadFloorLayouts, reloadNurseZones, reloadRagDocs, reloadRagSkills, openFloorView, openFloorCreate, openFloorEdit, formatFloorJson, submitFloor, openZoneCreate, openZoneEdit, submitZone, openDocCreate, openDocEdit, submitDoc, openSkillCreate, openSkillEdit, formatSkillScope, submitSkill, prettyJson
+} = state
 </script>
 
 <template>
@@ -646,7 +204,7 @@ function prettyJson(value: unknown): string {
     </section>
 
     <!-- 楼层布局查看 -->
-    <el-dialog v-model="floorViewOpen" title="楼层布局详情" width="600px">
+    <el-dialog class="advanced-modal" v-model="floorViewOpen" title="楼层布局详情" width="600px">
       <template v-if="viewingFloor">
         <p>楼层：{{ viewingFloor.floorCode }}；版本：{{ viewingFloor.layoutVersion }}；状态：{{ viewingFloor.active ? '当前生效' : '历史版本' }}</p>
         <pre class="adv-pre">{{ prettyJson(viewingFloor.layout) }}</pre>
@@ -654,7 +212,7 @@ function prettyJson(value: unknown): string {
     </el-dialog>
 
     <!-- 楼层布局编辑 -->
-    <el-dialog v-model="floorDialogOpen" title="楼层 CAD 布局（保存新版本）" width="620px">
+    <el-dialog class="advanced-modal" v-model="floorDialogOpen" title="楼层 CAD 布局（保存新版本）" width="620px">
       <el-form label-position="top">
         <el-form-item label="楼层编码" required>
           <el-input v-model="floorForm.floorCode" maxlength="16" placeholder="例如 3F" />
@@ -676,7 +234,7 @@ function prettyJson(value: unknown): string {
     </el-dialog>
 
     <!-- 责任护士分区编辑 -->
-    <el-dialog v-model="zoneDialogOpen" :title="zoneForm.zoneId ? '编辑责任护士分区' : '新建责任护士分区'" width="560px">
+    <el-dialog class="advanced-modal" v-model="zoneDialogOpen" :title="zoneForm.zoneId ? '编辑责任护士分区' : '新建责任护士分区'" width="560px">
       <el-form label-position="top">
         <el-form-item label="分区编码" required>
           <el-input v-model="zoneForm.zoneCode" placeholder="如 A" />
@@ -697,8 +255,10 @@ function prettyJson(value: unknown): string {
             <el-option v-for="item in ZONE_STATUSES" :key="item" :label="labelOf(item)" :value="item" />
           </el-select>
         </el-form-item>
-        <el-form-item label="所辖病房 ID（英文逗号分隔）">
-          <el-input v-model="zoneForm.roomIdsText" placeholder="例如 301, 302" />
+        <el-form-item label="所辖病房" required>
+          <el-select v-model="zoneForm.roomIds" multiple filterable placeholder="选择所辖病房（至少 1 间）" style="width: 100%">
+            <el-option v-for="item in wardRoomOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -710,7 +270,7 @@ function prettyJson(value: unknown): string {
     </el-dialog>
 
     <!-- RAG 文档编辑 -->
-    <el-dialog v-model="docDialogOpen" :title="docForm.docId ? '编辑 RAG 知识文档' : '新建 RAG 知识文档'" width="680px">
+    <el-dialog class="advanced-modal" v-model="docDialogOpen" :title="docForm.docId ? '编辑 RAG 知识文档' : '新建 RAG 知识文档'" width="680px">
       <el-form label-position="top">
         <div class="adv-grid">
           <el-form-item label="文档编码" required><el-input v-model="docForm.docCode" /></el-form-item>
@@ -763,7 +323,7 @@ function prettyJson(value: unknown): string {
     </el-dialog>
 
     <!-- RAG Skill 编辑 -->
-    <el-dialog v-model="skillDialogOpen" :title="skillForm.skillId ? '编辑 RAG Skill' : '新建 RAG Skill'" width="640px">
+    <el-dialog class="advanced-modal" v-model="skillDialogOpen" :title="skillForm.skillId ? '编辑 RAG Skill' : '新建 RAG Skill'" width="640px">
       <el-form label-position="top">
         <div class="adv-grid">
           <el-form-item label="Skill 编码" required><el-input v-model="skillForm.skillCode" /></el-form-item>
@@ -802,50 +362,10 @@ function prettyJson(value: unknown): string {
 </template>
 
 <style scoped>
-.adv-panel {
-  display: block;
-}
-
-.adv-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.adv-heading {
-  margin: 0 0 10px;
-  font-size: 16px;
-}
-
-.adv-json {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.adv-muted {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.adv-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 16px;
-}
-
-.adv-pre {
-  padding: 12px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  font-size: 12px;
-}
+.adv-panel { min-width: 0; }
+.adv-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.adv-panel .calm-mono { font-variant-numeric: tabular-nums; }
+.adv-panel .section-card { border-radius: var(--radius-lg); }
+@media (max-width: 960px) { .adv-panel { min-width: 0; } }
+@media (prefers-reduced-motion: reduce) { .adv-panel * { transition-duration: 0.01ms !important; } }
 </style>

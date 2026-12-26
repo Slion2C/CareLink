@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { apiGet } from '@/api/client'
+import { toUserErrorMessage } from '@/utils/userErrorMessage'
 
 export interface HealthSnapshot {
   service: string
@@ -20,7 +21,7 @@ export function useHealth() {
       health.value = await apiGet<HealthSnapshot>('/health')
     } catch (error) {
       health.value = null
-      errorMessage.value = error instanceof Error ? error.message : '健康检查失败'
+      errorMessage.value = toUserErrorMessage(error, '健康检查失败')
     } finally {
       loading.value = false
     }

@@ -1,0 +1,56 @@
+.outpatient-allergy-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.outpatient-allergy-panel .panel-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.outpatient-allergy-panel .grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(520px, 1fr));
+  gap: 14px;
+}
+
+.outpatient-allergy-panel.calm-panel .el-card {
+  border-color: var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  background: var(--surface);
+}
+
+.outpatient-allergy-panel.calm-panel .el-card__header {
+  padding: 14px 18px;
+  border-bottom-color: var(--border);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.outpatient-allergy-panel.calm-panel .el-card__body {
+  padding: 14px 18px 18px;
+}
+
+.outpatient-allergy-panel.calm-panel .el-table th {
+  background: var(--fg-soft);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.outpatient-allergy-panel.calm-panel .el-tag {
+  border-radius: 999px;
+}
+
+.outpatient-allergy-panel.calm-panel .el-alert {
+  border-radius: 8px;
+}
+
+.outpatient-allergy-panel.calm-panel .el-pagination {
+  font-family: var(--font-mono);
+}

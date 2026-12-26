@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { labelOf } from '@/utils/labels'
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import { computed, ref } from 'vue'
 import {
   filterQcRows,
@@ -16,6 +16,7 @@ import {
   type QcRow,
 } from '@/composables/useQualityControl'
 import { safeMessage } from '@/composables/clinicalAsync'
+import { toUserErrorMessage } from '@/utils/userErrorMessage'
 
 const props = withDefaults(defineProps<{
   bedInfo?: Record<string, { bedLabel: string; wardLabel: string }>
@@ -125,7 +126,7 @@ async function submitReturn() {
       closeReturn()
     }
   } catch (error) {
-    safeMessage('error', error instanceof Error ? error.message : '质控退回失败')
+    safeMessage('error', toUserErrorMessage(error, '质控退回失败'))
   }
 }
 
@@ -268,7 +269,7 @@ defineExpose({ refresh })
             </td>
             <td>
               <span class="qc-badge" :class="dueClass(row)">{{ qcDueLabel(row, nowMs) }}</span>
-              <span class="qc-cell-sub">{{ row.dueRule || row.dueAt || '未设时限' }}</span>
+              <span class="qc-cell-sub">{{ row.dueRule || (row.dueAt ? fmtDateTime(row.dueAt) : '未设时限') }}</span>
             </td>
             <td>
               <span class="qc-badge" :class="gateClass(row)">{{ qcGateLabel(qcGateStatus(row)) }}</span>

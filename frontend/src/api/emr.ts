@@ -66,6 +66,8 @@ export interface EmrTimelineItem {
   record: EmrRecord
   latestVersionNo: number
   sections: EmrSection[]
+  unresolvedConflictCount?: number
+  unresolvedConflictSummaries?: string[]
 }
 
 export interface PatientEmrTimeline {

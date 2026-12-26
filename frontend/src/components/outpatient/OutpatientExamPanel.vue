@@ -1,36 +1,42 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { fmtDateTime, labelOf } from '@/utils/labels'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { ApiError } from '@/api/client'
-import type { ExamCatalogItem, ExamItemCreate } from '@/api/outpatientExam'
-import type { OutpatientExamStation } from '@/composables/useOutpatientExam'
-import { InpatientErrorCode } from '@/types/api'
-import { useRolePermissions } from '@/composables/useRolePermissions'
-import {
-  createPayerUserIdState,
-  payerUserIdForPatientChange,
-} from './outpatientPanelHelpers'
+import { onMounted, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { examAdviceStatusLabel, fmtDateTime, labelOf } from '@/utils/labels'
+import './OutpatientExamPanel.styles.scss'
+import { useOutpatientExamPanel } from './useOutpatientExamPanel'
+import type { OutpatientExamPanelProps } from './outpatientExamPanelContext'
 
-const props = defineProps<{
-  station: OutpatientExamStation
-  registrationId: string
-  patientId: string
-}>()
+const props = defineProps<OutpatientExamPanelProps>()
+const {
+  canAccessOutpatientStation,
+  canCheckInOutpatientOrder,
+  loadOrderId,
+  cancelReason,
+  currentOrder,
+  activeOrderId,
+  createForm,
+  catalogType,
+  catalogKeyword,
+  submitBlockMessage,
+  resetDraftForm,
+  catalogById,
+  filteredCatalogItems,
+  hasUnavailableDetails,
+  isCatalogSelected,
+  toggleCatalogItem,
+  onCatalogItemChange,
+  removeUnavailableItems,
+  removeItem,
+  createOrder,
+  doLoadOrder,
+  submitPayment,
+  syncPayment,
+  canSyncPayment,
+  cancelOrder,
+  doCheckIn,
+} = useOutpatientExamPanel(props)
 
-const { canAccessOutpatientStation, canCheckInOutpatientOrder } = useRolePermissions()
-const loadOrderId = ref('')
-const payerState = reactive(createPayerUserIdState(props.patientId))
-const cancelReason = ref('')
-const currentOrder = computed(() => props.station.currentOrder.value)
-const activeOrderId = computed(() => currentOrder.value?.examOrderId ?? loadOrderId.value.trim())
-
-function onPayerInput(value: string) {
-  payerState.payerUserId = value
-  payerState.manuallyEdited = true
-}
-
-// 选中患者/挂号变化（含刷新、重登后带挂号进入）时从后端恢复本挂号检查单列表，
+// 选中患者/挂号变化（含刷新、重登后带挂号进入）时从后端恢复本挂号检查单列表
 let restoreSeq = 0
 async function restoreOrders() {
   const regId = props.registrationId.trim()
@@ -49,55 +55,12 @@ async function restoreOrders() {
 
 watch(() => props.registrationId, () => {
   props.station.resetContext()
+  resetDraftForm()
   loadOrderId.value = ''
   cancelReason.value = ''
+  void refreshCatalog()
   void restoreOrders()
 }, { flush: 'sync' })
-
-watch(() => props.patientId, (next, prev) => {
-  const nextPayer = payerUserIdForPatientChange(prev ?? '', next ?? '', payerState)
-  payerState.payerUserId = nextPayer.payerUserId
-  payerState.manuallyEdited = nextPayer.manuallyEdited
-}, { flush: 'sync' })
-
-const createForm = reactive({
-  clinicalDiagnosis: '',
-  items: [] as ExamItemCreate[],
-})
-
-const catalogType = ref('')
-const catalogKeyword = ref('')
-const submitBlockMessage = ref('')
-
-const filteredCatalogItems = computed(() => {
-  const type = catalogType.value
-  const keyword = catalogKeyword.value.trim().toLowerCase()
-  return props.station.catalogItems.value.filter((item) => {
-    if (type && item.techType !== type) {
-      return false
-    }
-    if (!keyword) {
-      return true
-    }
-    return item.techName.toLowerCase().includes(keyword)
-      || item.medicalTechnologyId.toLowerCase().includes(keyword)
-  })
-})
-
-const unavailableCatalogIds = computed(() => new Set(
-  props.station.catalogItems.value
-    .filter((item) => item.orderable === false)
-    .map((item) => item.medicalTechnologyId),
-))
-
-const hasUnavailableDetails = computed(() =>
-  createForm.items.some((row) => unavailableCatalogIds.value.has(row.medicalTechnologyId)),
-)
-
-onMounted(() => {
-  void props.station.loadCatalog({ enabled: true, page: 1, size: 50 })
-  void restoreOrders()
-})
 
 function unavailableLabel(reason: string | null | undefined) {
   if (reason === 'ALL_EQUIPMENT_MAINTENANCE') {
@@ -109,212 +72,25 @@ function unavailableLabel(reason: string | null | undefined) {
   if (reason === 'DISABLED') {
     return '不可开 · 项目已停用'
   }
+  if (reason === 'UNAVAILABLE') {
+    return '不可开 · 暂不可用'
+  }
   return reason ? `不可开 · ${labelOf(reason)}` : '不可开 · 暂不可用'
 }
 
 async function refreshCatalog() {
-  await props.station.loadCatalog({ enabled: true, page: 1, size: 50 })
+  const size = props.station.catalogItems.value.length > 50 ? 100 : 50
+  await props.station.loadCatalog({ enabled: true, page: 1, size })
 }
 
-function isCatalogSelected(item: ExamCatalogItem) {
-  return createForm.items.some((row) => row.medicalTechnologyId === item.medicalTechnologyId)
-}
-
-function toggleCatalogItem(item: ExamCatalogItem) {
-  if (!item.orderable || item.enabled === false) {
-    return
-  }
-  const index = createForm.items.findIndex((row) => row.medicalTechnologyId === item.medicalTechnologyId)
-  if (index >= 0) {
-    createForm.items.splice(index, 1)
-    return
-  }
-  createForm.items.push({
-    medicalTechnologyId: item.medicalTechnologyId,
-    examType: item.techType,
-    requestInfo: item.techType === 'CHECK' ? '常规检查' : '常规检验',
-    quantity: 1,
-  })
-}
-
-function onCatalogItemChange(item: ExamItemCreate) {
-  const catalog = props.station.catalogItems.value
-    .find((row) => row.medicalTechnologyId === item.medicalTechnologyId)
-  if (catalog) item.examType = catalog.techType
-}
-
-function catalogItemName(id: string) {
-  return props.station.catalogItems.value
-    .find((item) => item.medicalTechnologyId === id)?.techName ?? '自定义项目'
-}
-
-function removeUnavailableItems() {
-  const blocked = unavailableCatalogIds.value
-  for (let i = createForm.items.length - 1; i >= 0; i -= 1) {
-    if (blocked.has(createForm.items[i].medicalTechnologyId)) {
-      createForm.items.splice(i, 1)
-    }
-  }
-  submitBlockMessage.value = ''
-}
-
-function removeItem(index: number) {
-  createForm.items.splice(index, 1)
-}
-
-async function createOrder() {
-  if (!canAccessOutpatientStation.value) {
-    return
-  }
-  if (!props.registrationId.trim()) {
-    ElMessage.warning('请先填写当前挂号单号')
-    return
-  }
-  if (createForm.items.length === 0) {
-    ElMessage.warning('请至少添加一个检查检验项目')
-    return
-  }
-  submitBlockMessage.value = ''
-  const blockedRows = createForm.items.filter((row) =>
-    unavailableCatalogIds.value.has(row.medicalTechnologyId))
-  if (blockedRows.length > 0) {
-    const blockedNames = blockedRows
-      .map((row) => `${catalogItemName(row.medicalTechnologyId)}(${row.medicalTechnologyId})`)
-      .join('、')
-    const message = `明细包含当前不可开项目：${blockedNames}，请先移除不可开明细`
-    submitBlockMessage.value = message
-    ElMessage.warning(message)
-    return
-  }
-  try {
-    const created = await props.station.createOrder(props.registrationId.trim(), {
-      clinicalDiagnosis: createForm.clinicalDiagnosis.trim() || null,
-      items: createForm.items.map((item) => ({
-        medicalTechnologyId: item.medicalTechnologyId.trim(),
-        examType: item.examType,
-        requestInfo: item.requestInfo.trim(),
-        quantity: Number(item.quantity ?? 1),
-      })),
-    })
-    loadOrderId.value = created.examOrderId
-    // 医生确认开单后系统自动生成待缴费单，缴费由患者完成，医生不参与缴费动作。
-    await props.station.submitOrder(created.examOrderId, {
-      version: created.version,
-      payerUserId: props.patientId.trim(),
-    })
-    ElMessage.success('检查申请已确认，待患者缴费')
-  } catch (error) {
-    const fallback = props.station.errorMessage.value || '检查申请创建失败'
-    const message = error instanceof ApiError ? (error.message || fallback) : fallback
-    submitBlockMessage.value = message
-    ElMessage.error(message)
-    if (error instanceof ApiError
-      && (error.code === InpatientErrorCode.STATE_CONFLICT
-        || error.code === InpatientErrorCode.INVALID_PARAMETER)) {
-      await props.station.loadCatalog({ enabled: true, page: 1, size: 50 })
-    }
-  }
-}
-
-async function doLoadOrder(orderId = loadOrderId.value) {
-  const id = orderId.trim()
-  if (!id) {
-    ElMessage.warning('请填写检查申请单号')
-    return
-  }
-  loadOrderId.value = id
-  try {
-    await props.station.loadOrder(id)
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '检查申请加载失败')
-  }
-}
-
-async function submitPayment() {
-  if (!canAccessOutpatientStation.value || !activeOrderId.value) {
-    return
-  }
-  const version = currentOrder.value?.version ?? 0
-  try {
-    await props.station.submitOrder(activeOrderId.value, {
-      version,
-      payerUserId: payerState.payerUserId.trim(),
-    })
-    ElMessage.success('已提交缴费单')
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '提交缴费失败')
-  }
-}
-
-async function syncPayment() {
-  if (!canAccessOutpatientStation.value || !activeOrderId.value || props.station.submitting.value) {
-    return
-  }
-  try {
-    const view = await props.station.syncPayment(activeOrderId.value)
-    if (view.payStatus === 'PAID') {
-      ElMessage.success('缴费核验完成：已缴费，可进行分项签到')
-    } else {
-      ElMessage.warning(`缴费核验完成：当前${labelOf(view.payStatus)}，患者缴费后可再次核验`)
-    }
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '缴费核验失败')
-  }
-}
-
-const canSyncPayment = computed(() =>
-  canAccessOutpatientStation.value
-  && Boolean(activeOrderId.value)
-  && Boolean(currentOrder.value?.payOrderNo)
-  && currentOrder.value?.payStatus !== 'PAID'
-  && currentOrder.value?.cancelState !== 'CANCELLED'
-  && !props.station.submitting.value)
-
-async function cancelOrder() {
-  if (!canAccessOutpatientStation.value || !activeOrderId.value) {
-    return
-  }
-  if (!cancelReason.value.trim()) {
-    ElMessage.warning('请填写撤销原因，如项目开错')
-    return
-  }
-  const paid = currentOrder.value?.payStatus === 'PAID'
-  try {
-    await ElMessageBox.confirm(
-      paid ? '患者已缴费，撤单将同步发起退费，确认撤销？' : '确认撤销这张检查申请？撤销后需重新开单。',
-      '撤单确认',
-      { confirmButtonText: '确认撤单', cancelButtonText: '返回', type: 'warning' },
-    )
-  } catch {
-    return
-  }
-  const version = currentOrder.value?.version ?? 0
-  try {
-    await props.station.cancelOrder(activeOrderId.value, {
-      version,
-      reason: cancelReason.value.trim() || null,
-    })
-    ElMessage.success('检查申请已撤销')
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '撤销申请失败')
-  }
-}
-
-async function doCheckIn(examRequestId: string) {
-  if (!canCheckInOutpatientOrder.value || currentOrder.value?.payStatus !== 'PAID') {
-    return
-  }
-  try {
-    const view = await props.station.checkInRequest(examRequestId)
-    ElMessage.success(`检查分项已签到（${labelOf(view.checkInStatus)}）`)
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '分项签到失败')
-  }
-}
+onMounted(() => {
+  void props.station.loadCatalog({ enabled: true, page: 1, size: 50 })
+  void restoreOrders()
+})
 </script>
 
 <template>
-  <div class="outpatient-panel calm-panel">
+  <div class="outpatient-panel outpatient-exam-panel calm-panel">
     <el-alert
       v-if="station.errorMessage.value"
       type="error"
@@ -377,6 +153,21 @@ async function doCheckIn(examRequestId: string) {
           <p v-if="station.catalogError.value" class="catalog-error">
             {{ station.catalogError.value }}
           </p>
+          <div
+            v-if="station.catalogTotal.value > station.catalogItems.value.length"
+            class="catalog-toolbar"
+          >
+            <span class="muted">
+              当前显示 {{ station.catalogItems.value.length }} / 共 {{ station.catalogTotal.value }} 项
+            </span>
+            <el-button
+              size="small"
+              :loading="station.catalogLoading.value"
+              @click="station.loadCatalog({ enabled: true, page: 1, size: 100 })"
+            >
+              加载更多（100 项）
+            </el-button>
+          </div>
           <div class="quick-list" role="listbox" aria-label="检查检验项目目录">
             <button
               v-for="item in filteredCatalogItems"
@@ -410,13 +201,13 @@ async function doCheckIn(examRequestId: string) {
             <div class="item-head" aria-hidden="true">
               <span>项目</span><span>类型</span><span>检查目的</span><span>数量</span><span />
             </div>
-            <div v-for="(item, index) in createForm.items" :key="index" class="item-row">
+            <div v-for="(row, index) in createForm.items" :key="index" class="item-row">
               <el-select
-                v-model="item.medicalTechnologyId"
+                v-model="row.medicalTechnologyId"
                 filterable
                 placeholder="选择检查/检验项目"
                 style="width: 220px"
-                @change="onCatalogItemChange(item)"
+                @change="onCatalogItemChange(row)"
               >
                 <el-option
                   v-for="catalog in station.catalogItems.value"
@@ -426,12 +217,16 @@ async function doCheckIn(examRequestId: string) {
                   :disabled="!catalog.orderable"
                 />
               </el-select>
-              <el-select v-model="item.examType" style="width: 130px">
+              <el-select
+                v-model="row.examType"
+                style="width: 130px"
+                :disabled="Boolean(row.medicalTechnologyId && catalogById.has(row.medicalTechnologyId))"
+              >
                 <el-option label="检查" value="CHECK" />
                 <el-option label="检验" value="INSPECTION" />
               </el-select>
-              <el-input v-model="item.requestInfo" placeholder="检查目的" style="flex: 1; min-width: 180px" />
-              <el-input-number v-model="item.quantity" :min="0.001" :step="1" style="width: 120px" />
+              <el-input v-model="row.requestInfo" placeholder="检查目的" style="flex: 1; min-width: 180px" />
+              <el-input-number v-model="row.quantity" :min="0.001" :step="1" style="width: 120px" />
               <el-button link type="danger" @click="removeItem(index)">移除</el-button>
             </div>
             <div class="item-actions">
@@ -476,9 +271,18 @@ async function doCheckIn(examRequestId: string) {
     <el-card shadow="never" header="缴费状态">
       <div class="panel-toolbar">
         <el-tag v-if="currentOrder" :type="currentOrder.payStatus === 'PAID' ? 'success' : 'warning'">
-          {{ currentOrder.payStatus === 'PAID' ? '已缴费' : '待患者缴费' }}
+          {{ currentOrder.payStatus === 'PAID' ? '已缴费' : (!currentOrder.payOrderNo && currentOrder.cancelState === 'NONE' ? '未提交缴费' : '待患者缴费') }}
         </el-tag>
         <span v-else class="muted">确认开单后系统自动生成待缴费单</span>
+        <el-button
+          v-if="currentOrder && !currentOrder.payOrderNo && currentOrder.cancelState === 'NONE'"
+          type="primary"
+          :loading="station.submitting.value"
+          :disabled="!canAccessOutpatientStation || station.submitting.value"
+          @click="submitPayment"
+        >
+          提交缴费单
+        </el-button>
         <el-button
           type="primary"
           :loading="station.submitting.value"
@@ -512,7 +316,7 @@ async function doCheckIn(examRequestId: string) {
         <el-descriptions-item label="支付状态">{{ currentOrder.payStatus ? labelOf(currentOrder.payStatus) : '未提交缴费' }}</el-descriptions-item>
         <el-descriptions-item label="撤销状态">{{ labelOf(currentOrder.cancelState) }}</el-descriptions-item>
         <el-descriptions-item label="全部完成">{{ currentOrder.allDone ? '是' : '否' }}</el-descriptions-item>
-        <el-descriptions-item label="AI 建议">{{ labelOf(currentOrder.adviceStatus) }}</el-descriptions-item>
+        <el-descriptions-item label="AI 建议">{{ examAdviceStatusLabel(currentOrder.adviceStatus) }}</el-descriptions-item>
         <el-descriptions-item label="申请时间">{{ fmtDateTime(currentOrder.createdAt) }}</el-descriptions-item>
       </el-descriptions>
       <el-table :data="currentOrder.items" border size="small" style="margin-top: 10px">
@@ -565,70 +369,20 @@ async function doCheckIn(examRequestId: string) {
     />
   </div>
 </template>
-
 <style scoped>
-.outpatient-panel { display: flex; flex-direction: column; gap: 16px; }
-.panel-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.item-list { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.item-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.muted { color: var(--muted, #6b7280); font-size: 12px; font-family: var(--font-mono); }
-.calm-panel :deep(.el-card) {
-  border-color: var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: none;
-  background: var(--surface);
+.outpatient-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
-.calm-panel :deep(.el-card__header) {
-  padding: 14px 18px;
-  border-bottom-color: var(--border);
-  color: var(--fg);
-  font-size: 14px;
-  font-weight: 600;
-}
-.calm-panel :deep(.el-card__body) { padding: 14px 18px 18px; }
-.calm-panel :deep(.el-table th) {
-  background: var(--fg-soft);
+.outpatient-panel .muted {
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
+  font-family: var(--font-mono);
 }
-.calm-panel :deep(.el-descriptions__content),
-.calm-panel :deep(.el-table td .cell) { font-variant-numeric: tabular-nums; }
-.calm-panel :deep(.el-tag) { border-radius: 999px; }
-.calm-panel :deep(.el-button) { border-radius: var(--radius-md); }
-.catalog-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; margin-bottom: 8px; }
-.catalog-error { width: 100%; margin: 0 0 8px; color: var(--danger); font-size: 12px; }
-.quick-list { display: grid; gap: 6px; width: 100%; }
-.quick-row {
-  display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
-  color: var(--fg); cursor: pointer; text-align: left;
-}
-.quick-row.selected { border-color: var(--accent); background: var(--accent-soft); }
-.quick-row--disabled,
-.quick-row:disabled {
-  cursor: not-allowed; opacity: 0.62; background: var(--fg-soft);
-}
-.quick-check {
-  display: grid; place-items: center; width: 18px; height: 18px; flex: none;
-  border: 1px solid var(--border); border-radius: 5px; color: var(--accent); font-size: 12px;
-}
-.quick-row.selected .quick-check { border-color: var(--accent); background: var(--surface); }
-.quick-name { font-weight: 600; font-size: 13px; }
-.quick-open { color: var(--success, #15803d); font-size: 12px; font-weight: 600; }
-.quick-unavailable { color: var(--warning, #b4690e); font-size: 12px; font-weight: 600; }
-.quick-price { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.quick-info { color: var(--muted); font-size: 12px; }
-.quick-id { margin-left: auto; color: var(--muted); font: 11px var(--font-mono); }
-.item-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.item-head, .item-row {
-  display: grid; grid-template-columns: 190px 140px minmax(180px, 1fr) 130px 52px;
-  gap: 8px; align-items: center; width: 100%;
-}
-.item-head { color: var(--muted); font-size: 11px; font-weight: 600; padding: 0 2px; }
-.item-name { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; min-width: 0; }
 @media (max-width: 900px) {
-  .item-head { display: none; }
-  .item-row { grid-template-columns: 1fr; }
+  .outpatient-panel .item-row {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

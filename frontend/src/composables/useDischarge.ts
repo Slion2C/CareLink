@@ -30,6 +30,7 @@ import {
 } from './clinicalAsync'
 import { rolePermissions, type RolePermissionFlags } from './useRolePermissions'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
+import { humanizeErrorMessage, toUserErrorMessage } from '../utils/userErrorMessage'
 
 export type {
   AccountChargeCategory,
@@ -153,28 +154,33 @@ export function dischargeActionVisibility(
 
 export function formatDischargeError(error: unknown): string {
   if (error instanceof ApiError) {
-    const detail = error.message || '请求失败'
+    const detail = (error.message || '').trim()
     if (error.code === InpatientErrorCode.STATE_CONFLICT) {
-      return `50005：${detail}`
+      const text = detail || '当前状态不支持此操作，请刷新页面核对最新状态'
+      return humanizeErrorMessage(text, error.code, '当前状态不支持此操作，请刷新页面核对最新状态')
     }
     if (error.code === InpatientErrorCode.VERSION_CONFLICT) {
-      return `50007：${detail || '数据版本已更新，请刷新后重试'}`
+      const text = detail || '数据版本已更新，请刷新后重试'
+      return humanizeErrorMessage(text, error.code, text)
     }
     if (error.code === InpatientErrorCode.IDEMPOTENCY_CONFLICT) {
-      return `50008：${detail || '同一申请重复提交或付款人发生变化'}`
+      const text = detail || '检测到重复提交或付款人发生变化，请核对后重试'
+      return humanizeErrorMessage(text, error.code, text)
     }
     if (error.code === InpatientErrorCode.EXTERNAL_DEPENDENCY_UNAVAILABLE) {
-      return `50010：${detail || '外部缴费服务暂不可用'}（若为退费超时，费用已保留在 REFUND_PENDING 并阻断出院，请用原单核对重试）`
+      const base = humanizeErrorMessage(detail || '外部缴费服务暂不可用', error.code, '外部缴费服务暂不可用')
+      if (base.includes('退款处理中')) {
+        return base
+      }
+      return `${base}（若为退费超时，费用已保留在「退款处理中」状态并阻断出院，请核对原单后重试）`
     }
     if (error.code === InpatientErrorCode.INVALID_PARAMETER) {
-      return `50001：${detail}`
+      const text = detail || '输入信息不完整或格式有误，请检查后重试'
+      return humanizeErrorMessage(text, error.code, text)
     }
-    return detail
+    return toUserErrorMessage(error, '请求失败')
   }
-  if (error instanceof Error && error.message) {
-    return error.message
-  }
-  return '请求失败'
+  return toUserErrorMessage(error, '请求失败')
 }
 
 const DECIMAL_PATTERN = /^\d+(\.\d+)?$/
@@ -278,7 +284,7 @@ export function useDischarge() {
 
   function localError(code: number, detail: string) {
     lastErrorCode.value = code
-    errorMessage.value = `${code}：${detail}`
+    errorMessage.value = humanizeErrorMessage(detail, code, '输入信息不完整或格式有误，请检查后重试')
   }
 
   async function loadEncounters() {
@@ -502,6 +508,11 @@ export function useDischarge() {
       {
         onSuccess: (result) => {
           discharge.value = result
+          encounters.value = encounters.value.map((item) => (
+            item.encounterId === result.encounterId
+              ? { ...item, status: 'PENDING_DISCHARGE' }
+              : item
+          ))
         },
       },
     )
@@ -587,6 +598,11 @@ export function useDischarge() {
       {
         onSuccess: (result) => {
           discharge.value = result
+          encounters.value = encounters.value.map((item) => (
+            item.encounterId === result.encounterId
+              ? { ...item, status: 'IN_HOSPITAL' }
+              : item
+          ))
         },
         onFailure: async (error) => {
           if (error instanceof ApiError

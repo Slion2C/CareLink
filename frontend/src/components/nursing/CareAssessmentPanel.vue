@@ -136,6 +136,7 @@ async function submitAssessment() {
     ElMessage.success('护理评估已保存')
   } catch {
     assessError.value = care.errorMessage.value || '护理评估保存失败'
+    ElMessage.error(assessError.value)
   }
 }
 

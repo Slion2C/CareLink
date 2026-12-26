@@ -1,6 +1,6 @@
 import { ref } from 'vue'
-import { ApiError } from '../api/client'
 import * as admissionApi from '../api/admissions'
+import { toUserErrorMessage } from '../utils/userErrorMessage'
 import type {
   AcceptApplicationBody,
   AdmissionApplication,
@@ -13,13 +13,6 @@ import type {
 function writeKey(prefix: string): string {
   const random = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}${Math.random()}`
   return `${prefix}${random}`.replace(/[^A-Za-z0-9]/g, '').slice(0, 64)
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.message
-  }
-  return error instanceof Error ? error.message : '请求失败'
 }
 
 export function useAdmissions() {
@@ -60,7 +53,7 @@ export function useAdmissions() {
       if (seq !== recommendationSeq) {
         return null
       }
-      const message = messageOf(error)
+      const message = toUserErrorMessage(error, '请求失败')
       recommendationError.value = message
       errorMessage.value = message
       throw error
@@ -86,7 +79,7 @@ export function useAdmissions() {
       applications.value = page.items
       total.value = page.total
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       loading.value = false
@@ -105,7 +98,7 @@ export function useAdmissions() {
       await reloadSaved()
       return created
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -124,7 +117,7 @@ export function useAdmissions() {
       await reloadSaved()
       return updated
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -143,7 +136,7 @@ export function useAdmissions() {
       await reloadSaved()
       return accepted
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -162,7 +155,7 @@ export function useAdmissions() {
       await reloadSaved()
       return updated
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false
@@ -181,7 +174,7 @@ export function useAdmissions() {
       await reloadSaved()
       return updated
     } catch (error) {
-      errorMessage.value = messageOf(error)
+      errorMessage.value = toUserErrorMessage(error, '请求失败')
       throw error
     } finally {
       saving.value = false

@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { labelOf, todayInShanghai } from '@/utils/labels'
 import { useAiAssistant, modelDisplayLabel, templatesForConsultationTrack, type Order } from '@/composables/useAiAssistant'
 import { safeMessage } from '@/composables/clinicalAsync'
+import { toUserErrorMessage } from '@/utils/userErrorMessage'
 import { useEmrEditorStore } from '@/stores/emrEditor'
 
 const emit = defineEmits<{ refreshed: [] }>()
@@ -49,7 +50,7 @@ onMounted(async () => {
     templateCode.value = list[0]?.code ?? ''
     recordType.value = list[0]?.recordType ?? 'ADMISSION'
   } catch (error) {
-    safeMessage('error', error instanceof Error ? error.message : '病历模板加载失败')
+    safeMessage('error', toUserErrorMessage(error, '病历模板加载失败'))
   }
 })
 
@@ -63,7 +64,7 @@ async function generate() {
       existingRecordId: emr.current?.recordId,
     })
   } catch (error) {
-    safeMessage('error', error instanceof Error ? error.message : '生成任务创建失败')
+    safeMessage('error', toUserErrorMessage(error, '生成任务创建失败'))
   }
 }
 
@@ -71,7 +72,7 @@ async function parseIntent() {
   try {
     await assistant.parse(utterance.value)
   } catch (error) {
-    safeMessage('error', error instanceof Error ? error.message : '意图解析失败')
+    safeMessage('error', toUserErrorMessage(error, '意图解析失败'))
   }
 }
 
@@ -79,7 +80,7 @@ async function confirmIntent() {
   try {
     await assistant.confirmSelected()
   } catch (error) {
-    safeMessage('error', error instanceof Error ? error.message : '确认意图失败')
+    safeMessage('error', toUserErrorMessage(error, '确认意图失败'))
   }
 }
 
@@ -87,7 +88,7 @@ async function rejectIntent() {
   try {
     await assistant.reject(rejectReason.value)
   } catch (error) {
-    safeMessage('error', error instanceof Error ? error.message : '拒绝意图失败')
+    safeMessage('error', toUserErrorMessage(error, '拒绝意图失败'))
   }
 }
 
@@ -108,7 +109,7 @@ async function openReview() {
   } catch (error) {
     orders.value = []
     orderId.value = ''
-    safeMessage('error', error instanceof Error ? error.message : '医嘱加载失败')
+    safeMessage('error', toUserErrorMessage(error, '医嘱加载失败'))
   }
 }
 
@@ -116,7 +117,7 @@ async function review() {
   try {
     await assistant.reviewOrder(orderId.value, focus.value)
   } catch (error) {
-    safeMessage('error', error instanceof Error ? error.message : '医嘱预审失败')
+    safeMessage('error', toUserErrorMessage(error, '医嘱预审失败'))
   }
 }
 
@@ -128,7 +129,7 @@ async function cancel() {
   try {
     await assistant.cancel()
   } catch (error) {
-    safeMessage('error', error instanceof Error ? error.message : '取消生成失败')
+    safeMessage('error', toUserErrorMessage(error, '取消生成失败'))
   }
 }
 </script>

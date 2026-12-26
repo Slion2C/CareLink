@@ -1,239 +1,44 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
 import { fmtDateTime, labelOf } from '@/utils/labels'
-import { ElMessage } from 'element-plus'
-import type { PrescriptionView } from '@/api/outpatientPrescription'
-import type { OutpatientPrescriptionStation } from '@/composables/useOutpatientPrescription'
-import { useRolePermissions } from '@/composables/useRolePermissions'
-import { DRUG_OPTIONS } from '@/utils/clinicalDictionaries'
+import {
+  useOutpatientPrescriptionPanel,
+  type OutpatientPrescriptionPanelEmits,
+  type OutpatientPrescriptionPanelProps,
+} from './useOutpatientPrescriptionPanel'
 
-const props = defineProps<{
-  station: OutpatientPrescriptionStation
-  registrationId: string
-  patientId: string
-}>()
-
-const emit = defineEmits<{
-  (e: 'update:examOrderId', value: string): void
-}>()
-
-const { canAccessOutpatientStation, canCheckInOutpatientOrder } = useRolePermissions()
-const detailId = ref('')
-const cancelReason = ref('')
-const reopenHint = ref('')
-
-const STATUS_LABEL: Record<string, string> = {
-  CONFIRMED: '已确认',
-  CHECKED_IN: '药房已签到',
-  CALLED: '已叫号',
-  REVIEWED: '已审方',
-  WAIT_PAY: '待缴费',
-  DISPENSED: '已发药',
-  REJECTED: '已驳回',
-  RETURNED: '缺药退回',
-  CANCELLED: '已取消',
-  LEGACY: '历史旧方',
-}
-
-function statusLabel(status: string | null | undefined): string {
-  if (!status) {
-    return '—'
-  }
-  return STATUS_LABEL[status] ?? labelOf(status)
-}
-
-function statusTone(status: string | null | undefined): 'success' | 'warning' | 'danger' | 'info' | undefined {
-  if (!status) return undefined
-  if (status === 'DISPENSED' || status === 'CONFIRMED') return 'success'
-  if (status === 'REJECTED' || status === 'RETURNED' || status === 'CANCELLED') return 'danger'
-  if (status === 'LEGACY') return 'info'
-  return 'warning'
-}
-
-function shortagesText(shortages: unknown): string {
-  if (shortages == null) {
-    return '—'
-  }
-  try {
-    return JSON.stringify(shortages)
-  } catch {
-    return String(shortages)
-  }
-}
-
-const createForm = reactive({
-  diagnosis: '',
-  examOrderId: '',
-  previousPrescriptionNo: '',
-  items: [
-    {
-      drugId: '5',
-      drugUsage: '每次1粒，每日3次',
-      drugNumber: 1,
-    },
-  ],
-})
-
-const QUICK_DRUGS = DRUG_OPTIONS.map((drug) => ({
-  id: drug.value,
-  name: drug.label,
-  usage: drug.usage,
-}))
-
-function onDrugChange(item: { drugId: string; drugUsage: string }) {
-  const drug = DRUG_OPTIONS.find((option) => option.value === item.drugId)
-  if (drug && !item.drugUsage.trim()) item.drugUsage = drug.usage
-}
-
-function addQuickDrug(drug: { id: string; name: string; usage: string }) {
-  createForm.items.push({
-    drugId: drug.id,
-    drugUsage: drug.usage,
-    drugNumber: 1,
-  })
-}
-
-function removeDrug(index: number) {
-  createForm.items.splice(index, 1)
-}
-
-async function loadByRegistration() {
-  const regId = props.registrationId.trim()
-  if (!regId) {
-    ElMessage.warning('请先填写当前挂号单号')
-    return
-  }
-  try {
-    await props.station.loadByRegistration(regId)
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '处方列表加载失败')
-  }
-}
-
-async function loadDetail(prescriptionId: string) {
-  detailId.value = prescriptionId
-  try {
-    await props.station.loadDetail(prescriptionId)
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '处方详情加载失败')
-  }
-}
-
-async function createPrescription() {
-  if (!canAccessOutpatientStation.value) {
-    return
-  }
-  const regId = props.registrationId.trim()
-  if (!regId) {
-    ElMessage.warning('请先填写当前挂号单号')
-    return
-  }
-  if (createForm.items.length === 0) {
-    ElMessage.warning('请至少添加一个药品明细')
-    return
-  }
-  try {
-    const created = await props.station.createPrescription(regId, {
-      diagnosis: createForm.diagnosis.trim() || null,
-      examOrderId: createForm.examOrderId.trim() || null,
-      previousPrescriptionNo: createForm.previousPrescriptionNo.trim() || null,
-      items: createForm.items.map((item) => ({
-        drugId: item.drugId.trim(),
-        drugUsage: item.drugUsage.trim(),
-        drugNumber: Number(item.drugNumber),
-      })),
-    })
-    if (props.registrationId.trim() !== regId) {
-      return
-    }
-    detailId.value = created.prescriptionId
-    reopenHint.value = ''
-    ElMessage.success('处方已创建')
-    await loadByRegistration()
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '处方创建失败')
-  }
-}
-
-async function cancelPrescription(row: PrescriptionView) {
-  if (!canAccessOutpatientStation.value || !props.station.canOperatePrescription(row.pharmacyStatus)) {
-    return
-  }
-  const contextRegistrationId = props.registrationId
-  try {
-    await props.station.cancel(row.prescriptionId, {
-      version: row.version,
-      reason: cancelReason.value.trim() || null,
-    })
-    if (props.registrationId !== contextRegistrationId) {
-      return
-    }
-    ElMessage.success('处方已取消')
-    await loadByRegistration()
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '处方取消失败')
-  }
-}
-
-async function archiveEmr(row: PrescriptionView) {
-  if (!canAccessOutpatientStation.value) {
-    return
-  }
-  const contextRegistrationId = props.registrationId
-  try {
-    const archive = await props.station.archiveEmr(row.prescriptionId)
-    if (props.registrationId !== contextRegistrationId) {
-      return
-    }
-    ElMessage.success(`病历已归档：${archive.archiveNo}`)
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '病历归档失败')
-  }
-}
-
-async function checkInPrescription(row: PrescriptionView) {
-  if (!canCheckInOutpatientOrder.value || !props.station.canOperatePrescription(row.pharmacyStatus)) {
-    return
-  }
-  const contextRegistrationId = props.registrationId
-  try {
-    const view = await props.station.checkIn(row.prescriptionNo)
-    if (props.registrationId !== contextRegistrationId) {
-      return
-    }
-    ElMessage.success(`药房签到成功：${statusLabel(view.checkInStatus)}`)
-    await loadByRegistration()
-  } catch {
-    ElMessage.error(props.station.errorMessage.value || '药房签到失败')
-  }
-}
-
-function prepareReopen(row: PrescriptionView) {
-  createForm.previousPrescriptionNo = row.prescriptionNo
-  createForm.diagnosis = row.diagnosis ?? ''
-  createForm.examOrderId = row.examOrderId ?? ''
-  reopenHint.value = `已按原方 ${row.prescriptionNo} 预填重开信息`
-  ElMessage.info(reopenHint.value)
-}
-
-const interactionUnchecked = computed(() => props.station.lastInteractionUnchecked.value)
-const interactionWarnings = computed(() => props.station.lastInteractionWarnings.value)
-const archiveResult = computed(() => props.station.lastArchive.value)
-const checkInResult = computed(() => props.station.lastCheckIn.value)
-
-watch([() => props.registrationId, () => props.patientId], () => {
-  props.station.resetContext()
-  detailId.value = ''
-  cancelReason.value = ''
-  reopenHint.value = ''
-  createForm.diagnosis = ''
-  createForm.examOrderId = ''
-  createForm.previousPrescriptionNo = ''
-}, { flush: 'sync' })
+const props = defineProps<OutpatientPrescriptionPanelProps>()
+const emit = defineEmits<OutpatientPrescriptionPanelEmits>()
+const {
+  canAccessOutpatientStation,
+  canCheckInOutpatientOrder,
+  detailId,
+  cancelReason,
+  reopenHint,
+  statusLabel,
+  statusTone,
+  shortagesText,
+  createForm,
+  QUICK_DRUGS,
+  DRUG_OPTIONS,
+  onDrugChange,
+  addQuickDrug,
+  removeDrug,
+  loadByRegistration,
+  loadDetail,
+  createPrescription,
+  cancelPrescription,
+  archiveEmr,
+  checkInPrescription,
+  prepareReopen,
+  interactionUnchecked,
+  interactionWarnings,
+  archiveResult,
+  checkInResult,
+} = useOutpatientPrescriptionPanel(props, emit)
 </script>
 
 <template>
-  <div class="outpatient-panel calm-panel">
+  <div class="outpatient-panel outpatient-prescription-panel calm-panel">
     <el-alert
       v-if="station.errorMessage.value"
       type="error"
@@ -371,7 +176,7 @@ watch([() => props.registrationId, () => props.patientId], () => {
                 :closable="false"
                 :title="`退回原因：${row.returnReason ?? '未填写'}`"
               />
-              <div class="muted">缺药明细：{{ shortagesText(row.shortages) }}</div>
+              <div class="muted">缺药明细：{{ shortagesText(row.shortages, row.items) }}</div>
             </div>
             <span v-else-if="row.pharmacyStatus === 'LEGACY'" class="muted">历史旧方，仅只读展示</span>
             <span v-else>—</span>
@@ -470,30 +275,30 @@ watch([() => props.registrationId, () => props.patientId], () => {
 .item-list { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .item-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .warning-list { margin: 4px 0 0; padding-left: 18px; }
-.context-chip { font-size: 12px; color: var(--muted, #4b5563); font-family: var(--font-mono); }
-.muted { color: var(--muted, #6b7280); font-size: 12px; }
-.calm-panel :deep(.el-card) {
+.context-chip { font-size: 12px; color: var(--muted); font-family: var(--font-mono); }
+.muted { color: var(--muted); font-size: 12px; }
+:global(.outpatient-prescription-panel.calm-panel .el-card) {
   border-color: var(--border);
   border-radius: var(--radius-lg);
   box-shadow: none;
   background: var(--surface);
 }
-.calm-panel :deep(.el-card__header) {
+:global(.outpatient-prescription-panel.calm-panel .el-card__header) {
   padding: 14px 18px;
   border-bottom-color: var(--border);
   color: var(--fg);
   font-size: 14px;
   font-weight: 600;
 }
-.calm-panel :deep(.el-card__body) { padding: 14px 18px 18px; }
-.calm-panel :deep(.el-table th) {
+:global(.outpatient-prescription-panel.calm-panel .el-card__body) { padding: 14px 18px 18px; }
+:global(.outpatient-prescription-panel.calm-panel .el-table th) {
   background: var(--fg-soft);
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
 }
-.calm-panel :deep(.el-descriptions__content),
-.calm-panel :deep(.el-table td .cell) { font-variant-numeric: tabular-nums; }
-.calm-panel :deep(.el-tag) { border-radius: 999px; }
-.calm-panel :deep(.el-button) { border-radius: var(--radius-md); }
+:global(.outpatient-prescription-panel.calm-panel .el-descriptions__content),
+:global(.outpatient-prescription-panel.calm-panel .el-table td .cell) { font-variant-numeric: tabular-nums; }
+:global(.outpatient-prescription-panel.calm-panel .el-tag) { border-radius: 999px; }
+:global(.outpatient-prescription-panel.calm-panel .el-button) { border-radius: var(--radius-md); }
 </style>

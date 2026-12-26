@@ -1,0 +1,133 @@
+.emr-page { display: grid; gap: 14px; }
+.emr-page .emr-header {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--surface); box-shadow: var(--shadow-sm);
+}
+.emr-page .eyebrow { color: var(--accent); font: 600 10px/1.2 var(--font-mono); letter-spacing: .08em; }
+.emr-page .emr-header h2 { margin: 4px 0 2px; font-size: 20px; }
+.emr-page .emr-header p { margin: 0; color: var(--muted); font-size: 12px; }
+.emr-page .emr-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.emr-page .emr-editor { display: grid; gap: 14px; min-width: 0; }
+.emr-page .card {
+  padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--surface); box-shadow: var(--shadow-sm);
+}
+.emr-page .card h3 { margin: 0 0 12px; font-size: 13px; }
+.emr-page .card h3 .count { color: var(--muted); font-weight: 400; }
+.emr-page .record-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.emr-page .record-meta strong { display: block; font-size: 16px; }
+.emr-page .record-meta small { color: var(--muted); font-size: 11px; }
+.emr-page .section-list { display: grid; gap: 14px; margin-top: 12px; }
+.emr-page .section-field { display: grid; gap: 6px; }
+.emr-page .section-field > span {
+  color: var(--accent); font-size: 12px; font-weight: 700;
+  padding-left: 8px; border-left: 3px solid var(--accent);
+}
+.emr-page .emr-editor__issues {
+  display: grid; gap: 8px; margin-bottom: 12px;
+}
+.emr-workbench-modal .emr-sign-override {
+  display: grid; gap: 10px;
+}
+.emr-page .emr-editor__qc-alert {
+  margin: 0 0 12px;
+  border-radius: var(--radius-md);
+}
+.emr-page .emr-editor__issues .emr-editor__qc-alert {
+  margin-bottom: 0;
+}
+.emr-page .section-field-head {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.emr-page .supplement-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin-top: 12px; padding: 10px 12px;
+  border: 1px dashed var(--border); border-radius: var(--radius-md);
+  background: var(--bg);
+}
+.emr-page .supplement-bar__label {
+  color: var(--accent); font-size: 12px; font-weight: 700;
+}
+.emr-page .supplement-bar__actions {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.emr-page .action-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);
+}
+.emr-page .action-spacer { flex: 1; }
+.emr-page .diff-row { display: flex; gap: 8px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
+.emr-page .conflict {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in oklch, var(--warning) 28%, var(--border));
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--fg);
+}
+.emr-page .section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.emr-page .section-head h3 { margin: 0; }
+.emr-page .section-head-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 1; flex-wrap: wrap; }
+.emr-page .section-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.emr-page .patient-search-input { width: min(280px, 100%); }
+.emr-page .patient-search-count { color: var(--muted); font: 600 11px/1.2 var(--font-mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.emr-page .patient-search-empty { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.emr-page .state-text, .emr-page .empty-hint { margin: 0; color: var(--muted); font-size: 12px; padding: 12px 0; }
+.emr-page .patient-box-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px;
+}
+.emr-page .emr-patient-box {
+  display: grid; gap: 6px; padding: 12px; text-align: left; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); color: var(--fg);
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+.emr-page .emr-patient-box:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+.emr-page .emr-patient-box:active { transform: translateY(0.5px); }
+.emr-page .emr-patient-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+.emr-page .emr-patient-box.active { border-color: var(--accent); background: var(--accent-soft); }
+.emr-page .box-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.emr-page .box-head strong { font-size: 13px; }
+.emr-page .box-no { color: var(--muted); font: 600 10px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; }
+.emr-page .box-line { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.emr-page .box-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.emr-page .box-latest {
+  display: grid; gap: 3px; padding-top: 6px; border-top: 1px dashed var(--border);
+  color: var(--fg); font-size: 11px; line-height: 1.5;
+}
+.emr-page .box-latest-label { color: var(--accent); font-size: 10px; font-weight: 700; }
+.emr-page .box-latest-meta { color: var(--muted); }
+.emr-page .patient-detail { display: grid; gap: 12px; }
+.emr-page .timeline-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.emr-page .el-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+@media (max-width: 720px) {
+  .emr-page .emr-header { padding: 14px; align-items: flex-start; }
+  .emr-page .card { padding: 14px; }
+  .emr-page .section-head-tools { width: 100%; justify-content: flex-start; }
+  .emr-page .patient-search-input { width: 100%; }
+  .emr-page .patient-box-grid { grid-template-columns: 1fr; }
+  .emr-page .record-meta { flex-direction: column; }
+  .emr-page .action-bar { gap: 6px; }
+  .emr-page .action-spacer { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .emr-page .emr-patient-box { transition: none; }
+  .emr-page .emr-patient-box:hover, .emr-page .emr-patient-box:active { transform: none; }
+}

@@ -64,6 +64,9 @@ export { templatesForConsultationTrack }
 export interface ConsultationEncounterOption {
   encounterId: string
   inpatientNo: string
+  patientId?: string | null
+  patientName?: string | null
+  admissionDiagnosisName?: string | null
 }
 
 export type PastHistoryAppliedMode = 'AUTO' | 'APPEND' | 'REPLACE' | 'PREVIEW' | 'EMPTY'
@@ -235,6 +238,9 @@ export function useConsultations() {
         encounterOptions = pageResult.items.map((item) => ({
           encounterId: item.encounterId,
           inpatientNo: item.inpatientNo,
+          patientId: item.patientId ?? null,
+          patientName: item.patientName ?? null,
+          admissionDiagnosisName: item.admissionDiagnosisName ?? null,
         }))
       }
       const templateRows = await fetchEmrTemplates()

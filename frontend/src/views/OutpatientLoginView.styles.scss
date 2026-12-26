@@ -1,0 +1,359 @@
+.login-page--outpatient {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(12px, 3vw, 28px);
+  background: var(--bg);
+}
+
+.login-page--outpatient .login-container {
+  width: 100%;
+  max-width: 1080px;
+  min-width: 0;
+}
+
+.login-page--outpatient .login-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 640px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl, 20px);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.login-page--outpatient .brand-side {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 44px 40px;
+  overflow: hidden;
+}
+
+.login-page--outpatient .brand-bg {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, oklch(56% 0.14 150) 0%, oklch(48% 0.13 152) 55%, oklch(40% 0.11 155) 100%);
+}
+
+.login-page--outpatient .brand-bg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 20% 30%, oklch(80% 0.12 140 / 0.22) 0%, transparent 60%),
+    radial-gradient(ellipse at 80% 70%, oklch(90% 0.06 150 / 0.12) 0%, transparent 50%);
+}
+
+.login-page--outpatient .brand-content {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 440px;
+  color: oklch(100% 0 0);
+}
+
+.login-page--outpatient .brand-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 42px;
+  font-size: 18px;
+  font-weight: 700;
+  opacity: 0.96;
+}
+
+.login-page--outpatient .brand-logo-mark {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.16);
+  font: 700 18px/1 var(--font-display);
+}
+
+.login-page--outpatient .brand-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  color: rgba(255, 255, 255, 0.74);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+}
+
+.login-page--outpatient .brand-kicker::before {
+  content: '';
+  width: 20px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.login-page--outpatient .brand-title {
+  margin: 0 0 12px;
+  color: oklch(100% 0 0);
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+}
+
+.login-page--outpatient .brand-desc {
+  margin: 0 0 36px;
+  font-size: 14px;
+  line-height: 1.65;
+  opacity: 0.82;
+}
+
+.login-page--outpatient .brand-features {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.login-page--outpatient .feature-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  opacity: 0;
+  animation: outpatient-login-fade-in-up 0.45s var(--ease-out, ease-out) forwards;
+}
+
+@keyframes outpatient-login-fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.login-page--outpatient .feature-icon {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.13);
+  color: oklch(100% 0 0);
+}
+
+.login-page--outpatient .feature-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.login-page--outpatient .feature-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.login-page--outpatient .feature-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.72;
+  line-height: 1.45;
+}
+
+.login-page--outpatient .form-side {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: clamp(28px, 5vw, 44px) clamp(22px, 4vw, 40px);
+  background: var(--surface);
+}
+
+.login-page--outpatient .form-card {
+  width: 100%;
+  max-width: 400px;
+  min-width: 0;
+}
+
+.login-page--outpatient .form-header {
+  margin-bottom: 22px;
+  text-align: center;
+}
+
+.login-page--outpatient .workspace-context {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 5px 6px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--accent-light);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.login-page--outpatient .context-mark {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: oklch(100% 0 0);
+  font-size: 11px;
+}
+
+.login-page--outpatient .form-header h2 {
+  margin: 0 0 8px;
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.login-page--outpatient .form-header p {
+  margin: 0 auto;
+  max-width: 330px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.login-page--outpatient .role-grid {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.login-page--outpatient .role-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s, transform 0.05s;
+}
+
+.login-page--outpatient .role-card:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-light);
+  box-shadow: var(--shadow-sm);
+}
+
+.login-page--outpatient .role-card:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.login-page--outpatient .role-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.login-page--outpatient .role-card:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.login-page--outpatient .role-avatar {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 600 14px/1 var(--font-display);
+}
+
+.login-page--outpatient .role-meta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.login-page--outpatient .role-meta strong {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.login-page--outpatient .role-meta small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.login-page--outpatient .manual-collapse {
+  margin-top: 4px;
+}
+
+.login-page--outpatient .login-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 860px) {
+  .login-page--outpatient {
+    align-items: flex-start;
+  }
+
+  .login-page--outpatient .login-split {
+    grid-template-columns: 1fr;
+    min-height: auto;
+  }
+
+  .login-page--outpatient .brand-side {
+    padding: 30px 26px 28px;
+  }
+
+  .login-page--outpatient .brand-logo {
+    margin-bottom: 22px;
+  }
+
+  .login-page--outpatient .brand-title {
+    font-size: 26px;
+  }
+
+  .login-page--outpatient .brand-desc {
+    margin-bottom: 22px;
+  }
+
+  .login-page--outpatient .brand-features {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .login-page--outpatient .form-side {
+    padding: 30px 24px 36px;
+  }
+}
+
+@media (max-width: 480px) {
+  .login-page--outpatient .brand-features {
+    grid-template-columns: 1fr;
+  }
+
+  .login-page--outpatient .brand-title {
+    font-size: 23px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-page--outpatient .feature-item {
+    animation: none;
+    opacity: 1;
+  }
+}

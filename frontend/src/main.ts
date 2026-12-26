@@ -1,7 +1,15 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
-import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import { use as useECharts } from 'echarts/core'
+import { BarChart, LineChart, PieChart } from 'echarts/charts'
+import {
+  AxisPointerComponent,
+  GridComponent,
+  LegendComponent,
+  TitleComponent,
+  TooltipComponent,
+} from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import 'element-plus/dist/index.css'
 import '@/assets/styles/tokens.css'
 import '@/assets/styles/element-overrides.scss'
@@ -10,6 +18,19 @@ import App from './App.vue'
 import router from './router'
 import { onUnauthorized, setTokenProvider } from './api/client'
 import { loginPathFor, useAuthStore } from './stores/auth'
+import { registerElementPlus } from './plugins/elementPlus'
+
+useECharts([
+  BarChart,
+  LineChart,
+  PieChart,
+  AxisPointerComponent,
+  GridComponent,
+  LegendComponent,
+  TitleComponent,
+  TooltipComponent,
+  CanvasRenderer,
+])
 
 const pinia = createPinia()
 setTokenProvider(() => useAuthStore(pinia).token)
@@ -26,5 +47,5 @@ onUnauthorized(() => {
 const app = createApp(App)
 app.use(pinia)
 app.use(router)
-app.use(ElementPlus, { locale: zhCn })
+registerElementPlus(app)
 app.mount('#app')

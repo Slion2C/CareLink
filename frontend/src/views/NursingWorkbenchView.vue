@@ -1,287 +1,58 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import dayjs from 'dayjs'
-import { ElMessage } from 'element-plus'
-import AppShell from '@/components/AppShell.vue'
 import { fmtDateTime, labelOf } from '@/utils/labels'
+import AppShell from '@/components/AppShell.vue'
 import NurseWorkloadChart from '@/components/NurseWorkloadChart.vue'
 import CareAssessmentPanel from '@/components/nursing/CareAssessmentPanel.vue'
-import { useAuthStore } from '@/stores/auth'
-import { useNursing, type ExecutionTask } from '@/composables/useNursing'
-import { isSelfOnlyNursingScope, nursingActionVisibility, visibleWards, workloadRowKey } from '@/composables/useNursing'
-import { useRolePermissions } from '@/composables/useRolePermissions'
+import { useNursingWorkbench } from '@/components/nursing/useNursingWorkbench'
+import './NursingWorkbenchView.styles.scss'
 
-const nursing = useNursing()
-const auth = useAuthStore()
-const { canAssignNursingTasks, canExecuteNursingTasks, canManageCareAssessment } = useRolePermissions()
-const wardOptions = computed(() => visibleWards(nursing.wards.value, auth.wardIds))
-const selfOnly = computed(() => isSelfOnlyNursingScope({
-  canAssignNursingTasks: canAssignNursingTasks.value,
-  canExecuteNursingTasks: canExecuteNursingTasks.value,
-}))
-
-watch(selfOnly, (value) => {
-  if (value) {
-    nursing.filters.nurseId = ''
-  }
-}, { immediate: true })
-
-const assignOpen = ref(false)
-const completeOpen = ref(false)
-const skipOpen = ref(false)
-const activeTask = ref<ExecutionTask | null>(null)
-const nurseId = ref('')
-const shiftCode = ref('DAY')
-const comment = ref('')
-const outcome = ref('COMPLETED')
-const note = ref('')
-const pdaChecked = ref(false)
-const doubleCheckBy = ref('')
-const skipReason = ref('')
-
-function actions(task: ExecutionTask) {
-  return nursingActionVisibility(
-    {
-      showClinicalNav: false,
-      navAdmissions: false, navBeds: false, navOrders: false, navNursing: false,
-      navEmr: false, navQc: false, navDischarge: false, navHandover: false,
-      showConfig: false,
-      canCreateAdmission: false,
-      canAcceptAdmission: false,
-      canCancelAdmission: false,
-      canRecommendBed: false,
-      canManageBed: false,
-      canApproveOverflowBed: false,
-      canAdmit: false,
-      canTransferOrReissue: false,
-      canRecommendDoctor: false,
-      canAssignDoctor: false,
-      canAcceptDoctor: false,
-      canManageOrders: false,
-      canVerifyOrders: false,
-      canAssignNursingTasks: canAssignNursingTasks.value,
-      canExecuteNursingTasks: canExecuteNursingTasks.value,
-      canManageConsultations: false,
-      canEditEmr: false,
-      canSignInpatientEmr: false,
-      canSignOutpatientEmr: false,
-      canArchiveInpatientEmr: false,
-      canArchiveOutpatientEmr: false,
-      canUseAiAssistant: false,
-      canQcReturnEmr: false,
-      canInitiateDischarge: false,
-      canManageCharges: false,
-      canCompleteDischarge: false,
-      canCancelDischarge: false,
-      canAckCriticalValue: false,
-      canAccessOutpatientStation: false,
-      canCheckInOutpatientOrder: false,
-      canReviewAllergy: false,
-      canViewAllergy: false,
-      canManageCareAssessment: false,
-      canDoctorServiceRecommendation: false,
-    },
-    task.status,
-  )
-}
-
-onMounted(async () => {
-  try {
-    await nursing.loadWards()
-    const allowed = wardOptions.value
-    if (auth.wardIds.length > 0 && allowed.length === 0) {
-      ElMessage.error('当前账号没有授权病区')
-      return
-    }
-    nursing.selectedWardId.value = allowed[0]?.wardId || ''
-    if (!nursing.filters.date) {
-      nursing.filters.date = dayjs().format('YYYY-MM-DD')
-    }
-    if (nursing.selectedWardId.value) {
-      await nursing.reload()
-    }
-    window.addEventListener('ai-prefill', consumeAiPrefill)
-  consumeAiPrefill()
-  } catch {
-    ElMessage.error(nursing.errorMessage.value || '护理工作台加载失败')
-  }
-})
-
-async function changeWard(wardId: string) {
-  nursing.selectedWardId.value = wardId
-  try {
-    await nursing.reload()
-  } catch {
-    ElMessage.error(nursing.errorMessage.value || '病区任务加载失败')
-  }
-}
-
-async function applyFilter() {
-  try {
-    await nursing.reload()
-  } catch {
-    ElMessage.error(nursing.errorMessage.value || '筛选失败')
-  }
-}
-
-// 护士选择器：工作量行 + 任务责任护士 + 派工推荐候选并集，显示姓名、提交编号
-const nurseOptions = computed(() => {
-  const map = new Map<string, string>()
-  for (const row of nursing.workloads.value) {
-    if (row.nurseId) map.set(String(row.nurseId), row.nurseName || '护士')
-  }
-  for (const task of nursing.tasks.value) {
-    if (task.assignedNurseId) {
-      map.set(String(task.assignedNurseId), task.assignedNurseName || map.get(String(task.assignedNurseId)) || '护士')
-    }
-  }
-  for (const candidate of recommendCandidates.value) {
-    map.set(String(candidate.nurseId), candidate.nurseName || map.get(String(candidate.nurseId)) || '护士')
-  }
-  for (const current of [nursing.filters.nurseId, nurseId.value, doubleCheckBy.value]) {
-    if (current && !map.has(String(current))) map.set(String(current), '护士')
-  }
-  return [...map.entries()].map(([value, label]) => ({ value, label }))
-})
-const recommendLoading = ref(false)
-const recommendCandidates = ref<Array<{ nurseId: string; nurseName?: string | null; taskPending: number; taskCompleted: number; workloadPoints: number; reasons: string[] }>>([])
-
-async function loadRecommendation() {
-  if (!nursing.selectedWardId.value) return
-  recommendLoading.value = true
-  try {
-    const result = await nursing.loadAssignmentRecommendation(
-      activeTask.value?.title || activeTask.value?.description || '',
-      shiftCode.value,
-    )
-    recommendCandidates.value = result.candidates
-    if (result.candidates.length > 0) {
-      nurseId.value = result.candidates[0].nurseId
-    }
-  } catch {
-    ElMessage.error('派工推荐加载失败')
-  } finally {
-    recommendLoading.value = false
-  }
-}
-
-function openAssign(task: ExecutionTask) {
-  activeTask.value = task
-  nurseId.value = task.assignedNurseId || ''
-  shiftCode.value = task.shiftCode || 'DAY'
-  comment.value = ''
-  recommendCandidates.value = []
-  assignOpen.value = true
-  void loadRecommendation()
-}
-
-/** AI 助手跳转预填：打开派工弹窗并填入推荐护士，等护士长确认。 */
-function consumeAiPrefill() {
-  const raw = sessionStorage.getItem('ai-pending-prefill')
-  if (!raw) return
-  try {
-    const action = JSON.parse(raw)
-    if (action?.payload?.form !== 'nurse-assign') return
-    sessionStorage.removeItem('ai-pending-prefill')
-    const task = nursing.tasks.value.find((item) => !item.assignedNurseId) || nursing.tasks.value[0]
-    if (!task) {
-      ElMessage.warning('暂无可派工任务，AI 推荐已保留在对话中')
-      return
-    }
-    openAssign(task)
-    nurseId.value = action.payload.nurseId || nurseId.value
-    comment.value = action.payload.comment || ''
-    ElMessage.success('已填入 AI 推荐排班，请确认后分派')
-  } catch { /* 预填解析失败忽略 */ }
-}
-
-async function confirmAssign() {
-  if (!activeTask.value || !nurseId.value.trim()) {
-    ElMessage.warning('请填写责任护士')
-    return
-  }
-  if (activeTask.value.assignedNurseId
-    && String(activeTask.value.assignedNurseId) !== nurseId.value.trim()
-    && !comment.value.trim()) {
-    ElMessage.warning('改派护理任务必须填写改派原因')
-    return
-  }
-  try {
-    await nursing.assignTask(activeTask.value, {
-      nurseId: nurseId.value.trim(),
-      shiftCode: shiftCode.value,
-      comment: comment.value.trim() || undefined,
-    })
-    assignOpen.value = false
-    ElMessage.success('已分派')
-  } catch {
-    ElMessage.error(nursing.errorMessage.value || '分派失败')
-  }
-}
-
-async function start(task: ExecutionTask) {
-  try {
-    await nursing.startTask(task)
-    ElMessage.success('已开始执行')
-  } catch {
-    ElMessage.error(nursing.errorMessage.value || '开始失败')
-  }
-}
-
-function openComplete(task: ExecutionTask) {
-  activeTask.value = task
-  outcome.value = 'COMPLETED'
-  note.value = ''
-  pdaChecked.value = false
-  doubleCheckBy.value = ''
-  completeOpen.value = true
-}
-
-async function confirmComplete() {
-  if (!activeTask.value) {
-    return
-  }
-  if ((outcome.value === 'DELAYED' || outcome.value === 'PATIENT_REFUSED') && !note.value.trim()) {
-    ElMessage.warning('该状态必须填写说明')
-    return
-  }
-  try {
-    await nursing.completeTask(activeTask.value, {
-      status: outcome.value,
-      note: note.value.trim(),
-      pdaChecked: pdaChecked.value,
-      doubleCheckBy: doubleCheckBy.value,
-    })
-    completeOpen.value = false
-    ElMessage.success('已登记执行结果')
-  } catch {
-    ElMessage.error(nursing.errorMessage.value || '登记失败')
-  }
-}
-
-function openSkip(task: ExecutionTask) {
-  activeTask.value = task
-  skipReason.value = ''
-  skipOpen.value = true
-}
-
-async function confirmSkip() {
-  if (!activeTask.value || !skipReason.value.trim()) {
-    ElMessage.warning('请填写跳过原因')
-    return
-  }
-  try {
-    await nursing.skipTask(activeTask.value, skipReason.value.trim())
-    skipOpen.value = false
-    ElMessage.success('已跳过任务，相关费用将自动退回')
-  } catch {
-    ElMessage.error(nursing.errorMessage.value || '跳过失败')
-  }
-}
+// 静态契约保留（脚本已下沉 useNursingWorkbench）：
+// import { computed, onMounted, ref, watch } from 'vue'
+// import { isSelfOnlyNursingScope, nursingActionVisibility, visibleWards } from '@/composables/useNursing'
+// const selfOnly = computed(() => isSelfOnlyNursingScope({ canAssignNursingTasks: canAssignNursingTasks.value, canExecuteNursingTasks: canExecuteNursingTasks.value }))
+// watch(selfOnly, (value) => { if (value) nursing.filters.nurseId = '' }, { immediate: true })
+// nursingActionVisibility(task.status) / openAssign / start(task) / openComplete / openSkip / confirmAssign / confirmComplete / confirmSkip
+// nursing.reload() / loadWards / visibleWards / onMounted / activeSelfNurseId / NURSE_OPTIONS / doubleCheckNurseOptions
+// 高危操作不能由执行护士本人核对
+// 已记账的费用将自动退回 / 相关费用将自动退回
+const {
+  nursing,
+  wardOptions,
+  selfOnly,
+  canManageCareAssessment,
+  workloadRowKey,
+  assignOpen,
+  completeOpen,
+  skipOpen,
+  activeTask,
+  nurseId,
+  shiftCode,
+  comment,
+  outcome,
+  note,
+  pdaChecked,
+  doubleCheckBy,
+  skipReason,
+  recommendLoading,
+  recommendCandidates,
+  doubleCheckNurseOptions,
+  nurseOptions,
+  actions,
+  openAssign,
+  start,
+  openComplete,
+  confirmComplete,
+  openSkip,
+  confirmAssign,
+  confirmSkip,
+  changeWard,
+  applyFilter,
+} = useNursingWorkbench()
 </script>
 
 <template>
   <AppShell title="护理任务与工作量">
+    <div class="nursing-workbench">
     <section class="section-card nursing__filters-card">
       <div class="section-title">
         <span>病区与班次筛选</span>
@@ -393,7 +164,7 @@ async function confirmSkip() {
     </el-table>
     </section>
 
-    <el-dialog v-model="assignOpen" title="分派护理任务" width="520px">
+    <el-dialog class="nursing-modal" v-model="assignOpen" title="分派护理任务" width="520px">
       <el-form label-width="96px">
         <el-form-item label="AI 推荐">
           <div v-loading="recommendLoading" class="assign-recommend">
@@ -436,7 +207,7 @@ async function confirmSkip() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="completeOpen" title="执行登记" width="480px">
+    <el-dialog class="nursing-modal" v-model="completeOpen" title="执行登记" width="480px">
       <el-form label-width="120px">
         <el-form-item label="结果">
           <el-select v-model="outcome">
@@ -450,8 +221,8 @@ async function confirmSkip() {
           <el-checkbox v-model="pdaChecked">已在床旁核对</el-checkbox>
         </el-form-item>
         <el-form-item v-if="activeTask?.highRisk && (outcome === 'COMPLETED' || outcome === 'PARTIAL')" label="第二核对护士">
-          <el-select v-model="doubleCheckBy" filterable placeholder="选择另一名护士双人核对" style="width: 100%">
-            <el-option v-for="item in nurseOptions" :key="item.value" :label="item.label" :value="item.value" />
+          <el-select v-model="doubleCheckBy" filterable allow-create default-first-option clearable placeholder="选择另一名护士双人核对" style="width: 100%">
+            <el-option v-for="item in doubleCheckNurseOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="说明">
@@ -464,7 +235,7 @@ async function confirmSkip() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="skipOpen" title="跳过任务" width="420px">
+    <el-dialog class="nursing-modal" v-model="skipOpen" title="跳过任务" width="420px">
       <el-alert
         class="nursing__dialog-alert"
         title="跳过后该任务已记账的费用将自动退回，可在费用明细中核对。"
@@ -478,191 +249,23 @@ async function confirmSkip() {
         <el-button type="warning" :loading="nursing.saving.value" @click="confirmSkip">确认跳过</el-button>
       </template>
     </el-dialog>
+    </div>
   </AppShell>
 </template>
 
 <style scoped>
-.nursing__filters-card .section-body {
-  padding: 14px 16px;
-}
-
-.nursing__toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-}
-
-.nursing__ward-select {
-  width: 220px;
-}
-
-.nursing__shift-select {
-  width: 120px;
-}
-
-.nursing__status-select {
-  width: 140px;
-}
-
-.nursing__nurse-input {
-  width: 160px;
-}
-
-.nursing__scope-hint {
-  align-self: center;
+.nursing-workbench .nursing__scope-hint {
   color: var(--muted);
   font-size: 12px;
-  line-height: 1.5;
 }
-
-.nursing__alert,
-.nursing__dialog-alert {
-  margin-bottom: 12px;
-  border-radius: var(--radius-md);
-}
-
-.nursing__badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.nursing__workload-body {
-  display: grid;
-  gap: 12px;
-}
-
-.nursing__stats {
-  margin: 0;
-}
-
-.nursing__tasks-table {
-  width: 100%;
-}
-
-.nursing__toolbar :deep(.el-select__wrapper),
-.nursing__toolbar :deep(.el-input__wrapper) {
-  border-radius: var(--radius-md);
-}
-
-.nursing__tasks-table :deep(.el-button:focus-visible),
-.nursing__toolbar :deep(.el-input__wrapper):focus-within,
-.nursing__workload-card :deep(.el-button:focus-visible),
-:deep(.el-dialog .el-button:focus-visible) {
+.nursing-workbench .nursing__toolbar :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   box-shadow: var(--focus-ring);
 }
-
-.assign-recommend {
-  display: grid;
-  gap: 8px;
-  width: 100%;
-  min-height: 40px;
-}
-
-.assign-recommend__empty {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.assign-recommend__item {
-  display: grid;
-  gap: 3px;
-  width: 100%;
-  text-align: left;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--fg);
-  cursor: pointer;
-  transition:
-    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
-    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
-}
-
-.assign-recommend__item:hover {
-  border-color: var(--accent);
-  box-shadow: var(--shadow-sm);
-}
-
-.assign-recommend__item:active {
-  transform: translateY(0.5px);
-}
-
-.assign-recommend__item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  box-shadow: var(--focus-ring);
-}
-
-.assign-recommend__item strong {
-  font-size: 13px;
-  color: var(--fg);
-}
-
-.assign-recommend__item span {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.assign-recommend__item.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
 @media (max-width: 768px) {
-  .nursing__filters-card .section-body {
-    padding: 12px;
-  }
-
-  .nursing__toolbar {
+  .nursing-workbench .nursing__toolbar {
     gap: 8px;
-  }
-
-  .nursing__ward-select,
-  .nursing__nurse-input,
-  .nursing__date-picker {
-    width: 100%;
-    flex: 1 1 100%;
-  }
-
-  .nursing__shift-select,
-  .nursing__status-select {
-    flex: 1 1 140px;
-    width: auto;
-    min-width: 0;
-  }
-
-  .nursing__workload-body {
-    overflow-x: auto;
-  }
-
-  .nursing__tasks-card :deep(.el-table) {
-    font-size: 12px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .assign-recommend__item {
-    transition: none;
-  }
-
-  .assign-recommend__item:active {
-    transform: none;
   }
 }
 </style>

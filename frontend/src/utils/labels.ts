@@ -47,9 +47,10 @@ const LABELS: Record<string, string> = {
   CONFIRMED: '已确认', UNCONFIRMED: '待确认',
   // 版本/来源/证据支持
   CURRENT: '当前版本', SUPERSEDED: '已被替代', MANUAL: '手工录入',
+  MANUAL_EDIT: '手工编辑', AMENDMENT: '医生修订', AI_ASSISTED: 'AI 辅助', COPIED: '复制创建',
   AI_GENERATED: 'AI 生成', IMPORTED: '导入',
   SUPPORTED: '有依据支持', UNSUPPORTED: '无依据支持', CONFLICT: '依据冲突',
-  NOT_FOUND: '未命中', MATCHED: '已命中',
+  NOT_FOUND: '未命中', MATCHED: '已命中', UNAVAILABLE: '暂不可用',
   // 性别/隔离/床型等配置枚举兜底
   MALE: '男', FEMALE: '女', NONE: '无', CONTACT: '接触隔离',
   DROPLET: '飞沫隔离', AIRBORNE: '空气隔离',
@@ -92,6 +93,15 @@ const LABELS: Record<string, string> = {
   GUIDELINE: '临床指南', DRUG_KB: '药品知识库', QC_RULE: '质控规则',
   DEPRECATED: '已废弃', MIXED: '不限性别', TEMPORARY: '临时床',
   ICU: '重症监护床（ICU）', ORDER: '医嘱', DISCHARGE_CRITERIA: '出院标准',
+  // Batch 3 补全：高频无歧义状态/动作/来源/类别码
+  SAVED: '已保存', ATTENDING_REVIEW: '上级医师审签', ADD: '新增', REMOVE: '删除', UPDATE: '修改',
+  DIRECTLY_SUPPORTED: '直接证据支持', DOCTOR_INPUT: '医生录入', AI_INFERENCE: 'AI 推理',
+  CRITICAL_VALUE: '危急值处置', HIGH: '高危', CONTRAINDICATED: '禁忌', LOW: '低危', WARNING: '警告',
+  NORMAL: '正常', POSITIVE: '阳性', NEGATIVE: '阴性',
+  LOCAL_WITH_PAYMENT: '本地结算（含缴费单）', RELEASED: '已释放', ENDED: '已结束',
+  CONSULTANT: '会诊医师', PROPOSED: '已生成建议', GENERATED: '已生成', EMERGENCY_NOTE: '急诊病历',
+  SUBMITTING: '提交中', PENDING_UPLOAD: '待上传',
+  MEDICATION: '给药', INJECTION: '注射', LAB_COLLECT: '检验采集', EXAM_TRANSPORT: '检查护送', NURSING_CARE: '护理操作',
 }
 /** 过敏审计动作中文名；未知英文码兜底中文，英文码不上 UI。 */
 export const ALLERGY_ACTION_LABELS: Record<string, string> = {
@@ -120,6 +130,8 @@ export const EMR_SECTION_LABELS: Record<string, string> = {
   allergyHistory: '过敏史',
   physicalExam: '体格检查',
   auxiliaryExam: '辅助检查',
+  diagnosticBasis: '诊断依据',
+  qcSupplement: '质控补充说明',
   diagnosis: '初步诊断',
   initialDiagnosis: '初步诊断',
   admissionDiagnosis: '入院诊断',
@@ -135,12 +147,35 @@ export function emrSectionLabel(value?: string | null): string {
   return /[\u4e00-\u9fff]/.test(value) ? value : '病历章节'
 }
 
+/** 病历章节展示标题：合法中文标题原样保留，英文 code/缺失标题统一映射中文。 */
+export function emrSectionTitle(section?: { code?: string | null; title?: string | null } | null): string {
+  const rawTitle = section?.title?.trim() || ''
+  if (/[\u4e00-\u9fff]/.test(rawTitle)) return rawTitle
+  return emrSectionLabel(rawTitle || section?.code)
+}
+
 export function labelOf(value?: string | null): string {
   if (!value) return '—'
   const label = LABELS[value]
   if (label) return label
   // 未映射的英文状态码不直接上 UI，统一兜底中文；非状态码文本（如中文名）原样返回
   return /^[A-Z][A-Z0-9_]*$/.test(value) ? '未知状态' : value
+}
+
+/** 检查单 AI 建议状态专用文案（READY 在通用表是药房待取药，不可复用 labelOf）。 */
+export function examAdviceStatusLabel(value?: string | null): string {
+  if (value === 'READY') return '已就绪'
+  if (value === 'FAILED') return '获取失败'
+  if (value === 'NONE') return '暂无'
+  return '暂无'
+}
+
+/** 床位分配类型专用文案（ADMISSION 在通用表是入院记录，不可复用 labelOf）。 */
+export function bedAssignmentTypeLabel(value?: string | null): string {
+  if (value === 'ADMISSION') return '入院分床'
+  if (value === 'TRANSFER') return '转床'
+  if (value === 'ADD_BED') return '临时加床'
+  return '床位分配'
 }
 
 const INTERNAL_ID_FIELD = '(?:encounterId|patientId|registrationId|doctorId|nurseId|wardId|bedId|roomId|departmentId|examOrderId|examRequestId|prescriptionId|recordId|alertId|taskId|orderId|chargeId|dischargeId|fileId|archiveId|sessionId|userId|medicalTechnologyId|equipmentId|resultFileId|consultationId|versionId|applicationId|planId|itemId)'

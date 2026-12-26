@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core'
+import { PieChart } from 'echarts/charts'
+import { TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import type { Encounter } from '@/api/encounters'
 import type { BedResource } from '@/api/config'
 import {
@@ -9,6 +12,8 @@ import {
   type BedOccupancySummary,
   type DiagnosisSummaryItem,
 } from '@/components/workbench/workbenchHelpers'
+
+echarts.use([PieChart, TooltipComponent, CanvasRenderer])
 
 const props = defineProps<{
   inHospital: number

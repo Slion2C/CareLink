@@ -1,7 +1,7 @@
 import { ref } from 'vue'
-import { ApiError } from '../api/client'
 import { issueDemoToken, type DemoToken } from '../api/demoAuth'
 import type { RoleCode, WorkstationMode } from '../types/api'
+import { toUserErrorMessage } from '../utils/userErrorMessage'
 
 export function useDemoAuth() {
   const loading = ref(false)
@@ -13,9 +13,7 @@ export function useDemoAuth() {
     try {
       return await issueDemoToken(role, workstation)
     } catch (error) {
-      errorMessage.value = error instanceof ApiError && error.message
-        ? error.message
-        : '登录失败，请确认本地服务已启动'
+      errorMessage.value = toUserErrorMessage(error, '登录失败，请确认本地服务已启动')
       throw error
     } finally {
       loading.value = false

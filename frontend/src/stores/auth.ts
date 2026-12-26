@@ -3,6 +3,8 @@ import { defineStore } from 'pinia'
 import { ROLE_CODES, type RoleCode, type WorkstationMode } from '../types/api'
 import { sessionTokenUsable } from '../utils/jwt'
 import { resetAllProactiveNoticeState } from '../composables/proactiveNoticeState'
+import { clearClinicalCacheStorage, getActiveClinicalCache } from './clinicalCache'
+import { getActiveAiPrefill } from './aiPrefill'
 
 const SESSION_KEY = 'carelink.inpatient.session'
 
@@ -44,19 +46,35 @@ export const useAuthStore = defineStore('auth', () => {
   const isInpatientWorkspace = computed(() => workspace.value === 'INPATIENT')
 
   function setSession(session: AuthSession) {
+    const previousUserId = userId.value
+    const previousWorkspace = workspace.value
+    const nextWorkspace = session.workspace ?? null
+    // 仅切换不同账号或不同工作站时清理旧账号缓存；同账号刷新/重设同一 session 保留 localStorage 长缓存
+    const accountChanged = Boolean(
+      (previousUserId && previousUserId !== session.userId)
+      || (previousWorkspace && previousWorkspace !== nextWorkspace),
+    )
+    if (accountChanged) {
+      getActiveClinicalCache()?.clearAll()
+      clearClinicalCacheStorage()
+      getActiveAiPrefill()?.clear()
+    }
     userId.value = session.userId
     username.value = session.username
     roles.value = [...session.roles]
     token.value = session.token
     wardIds.value = [...(session.wardIds ?? [])]
     departmentId.value = session.departmentId ?? null
-    workspace.value = session.workspace ?? null
+    workspace.value = nextWorkspace
     writeSession()
     // 重新登录 / 切换角色 / 切换工作站后清空主动播报去重指纹与旧卡片，确保紧急提醒立即重新弹出
     resetAllProactiveNoticeState()
   }
 
   function clearSession() {
+    getActiveClinicalCache()?.clearAll()
+    clearClinicalCacheStorage()
+    getActiveAiPrefill()?.clear()
     userId.value = null
     username.value = null
     roles.value = []

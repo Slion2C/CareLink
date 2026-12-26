@@ -1,0 +1,420 @@
+.orders-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 16px;
+}
+
+.orders-page .orders__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.orders-page .patient-cards {
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.orders-page .patient-cards-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.orders-page .patient-cards-head h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--fg);
+}
+
+.orders-page .patient-cards-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.orders-page .patient-card-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.orders-page .patient-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.orders-page .patient-card-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.orders-page .patient-card-item:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.orders-page .patient-card-item:active {
+  transform: translateY(0.5px);
+}
+
+.orders-page .patient-card-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.orders-page .patient-card-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-light);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.orders-page .patient-card-item--preset {
+  max-width: 340px;
+  margin-bottom: 10px;
+  border-style: dashed;
+}
+
+.orders-page .patient-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.orders-page .patient-card-no {
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orders-page .patient-card-meta {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.orders-page .patient-card-diagnosis {
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orders-page .patient-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.orders-page .patient-cards-empty {
+  margin: 0;
+  padding: 22px 8px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.orders-page .muted, .order-modal .muted { color: var(--muted); font-size: 13px; }
+
+.orders-page .patient-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(90deg, var(--accent-soft), var(--success-soft));
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.orders-page .groups { display: grid; gap: 20px; }
+.orders-page .group h3 { margin: 0 0 10px; }
+.orders-page .group h3 small { color: var(--muted); font-weight: 400; }
+
+.orders-page .order-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--muted);
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.orders-page .order-card:hover {
+  box-shadow: var(--shadow-sm);
+}
+
+.orders-page .order-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.orders-page .order-card.is-active { border-left-color: var(--success); }
+.orders-page .order-card.is-pending_verify { border-left-color: var(--warning); }
+.orders-page .order-card.is-returned { border-left-color: var(--danger); }
+.orders-page .order-card.is-stopped, .orders-page .order-card.is-cancelled, .orders-page .order-card.is-completed { opacity: .65; }
+
+.orders-page .order-main { flex: 1; display: grid; gap: 4px; min-width: 0; }
+.orders-page .order-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.orders-page .empty { color: var(--muted); text-align: center; padding: 40px 0; }
+.orders-page .reject { color: var(--danger); font-size: 13px; }
+
+.orders-page .orders__ai {
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.orders-page .orders__ai h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.orders-page .batch-draft-card {
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--bg));
+  font-variant-numeric: tabular-nums;
+}
+
+.orders-page .batch-draft-segment {
+  margin: 2px 0 0 24px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.orders-page .batch-draft-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0 24px;
+}
+
+.orders-page .batch-draft-days {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.orders-page .batch-draft-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.orders-page .batch-draft-summary {
+  flex: 1 0 100%;
+  line-height: 1.6;
+  word-break: break-all;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.order-modal .preview {
+  margin-top: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.order-modal .order-name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.order-modal .order-name-input-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.order-modal .suggestion-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 3000;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.order-modal .suggestion-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 6px);
+  cursor: pointer;
+  line-height: 1.3;
+  transition:
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    color var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.order-modal .suggestion-item:hover, .order-modal .suggestion-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.order-modal .suggestion-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: var(--focus-ring);
+}
+
+.order-modal .suggestion-type {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.order-modal .suggestion-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.order-modal .suggestion-code {
+  color: var(--muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.order-modal .suggestion-meta {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.order-modal .completion-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.order-modal .completion-hint kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.order-modal .completion-preview {
+  color: var(--accent);
+}
+
+.order-modal .route-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.orders-page .el-button:focus-visible, .orders-page .orders__toolbar .el-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 960px) {
+  .orders-page {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .orders-page .patient-card-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .orders-page .order-card {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+
+  .orders-page .order-actions {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orders-page .patient-card-item, .orders-page .order-card, .order-modal .suggestion-item {
+    transition: none;
+  }
+
+  .orders-page .patient-card-item:active {
+    transform: none;
+  }
+}

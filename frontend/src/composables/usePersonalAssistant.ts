@@ -19,7 +19,9 @@ import {
   type AssistantTurn,
 } from '../api/assistant'
 import { useAuthStore } from '../stores/auth'
+import { setPendingAiPrefill } from '../stores/aiPrefill'
 import { fmtDateTime, labelOf, sanitizeDisplayText } from '../utils/labels'
+import { toUserErrorMessage } from '../utils/userErrorMessage'
 import {
   PROACTIVE_NOTICE_EVENT,
   clearActiveProactiveBriefing,
@@ -630,9 +632,9 @@ export function usePersonalAssistant() {
     try {
       sessions.value = await fetchAssistantSessions()
       sessionError.value = ''
-    } catch {
+    } catch (err) {
       sessions.value = []
-      sessionError.value = '历史会话加载失败，请稍后重试'
+      sessionError.value = toUserErrorMessage(err, '历史会话加载失败，请稍后重试')
     }
   }
 
@@ -659,9 +661,9 @@ export function usePersonalAssistant() {
         sessionError.value = ''
         persistCurrentSnapshot()
         await scrollBottom()
-      } catch {
+      } catch (err) {
         if (seq !== chatSeq || id !== sessionId.value) return
-        sessionError.value = '切换会话失败，请稍后重试'
+        sessionError.value = toUserErrorMessage(err, '切换会话失败，请稍后重试')
       }
     } finally {
       hydratingCount = Math.max(0, hydratingCount - 1)
@@ -798,13 +800,10 @@ export function usePersonalAssistant() {
         pendingAction.value = null
         confirmReason.value = ''
       }
-    } catch {
+    } catch (err) {
       if (contextSeq !== chatSeq) return
-      if (isEmrDraft) {
-        turns.value.push({ role: 'assistant', text: '确认失败，请检查草稿内容后重试。', createdAt: new Date().toISOString() })
-      } else {
-        turns.value.push({ role: 'assistant', text: '确认失败，请跳转页面处理。', createdAt: new Date().toISOString() })
-      }
+      const fallback = isEmrDraft ? '确认失败，请检查草稿内容后重试。' : '确认失败，请跳转页面处理。'
+      turns.value.push({ role: 'assistant', text: toUserErrorMessage(err, fallback), createdAt: new Date().toISOString() })
     } finally {
       confirming.value = false
       if (contextSeq === chatSeq) persistCurrentSnapshot()
@@ -820,7 +819,7 @@ export function usePersonalAssistant() {
     const target = isOutpatient.value
       ? rawTarget
       : withPatientContextQuery(rawTarget, actionEncounterId)
-    sessionStorage.setItem('ai-pending-prefill', JSON.stringify(action))
+    setPendingAiPrefill(action)
     pendingAction.value = null
     proactiveActions.value = []
     const currentRoute = router.currentRoute.value
@@ -945,11 +944,11 @@ export function usePersonalAssistant() {
         } else if (event === 'done') {
           result = data as AssistantChatReply
         } else if (event === 'error') {
-          throw new Error('stream error')
+          throw new Error('智能助手响应异常，请稍后重试')
         }
       }, { signal: controller.signal })
       if (contextSeq !== chatSeq || expectedEncounterId !== selectedEncounterId.value) return
-      if (!result) throw new Error('no result')
+      if (!result) throw new Error('智能助手响应异常，请稍后重试')
       const finalResult: AssistantChatReply = result
       sessionId.value = finalResult.sessionId
       sessionStorage.setItem('ai-assistant-session', finalResult.sessionId)
@@ -1233,8 +1232,8 @@ export function useAssistantProfile() {
       memories.value[index] = newEntry
       editingIndex.value = -1
       ElMessage.success('记忆已更新')
-    } catch {
-      ElMessage.error('更新失败')
+    } catch (err) {
+      ElMessage.error(toUserErrorMessage(err, '更新失败'))
     }
   }
 
@@ -1254,8 +1253,8 @@ export function useAssistantProfile() {
       }
       memories.value.splice(index, 1)
       ElMessage.success('记忆已删除')
-    } catch {
-      ElMessage.error('删除失败')
+    } catch (err) {
+      ElMessage.error(toUserErrorMessage(err, '删除失败'))
     }
   }
 

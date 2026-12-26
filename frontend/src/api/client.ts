@@ -114,9 +114,16 @@ http.interceptors.response.use(
         timestamp: new Date().toISOString(),
       }))
     }
+    const status = error.response.status
     return Promise.reject(new ApiError({
       code: TRANSPORT_FAILURE_CODE,
-      message: `HTTP ${error.response.status} 响应无法识别`,
+      message: status === 403
+        ? '当前账号暂无此操作权限'
+        : status === 404
+          ? '未找到对应服务或记录，请刷新后重试'
+          : status >= 500
+            ? '服务暂时繁忙，请稍后重试'
+            : '服务响应异常，请稍后重试',
       traceId: '',
       timestamp: new Date().toISOString(),
     }))
@@ -160,7 +167,13 @@ export async function apiStream(
       throw new Error('登录已失效，请重新登录')
     }
     if (!response.ok || !response.body) {
-      throw new Error(`stream failed: ${response.status}`)
+      if (response.status === 403) {
+        throw new Error('当前账号暂无此操作权限')
+      }
+      if (response.status >= 500) {
+        throw new Error('智能助手服务暂时繁忙，请稍后重试')
+      }
+      throw new Error('智能助手请求失败，请稍后重试')
     }
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
@@ -257,7 +270,7 @@ function resolveIdempotencyKey(idempotencyKey?: string | null): string {
   if (idempotencyKey.length < 1 || idempotencyKey.length > 64) {
     throw new ApiError({
       code: InpatientErrorCode.INVALID_PARAMETER,
-      message: 'Idempotency-Key 长度必须为 1～64',
+      message: '防重提交标识格式无效，请刷新页面后重试（长度需为 1～64 个字符）',
       traceId: '',
       timestamp: new Date().toISOString(),
     })
@@ -294,7 +307,7 @@ function invalidEnvelope(payload: unknown): ApiError {
   const record = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
   return new ApiError({
     code: TRANSPORT_FAILURE_CODE,
-    message: '响应信封不合法',
+    message: '服务返回数据格式异常，请稍后重试',
     traceId: typeof record.traceId === 'string' ? record.traceId : '',
     timestamp: typeof record.timestamp === 'string' ? record.timestamp : '',
   })

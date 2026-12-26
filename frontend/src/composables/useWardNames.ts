@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { fetchWards } from '@/api/config'
+import { getActiveClinicalCache } from '@/stores/clinicalCache'
 
 /** 病区 id → 名称映射，供筛选下拉展示；名称未加载/加载失败时只显示「病区」，不露编号。 */
 export function useWardNames() {
@@ -12,7 +13,8 @@ export function useWardNames() {
 
   async function loadWardNames(): Promise<void> {
     try {
-      const wards = await fetchWards()
+      const cache = getActiveClinicalCache()
+      const wards = cache ? await cache.getWards() : await fetchWards()
       wardNames.value = Object.fromEntries(
         wards.map((ward) => [ward.wardId, ward.wardName || ward.wardCode]),
       )

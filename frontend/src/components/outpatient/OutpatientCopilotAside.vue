@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { labelOf } from '@/utils/labels'
+import { examAdviceStatusLabel, labelOf } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import type { AllergyStation } from '@/composables/useAllergy'
 import type { OutpatientExamStation } from '@/composables/useOutpatientExam'
@@ -192,7 +192,7 @@ function openEmr() {
           <div><span>金额</span><strong class="calm-mono">{{ currentOrder.totalAmount }}</strong></div>
           <div><span>支付状态</span><strong>{{ labelOf(currentOrder.payStatus) }}</strong></div>
           <div><span>全部完成</span><strong>{{ currentOrder.allDone ? '是' : '否' }}</strong></div>
-          <div><span>AI 建议状态</span><strong>{{ labelOf(currentOrder.adviceStatus) }}</strong></div>
+          <div><span>AI 建议状态</span><strong>{{ examAdviceStatusLabel(currentOrder.adviceStatus) }}</strong></div>
         </div>
       </template>
       <p v-else class="empty-line">暂未创建或加载检查检验申请。</p>

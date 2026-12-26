@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { ApiError } from '../api/client'
 import * as bedApi from '../api/beds'
+import { toUserErrorMessage } from '../utils/userErrorMessage'
 import * as configApi from '../api/config'
 import * as encounterApi from '../api/encounters'
 import type {
@@ -18,13 +19,6 @@ import type { Encounter, TransferEncounterBody } from '../api/encounters'
 function writeKey(prefix: string): string {
   const random = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}${Math.random()}`
   return `${prefix}${random}`.replace(/[^A-Za-z0-9]/g, '').slice(0, 64)
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.message
-  }
-  return error instanceof Error ? error.message : '请求失败'
 }
 
 /** 加床方案可选日费字段（后端 AddBedOption 透出；旧响应缺失时按未定价处理）。 */
@@ -136,7 +130,7 @@ export function useBedBoard() {
 
   function remember(error: unknown) {
     lastErrorCode.value = error instanceof ApiError ? error.code : null
-    errorMessage.value = messageOf(error)
+    errorMessage.value = toUserErrorMessage(error, '请求失败')
   }
 
   async function loadWards() {

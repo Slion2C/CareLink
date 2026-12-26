@@ -2,6 +2,7 @@ import type { BedResource, Ward } from '@/api/config'
 import type { Encounter } from '@/api/encounters'
 import type { RoleCode } from '@/types/api'
 import { sortPatientsByBed } from '@/utils/listOrdering'
+import { labelOf } from '@/utils/labels'
 
 export interface BedDisplayInfo {
   bedLabel: string
@@ -67,8 +68,10 @@ export function formatEncounterStatus(status: string): { label: string; tone: 's
       return { label: '待接收', tone: 'info' }
     case 'DISCHARGED':
       return { label: '已出院', tone: 'neutral' }
+    case 'PENDING_DISCHARGE':
+      return { label: '待出院', tone: 'warning' }
     default:
-      return { label: status || '未知', tone: 'neutral' }
+      return { label: status ? labelOf(status) : '未知', tone: 'neutral' }
   }
 }
 

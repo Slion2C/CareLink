@@ -1,0 +1,298 @@
+.discharge-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.discharge-page .discharge-alert {
+  margin-bottom: 2px;
+}
+
+.discharge-page .discharge-card {
+  border-radius: var(--radius-lg);
+}
+
+.discharge-page .card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+
+.discharge-page .patient-cards-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.discharge-page .patient-cards-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.discharge-page .patient-card-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.discharge-page .patient-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.discharge-page .patient-card-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.discharge-page .patient-card-item:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.discharge-page .patient-card-item:active {
+  transform: translateY(0.5px);
+}
+
+.discharge-page .patient-card-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-light);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.discharge-page .patient-card-item.is-disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.discharge-page .patient-card-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.discharge-page .patient-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.discharge-page .patient-card-no {
+  min-width: 0;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discharge-page .patient-card-meta {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.discharge-page .patient-card-diagnosis {
+  min-height: 2.9em;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.discharge-page .patient-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+.discharge-page .patient-cards-empty {
+  margin: 0;
+  padding: 18px 8px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.discharge-page .meta, .discharge-modal .meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.discharge-page .summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.discharge-page .summary-card {
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.discharge-page .summary-label {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.discharge-page .summary-value {
+  font-size: 22px;
+  font-weight: 700;
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+}
+
+.discharge-page .summary-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.discharge-page .summary-foot {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.6;
+  word-break: break-all;
+  font-variant-numeric: tabular-nums;
+}
+
+.discharge-page .summary-value-text {
+  font-size: 18px;
+}
+
+.discharge-page .summary-card-warning {
+  border-color: color-mix(in oklch, var(--warning) 35%, var(--border));
+}
+
+.discharge-page .split-breakdown-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.discharge-page .split-breakdown-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.discharge-page .daily-bar-track {
+  height: 5px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  overflow: hidden;
+}
+
+.discharge-page .daily-bar {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width var(--duration-base, 220ms) var(--ease-out, ease-out);
+}
+
+.discharge-page .charge-status-tags {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.discharge-page .gate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.discharge-page .gate-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--bg));
+  font-variant-numeric: tabular-nums;
+}
+
+.discharge-page .gate-title {
+  min-width: 240px;
+  font-size: 13px;
+}
+
+.discharge-page .el-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 1080px) {
+  .discharge-page .summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .discharge-page .split-breakdown-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .discharge-page .patient-card-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .discharge-page .patient-card-filters .el-input, .discharge-page .patient-card-filters .el-select {
+    width: 100% !important;
+  }
+
+  .discharge-page .summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .discharge-page .gate-title {
+    min-width: 0;
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .discharge-page .patient-card-item, .discharge-page .daily-bar {
+    transition: none;
+  }
+
+  .discharge-page .patient-card-item:active {
+    transform: none;
+  }
+}

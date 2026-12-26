@@ -1,0 +1,187 @@
+.nursing-workbench .nursing__filters-card .section-body {
+  padding: 14px 16px;
+}
+
+.nursing-workbench .nursing__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.nursing-workbench .nursing__ward-select {
+  width: 220px;
+}
+
+.nursing-workbench .nursing__shift-select {
+  width: 120px;
+}
+
+.nursing-workbench .nursing__status-select {
+  width: 140px;
+}
+
+.nursing-workbench .nursing__nurse-input {
+  width: 160px;
+}
+
+.nursing-workbench .nursing__scope-hint {
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.nursing-workbench .nursing__alert {
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+}
+
+.nursing-modal .nursing__dialog-alert {
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+}
+
+.nursing-workbench .nursing__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.nursing-workbench .nursing__workload-body {
+  display: grid;
+  gap: 12px;
+}
+
+.nursing-workbench .nursing__stats {
+  margin: 0;
+}
+
+.nursing-workbench .nursing__tasks-table {
+  width: 100%;
+}
+
+.nursing-workbench .nursing__toolbar .el-select__wrapper,
+.nursing-workbench .nursing__toolbar .el-input__wrapper {
+  border-radius: var(--radius-md);
+}
+
+.nursing-workbench .nursing__tasks-table .el-button:focus-visible,
+.nursing-workbench .nursing__toolbar .el-input__wrapper:focus-within,
+.nursing-workbench .nursing__workload-card .el-button:focus-visible,
+.nursing-modal .el-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.nursing-modal .assign-recommend {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+}
+
+.nursing-modal .assign-recommend__empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.nursing-modal .assign-recommend__item {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.nursing-modal .assign-recommend__item:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.nursing-modal .assign-recommend__item:active {
+  transform: translateY(0.5px);
+}
+
+.nursing-modal .assign-recommend__item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.nursing-modal .assign-recommend__item strong {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.nursing-modal .assign-recommend__item span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.nursing-modal .assign-recommend__item.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+@media (max-width: 768px) {
+  .nursing-workbench .nursing__filters-card .section-body {
+    padding: 12px;
+  }
+
+  .nursing-workbench .nursing__toolbar {
+    gap: 8px;
+  }
+
+  .nursing-workbench .nursing__ward-select,
+  .nursing-workbench .nursing__nurse-input,
+  .nursing-workbench .nursing__date-picker {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .nursing-workbench .nursing__shift-select,
+  .nursing-workbench .nursing__status-select {
+    flex: 1 1 140px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .nursing-workbench .nursing__workload-body {
+    overflow-x: auto;
+  }
+
+  .nursing-workbench .nursing__tasks-card .el-table {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nursing-modal .assign-recommend__item {
+    transition: none;
+  }
+
+  .nursing-modal .assign-recommend__item:active {
+    transform: none;
+  }
+}

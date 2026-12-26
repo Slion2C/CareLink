@@ -1,0 +1,368 @@
+.admission-page .admission__context-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 16px 20px;
+}
+
+.admission-page .admission__context-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.admission-page .admission__count, .admission-page .admission__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.admission-page .section-title {
+  justify-content: space-between;
+}
+
+.admission-page .admission__queue .el-table {
+  border-radius: 0;
+}
+
+.admission-page .admission__pagination {
+  justify-content: flex-end;
+  padding: 12px 4px 4px;
+}
+
+.admission-page .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.admission-page .toolbar .el-input {
+  width: 220px;
+}
+
+.admission-page .toolbar .el-input__wrapper, .admission-page .toolbar .el-button {
+  border-radius: var(--radius-md);
+}
+
+.admission-page .toolbar .el-button:focus-visible, .admission-modal .form-actions .el-button:focus-visible, .admission-page .admission__queue .el-button:focus-visible, .admission-modal .el-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.admission-modal .create-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 20px;
+  row-gap: 2px;
+}
+
+.admission-modal .create-form .full, .admission-modal .create-form .form-actions {
+  grid-column: 1 / -1;
+}
+
+.admission-modal .create-form .el-form-item__content {
+  min-width: 0;
+}
+
+.admission-modal .create-form .el-input, .admission-modal .create-form .el-select, .admission-modal .create-form .el-textarea {
+  width: 100%;
+}
+
+.admission-modal .form-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.admission-page .detail {
+  display: grid;
+  gap: 14px;
+  padding: 16px 20px;
+  background: var(--surface-subtle, var(--bg));
+  border-radius: var(--radius-md);
+}
+
+.admission-page .detail .el-descriptions {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.admission-page .cell-stack {
+  display: grid;
+  gap: 2px;
+}
+
+.admission-page .scope-hint {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.admission-page .hint, .admission-modal .hint, .admission-page .error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.admission-page .error {
+  color: var(--danger);
+  margin: 0 0 12px;
+}
+
+.admission-modal .accept-body {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.admission-modal .recommend-section {
+  display: grid;
+  gap: 8px;
+}
+
+.admission-modal .recommend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.admission-modal .recommend-head h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.admission-modal .doctor-head {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.admission-modal .candidate-list {
+  display: grid;
+  gap: 8px;
+}
+
+.admission-modal .candidate-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    background-color var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    box-shadow var(--duration-fast, 140ms) var(--ease-out, ease-out),
+    transform var(--duration-fast, 140ms) var(--ease-out, ease-out);
+}
+
+.admission-modal .candidate-card:hover:not(:disabled) {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+
+.admission-modal .candidate-card:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.admission-modal .candidate-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+.admission-modal .candidate-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.admission-modal .candidate-card:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.admission-modal .candidate-rank {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.admission-modal .candidate-card.active .candidate-rank {
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.admission-modal .candidate-main {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.admission-modal .candidate-main strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.admission-modal .candidate-meta {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
+}
+
+.admission-modal .candidate-reasons {
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.admission-modal .accept-manual {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.admission-modal .accept-manual > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.admission-modal .accept-manual .el-input {
+  width: 100%;
+}
+
+.admission-modal .warning-text {
+  color: var(--danger);
+}
+
+.admission-modal .result-summary {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.admission-modal .result-summary__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.admission-modal .result-summary__row:last-child {
+  border-bottom: none;
+}
+
+.admission-modal .result-summary__label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.admission-modal .result-summary__value {
+  min-width: 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+}
+
+@media (max-width: 768px) {
+  .admission-page .admission__context-body {
+    padding: 14px 16px;
+    align-items: flex-start;
+  }
+
+  .admission-page .toolbar {
+    width: 100%;
+  }
+
+  .admission-page .toolbar .el-input {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .admission-page .toolbar .el-button {
+    flex: 1 1 auto;
+    margin-left: 0;
+  }
+
+  .admission-modal .create-form, .admission-modal .accept-manual {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admission-page .detail {
+    padding: 12px;
+  }
+
+  .admission-page .detail .el-descriptions {
+    overflow-x: auto;
+  }
+
+  .admission-modal .candidate-card {
+    padding: 10px 12px;
+  }
+
+  .admission-modal .form-actions .el-button {
+    flex: 1 1 auto;
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admission-modal .candidate-card {
+    transition: none;
+  }
+
+  .admission-modal .candidate-card:hover:not(:disabled) {
+    transform: none;
+  }
+}

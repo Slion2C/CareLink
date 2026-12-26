@@ -390,6 +390,7 @@ export function useQualityControl() {
       notice.value = updated.qcRevisionNotice
         ? '已质控退回。旧归档标记为 SUPERSEDED，对外透出 qcRevisionNotice。'
         : '已质控退回。旧归档将标记为 SUPERSEDED。'
+      safeMessage('success', '已执行质控退回')
       return updated
     } catch (error) {
       errorMessage.value = toErrorMessage(error, '质控退回失败')

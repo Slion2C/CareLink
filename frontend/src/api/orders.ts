@@ -112,8 +112,12 @@ export function fetchOrder(orderId: string): Promise<Order> {
   return apiGet<Order>(`/orders/${orderId}`)
 }
 
-export function submitOrder(orderId: string, version: number, idempotencyKey: string): Promise<Order> {
-  return apiPost<Order>(`/orders/${orderId}/submit`, { version }, idempotencyKey)
+export function submitOrder(orderId: string, version: number, idempotencyKey: string, comment?: string): Promise<Order> {
+  return apiPost<Order>(
+    `/orders/${orderId}/submit`,
+    comment && comment.trim() ? { version, comment } : { version },
+    idempotencyKey,
+  )
 }
 
 export function verifyOrder(

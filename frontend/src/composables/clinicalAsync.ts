@@ -2,6 +2,7 @@ import { ElMessage } from 'element-plus'
 import type { GenerationTask } from '../api/ai'
 import { ApiError } from '../api/client'
 import { InpatientErrorCode } from '../types/api'
+import { humanizeErrorMessage, toUserErrorMessage } from '../utils/userErrorMessage'
 
 const OUTPATIENT_RECORD_TYPES = new Set(['OUTPATIENT_INITIAL', 'OUTPATIENT_FOLLOWUP', 'EMERGENCY_NOTE'])
 const TERMINAL_GENERATION = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED'])
@@ -42,23 +43,18 @@ export function commitIfCurrent<T>(
 }
 
 export function toErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) {
-    return error.message || fallback
-  }
-  if (error instanceof Error && error.message) {
-    return error.message
-  }
-  return fallback
+  return toUserErrorMessage(error, fallback)
 }
 
 export function safeMessage(kind: 'success' | 'warning' | 'error', message: string): void {
+  const text = kind === 'success' ? message : humanizeErrorMessage(message, null, message)
   try {
     if (kind === 'success') {
-      ElMessage.success(message)
+      ElMessage.success(text)
     } else if (kind === 'warning') {
-      ElMessage.warning(message)
+      ElMessage.warning(text)
     } else {
-      ElMessage.error(message)
+      ElMessage.error(text)
     }
   } catch {
     // 节点测试或未挂载消息容器时，调用方仍保留 errorMessage。
