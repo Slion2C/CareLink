@@ -147,6 +147,7 @@
 | 8 | 门诊候诊与检查闭环 | `N-01～05` 签到叫号 → `SH-EXAM-01～03` 走余组 `PAY-C01`/`C02` 实付核验并推送李组 `LI-EXAM-01` → `SH-CHK-01/02` 签到入队 → 李组 `SH-EXAM-05` 回写结果并生成 `LI-AI-01` 建议；撤单走 `PAY-C04`/`LI-EXAM-05`/`PAY-C03` | [ ] 待三组联调实测：`____` |
 | 9 | 门诊处方与药房闭环 | `SH-RX-01` 四重安全门禁开方 → `SH-RX-05` 归档已签门诊病历 → `SH-CHK-03/04` 药房签到 → 李组 `SH-RX-06` 读方审方建药费单发药 → `SH-RX-07` 回写 `DISPENSED` 且已归档病历不变 | [ ] 待三组联调实测：`____` |
 | 10 | 药房驳回/缺药重开闭环 | 李组 `SH-RX-07` 回写 `REJECTED`/`RETURNED`（带 `returnReason` 与 `shortages`）→ 通知原医生 → 医生在 `/outpatient` 带 `previousPrescriptionNo` 重开，原方同事务置 `LEGACY` 且 `LEGACY` 禁签/禁推 | [ ] 待三组联调实测：`____` |
+| 11 | 检查项目可开状态（`04` 修正） | 按李组《04_检查项目可开状态接口修改说明》§8 核对 4 项：(1) 启用且至少一台仪器非维修 `orderable=true` 可建单；(2) 仪器全维修 `ALL_EQUIPMENT_MAINTENANCE` 列表置灰且拒单；(3) 停用 `DISABLED` 拒单；(4) 查列表后提交前全维修时 `SH-EXAM-01` 实时调 `LI-CAT-02` 复核拒单 | [ ] 待三组联调实测：`____` |
 
 ## 五、Flyway `V1`～`V5` 路径与执行证据占位
 
@@ -158,6 +159,21 @@
 | `V4` | `backend/inpatient-emr-service/src/main/resources/db/migration/V4__add_consultation_record_and_extend_ai_generation.sql` | 第 39 张表 `consultation_record` 与 AI 生成关联扩展 | [ ] 成功/时间：`____` |
 | `V5` | `backend/inpatient-emr-service/src/main/resources/db/migration/V5__three_group_outpatient_and_allergy.sql` | v2.0 三组联合新增 9 张表（`S1～S10`：检查/处方/签到与过敏史主域） | [ ] 成功/时间：`____` |
 | 表数核对 | `information_schema.tables WHERE table_schema='inpatient_emr'` | 预期 48 张表（v1.4 39 表 + v2.0 9 表） | [ ] 实测表数：`____` |
+
+### 增量迁移补充（Flyway `V6`～`V15`，当前代码共 54 张表 / 180 业务端点，2026-12-26）
+
+| 版本 | 路径 | 内容摘要 |
+| --- | --- | --- |
+| `V6` | `backend/inpatient-emr-service/src/main/resources/db/migration/V6__allergy_cross_reactivity_rag.sql` | 过敏交叉反应 RAG 知识种子（表 +0） |
+| `V7` | `backend/inpatient-emr-service/src/main/resources/db/migration/V7__assistant_session_memory.sql` | 新增 `assistant_session`、`assistant_memory`（表 +2） |
+| `V8` | `backend/inpatient-emr-service/src/main/resources/db/migration/V8__assistant_audit_encounter_nullable.sql` | `ai_tool_call.encounter_id` 改可空（表 +0） |
+| `V9` | `backend/inpatient-emr-service/src/main/resources/db/migration/V9__outpatient_call_queue.sql` | 新增 `outpatient_call_queue` 门诊叫号持久化表（表 +1） |
+| `V10` | `backend/inpatient-emr-service/src/main/resources/db/migration/V10__charge_category_insurance_split.sql` | `inpatient_charge_item` 增加费用分类与医保拆分列（表 +0） |
+| `V11` | `backend/inpatient-emr-service/src/main/resources/db/migration/V11__care_level_assessment.sql` | 新增 `care_level_assessment` 护理级别分期评估表（表 +1） |
+| `V12` | `backend/inpatient-emr-service/src/main/resources/db/migration/V12__outpatient_call_arrived_at.sql` | `outpatient_call_queue` 增加 `arrived_at` 到诊时间列（表 +0） |
+| `V13` | `backend/inpatient-emr-service/src/main/resources/db/migration/V13__order_safety_gates.sql` | 医嘱安全门禁例外理由与皮试审计列（表 +0） |
+| `V14` | `backend/inpatient-emr-service/src/main/resources/db/migration/V14__state_machine_trace_batch_b.sql` | 新增 `nursing_task_reassign_history` 护理改派历史表 + 医生/出院留痕列（表 +1） |
+| `V15` | `backend/inpatient-emr-service/src/main/resources/db/migration/V15__idempotency_record.sql` | 新增 `idempotency_record` 24h 写操作幂等快照表（表 +1；累计 **54 张表**，全服务注册 **180 个业务端点**，见 `T4-3_变更说明_2026-12-24.md` §8～§9） |
 
 ## 六、安全与边界复核清单
 
