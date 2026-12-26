@@ -4,11 +4,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.admission.AdmissionRules;
 import com.carelink.inpatient.application.ai.OrderDraftTextParser;
 import com.carelink.inpatient.application.allergy.AllergyCrossCheck;
+import com.carelink.inpatient.application.allergy.AllergyStatusText;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.PersistenceFailures;
 import com.carelink.inpatient.application.discharge.ChargeCatalog;
 import com.carelink.inpatient.application.discharge.ChargeVoidPolicy;
 import com.carelink.inpatient.application.discharge.InsuranceSplitService;
+import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.order.OrderFrequencyPlanner.Slot;
 import com.carelink.inpatient.application.order.OrderModels.Order;
 import com.carelink.inpatient.application.order.OrderModels.OrderCancelRequest;
@@ -16,6 +18,7 @@ import com.carelink.inpatient.application.order.OrderModels.OrderCreateRequest;
 import com.carelink.inpatient.application.order.OrderModels.OrderItemInput;
 import com.carelink.inpatient.application.order.OrderModels.OrderStopRequest;
 import com.carelink.inpatient.application.order.OrderModels.ReasonRequest;
+import com.carelink.inpatient.application.order.OrderModels.SkinTestResultRequest;
 import com.carelink.inpatient.application.order.OrderModels.VersionedActionRequest;
 import com.carelink.inpatient.application.order.OrderViews.PreparedItem;
 import com.carelink.inpatient.application.order.OrderViews.PreparedOrder;
@@ -34,12 +37,16 @@ import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncount
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.OrderExecutionPlanEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.OrderItemEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.DoctorAssignmentEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPlanMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderItemMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -96,6 +103,8 @@ public class OrderCommandService {
     private final Clock clock;
     private final InsuranceSplitService insuranceSplit;
     private final TransactionTemplate transactionTemplate;
+    private final WardMapper wardMapper;
+    private final DoctorAssignmentMapper doctorAssignmentMapper;
     private final String nodeToken;
     private final AtomicInteger sequences = new AtomicInteger();
 
@@ -116,7 +125,9 @@ public class OrderCommandService {
             SqlSession sqlSession,
             Clock clock,
             InsuranceSplitService insuranceSplit,
-            PlatformTransactionManager transactionManager
+            PlatformTransactionManager transactionManager,
+            WardMapper wardMapper,
+            DoctorAssignmentMapper doctorAssignmentMapper
     ) {
         this.orderMapper = orderMapper;
         this.itemMapper = itemMapper;
@@ -135,6 +146,8 @@ public class OrderCommandService {
         this.clock = clock;
         this.insuranceSplit = insuranceSplit;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.wardMapper = wardMapper;
+        this.doctorAssignmentMapper = doctorAssignmentMapper;
         this.nodeToken = AdmissionRules.nodeToken(new SecureRandom());
     }
 
@@ -148,12 +161,19 @@ public class OrderCommandService {
         List<PreparedItem> items = prepareItems(command, prepared);
         return idempotencyGuard.execute(actor.userId(), "D-01:" + encounterKey, idempotencyKey, canonical(command), () -> {
             flush();
-            InpatientEncounterEntity encounter = requireOrderable(encounterKey, OrderRules.on(prepared.debtBypassFlag()));
+            InpatientEncounterEntity encounter = requireEncounter(encounterKey);
+            PreparedOrder gated = evaluateGates(actor, encounter, prepared, command);
             StaffPort.DoctorBrief doctor = doctorOf(actor, encounter.getAdmittingDepartmentId());
-            if (prepared.dryRun()) {
-                return OrderViews.preview(OrderRules.text(encounter.getId()), doctor.doctorId(), doctor.doctorName(), prepared, items);
+            assertDoctorOrderScope(actor, encounter, doctor);
+            if (gated.dryRun()) {
+                return OrderViews.preview(OrderRules.text(encounter.getId()), doctor.doctorId(), doctor.doctorName(), gated, items);
             }
-            return write(() -> insertOrder(actor, doctor, encounter, prepared, items));
+            return write(() -> {
+                // 事务内复检门禁事实（欠费/住院状态可能已变化），以复检结论落库。
+                InpatientEncounterEntity fresh = requireEncounter(encounterKey);
+                PreparedOrder rechecked = evaluateGates(actor, fresh, prepared, command);
+                return insertOrder(actor, doctor, fresh, rechecked, items);
+            });
         });
     }
 
@@ -172,10 +192,14 @@ public class OrderCommandService {
             assertAuthorOrSenior(actor, order, doctor);
             assertStatus(order, OrderRules.DRAFT, "只有草稿可以提交校对");
             OrderRules.requireMatch(order.getVersion(), command.version());
+            // D-15：提交时过敏预检（不等到护士校对才发现），核对时再复检。
+            assertAllergy(encounter, order, itemsOf(id), command.comment());
             return write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
+                InpatientEncounterEntity liveEncounter = requireEncounter(current.getEncounterId());
                 assertStatus(current, OrderRules.DRAFT, "只有草稿可以提交校对");
                 OrderRules.requireMatch(current.getVersion(), command.version());
+                assertAllergy(liveEncounter, current, itemsOf(id), command.comment());
                 current.setStatus(OrderRules.PENDING_VERIFY);
                 current.setSubmittedAt(AdmissionRules.utcNow(clock));
                 current.setUpdatedBy(OrderRules.actorId(actor));
@@ -199,6 +223,7 @@ public class OrderCommandService {
             StaffPort.NurseIdentity nurse = nurseOf(actor);
             long nurseId = numericNurseId(nurse);
             nursePolicy.requireEligibleInpatientNurse(nurse.nurseId(), OrderRules.text(encounter.getAdmittingDepartmentId()));
+            assertNurseWardScope(actor, encounter);
             assertStatus(order, OrderRules.PENDING_VERIFY, "只有待校对医嘱可以校对通过");
             OrderRules.requireMatch(order.getVersion(), command.version());
             if (encounter.getWardId() == null) {
@@ -206,6 +231,7 @@ public class OrderCommandService {
             }
             assertVerifyableItems(itemsOf(id));
             assertAllergy(encounter, order, itemsOf(id), command.comment());
+            assertSkinTest(itemsOf(id));
             Order saved = write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
                 InpatientEncounterEntity liveEncounter = requireEncounter(current.getEncounterId());
@@ -217,6 +243,7 @@ public class OrderCommandService {
                 }
                 assertVerifyableItems(freshItems);
                 assertAllergy(liveEncounter, current, freshItems, command.comment());
+                assertSkinTest(freshItems);
                 if (current.getStartTime() == null) {
                     // 存量种子/草稿开始时间为空时以校对时刻起算，避免先报开始时间掩盖过敏拦截结论。
                     current.setStartTime(AdmissionRules.utcNow(clock));
@@ -254,6 +281,7 @@ public class OrderCommandService {
             StaffPort.NurseIdentity nurse = nurseOf(actor);
             long nurseId = numericNurseId(nurse);
             nursePolicy.requireEligibleInpatientNurse(nurse.nurseId(), OrderRules.text(encounter.getAdmittingDepartmentId()));
+            assertNurseWardScope(actor, encounter);
             assertRejectable(order, command);
             Order saved = write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
@@ -357,6 +385,7 @@ public class OrderCommandService {
         order.setStartTime(OrderRules.utc(prepared.startTime()));
         order.setDebtBypassFlag(prepared.debtBypassFlag());
         order.setIsVerbal(prepared.isVerbal());
+        order.setBypassReason(prepared.bypassReason());
         order.setCreatedBy(actorId);
         order.setUpdatedBy(actorId);
         AdmissionRules.insertRetryingNumber(
@@ -639,10 +668,19 @@ public class OrderCommandService {
         if (profile == null) {
             throw new DomainExceptions.ExternalServiceException("过敏查询返回空响应");
         }
-        if ("UNKNOWN".equals(profile.allergyStatus()) && !OrderRules.on(order.getDebtBypassFlag())) {
+        // D-01/D-06：过敏结论以条目事实为准（AllergyStatusText.conclude）——
+        // 状态非 HAS_ALLERGY 但有确诊条目仍拦截；状态异常/未知/仅待核按 UNKNOWN 拦截；
+        // UNKNOWN 永不因欠费绕过（debtBypassFlag 与过敏门禁解耦）放行。
+        AllergyStatusText.Conclusion conclusion = AllergyStatusText.conclude(
+                profile.allergyStatus(),
+                profile.items() == null ? List.of() : profile.items().stream()
+                        .filter(java.util.Objects::nonNull)
+                        .map(item -> new AllergyStatusText.Item(item.allergenName(), item.status()))
+                        .toList());
+        if (conclusion.state() == AllergyStatusText.ConclusionState.UNKNOWN_PENDING) {
             throw new DomainExceptions.StateConflictException("过敏史未核实，禁止发药");
         }
-        if (!"HAS_ALLERGY".equals(profile.allergyStatus())) {
+        if (conclusion.state() == AllergyStatusText.ConclusionState.VERIFIED_NO_ALLERGY) {
             return;
         }
         // 与 AI 预审共用过敏交叉规则（β-内酰胺交叉）：预审 HOLD 的医嘱校对同样拦截。
@@ -771,6 +809,64 @@ public class OrderCommandService {
         OrderRules.optionalMatch(order.getVersion(), command.version());
     }
 
+    /** D-02 医嘱校对/退回/皮试：护士/护士长只能操作本病区患者的医嘱。 */
+    private void assertNurseWardScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        String wardCode = null;
+        Long wardDepartmentId = encounter.getAdmittingDepartmentId();
+        if (encounter.getWardId() != null && wardMapper != null) {
+            WardEntity ward = wardMapper.selectById(encounter.getWardId());
+            if (ward != null) {
+                wardCode = ward.getWardCode();
+                wardDepartmentId = ward.getDepartmentId();
+            }
+        }
+        ClinicalAccess.assertNurseWardScope(actor, encounter.getWardId(), wardCode, wardDepartmentId);
+    }
+
+    /**
+     * D-02 医嘱创建医生责任关系：责任医生（主治/住院医师或已生效分配）或同科室医生可开立；
+     * 明确跨科且无责任关系时拒绝。科室信息缺失（联调未下发）时不误拦。
+     */
+    private void assertDoctorOrderScope(
+            AuthenticatedActor actor, InpatientEncounterEntity encounter, StaffPort.DoctorBrief doctor) {
+        Long doctorId = null;
+        try {
+            doctorId = Long.valueOf(doctor.doctorId());
+        } catch (RuntimeException ignored) {
+            // 医生编号非数字时只按科室判断
+        }
+        if (doctorId != null && (doctorId.equals(encounter.getAttendingDoctorId())
+                || doctorId.equals(encounter.getResidentDoctorId()))) {
+            return;
+        }
+        Long departmentId = encounter.getAdmittingDepartmentId();
+        if (departmentId != null && actor.departmentId() != null
+                && Long.toString(departmentId).equals(actor.departmentId().trim())) {
+            return;
+        }
+        if (departmentId != null && doctor.departments() != null && doctor.departments().stream()
+                .anyMatch(d -> d != null && Long.toString(departmentId).equals(d.departmentId()))) {
+            return;
+        }
+        if (doctorId != null && doctorAssignmentMapper != null) {
+            Long active = doctorAssignmentMapper.selectCount(
+                    new LambdaQueryWrapper<DoctorAssignmentEntity>()
+                            .eq(DoctorAssignmentEntity::getEncounterId, encounter.getId())
+                            .eq(DoctorAssignmentEntity::getDoctorId, doctorId)
+                            .eq(DoctorAssignmentEntity::getStatus, "ACTIVE"));
+            if (active != null && active > 0) {
+                return;
+            }
+        }
+        boolean departmentKnown = departmentId != null
+                && ((actor.departmentId() != null && !actor.departmentId().isBlank())
+                || (doctor.departments() != null && !doctor.departments().isEmpty()));
+        if (departmentKnown) {
+            throw new DomainExceptions.AccessDeniedForResourceException(
+                    "当前医生不是该患者的责任医生，且不在收治科室，不能开立医嘱");
+        }
+    }
+
     private StaffPort.DoctorBrief doctorOf(AuthenticatedActor actor, Long departmentId) {
         StaffPort.DoctorIdentity identity;
         try {
@@ -797,15 +893,215 @@ public class OrderCommandService {
         }
     }
 
-    private InpatientEncounterEntity requireOrderable(long id, boolean debtBypass) {
-        InpatientEncounterEntity encounter = requireEncounter(id);
-        if (OrderRules.IN_HOSPITAL.equals(encounter.getStatus())) {
-            return encounter;
+    /**
+     * D-01/D-03 服务端门禁判定：debtBypassFlag / isVerbal 只作客户端申请，
+     * 是否成立由服务端按事实判定，不采信自报——
+     * 欠费绕过 = 欠费事实（已提交未结算费用 &gt; 0）+ STAT 急抢救 + 主治/主任授权 + 理由必填审计；
+     * 欠费时普通医嘱阻断，急抢救 STAT 也必须走完授权+理由才放行并打标；
+     * PRE_ADMISSION 正式入院前不许普通医嘱，急诊抢救 STAT 例外且必须填理由；
+     * 口头医嘱仅限 STAT 抢救场景（急诊入院/病重病危/预住院抢救）且必须填理由。
+     */
+    private PreparedOrder evaluateGates(
+            AuthenticatedActor actor,
+            InpatientEncounterEntity encounter,
+            PreparedOrder prepared,
+            OrderCreateRequest command
+    ) {
+        boolean stat = "STAT".equals(prepared.orderType());
+        boolean preAdmission = OrderRules.PRE_ADMISSION.equals(encounter.getStatus());
+        if (!OrderRules.IN_HOSPITAL.equals(encounter.getStatus()) && !preAdmission) {
+            throw new DomainExceptions.StateConflictException("当前住院状态不能开立医嘱");
         }
-        if (debtBypass && OrderRules.PRE_ADMISSION.equals(encounter.getStatus())) {
-            return encounter;
+        String debtReason = reasonText(command.debtBypassReason(), "欠费绕过理由");
+        String emergencyReason = reasonText(command.emergencyReason(), "急诊抢救理由");
+        boolean claimedDebtBypass = OrderRules.on(prepared.debtBypassFlag());
+        boolean claimedVerbal = OrderRules.on(prepared.isVerbal());
+        boolean debt = hasDebt(encounter.getId());
+        boolean authorized = actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF);
+        boolean rescueContext = "EMERGENCY".equals(encounter.getAdmissionType())
+                || "CRITICAL".equals(encounter.getSeverity())
+                || "SERIOUS".equals(encounter.getSeverity())
+                || preAdmission;
+
+        int debtBypass = 0;
+        if (claimedDebtBypass && !debt) {
+            throw new DomainExceptions.StateConflictException(
+                    "患者无欠费事实（无已提交未结算费用），不能申请欠费绕过");
         }
-        throw new DomainExceptions.StateConflictException("当前住院状态不能开立医嘱");
+        if (debt) {
+            if (!stat) {
+                throw new DomainExceptions.StateConflictException(
+                        "患者存在欠费（已提交未结算费用），普通医嘱阻断；急抢救请开 STAT 医嘱并经主治/主任授权填写欠费绕过理由");
+            }
+            if (!authorized) {
+                throw new DomainExceptions.AccessDeniedForResourceException(
+                        "欠费绕过须由主治医师或主任医师授权开立");
+            }
+            if (debtReason == null) {
+                throw new DomainExceptions.ValidationException("欠费绕过必须填写理由并审计");
+            }
+            debtBypass = 1;
+        }
+        if (preAdmission) {
+            if (!stat) {
+                throw new DomainExceptions.StateConflictException(
+                        "预住院（正式入院前）不能开立普通医嘱；急诊抢救请开 STAT 医嘱并填写理由");
+            }
+            if (emergencyReason == null && debtReason == null) {
+                throw new DomainExceptions.ValidationException("预住院急诊抢救医嘱必须填写理由并审计");
+            }
+        }
+        int verbal = 0;
+        if (claimedVerbal) {
+            if (!stat || !rescueContext) {
+                throw new DomainExceptions.StateConflictException(
+                        "口头医嘱仅限急诊抢救 STAT 场景，当前场景不能标记口头医嘱");
+            }
+            if (emergencyReason == null && debtReason == null) {
+                throw new DomainExceptions.ValidationException("口头抢救医嘱必须填写理由并审计");
+            }
+            verbal = 1;
+        }
+        String audit = auditReason(debtBypass == 1 ? debtReason : null,
+                (preAdmission || verbal == 1) ? emergencyReason : null);
+        if (audit != null) {
+            log.warn("医嘱门禁例外审计 encounterId={} actor={} debtBypass={} verbal={} preAdmission={} reason={}",
+                    encounter.getId(), actor.userId(), debtBypass, verbal, preAdmission, audit);
+        }
+        return prepared.withGates(debtBypass, verbal, audit);
+    }
+
+    /** 欠费事实：已提交未结算（SUBMITTED）费用金额 &gt; 0；未提交的在院计费不算欠费。 */
+    private boolean hasDebt(Long encounterId) {
+        List<InpatientChargeItemEntity> submitted = chargeMapper.selectList(
+                new LambdaQueryWrapper<InpatientChargeItemEntity>()
+                        .eq(InpatientChargeItemEntity::getEncounterId, encounterId)
+                        .eq(InpatientChargeItemEntity::getStatus, OrderRules.SUBMITTED));
+        return submitted.stream().anyMatch(charge ->
+                charge.getAmount() != null && charge.getAmount().signum() > 0);
+    }
+
+    private static String reasonText(String raw, String label) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String text = raw.trim();
+        if (text.length() > 200) {
+            throw new DomainExceptions.ValidationException(label + "不能超过 200 字");
+        }
+        return text;
+    }
+
+    private static String auditReason(String debtReason, String emergencyReason) {
+        StringBuilder audit = new StringBuilder();
+        if (debtReason != null) {
+            audit.append("欠费绕过：").append(debtReason);
+        }
+        if (emergencyReason != null) {
+            if (!audit.isEmpty()) {
+                audit.append("；");
+            }
+            audit.append("急诊抢救：").append(emergencyReason);
+        }
+        return audit.isEmpty() ? null : audit.toString();
+    }
+
+    /**
+     * D-03 皮试核对门禁：需皮试药品（服务端目录派生或已落库标记）结果必须为 NEGATIVE
+     * 才能校对通过；待检（PENDING/空）与阳性（POSITIVE）一律拦截，不生成执行任务。
+     */
+    private static void assertSkinTest(List<OrderItemEntity> items) {
+        for (OrderItemEntity item : items) {
+            if (OrderRules.CANCELLED.equals(item.getStatus())) {
+                continue;
+            }
+            boolean required = OrderRules.on(item.getSkinTestRequired())
+                    || OrderDrugCatalog.derive(item.getItemType(), item.getItemCode(), item.getItemName())
+                            .skinTestRequired();
+            if (!required) {
+                continue;
+            }
+            String result = item.getSkinTestResult() == null
+                    ? "" : item.getSkinTestResult().trim().toUpperCase(Locale.ROOT);
+            if ("POSITIVE".equals(result)) {
+                throw new DomainExceptions.StateConflictException(
+                        "皮试阳性拦截：「" + item.getItemName() + "」皮试阳性，禁止校对通过，请驳回并更换药品");
+            }
+            if (!"NEGATIVE".equals(result)) {
+                throw new DomainExceptions.StateConflictException(
+                        "皮试待检拦截：「" + item.getItemName() + "」需皮试且结果未录入阴性，禁止校对通过");
+            }
+        }
+    }
+
+    /**
+     * D-03 皮试结果录入路径：护士录入 NEGATIVE / POSITIVE 并审计录入人/时间；
+     * 仅校对前（草稿/待校对/已驳回）可录入，校对后不可改结果绕过门禁。
+     */
+    public Order recordSkinTest(String orderId, String itemId, String idempotencyKey, SkinTestResultRequest command) {
+        AuthenticatedActor actor = requireNurseRole();
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("请求体不能为空");
+        }
+        long id = OrderRules.parseId(orderId, "医嘱编号");
+        long itemKey = OrderRules.parseId(itemId, "医嘱明细编号");
+        String result = command.result() == null ? "" : command.result().trim().toUpperCase(Locale.ROOT);
+        if (!"NEGATIVE".equals(result) && !"POSITIVE".equals(result)) {
+            throw new DomainExceptions.ValidationException("皮试结果只能为 NEGATIVE（阴性）或 POSITIVE（阳性）");
+        }
+        return idempotencyGuard.execute(actor.userId(), "D-SKIN:" + id + ":" + itemKey, idempotencyKey, canonical(command), () -> {
+            flush();
+            InpatientOrderEntity order = requireOrder(id);
+            InpatientEncounterEntity encounter = requireEncounter(order.getEncounterId());
+            StaffPort.NurseIdentity nurse = nurseOf(actor);
+            nursePolicy.requireEligibleInpatientNurse(nurse.nurseId(), OrderRules.text(encounter.getAdmittingDepartmentId()));
+            assertNurseWardScope(actor, encounter);
+            assertSkinTestRecordable(order);
+            OrderItemEntity item = requireOrderItem(id, itemKey);
+            assertSkinTestItem(item);
+            OrderRules.optionalMatch(item.getVersion(), command.version());
+            return write(() -> {
+                InpatientOrderEntity current = requireOrder(id);
+                assertSkinTestRecordable(current);
+                OrderItemEntity fresh = requireOrderItem(id, itemKey);
+                assertSkinTestItem(fresh);
+                OrderRules.optionalMatch(fresh.getVersion(), command.version());
+                fresh.setSkinTestRequired(1);
+                fresh.setSkinTestResult(result);
+                fresh.setSkinTestRecordedBy(OrderRules.actorId(actor));
+                fresh.setSkinTestRecordedAt(AdmissionRules.utcNow(clock));
+                fresh.setUpdatedBy(OrderRules.actorId(actor));
+                touchItem(fresh);
+                log.warn("皮试结果录入审计 orderId={} itemId={} result={} actor={}",
+                        id, itemKey, result, actor.userId());
+                return queries.load(id);
+            });
+        });
+    }
+
+    private static void assertSkinTestRecordable(InpatientOrderEntity order) {
+        if (!OrderRules.DRAFT.equals(order.getStatus())
+                && !OrderRules.PENDING_VERIFY.equals(order.getStatus())
+                && !OrderRules.RETURNED.equals(order.getStatus())) {
+            throw new DomainExceptions.StateConflictException("医嘱已校对或已结束，不能再录入或修改皮试结果");
+        }
+    }
+
+    private static void assertSkinTestItem(OrderItemEntity item) {
+        boolean required = OrderRules.on(item.getSkinTestRequired())
+                || OrderDrugCatalog.derive(item.getItemType(), item.getItemCode(), item.getItemName())
+                        .skinTestRequired();
+        if (!required || OrderRules.CANCELLED.equals(item.getStatus())) {
+            throw new DomainExceptions.StateConflictException("该医嘱明细不需要皮试，不能录入皮试结果");
+        }
+    }
+
+    private OrderItemEntity requireOrderItem(long orderId, long itemId) {
+        OrderItemEntity item = itemMapper.selectById(itemId);
+        if (item == null || !Objects.equals(item.getOrderId(), orderId)) {
+            throw new DomainExceptions.ResourceNotFoundException("医嘱明细不存在");
+        }
+        return item;
     }
 
     private InpatientEncounterEntity requireEncounter(Long id) {

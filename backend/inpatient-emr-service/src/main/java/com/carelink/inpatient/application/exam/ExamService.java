@@ -219,7 +219,7 @@ public class ExamService {
         return idempotencyGuard.execute(actor.userId(), "SH-EXAM-01", idempotencyKey, body, () -> {
             ValidatedCreate valid = validateCreate(command);
             OutpatientPort.RegistrationSummary summary =
-                    outpatientPort.getRegistrationSummary(Long.toString(regId), null);
+                    outpatientPort.getRegistrationSummary(Long.toString(regId), knownPatientId(regId));
             if (summary == null) {
                 throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
             }
@@ -810,11 +810,24 @@ public class ExamService {
      * 按挂号恢复检查单列表（刷新/重登后 UI 恢复）：与处方 listByRegistration 同口径，
      * 先核挂号归属再返回该挂号全部检查单（含缴费/签到状态），最新在前。
      */
+    /** R035 patientId：本地已有检查单时取其患者编号补传，未知才传空。 */
+    private String knownPatientId(long registrationId) {
+        try {
+            ExamOrderEntity row = orderMapper.selectOne(new LambdaQueryWrapper<ExamOrderEntity>()
+                    .eq(ExamOrderEntity::getRegistrationId, registrationId)
+                    .isNotNull(ExamOrderEntity::getPatientId)
+                    .last("LIMIT 1"));
+            return row == null || row.getPatientId() == null ? null : Long.toString(row.getPatientId());
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
     public List<ExamOrderView> listByRegistration(String registrationId) {
         AuthenticatedActor actor = ActorContext.requireActor();
         long regId = parseId(registrationId, "挂号单编号");
         OutpatientPort.RegistrationSummary summary =
-                outpatientPort.getRegistrationSummary(Long.toString(regId), null);
+                outpatientPort.getRegistrationSummary(Long.toString(regId), knownPatientId(regId));
         if (summary == null) {
             throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
         }

@@ -129,9 +129,15 @@ export interface AccountSummary {
   daily?: AccountDailyCharge[] | null
 }
 
+export type DischargeType = 'IMPROVED' | 'WITH_MEDS' | 'PENDING_LAB' | 'AGAINST_ADVICE' | 'TRANSFER' | 'DEATH'
+
 export interface InitiateDischargeRequest {
   plannedDischargeDate?: string | null
   reason?: string | null
+  dischargeType?: DischargeType | null
+  followUpOwner?: string | null
+  followUpPhone?: string | null
+  consentDocRef?: string | null
 }
 
 export interface CompleteDischargeRequest {

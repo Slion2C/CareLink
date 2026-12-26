@@ -17,7 +17,9 @@ const LABELS: Record<string, string> = {
   OUTPATIENT: '门诊病历', INPATIENT: '住院病历', PROFILE: '患者档案',
   DRUG: '药品费', ORDER_ITEM: '医嘱项目费', BED: '床位费', NURSING: '护理费', EXAM: '检查费', LAB: '检验费',
   LIS: '检验', PACS: '影像检查',
-  IMPROVED: '好转出院', CURED: '治愈出院', TRANSFERRED: '转院', DECEASED: '死亡', AGAINST_ADVICE: '自动出院',
+  IMPROVED: '好转出院', WITH_MEDS: '带药出院', PENDING_LAB: '未回结果随访', DEATH: '死亡',
+  CURED: '治愈出院', TRANSFERRED: '转院', DECEASED: '死亡', AGAINST_ADVICE: '自动出院',
+  SUMMARY_PENDING: '待出院小结', SETTLEMENT_PENDING: '待结算', PENDING_DISCHARGE: '待出院', WAIT_BED: '待床位',
   DAY: '白班', NIGHT: '大夜班', EVENING: '小夜班',
   // 病历状态
   PENDING_SIGN: '待签名', RETURNED_QC: '质控退回', VOID: '已作废',

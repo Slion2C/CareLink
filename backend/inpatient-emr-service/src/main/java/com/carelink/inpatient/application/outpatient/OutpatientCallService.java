@@ -9,6 +9,13 @@ import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.Out
 import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.OutpatientCallView;
 import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.OutpatientCheckInView;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.ExamOrderEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.PrescriptionEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ExamOrderMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.PrescriptionMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -40,6 +47,9 @@ public class OutpatientCallService {
     private final IdempotencyGuard idempotencyGuard;
     private final Clock clock;
     private final DisplayNameResolver displayNames;
+    private final ConsultationRecordMapper consultationMapper;
+    private final ExamOrderMapper examOrderMapper;
+    private final PrescriptionMapper prescriptionMapper;
 
     @Autowired
     public OutpatientCallService(
@@ -47,13 +57,19 @@ public class OutpatientCallService {
             StaffPort staffPort,
             IdempotencyGuard idempotencyGuard,
             Clock clock,
-            DisplayNameResolver displayNames
+            DisplayNameResolver displayNames,
+            ConsultationRecordMapper consultationMapper,
+            ExamOrderMapper examOrderMapper,
+            PrescriptionMapper prescriptionMapper
     ) {
         this.outpatientPort = outpatientPort;
         this.staffPort = staffPort;
         this.idempotencyGuard = idempotencyGuard;
         this.clock = clock;
         this.displayNames = displayNames;
+        this.consultationMapper = consultationMapper;
+        this.examOrderMapper = examOrderMapper;
+        this.prescriptionMapper = prescriptionMapper;
     }
 
     /** 兼容既有单元测试直接构造：无姓名解析器时展示姓名为空，前端以编号副行兜底。 */
@@ -63,7 +79,7 @@ public class OutpatientCallService {
             IdempotencyGuard idempotencyGuard,
             Clock clock
     ) {
-        this(outpatientPort, staffPort, idempotencyGuard, clock, null);
+        this(outpatientPort, staffPort, idempotencyGuard, clock, null, null, null, null);
     }
 
     public OutpatientCheckInView checkIn(String registrationId, String idempotencyKey) {
@@ -215,8 +231,43 @@ public class OutpatientCallService {
                 queue.skipped().stream().map(enrich).toList());
     }
 
+    /** R035 patientId：本地问诊/检查/处方记录已有患者编号时补传，未知才传空。 */
+    private String knownPatientId(String registrationId) {
+        if (consultationMapper == null || registrationId == null) {
+            return null;
+        }
+        try {
+            long regId = Long.parseLong(registrationId.trim());
+            ConsultationRecordEntity consultation = consultationMapper.selectOne(
+                    new LambdaQueryWrapper<ConsultationRecordEntity>()
+                            .eq(ConsultationRecordEntity::getRegistrationId, regId)
+                            .isNotNull(ConsultationRecordEntity::getPatientId)
+                            .last("LIMIT 1"));
+            if (consultation != null && consultation.getPatientId() != null) {
+                return Long.toString(consultation.getPatientId());
+            }
+            ExamOrderEntity exam = examOrderMapper.selectOne(new LambdaQueryWrapper<ExamOrderEntity>()
+                    .eq(ExamOrderEntity::getRegistrationId, regId)
+                    .isNotNull(ExamOrderEntity::getPatientId)
+                    .last("LIMIT 1"));
+            if (exam != null && exam.getPatientId() != null) {
+                return Long.toString(exam.getPatientId());
+            }
+            PrescriptionEntity prescription = prescriptionMapper.selectOne(
+                    new LambdaQueryWrapper<PrescriptionEntity>()
+                            .eq(PrescriptionEntity::getRegistrationId, regId)
+                            .isNotNull(PrescriptionEntity::getPatientId)
+                            .last("LIMIT 1"));
+            return prescription == null || prescription.getPatientId() == null
+                    ? null : Long.toString(prescription.getPatientId());
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
     private void requireRegistrationEligibility(String registrationId, String doctorId) {
-        OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(registrationId, null);
+        OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(
+                registrationId, knownPatientId(registrationId));
         if (summary == null || summary.registrationId() == null || summary.registrationId().isBlank()) {
             throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
         }

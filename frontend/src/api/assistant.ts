@@ -1,5 +1,11 @@
 import { apiGet, apiPost, apiStream } from './client'
 
+/** 助手写端点幂等键：每次用户动作生成新键，网络重试由调用方复用同一键。 */
+function assistantWriteKey(): string {
+  const random = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}${Math.random()}`
+  return `asst${random}`.replace(/[^A-Za-z0-9]/g, '').slice(0, 64)
+}
+
 export interface AssistantStep {
   tool: string
   argsSummary: string
@@ -94,7 +100,7 @@ export function confirmAssistantAction(token: string, reason?: string): Promise<
   return apiPost<AssistantConfirmResult>('/ai/assistant/action/confirm', {
     token,
     reason,
-  })
+  }, assistantWriteKey())
 }
 
 export function fetchAssistantMemories(): Promise<string[]> {
@@ -102,11 +108,11 @@ export function fetchAssistantMemories(): Promise<string[]> {
 }
 
 export function updateAssistantMemory(oldEntry: string, newEntry: string): Promise<boolean> {
-  return apiPost<boolean>('/ai/assistant/memory/update', { oldEntry, newEntry })
+  return apiPost<boolean>('/ai/assistant/memory/update', { oldEntry, newEntry }, assistantWriteKey())
 }
 
 export function deleteAssistantMemory(oldEntry: string): Promise<boolean> {
-  return apiPost<boolean>('/ai/assistant/memory/delete', { oldEntry })
+  return apiPost<boolean>('/ai/assistant/memory/delete', { oldEntry }, assistantWriteKey())
 }
 
 export function fetchAssistantAudits(limit = 30): Promise<AssistantAuditEntry[]> {

@@ -13,7 +13,11 @@ import com.carelink.inpatient.application.ai.AiModels.ReasonRequest;
 import com.carelink.inpatient.application.ai.AiModels.VersionedActionRequest;
 import com.carelink.inpatient.application.ai.DoctorIntentService;
 import com.carelink.inpatient.application.ai.OrderPreReviewService;
+import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
+import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,26 +36,54 @@ public class AiController {
     private final DoctorIntentService intents;
     private final OrderPreReviewService preReviews;
     private final AssistantChatService assistantChat;
+    private final IdempotencyGuard idempotencyGuard;
+    private final ObjectMapper objectMapper;
 
     public AiController(AiGenerationService generations, DoctorIntentService intents, OrderPreReviewService preReviews,
-                        AssistantChatService assistantChat) {
+                        AssistantChatService assistantChat, IdempotencyGuard idempotencyGuard,
+                        ObjectMapper objectMapper) {
         this.generations = generations;
         this.intents = intents;
         this.preReviews = preReviews;
         this.assistantChat = assistantChat;
+        this.idempotencyGuard = idempotencyGuard;
+        this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 助手写端点幂等：携带 Idempotency-Key 时同键同体重放原结果（前端默认传）；
+     * 未携带时兼容旧调用直接执行。
+     */
+    private <T> T idempotent(String operation, String idempotencyKey, Object body,
+                             java.util.function.Supplier<T> action) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            return action.get();
+        }
+        String canonical;
+        try {
+            canonical = objectMapper.writeValueAsString(body);
+        } catch (JsonProcessingException ex) {
+            canonical = String.valueOf(body);
+        }
+        return idempotencyGuard.execute(
+                ActorContext.requireActor().userId(), operation, idempotencyKey, canonical, action);
     }
 
     @PostMapping("/ai/assistant/chat")
     public ApiResponse<AssistantChatService.ChatReply> assistantChat(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestBody(required = false) AssistantChatService.ChatRequest command
     ) {
-        return ApiResponse.ok(assistantChat.chat(command), TraceContext.currentTraceId());
+        return ApiResponse.ok(
+                idempotent("AI-ASSISTANT-CHAT", idempotencyKey, command, () -> assistantChat.chat(command)),
+                TraceContext.currentTraceId());
     }
 
     /** SSE 流式对话：step（工具步骤）/ token（回答增量）/ done（完整 ChatReply）/ error。 */
     @PostMapping(value = "/ai/assistant/chat/stream",
             produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
     public org.springframework.web.servlet.mvc.method.annotation.SseEmitter assistantChatStream(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestBody(required = false) AssistantChatService.ChatRequest command
     ) {
         var emitter = new org.springframework.web.servlet.mvc.method.annotation.SseEmitter(120_000L);
@@ -67,7 +99,8 @@ public class AiController {
                     .setAuthentication(authentication);
             org.slf4j.MDC.put(TraceContext.MDC_TRACE_ID, traceId);
             try {
-                AssistantChatService.ChatReply reply = assistantChat.chat(command, event -> {
+                AssistantChatService.ChatReply reply = idempotent("AI-ASSISTANT-CHAT-STREAM", idempotencyKey, command,
+                        () -> assistantChat.chat(command, event -> {
                     if (cancelled.get()) {
                         return;
                     }
@@ -78,7 +111,7 @@ public class AiController {
                         cancelled.set(true);
                         throw new IllegalStateException(ex);
                     }
-                }, cancelled::get);
+                }, cancelled::get));
                 if (cancelled.get()) {
                     return;
                 }
@@ -117,9 +150,12 @@ public class AiController {
 
     @PostMapping("/ai/assistant/action/confirm")
     public ApiResponse<AssistantChatService.ConfirmResult> assistantConfirmAction(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestBody ConfirmActionRequest request
     ) {
-        return ApiResponse.ok(assistantChat.confirmAction(request.token(), request.reason()),
+        return ApiResponse.ok(
+                idempotent("AI-ASSISTANT-CONFIRM", idempotencyKey, request,
+                        () -> assistantChat.confirmAction(request.token(), request.reason())),
                 TraceContext.currentTraceId());
     }
 
@@ -151,14 +187,22 @@ public class AiController {
     }
 
     @PostMapping("/ai/assistant/memory/delete")
-    public ApiResponse<Boolean> assistantMemoryDelete(@RequestBody MemoryEditRequest request) {
-        return ApiResponse.ok(assistantChat.deleteLongTermMemory(request.oldEntry()),
+    public ApiResponse<Boolean> assistantMemoryDelete(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody MemoryEditRequest request) {
+        return ApiResponse.ok(
+                idempotent("AI-ASSISTANT-MEMORY-DELETE", idempotencyKey, request,
+                        () -> assistantChat.deleteLongTermMemory(request.oldEntry())),
                 TraceContext.currentTraceId());
     }
 
     @PostMapping("/ai/assistant/memory/update")
-    public ApiResponse<Boolean> assistantMemoryUpdate(@RequestBody MemoryEditRequest request) {
-        return ApiResponse.ok(assistantChat.updateLongTermMemory(request.oldEntry(), request.newEntry()),
+    public ApiResponse<Boolean> assistantMemoryUpdate(
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody MemoryEditRequest request) {
+        return ApiResponse.ok(
+                idempotent("AI-ASSISTANT-MEMORY-UPDATE", idempotencyKey, request,
+                        () -> assistantChat.updateLongTermMemory(request.oldEntry(), request.newEntry())),
                 TraceContext.currentTraceId());
     }
 

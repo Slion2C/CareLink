@@ -11,6 +11,7 @@ import com.carelink.inpatient.application.admission.AdmissionModels.ReasonComman
 import com.carelink.inpatient.application.admission.AdmissionModels.VersionedActionCommand;
 import com.carelink.inpatient.application.admission.AdmissionRules.InsuranceSnapshot;
 import com.carelink.inpatient.application.bed.BedAllocationService;
+import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.common.DisplayNameResolver;
 import com.carelink.inpatient.application.bed.BedModels.BedAssignment;
 import com.carelink.inpatient.application.config.PersistenceFailures;
@@ -281,7 +282,8 @@ public class AdmissionApplicationService {
                 InpatientApplicationEntity entity = requireApplication(id);
                 requireStatus(entity, "SUBMITTED", "只有已提交的申请可以接收");
                 requireNoActiveEncounter(entity.getPatientId(), null);
-                requirePlacement(entity.getTargetDepartmentId(), wardId, bedId);
+                assertNurseTargetWardScope(actor,
+                        requirePlacement(entity.getTargetDepartmentId(), wardId, bedId));
                 return write(() -> acceptInTransaction(actor, entity, wardId, bedId));
             }
             return write(() -> acceptWithPlacementInTransaction(
@@ -442,6 +444,7 @@ public class AdmissionApplicationService {
         Long resolvedWardId = null;
         if (bedId != null || wardId != null) {
             resolvedWardId = requirePlacement(application.getTargetDepartmentId(), wardId, bedId);
+            assertNurseTargetWardScope(actor, resolvedWardId);
         }
         LocalDateTime now = AdmissionRules.utcNow(clock);
         Long actorId = AdmissionRules.actorId(actor);
@@ -517,7 +520,10 @@ public class AdmissionApplicationService {
                     actorId);
             residentAssignmentId = residentAssignment.assignmentId();
         }
-        application.setStatus("ACCEPTED");
+        // D-11 状态机 SUBMITTED → ACCEPTED → WAIT_BED → ADMITTED：已预留床位为 ACCEPTED
+        //（待正式入院），未预留床位落 WAIT_BED（待床位），正式入院时写 ADMITTED。
+        String applicationStatus = bedAssignmentId != null ? "ACCEPTED" : "WAIT_BED";
+        application.setStatus(applicationStatus);
         application.setCurrentEncounterId(encounter.getId());
         application.setAcceptedAt(now);
         application.setAcceptedBy(actorId);
@@ -526,7 +532,7 @@ public class AdmissionApplicationService {
         return new AdmissionAcceptResult(
                 AdmissionRules.text(application.getId()),
                 application.getApplyNo(),
-                "ACCEPTED",
+                applicationStatus,
                 encounter.getInpatientNo(),
                 AdmissionRules.text(encounter.getId()),
                 "PRE_ADMISSION",
@@ -560,6 +566,7 @@ public class AdmissionApplicationService {
             throw new DomainExceptions.StateConflictException("该申请已生成住院记录");
         }
         Long resolvedWardId = requirePlacement(application.getTargetDepartmentId(), wardId, bedId);
+        assertNurseTargetWardScope(actor, resolvedWardId);
         LocalDateTime now = AdmissionRules.utcNow(clock);
         InpatientEncounterEntity encounter = new InpatientEncounterEntity();
         encounter.setVersion(0);
@@ -590,7 +597,10 @@ public class AdmissionApplicationService {
                 "住院号已存在",
                 "该申请已生成住院记录"
         );
-        application.setStatus("ACCEPTED");
+        // D-11 状态机 SUBMITTED → ACCEPTED → WAIT_BED → ADMITTED：已预留床位为 ACCEPTED
+        //（待正式入院），未预留床位落 WAIT_BED（待床位），正式入院时写 ADMITTED。
+        String applicationStatus = "WAIT_BED"; // 旧路径不锁床，接收后待床位
+        application.setStatus(applicationStatus);
         application.setCurrentEncounterId(encounter.getId());
         application.setAcceptedAt(now);
         application.setAcceptedBy(actorId);
@@ -599,7 +609,7 @@ public class AdmissionApplicationService {
         return new AdmissionAcceptResult(
                 AdmissionRules.text(application.getId()),
                 application.getApplyNo(),
-                "ACCEPTED",
+                applicationStatus,
                 encounter.getInpatientNo(),
                 AdmissionRules.text(encounter.getId()),
                 "PRE_ADMISSION"
@@ -680,6 +690,20 @@ public class AdmissionApplicationService {
         AdmissionRules.limit(command.preliminaryDiagnosisCode(), 32, "初步诊断编码");
         AdmissionRules.limit(command.preliminaryDiagnosisName(), 255, "初步诊断名称");
         AdmissionRules.limit(command.isolationType(), 16, "隔离类型");
+    }
+
+    /** D-02 入院接收：护士长只能接收到本病区（目标病区由病区/床位解析）；主任不受限。 */
+    private void assertNurseTargetWardScope(AuthenticatedActor actor, Long resolvedWardId) {
+        String wardCode = null;
+        Long wardDepartmentId = null;
+        if (resolvedWardId != null) {
+            WardEntity ward = wardMapper.selectById(resolvedWardId);
+            if (ward != null) {
+                wardCode = ward.getWardCode();
+                wardDepartmentId = ward.getDepartmentId();
+            }
+        }
+        ClinicalAccess.assertNurseWardScope(actor, resolvedWardId, wardCode, wardDepartmentId);
     }
 
     private Long requirePlacement(Long targetDepartmentId, Long wardId, Long bedId) {

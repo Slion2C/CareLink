@@ -64,6 +64,13 @@ public final class DomainExceptions {
         }
     }
 
+    /** 出站内部服务鉴权失败（上游 401）：与用户未登录区分语义，但同为 401，不伪装成 424。 */
+    public static class ServiceAuthException extends InpatientException {
+        public ServiceAuthException(String message) {
+            super(ErrorCode.UNAUTHORIZED, message);
+        }
+    }
+
     public static class ExternalServiceException extends InpatientException {
         public ExternalServiceException(String message, Throwable cause) {
             super(ErrorCode.EXTERNAL_DEPENDENCY_UNAVAILABLE, message, cause);

@@ -6,6 +6,10 @@ server:
       charset: UTF-8
       force: true
 
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{traceId:-}] %logger{36} - %msg%n"
+
 spring:
   application:
     name: inpatient-emr-service
@@ -67,8 +71,21 @@ springdoc:
 
 carelink:
   redis-key-prefix: ${REDIS_KEY_PREFIX:ip:}
+  idempotency:
+    # 幂等快照落库（V15）；仅测试档关闭，避免共享测试库跨用例串键。
+    db-enabled: ${CARELINK_IDEMPOTENCY_DB_ENABLED:true}
   integration:
     mode: ${CARELINK_INTEGRATION_MODE:local-stub}
+    # 内部 AI 工具入口开关：默认关闭，演示 profile（local）开启；开启时仍校验服务密钥（若已配置）。
+    ai-tool-enabled: ${CARELINK_INTERNAL_AI_TOOL_ENABLED:false}
+    feign:
+      connect-timeout-ms: ${CARELINK_FEIGN_CONNECT_TIMEOUT_MS:2000}
+      read-timeout-ms: ${CARELINK_FEIGN_READ_TIMEOUT_MS:10000}
+      max-attempts: ${CARELINK_FEIGN_MAX_ATTEMPTS:3}
+      retry-backoff-ms: ${CARELINK_FEIGN_RETRY_BACKOFF_MS:200}
+    ai:
+      connect-timeout-ms: ${CARELINK_AI_CONNECT_TIMEOUT_MS:2000}
+      response-timeout-ms: ${CARELINK_AI_RESPONSE_TIMEOUT_MS:120000}
     internal-service-id: ${CARELINK_INTERNAL_SERVICE_ID:}
     internal-service-secret: ${CARELINK_INTERNAL_SERVICE_SECRET:}
   security:
@@ -76,6 +93,8 @@ carelink:
     trust-gateway-headers: ${CARELINK_TRUST_GATEWAY_HEADERS:false}
     gateway-secret: ${CARELINK_GATEWAY_SECRET:}
     demo-auth-enabled: ${CARELINK_DEMO_AUTH_ENABLED:false}
+    # CORS 白名单（逗号分隔的 Origin 模式）：默认仅本机，统一前端跨源部署时显式配置其域名。
+    cors-allowed-origins: ${CARELINK_CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
   seed:
     enabled: ${CARELINK_SEED_ENABLED:false}
   bed:

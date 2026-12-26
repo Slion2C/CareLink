@@ -374,6 +374,7 @@ public class EmrArchiveService {
         version.setVersionStatus(EmrRules.ARCHIVED);
         PersistenceFailures.update(() -> versionMapper.updateById(version), "病历版本冲突");
         record.setStatus(EmrRules.ARCHIVED);
+        record.setQcStatus(EmrRules.qcStatus(EmrRules.ARCHIVED, record.getDueAt(), now));
         record.setReviewStage(EmrRules.ARCHIVED);
         record.setArchivedAt(now);
         record.setUpdatedBy(userId);
@@ -557,7 +558,8 @@ public class EmrArchiveService {
             return false;
         }
         LocalDateTime created = token.getCreatedAt() == null ? token.getStartedAt() : token.getCreatedAt();
-        if (created == null || created.plusMinutes(15).isBefore(AdmissionRules.utcNow(clock))) {
+        // D-17 归档确认令牌 5 分钟有效（原 15 分钟）。
+        if (created == null || created.plusMinutes(5).isBefore(AdmissionRules.utcNow(clock))) {
             return false;
         }
         var args = ConfigJson.read(objectMapper, token.getRequestArgsJson());

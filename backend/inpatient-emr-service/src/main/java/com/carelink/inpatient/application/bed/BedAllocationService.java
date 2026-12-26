@@ -10,6 +10,7 @@ import com.carelink.inpatient.application.bed.BedModels.BedRecommendationRequest
 import com.carelink.inpatient.application.bed.BedModels.ReasonRequest;
 import com.carelink.inpatient.application.bed.BedModels.TemporaryBedRequest;
 import com.carelink.inpatient.application.admission.AdmissionModels.TemporaryBedOptions;
+import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.common.NaturalOrder;
 import com.carelink.inpatient.application.config.BedApprovalMarks;
 import com.carelink.inpatient.application.config.ConfigJson;
@@ -31,6 +32,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
@@ -97,6 +99,7 @@ public class BedAllocationService {
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
     private final BedProperties bedProperties;
+    private final InpatientApplicationMapper applicationMapper;
 
     public BedAllocationService(
             BedMapper bedMapper,
@@ -113,7 +116,8 @@ public class BedAllocationService {
             SqlSession sqlSession,
             Clock clock,
             PlatformTransactionManager transactionManager,
-            BedProperties bedProperties
+            BedProperties bedProperties,
+            InpatientApplicationMapper applicationMapper
     ) {
         this.bedMapper = bedMapper;
         this.roomMapper = roomMapper;
@@ -130,6 +134,7 @@ public class BedAllocationService {
         this.clock = clock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.bedProperties = bedProperties;
+        this.applicationMapper = applicationMapper;
     }
 
     public PageResult<BedView> availability(
@@ -176,10 +181,17 @@ public class BedAllocationService {
             requireActiveRoomType(preferredType);
             ScoreContext context = new ScoreContext(
                     encounter.getAdmittingDepartmentId(), gender, encounter.getId(), encounter.getWardId());
+            // D-04：隔离需求以入院申请事实为准，客户端传 false 不能降级硬约束。
+            InpatientApplicationEntity application = applicationOf(encounter);
+            boolean isolationRequired = Boolean.TRUE.equals(safe.isolationRequired())
+                    || (application != null && flag(application.getIsolationRequired()));
+            String isolationType = application != null && flag(application.getIsolationRequired())
+                    && application.getIsolationType() != null && !application.getIsolationType().isBlank()
+                    ? application.getIsolationType() : safe.isolationType();
             List<BedCandidate> candidates = scoreBeds(
                     context,
-                    Boolean.TRUE.equals(safe.isolationRequired()),
-                    safe.isolationType(),
+                    isolationRequired,
+                    isolationType,
                     Boolean.TRUE.equals(safe.preferCostEfficient()),
                     preferredType);
             Ranked ranked = new Ranked(candidates, "RULE", null, null, new BigDecimal("0.550"));
@@ -253,6 +265,20 @@ public class BedAllocationService {
         return new TemporaryBedOptions(true, !hasCapacity);
     }
 
+    /** D-02 床位写：护士长只能操作本病区床位（主任不受限）。 */
+    private void assertNurseWardScope(AuthenticatedActor actor, Long wardId) {
+        String wardCode = null;
+        Long wardDepartmentId = null;
+        if (wardId != null) {
+            WardEntity ward = wardMapper.selectById(wardId);
+            if (ward != null) {
+                wardCode = ward.getWardCode();
+                wardDepartmentId = ward.getDepartmentId();
+            }
+        }
+        ClinicalAccess.assertNurseWardScope(actor, wardId, wardCode, wardDepartmentId);
+    }
+
     public BedAssignment assign(String encounterId, String idempotencyKey, BedAssignmentRequest command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.HEAD_NURSE, RoleCode.CHIEF);
         long id = requiredId(encounterId, "住院记录编号");
@@ -267,6 +293,10 @@ public class BedAllocationService {
         long bedId = requiredId(command.bedId(), "床位编号");
         Long recommendationId = optionalId(command.recommendationId(), "推荐编号");
         return idempotencyGuard.execute(actor.userId(), "C-05:" + id, idempotencyKey, canonical(command), () -> {
+            BedEntity targetBed = bedMapper.selectById(bedId);
+            if (targetBed != null) {
+                assertNurseWardScope(actor, targetBed.getWardId());
+            }
             AssignPlan plan = prepareAssign(actor, id, bedId, assignmentType, reason, recommendationId, command.version());
             return write(() -> assignInTransaction(plan));
         });
@@ -283,6 +313,7 @@ public class BedAllocationService {
         String expected = optional(command.expectedStatus());
         return idempotencyGuard.execute(actor.userId(), "C-06:" + id, idempotencyKey, canonical(command), () -> {
             BedAssignmentEntity assignment = requireAssignment(id);
+            assertNurseWardScope(actor, assignment.getWardId());
             if (expected != null && !expected.equals(assignment.getStatus())) {
                 throw new DomainExceptions.StateConflictException("床位分配状态与预期不一致");
             }
@@ -314,6 +345,7 @@ public class BedAllocationService {
         boolean chief = actor.hasRole(RoleCode.CHIEF);
         return idempotencyGuard.execute(actor.userId(), "C-07:" + id, idempotencyKey, canonical(command), () -> {
             WardEntity ward = requireActiveWard(id);
+            assertNurseWardScope(actor, ward.getId());
             RoomEntity room = requireRoomOfWard(roomId, ward);
             int limit = tempBedLimit();
             if (tempBedCount(id) >= limit && !chief) {
@@ -571,6 +603,7 @@ public class BedAllocationService {
         if (!genderAllows(gender, room, occupantGenderByRoom(encounterId))) {
             throw new DomainExceptions.StateConflictException("床位不满足患者性别约束");
         }
+        requireIsolation(encounter, ward, room);
         if (holdsBed(encounterId) && !"TRANSFER".equals(assignmentType)) {
             throw new DomainExceptions.StateConflictException("患者已有预留或占用床位，转床请使用 TRANSFER");
         }
@@ -660,12 +693,32 @@ public class BedAllocationService {
         }
         insertAssignment(assignment);
         replaceEncounterBed(encounter, bed.getWardId(), bed.getRoomId(), bed.getId(), actorId, now);
+        markApplicationBedReady(encounter, actorId, now);
         if (plan.recommendationId != null) {
             acceptRecommendation(plan.recommendationId, encounter.getId(), TYPE_BED, assignment.getId(), actorId, now);
         }
         sqlSession.clearCache();
         BedAssignmentEntity stored = assignmentMapper.selectById(assignment.getId());
         return toAssignment(stored == null ? assignment : stored);
+    }
+
+    /** D-11 待床位申请分到床后 WAIT_BED → ACCEPTED（待正式入院，入院时写 ADMITTED）。 */
+    private void markApplicationBedReady(InpatientEncounterEntity encounter, Long actorId, LocalDateTime now) {
+        if (applicationMapper == null || encounter.getApplicationId() == null
+                || !"PRE_ADMISSION".equals(encounter.getStatus())) {
+            return;
+        }
+        sqlSession.clearCache();
+        InpatientApplicationEntity application = applicationMapper.selectById(encounter.getApplicationId());
+        if (application == null || !"WAIT_BED".equals(application.getStatus())) {
+            return;
+        }
+        application.setStatus("ACCEPTED");
+        application.setUpdatedBy(actorId);
+        application.setUpdatedAt(now);
+        if (applicationMapper.updateById(application) != 1) {
+            throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院申请已被并发修改，请刷新后重试");
+        }
     }
 
     /**
@@ -694,6 +747,7 @@ public class BedAllocationService {
             if (previewBed == null) {
                 throw new DomainExceptions.ResourceNotFoundException("床位不存在");
             }
+            assertNurseWardScope(actor, previewBed.getWardId());
             lockWardThenEncounter(wardIds(preview, previewBed, heldAssignments(encounterId)), encounterId);
             sqlSession.clearCache();
             InpatientEncounterEntity encounter = requireOpenEncounter(encounterId);
@@ -702,6 +756,15 @@ public class BedAllocationService {
                 throw DomainExceptions.ConcurrencyConflictException.bedConflict("床位已被占用");
             }
             requirePlacementStillOpen(encounter, bed);
+            // 接收预留再按传入申请复核隔离（encounter 尚未回填 applicationId 时也不漏检）。
+            InpatientApplicationEntity reserveApplication = applicationMapper == null
+                    ? null : applicationMapper.selectById(applicationId);
+            if (reserveApplication != null && flag(reserveApplication.getIsolationRequired())
+                    && !isolationRoom(requireWard(bed.getWardId()), requireRoom(bed.getRoomId()),
+                            reserveApplication.getIsolationType())) {
+                throw new DomainExceptions.StateConflictException(
+                        "床位不满足患者隔离约束：需隔离病房（隔离类型与申请一致），接收预留不能绕过");
+            }
             boolean overflow = overflowBed(bed);
             if (overflow && !ActorContext.requireStaff().hasRole(RoleCode.CHIEF)) {
                 throw new DomainExceptions.AccessDeniedForResourceException("超上限加床只有主任医师可以分配");
@@ -1553,6 +1616,30 @@ public class BedAllocationService {
         if (!genderAllows(patientGender(encounter), room, occupantGenderByRoom(encounter.getId()))) {
             throw new DomainExceptions.StateConflictException("床位不满足患者性别约束");
         }
+        requireIsolation(encounter, ward, room);
+    }
+
+    /**
+     * D-04 隔离硬约束：手动分床 / 转床 / 接收预留与推荐共用同一校验——
+     * 入院申请标记需隔离时，目标病房必须是支持隔离病区的对应隔离等级病房，
+     * 手动选床不能绕过推荐时的隔离筛选。
+     */
+    private void requireIsolation(InpatientEncounterEntity encounter, WardEntity ward, RoomEntity room) {
+        InpatientApplicationEntity application = applicationOf(encounter);
+        if (application == null || !flag(application.getIsolationRequired())) {
+            return;
+        }
+        if (!isolationRoom(ward, room, application.getIsolationType())) {
+            throw new DomainExceptions.StateConflictException(
+                    "床位不满足患者隔离约束：需隔离病房（隔离类型与申请一致），手动分床/转床/预留不能绕过");
+        }
+    }
+
+    private InpatientApplicationEntity applicationOf(InpatientEncounterEntity encounter) {
+        if (encounter == null || encounter.getApplicationId() == null || applicationMapper == null) {
+            return null;
+        }
+        return applicationMapper.selectById(encounter.getApplicationId());
     }
 
     private static String requiredReason(String raw) {

@@ -191,7 +191,7 @@ describe('已出院结算只读查询（低项 4）', () => {
     })
     const vm = useDischarge()
     await vm.loadEncounters()
-    expect(fetchSpy.mock.calls.map(([query]) => query?.status)).toEqual(['IN_HOSPITAL', 'DISCHARGED'])
+    expect(fetchSpy.mock.calls.map(([query]) => query?.status)).toEqual(['IN_HOSPITAL', 'PENDING_DISCHARGE', 'DISCHARGED'])
     expect(vm.encounters.value.map((row) => row.encounterId)).toEqual(['5001', '5002'])
   })
 

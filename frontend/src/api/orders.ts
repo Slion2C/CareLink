@@ -25,6 +25,10 @@ export interface OrderCreateRequest {
   debtBypassFlag?: boolean
   isVerbal?: boolean
   dryRun?: boolean
+  /** 欠费绕过理由（服务端门禁必填并审计）。 */
+  debtBypassReason?: string
+  /** 急诊抢救/口头医嘱理由（服务端门禁必填并审计）。 */
+  emergencyReason?: string
 }
 
 export interface OrderItem {
@@ -120,6 +124,15 @@ export function verifyOrder(
 ): Promise<Order> {
   // comment 为过敏交叉警告（中/轻度）的确认理由；重度硬拦截传了也不放行。
   return apiPost<Order>(`/orders/${orderId}/verify`, { version, comment }, idempotencyKey)
+}
+
+export function recordSkinTest(
+  orderId: string,
+  itemId: string,
+  result: 'NEGATIVE' | 'POSITIVE',
+  idempotencyKey: string,
+): Promise<Order> {
+  return apiPost<Order>(`/orders/${orderId}/items/${itemId}/skin-test`, { result }, idempotencyKey)
 }
 
 export function rejectOrder(orderId: string, reason: string, version: number, idempotencyKey: string): Promise<Order> {

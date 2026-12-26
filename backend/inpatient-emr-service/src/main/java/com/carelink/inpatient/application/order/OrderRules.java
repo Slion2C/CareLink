@@ -68,7 +68,7 @@ final class OrderRules {
         if (instant == null || nodeToken == null || nodeToken.length() != 6) {
             throw new IllegalArgumentException("医嘱号缺少统一的时间或节点标识");
         }
-        String raw = "ORD" + LocalDate.ofInstant(instant, SHANGHAI).format(DAY)
+        String raw = "YZ" + LocalDate.ofInstant(instant, SHANGHAI).format(DAY)
                 + nodeToken + String.format("%06d", Math.floorMod(sequence, 1_000_000));
         if (raw.length() > 32) {
             throw new IllegalStateException("医嘱号超过 32 位");

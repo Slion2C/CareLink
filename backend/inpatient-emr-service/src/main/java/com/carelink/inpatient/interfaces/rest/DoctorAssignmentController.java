@@ -2,6 +2,7 @@ package com.carelink.inpatient.interfaces.rest;
 
 import com.carelink.inpatient.application.doctor.DoctorAssignmentService;
 import com.carelink.inpatient.application.doctor.DoctorModels.DoctorAssignment;
+import com.carelink.inpatient.application.doctor.DoctorModels.DoctorAssignmentRejectRequest;
 import com.carelink.inpatient.application.doctor.DoctorModels.DoctorAssignmentRequest;
 import com.carelink.inpatient.application.doctor.DoctorModels.DoctorRecommendation;
 import com.carelink.inpatient.application.doctor.DoctorModels.DoctorRecommendationRequest;
@@ -55,6 +56,26 @@ public class DoctorAssignmentController {
             @RequestBody(required = false) VersionedActionRequest command
     ) {
         return ApiResponse.ok(doctors.accept(assignmentId, idempotencyKey, command), TraceContext.currentTraceId());
+    }
+
+    /** D-13 主任确认待生效分配。 */
+    @PostMapping("/doctor-assignments/{assignmentId}/confirm")
+    public ApiResponse<DoctorAssignment> confirm(
+            @PathVariable String assignmentId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) VersionedActionRequest command
+    ) {
+        return ApiResponse.ok(doctors.confirm(assignmentId, idempotencyKey, command), TraceContext.currentTraceId());
+    }
+
+    /** D-13 被分配医生拒接（原因必填，留痕后重新分配）。 */
+    @PostMapping("/doctor-assignments/{assignmentId}/reject")
+    public ApiResponse<DoctorAssignment> reject(
+            @PathVariable String assignmentId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) DoctorAssignmentRejectRequest command
+    ) {
+        return ApiResponse.ok(doctors.reject(assignmentId, idempotencyKey, command), TraceContext.currentTraceId());
     }
 
     @GetMapping("/encounters/{encounterId}/doctor-assignments")

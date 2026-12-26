@@ -1,5 +1,7 @@
 package com.carelink.inpatient.infrastructure.persistence.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -28,8 +30,11 @@ public class EmrRecordEntity extends AuditedEntity {
     private String status;
     private Long currentVersionId;
     private String creationSource;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime signedAt;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Long signedBy;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime archivedAt;
     private String voidReason;
     private String reviewStage;

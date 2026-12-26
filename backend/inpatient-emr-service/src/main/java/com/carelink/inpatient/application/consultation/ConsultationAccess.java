@@ -11,6 +11,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationReco
 import com.carelink.inpatient.infrastructure.persistence.entity.DoctorAssignmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
@@ -30,19 +31,22 @@ public class ConsultationAccess {
     private final InpatientEncounterMapper encounterMapper;
     private final DoctorAssignmentMapper assignmentMapper;
     private final WardMapper wardMapper;
+    private final ConsultationRecordMapper consultationMapper;
 
     public ConsultationAccess(
             OutpatientPort outpatientPort,
             StaffPort staffPort,
             InpatientEncounterMapper encounterMapper,
             DoctorAssignmentMapper assignmentMapper,
-            WardMapper wardMapper
+            WardMapper wardMapper,
+            ConsultationRecordMapper consultationMapper
     ) {
         this.outpatientPort = outpatientPort;
         this.staffPort = staffPort;
         this.encounterMapper = encounterMapper;
         this.assignmentMapper = assignmentMapper;
         this.wardMapper = wardMapper;
+        this.consultationMapper = consultationMapper;
     }
 
     public void assertOutpatientTrackAllowed(AuthenticatedActor actor) {
@@ -51,9 +55,15 @@ public class ConsultationAccess {
     }
 
     public RegistrationSummary requireRegistration(String registrationId) {
+        return requireRegistration(registrationId, knownPatientId(registrationId));
+    }
+
+    /** R035 patientId 必填：优先用调用方已知患者，其次本地问诊记录反查，仍未知才传空（stub 反查）。 */
+    public RegistrationSummary requireRegistration(String registrationId, String patientId) {
         RegistrationSummary summary;
         try {
-            summary = outpatientPort.getRegistrationSummary(registrationId, null);
+            summary = outpatientPort.getRegistrationSummary(registrationId,
+                    patientId == null || patientId.isBlank() ? knownPatientId(registrationId) : patientId);
         } catch (DomainExceptions.ResourceNotFoundException ex) {
             throw ex;
         }
@@ -61,6 +71,20 @@ public class ConsultationAccess {
             throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
         }
         return summary;
+    }
+
+    private String knownPatientId(String registrationId) {
+        try {
+            long regId = Long.parseLong(registrationId.trim());
+            ConsultationRecordEntity row = consultationMapper.selectOne(
+                    new LambdaQueryWrapper<ConsultationRecordEntity>()
+                            .eq(ConsultationRecordEntity::getRegistrationId, regId)
+                            .isNotNull(ConsultationRecordEntity::getPatientId)
+                            .last("LIMIT 1"));
+            return row == null || row.getPatientId() == null ? null : Long.toString(row.getPatientId());
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 
     public void assertRegistrationOpen(RegistrationSummary summary) {
@@ -147,7 +171,8 @@ public class ConsultationAccess {
             if (row.getRegistrationId() == null) {
                 throw new DomainExceptions.StateConflictException("门诊问诊缺少挂号单");
             }
-            RegistrationSummary summary = requireRegistration(Long.toString(row.getRegistrationId()));
+            RegistrationSummary summary = requireRegistration(Long.toString(row.getRegistrationId()),
+                    row.getPatientId() == null ? null : Long.toString(row.getPatientId()));
             assertRegistrationOpen(summary);
             return assertOutpatientDoctor(actor, summary);
         }

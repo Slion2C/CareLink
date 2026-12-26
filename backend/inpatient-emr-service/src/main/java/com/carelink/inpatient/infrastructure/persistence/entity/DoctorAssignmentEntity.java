@@ -22,4 +22,11 @@ public class DoctorAssignmentEntity extends AuditedEntity {
     private Long assignedBy;
     private LocalDateTime assignedAt;
     private LocalDateTime endedAt;
+    /** D-13 主任确认（PENDING→ACTIVE）留痕。 */
+    private Long confirmedBy;
+    private LocalDateTime confirmedAt;
+    /** D-13 被分配医生拒接留痕（状态 REJECTED，重新分配另起一行）。 */
+    private Long rejectedBy;
+    private LocalDateTime rejectedAt;
+    private String rejectReason;
 }

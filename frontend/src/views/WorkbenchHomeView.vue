@@ -4,7 +4,7 @@ import { displayName, fmtDateTime, labelOf, nameWithId } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import { listCriticalValues } from '@/api/clinicalSafety'
 import type { CriticalValueAlert } from '@/api/clinicalSafety'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import QcGatingPanel from '@/components/qc/QcGatingPanel.vue'
 import WorkbenchDashboard from '@/components/WorkbenchDashboard.vue'
@@ -103,6 +103,8 @@ const reissueKey = reactive(emptyWriteKey())
 const recommendKey = reactive(emptyWriteKey())
 const assignKey = reactive(emptyWriteKey())
 const acceptKey = reactive(emptyWriteKey())
+const confirmKey = reactive(emptyWriteKey())
+const rejectKey = reactive(emptyWriteKey())
 
 const roleLabels = computed(() => formatRoleLabels(auth.roles))
 const primaryRoleLabel = computed(() => {
@@ -556,11 +558,55 @@ async function assignDoctor() {
   }
   const key = stableWriteKey(assignKey, { encounterId: row.encounterId, ...payload })
   try {
-    await workbench.assignDoctor(row.encounterId, payload, key)
+    const assigned = await workbench.assignDoctor(row.encounterId, payload, key)
     resetWriteKey(assignKey)
-    ElMessage.success('已分派医生')
+    ElMessage.success(assigned.status === 'PENDING' ? '已分派，待主任确认后生效' : '已分派医生')
   } catch {
     ElMessage.error(workbench.errorMessage.value || '分派失败')
+  }
+}
+
+const canConfirmDoctor = computed(() => auth.roles.includes('CHIEF'))
+const canRejectDoctor = computed(() => auth.roles.some((role) => ['RESIDENT', 'ATTENDING', 'CHIEF'].includes(role)))
+
+async function confirmDoctor(assignmentId: string, version?: number) {
+  const row = workbench.detail.value
+  if (!row) {
+    return
+  }
+  const key = stableWriteKey(confirmKey, { assignmentId, version })
+  try {
+    await workbench.confirmDoctor(assignmentId, row.encounterId, version, key)
+    resetWriteKey(confirmKey)
+    ElMessage.success('医生分配已确认生效')
+  } catch {
+    ElMessage.error(workbench.errorMessage.value || '确认失败')
+  }
+}
+
+async function rejectDoctor(assignmentId: string, version?: number) {
+  const row = workbench.detail.value
+  if (!row) {
+    return
+  }
+  let reason: string
+  try {
+    const result = await ElMessageBox.prompt('请填写拒接原因（必填，将留痕）', '拒接医生分配', {
+      confirmButtonText: '确认拒接',
+      cancelButtonText: '取消',
+      inputValidator: (value: string) => (value?.trim() ? true : '拒接原因不能为空'),
+    })
+    reason = result.value.trim()
+  } catch {
+    return
+  }
+  const key = stableWriteKey(rejectKey, { assignmentId, version, reason })
+  try {
+    await workbench.rejectDoctor(assignmentId, row.encounterId, reason, version, key)
+    resetWriteKey(rejectKey)
+    ElMessage.success('已拒接该分配，可重新分配')
+  } catch {
+    ElMessage.error(workbench.errorMessage.value || '拒接失败')
   }
 }
 
@@ -983,7 +1029,8 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                 >
                   <span>
                     <strong>{{ item.doctorName || '医生' }}</strong>
-                    <small>{{ labelOf(item.role) }} · {{ labelOf(item.status) }}</small>
+                    <small>{{ labelOf(item.role) }} · {{ item.status === 'PENDING' ? '待主任确认' : labelOf(item.status) }}</small>
+                    <small v-if="item.rejectReason">拒接原因：{{ item.rejectReason }}</small>
                   </span>
                   <el-button
                     v-if="canAcceptDoctor && item.status === 'ACTIVE'"
@@ -994,6 +1041,24 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                     :disabled="workbench.saving.value"
                     @click="acceptDoctor(item.assignmentId, item.version)"
                   >接诊</el-button>
+                  <el-button
+                    v-if="canConfirmDoctor && item.status === 'PENDING'"
+                    link
+                    type="primary"
+                    size="small"
+                    :loading="workbench.saving.value"
+                    :disabled="workbench.saving.value"
+                    @click="confirmDoctor(item.assignmentId, item.version)"
+                  >确认生效</el-button>
+                  <el-button
+                    v-if="canRejectDoctor && item.status === 'PENDING'"
+                    link
+                    type="danger"
+                    size="small"
+                    :loading="workbench.saving.value"
+                    :disabled="workbench.saving.value"
+                    @click="rejectDoctor(item.assignmentId, item.version)"
+                  >拒接</el-button>
                 </div>
               </div>
               <div v-else class="detail-empty">暂未分派医生团队</div>

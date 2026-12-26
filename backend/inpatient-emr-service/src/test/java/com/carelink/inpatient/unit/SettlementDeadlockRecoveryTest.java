@@ -143,7 +143,7 @@ class SettlementDeadlockRecoveryTest {
         discharge = new InpatientDischargeEntity();
         discharge.setId(10L);
         discharge.setEncounterId(1L);
-        discharge.setStatus("PLANNED");
+        discharge.setStatus("SUMMARY_PENDING");
         discharge.setSettlementStatus("UNSETTLED");
         discharge.setVersion(0);
         when(dischargeMapper.selectOne(any())).thenReturn(discharge);
@@ -214,7 +214,7 @@ class SettlementDeadlockRecoveryTest {
         assertThat(row.getStatus()).isEqualTo("UNBILLED");
         assertThat(row.getSettlementNo()).isNull();
         assertThat(discharge.getSettlementNo()).isNull();
-        assertThat(discharge.getStatus()).isEqualTo("PLANNED");
+        assertThat(discharge.getStatus()).isEqualTo("SUMMARY_PENDING");
         verify(billingPort, never()).createPayOrder(any(), anyString());
     }
 
@@ -239,7 +239,7 @@ class SettlementDeadlockRecoveryTest {
         assertThat(row.getSettlementNo()).isNull();
         assertThat(row.getSubmittedAt()).isNull();
         assertThat(row.getPayOrderNo()).isNull();
-        assertThat(discharge.getStatus()).isEqualTo("PLANNED");
+        assertThat(discharge.getStatus()).isEqualTo("SUMMARY_PENDING");
         assertThat(discharge.getSettlementStatus()).isEqualTo("UNSETTLED");
         assertThat(discharge.getSettlementNo()).isNull();
         assertThat(discharge.getSettlementAmount()).isNull();

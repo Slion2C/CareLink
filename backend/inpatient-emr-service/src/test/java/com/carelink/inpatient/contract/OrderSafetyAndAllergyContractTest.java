@@ -29,7 +29,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * AGY T3A 模块 D 医疗与财务安全红线契约红灯测试（严禁 Grok 删改断言）：
- * 验证 HAS_ALLERGY 命中拦截、UNKNOWN 过敏拦截非抢救药品医嘱、急抢救 debtBypassFlag 放行且正常记账、COM-13 失败绝不伪装无过敏。
+ * 验证 HAS_ALLERGY 命中拦截、UNKNOWN 过敏拦截药品医嘱（D-01/D-15：提交预检拦截，
+ * UNKNOWN 永不因欠费绕过放行，debtBypassFlag 自报无欠费事实/未授权拒绝）、COM-13 失败绝不伪装无过敏。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -137,72 +138,76 @@ class OrderSafetyAndAllergyContractTest {
                                 """.formatted(debtBypass, debtBypass, tag, drugName)))
                 .andExpect(status().isCreated())
                 .andReturn();
-        String orderId = objectMapper.readTree(createRes.getResponse().getContentAsString()).path("data").path("orderId").asText();
-
-        mockMvc.perform(post("/api/inpatient/v1/orders/" + orderId + "/submit")
-                        .header("Authorization", doctor)
-                        .header("Idempotency-Key", "idem-ds-osub-" + tag)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"version\": 0}"))
-                .andExpect(status().isOk());
-        return orderId;
+        return objectMapper.readTree(createRes.getResponse().getContentAsString()).path("data").path("orderId").asText();
     }
 
     @Test
-    @DisplayName("COM-13 过敏硬拦截与急抢救放行正常记账：青霉素命中 409/50005、UNKNOWN 非抢救 409/50005、UNKNOWN 急抢救放行并记账、COM-13 故障 503/50010")
-    void allergyBlockEmergencyBypassWithChargeAndServiceFailure() throws Exception {
+    @DisplayName("COM-13 过敏硬拦截：青霉素命中提交预检 409/50005、UNKNOWN 提交预检 409/50005、UNKNOWN 欠费自报不放行、COM-13 故障 424/50010")
+    void allergyBlockAtSubmitAndDebtClaimNeverBypassesUnknown() throws Exception {
         String admin = tokenFor("9001", RoleCode.ADMIN);
         String doctor = tokenFor("2001", RoleCode.RESIDENT);
         String headNurse = tokenFor("2010", RoleCode.HEAD_NURSE);
         String nurse = tokenFor("2011", RoleCode.NURSE);
 
-        // 1. 青霉素过敏患者（10005）开具“注射用青霉素钠” -> D-07 校对硬拦截 409 / 50005
+        // 1. 青霉素过敏患者（10005）开具“注射用青霉素钠” -> D-15 提交预检硬拦截 409 / 50005
         String encAllergy = setupEncounter(admin, doctor, headNurse, "10005", "ALG");
         String penOrderId = createAndSubmitDrugOrder(doctor, encAllergy, "注射用青霉素钠", false, "PEN");
-        mockMvc.perform(post("/api/inpatient/v1/orders/" + penOrderId + "/verify")
-                        .header("Authorization", nurse)
-                        .header("Idempotency-Key", "idem-ds-ver-pen")
+        mockMvc.perform(post("/api/inpatient/v1/orders/" + penOrderId + "/submit")
+                        .header("Authorization", doctor)
+                        .header("Idempotency-Key", "idem-ds-sub-pen")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"version\": 1}"))
+                        .content("{\"version\": 0}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
 
-        // 2. UNKNOWN 过敏患者（10002）普通药品医嘱 -> D-07 硬拦截 409 / 50005（禁止冒充无过敏）
+        // 2. UNKNOWN 过敏患者（10002）普通药品医嘱 -> D-15 提交预检硬拦截 409 / 50005（禁止冒充无过敏）
         String encUnknown = setupEncounter(admin, doctor, headNurse, "10002", "UNK");
         String regDrugId = createAndSubmitDrugOrder(doctor, encUnknown, "头孢曲松钠", false, "UNKREG");
-        mockMvc.perform(post("/api/inpatient/v1/orders/" + regDrugId + "/verify")
-                        .header("Authorization", nurse)
-                        .header("Idempotency-Key", "idem-ds-ver-unkreg")
+        mockMvc.perform(post("/api/inpatient/v1/orders/" + regDrugId + "/submit")
+                        .header("Authorization", doctor)
+                        .header("Idempotency-Key", "idem-ds-sub-unkreg")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"version\": 1}"))
+                        .content("{\"version\": 0}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
 
-        // 3. UNKNOWN 过敏患者（10002）急抢救医嘱 debtBypassFlag=true -> 放行 ACTIVE 且必须正常记账（不免单）
-        String rescueDrugId = createAndSubmitDrugOrder(doctor, encUnknown, "肾上腺素注射液", true, "RESCUE");
-        mockMvc.perform(post("/api/inpatient/v1/orders/" + rescueDrugId + "/verify")
-                        .header("Authorization", nurse)
-                        .header("Idempotency-Key", "idem-ds-ver-rescue")
+        // 3. UNKNOWN 患者自报 debtBypassFlag/isVerbal（无欠费事实、住院医师未授权、无理由）
+        //    -> 服务端判定拒绝开立，UNKNOWN 永不因欠费绕过放行。
+        mockMvc.perform(post("/api/inpatient/v1/encounters/" + encUnknown + "/orders")
+                        .header("Authorization", doctor)
+                        .header("Idempotency-Key", "idem-ds-ord-rescue")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"version\": 1}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status", is("ACTIVE")))
-                .andExpect(jsonPath("$.data.debtBypassFlag", is(true)));
-
-        Integer rescueCharges = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM inpatient_charge_item WHERE encounter_id = ? AND status = 'UNBILLED'",
-                Integer.class, Long.parseLong(encUnknown)
-        );
-        assertThat(rescueCharges).isGreaterThanOrEqualTo(1);
+                        .content("""
+                                {
+                                  "orderType": "STAT",
+                                  "startTime": "2026-12-20T02:30:00Z",
+                                  "source": "MANUAL",
+                                  "debtBypassFlag": true,
+                                  "isVerbal": true,
+                                  "items": [
+                                    {
+                                      "itemType": "DRUG",
+                                      "itemCode": "DRUG-RESCUE",
+                                      "itemName": "肾上腺素注射液",
+                                      "quantity": 1.000,
+                                      "unit": "支",
+                                      "unitPrice": 88.00,
+                                      "highRisk": false
+                                    }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
 
         // 4. COM-13 过敏服务异常患者（10004）开药品医嘱 -> 禁止冒充无过敏，返回 424 / 50010
         String encFail = setupEncounter(admin, doctor, headNurse, "10004", "FAIL");
         String failDrugId = createAndSubmitDrugOrder(doctor, encFail, "阿莫西林胶囊", false, "FAIL");
-        mockMvc.perform(post("/api/inpatient/v1/orders/" + failDrugId + "/verify")
-                        .header("Authorization", nurse)
-                        .header("Idempotency-Key", "idem-ds-ver-fail")
+        mockMvc.perform(post("/api/inpatient/v1/orders/" + failDrugId + "/submit")
+                        .header("Authorization", doctor)
+                        .header("Idempotency-Key", "idem-ds-sub-fail")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"version\": 1}"))
+                        .content("{\"version\": 0}"))
                 .andExpect(status().isFailedDependency())
                 .andExpect(jsonPath("$.code", is(ErrorCode.EXTERNAL_DEPENDENCY_UNAVAILABLE.getCode())));
     }

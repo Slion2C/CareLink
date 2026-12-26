@@ -65,7 +65,21 @@ const {
 } = useDischarge()
 
 const initiateOpen = ref(false)
-const initiateForm = reactive({ plannedDischargeDate: '', reason: '' })
+const initiateForm = reactive({
+  plannedDischargeDate: '', reason: '', dischargeType: 'IMPROVED',
+  followUpOwner: '', followUpPhone: '', consentDocRef: '',
+})
+const DISCHARGE_TYPE_OPTIONS = [
+  { value: 'IMPROVED', label: '好转出院' },
+  { value: 'WITH_MEDS', label: '带药出院' },
+  { value: 'PENDING_LAB', label: '未回结果随访' },
+  { value: 'AGAINST_ADVICE', label: '自动离院' },
+  { value: 'TRANSFER', label: '转院' },
+  { value: 'DEATH', label: '死亡' },
+]
+function dischargeTypeLabel(type: string | null | undefined) {
+  return DISCHARGE_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? labelOf(type)
+}
 const completeOpen = ref(false)
 const completeNote = ref('')
 const cancelOpen = ref(false)
@@ -160,6 +174,7 @@ const STATUS_LABEL: Record<string, string> = {
   PRE_ADMISSION: '预住院',
   DISCHARGED: '已出院',
   PLANNED: '已计划',
+  SUMMARY_PENDING: '待出院小结',
   SETTLEMENT_PENDING: '待结算',
   COMPLETED: '已完成',
   CANCELLED: '已取消',
@@ -189,7 +204,7 @@ function statusTone(status: string | null | undefined): 'success' | 'warning' | 
   if (['COMPLETED', 'SETTLED', 'PAID', 'REFUNDED', 'VOID', 'IN_HOSPITAL', 'DISCHARGED'].includes(status)) {
     return 'success'
   }
-  if (['SETTLEMENT_PENDING', 'SETTLING', 'SUBMITTED', 'PLANNED', 'UNSETTLED', 'UNBILLED', 'PENDING_PAYMENT', 'PENDING_DISCHARGE'].includes(status)) {
+  if (['SETTLEMENT_PENDING', 'SUMMARY_PENDING', 'SETTLING', 'SUBMITTED', 'PLANNED', 'UNSETTLED', 'UNBILLED', 'PENDING_PAYMENT', 'PENDING_DISCHARGE'].includes(status)) {
     return 'warning'
   }
   if (status === 'REFUND_PENDING' || status === 'CANCELLED') {
@@ -219,13 +234,34 @@ async function doRefreshCurrent() {
 function openInitiate() {
   initiateForm.plannedDischargeDate = todayText()
   initiateForm.reason = ''
+  initiateForm.dischargeType = 'IMPROVED'
+  initiateForm.followUpOwner = ''
+  initiateForm.followUpPhone = ''
+  initiateForm.consentDocRef = ''
   initiateOpen.value = true
 }
 
 async function submitInitiate() {
+  const type = initiateForm.dischargeType
+  if (type === 'PENDING_LAB' && (!initiateForm.followUpOwner.trim() || !initiateForm.followUpPhone.trim())) {
+    ElMessage.warning('未回结果出院必须填写随访责任人与联系电话')
+    return
+  }
+  if (type === 'AGAINST_ADVICE' && !initiateForm.consentDocRef.trim()) {
+    ElMessage.warning('自动离院必须填写告知书签字引用')
+    return
+  }
+  if (['DEATH', 'TRANSFER', 'AGAINST_ADVICE'].includes(type) && !initiateForm.reason.trim()) {
+    ElMessage.warning('该出院类型必须填写发起原因')
+    return
+  }
   const result = await initiate({
     plannedDischargeDate: initiateForm.plannedDischargeDate || null,
     reason: initiateForm.reason,
+    dischargeType: type as never,
+    followUpOwner: initiateForm.followUpOwner,
+    followUpPhone: initiateForm.followUpPhone,
+    consentDocRef: initiateForm.consentDocRef,
   })
   if (result) {
     initiateOpen.value = false
@@ -593,7 +629,7 @@ const { wardLabel, loadWardNames } = useWardNames()
             <el-tag :type="statusTone(discharge.status)" size="small">{{ statusLabel(discharge.status) }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="计划出院日期">{{ discharge.plannedDischargeDate ?? '—' }}</el-descriptions-item>
-          <el-descriptions-item label="出院类型">{{ labelOf(discharge.dischargeType) }}</el-descriptions-item>
+          <el-descriptions-item label="出院类型">{{ dischargeTypeLabel(discharge.dischargeType) }}</el-descriptions-item>
           <el-descriptions-item label="发起人/时间">住院医师 · {{ fmtDateTime(discharge.initiatedAt) }}</el-descriptions-item>
           <el-descriptions-item label="结算批次号">{{ discharge.settlementNo ?? '—' }}</el-descriptions-item>
           <el-descriptions-item label="缴费单号">{{ discharge.payOrderNo ?? '—' }}</el-descriptions-item>
@@ -794,9 +830,26 @@ const { wardLabel, loadWardNames } = useWardNames()
             style="width: 100%"
           />
         </el-form-item>
-        <el-form-item label="发起原因">
-          <el-input v-model="initiateForm.reason" type="textarea" :rows="3" maxlength="500" show-word-limit />
+        <el-form-item label="出院类型">
+          <el-select v-model="initiateForm.dischargeType" style="width: 100%">
+            <el-option v-for="o in DISCHARGE_TYPE_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
         </el-form-item>
+        <el-form-item v-if="initiateForm.dischargeType === 'PENDING_LAB'" label="随访责任人">
+          <el-input v-model="initiateForm.followUpOwner" maxlength="64" placeholder="未回结果随访责任人（必填）" />
+        </el-form-item>
+        <el-form-item v-if="initiateForm.dischargeType === 'PENDING_LAB'" label="随访电话">
+          <el-input v-model="initiateForm.followUpPhone" maxlength="32" placeholder="随访联系电话（必填）" />
+        </el-form-item>
+        <el-form-item v-if="initiateForm.dischargeType === 'AGAINST_ADVICE'" label="告知书签字">
+          <el-input v-model="initiateForm.consentDocRef" maxlength="128" placeholder="自动离院告知书签字引用（必填）" />
+        </el-form-item>
+        <el-form-item label="发起原因">
+          <el-input v-model="initiateForm.reason" type="textarea" :rows="3" maxlength="500" show-word-limit
+            :placeholder="['DEATH', 'TRANSFER', 'AGAINST_ADVICE'].includes(initiateForm.dischargeType) ? '该类型必须填写原因' : '出院评估/说明'" />
+        </el-form-item>
+        <el-alert type="info" :closable="false" show-icon
+          title="发起后自动停长期医嘱并生成出院护理任务，患者转为待出院状态" />
       </el-form>
       <template #footer>
         <el-button @click="initiateOpen = false">取消</el-button>

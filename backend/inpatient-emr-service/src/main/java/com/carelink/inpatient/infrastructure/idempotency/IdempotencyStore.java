@@ -6,13 +6,9 @@ import java.util.Optional;
 /**
  * 幂等结果存储。键空间是 (actor, operation, key)。
  *
- * <p>当前契约只覆盖单 JVM：{@link InMemoryIdempotencyStore} 把快照放在进程内 Map，
- * 同一三元组的互斥由 {@link IdempotencyGuard} 的固定分段锁完成。这个实现不能跨实例共享。
- *
- * <p>演进到 Redis 时，find 再 save 不能再分成两次往返。要先原子占位：{@code reserve}
- * 用 SET key NX PX 写入 requestHash 与 PENDING；业务成功后再 {@code complete} 写入结果。
- * 也可以把“比较 requestHash、拒绝同键异体、返回已完成结果”收成一段 Lua。
- * 非原子的 GET 再 SET 在多实例下仍会双执行。
+ * <p>生产实现 {@link DbIdempotencyStore} 把快照落库（V15，24h 过期清理），
+ * 进程内内存层作快路径；同一三元组的互斥由 {@link IdempotencyGuard} 的分段锁完成，
+ * 跨实例同键并发由 DB 唯一键兜底。
  */
 public interface IdempotencyStore {
 

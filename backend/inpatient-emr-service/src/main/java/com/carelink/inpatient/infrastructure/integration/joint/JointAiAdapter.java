@@ -13,7 +13,12 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Component;
+import io.netty.channel.ChannelOption;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.netty.http.client.HttpClient;
+
+import java.time.Duration;
 import reactor.core.publisher.Flux;
 
 import java.util.UUID;
@@ -45,9 +50,11 @@ public class JointAiAdapter implements AiPort {
             ObjectMapper objectMapper,
             @Value("${carelink.ai-base-url}") String aiBaseUrl,
             @Value("${carelink.integration.internal-service-id:}") String serviceId,
-            @Value("${carelink.integration.internal-service-secret:}") String serviceSecret
+            @Value("${carelink.integration.internal-service-secret:}") String serviceSecret,
+            @Value("${carelink.integration.ai.connect-timeout-ms:2000}") long connectTimeoutMs,
+            @Value("${carelink.integration.ai.response-timeout-ms:120000}") long responseTimeoutMs
     ) {
-        this(ai, objectMapper, WebClient.builder().baseUrl(aiBaseUrl).build(), serviceId, serviceSecret);
+        this(ai, objectMapper, webClient(aiBaseUrl, connectTimeoutMs, responseTimeoutMs), serviceId, serviceSecret);
     }
 
     public JointAiAdapter(
@@ -105,6 +112,17 @@ public class JointAiAdapter implements AiPort {
             }
             throw ex;
         }
+    }
+
+    /** AI WebClient 显式连接/响应超时：流式响应上限默认 120s，可经配置调整。 */
+    private static WebClient webClient(String baseUrl, long connectTimeoutMs, long responseTimeoutMs) {
+        HttpClient httpClient = HttpClient.create()
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) Math.max(100, connectTimeoutMs))
+                .responseTimeout(Duration.ofMillis(Math.max(1000, responseTimeoutMs)));
+        return WebClient.builder()
+                .baseUrl(baseUrl)
+                .clientConnector(new ReactorClientHttpConnector(httpClient))
+                .build();
     }
 
     private static String newRequestId() {

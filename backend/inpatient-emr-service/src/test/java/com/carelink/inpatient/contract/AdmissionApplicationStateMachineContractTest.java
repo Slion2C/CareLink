@@ -142,7 +142,7 @@ class AdmissionApplicationStateMachineContractTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code", is(200)))
                 .andExpect(jsonPath("$.data.applicationId", is(appId)))
-                .andExpect(jsonPath("$.data.status", is("ACCEPTED")))
+                .andExpect(jsonPath("$.data.status", is("WAIT_BED")))
                 .andExpect(jsonPath("$.data.inpatientNo", startsWith("IP")))
                 .andExpect(jsonPath("$.data.encounterStatus", is("PRE_ADMISSION")))
                 .andReturn();

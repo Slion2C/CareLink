@@ -176,7 +176,7 @@ describe('Personal Agent EMR draft confirm & navigation completion UX contract',
     expect(postSpy).toHaveBeenCalledWith('/ai/assistant/action/confirm', {
       token: 'tok-emr-draft-1',
       reason: '患者自诉症状明显好转，继续观察。',
-    })
+    }, expect.stringMatching(/^asst[0-9a-z]+$/))
     expect(bindings.pendingAction.value?.navigateTo).toBe('/emr?encounterId=E1&recordId=R99')
     expect(bindings.pendingAction.value?.label).toBe('打开刚创建的病历草稿')
     unmount()

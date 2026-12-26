@@ -244,6 +244,7 @@ public class EmrCommandService {
             EmrRecordEntity record = requireRecord(id);
             WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
             assertEditable(record);
+            assertAuthorOrResponsible(actor, record);
             EmrRecordVersionEntity latest = requireCurrent(record);
             if (!Objects.equals(latest.getVersionNo(), command.baseVersionNo())) {
                 throw versionConflict();
@@ -253,6 +254,7 @@ public class EmrCommandService {
                 EmrRecordEntity fresh = requireRecord(id);
                 WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 assertEditable(fresh);
+                assertAuthorOrResponsible(actor, fresh);
                 EmrRecordVersionEntity freshLatest = requireCurrent(fresh);
                 if (!Objects.equals(freshLatest.getVersionNo(), command.baseVersionNo())) {
                     throw versionConflict();
@@ -288,6 +290,7 @@ public class EmrCommandService {
             EmrRecordEntity record = requireRecord(id);
             WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
             assertAmendable(record);
+            assertAuthorOrResponsible(actor, record);
             EmrRecordVersionEntity latest = requireCurrent(record);
             if (!Objects.equals(latest.getVersionNo(), command.baseVersionNo())) {
                 throw versionConflict();
@@ -299,6 +302,7 @@ public class EmrCommandService {
                 EmrRecordEntity fresh = requireRecord(id);
                 WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 assertAmendable(fresh);
+                assertAuthorOrResponsible(actor, fresh);
                 EmrRecordVersionEntity freshLatest = requireCurrent(fresh);
                 if (!Objects.equals(freshLatest.getVersionNo(), command.baseVersionNo())) {
                     throw versionConflict();
@@ -332,6 +336,7 @@ public class EmrCommandService {
             if (!EmrRules.DRAFT.equals(record.getStatus())) {
                 throw new DomainExceptions.StateConflictException("只有草稿可以提交审签");
             }
+            assertAuthorOrResponsible(actor, record);
             EmrRules.requireVersion(record.getVersion(), command.version());
             return write(() -> {
                 flush();
@@ -340,6 +345,7 @@ public class EmrCommandService {
                 if (!EmrRules.DRAFT.equals(fresh.getStatus())) {
                     throw new DomainExceptions.StateConflictException("只有草稿可以提交审签");
                 }
+                assertAuthorOrResponsible(actor, fresh);
                 EmrRules.requireVersion(fresh.getVersion(), command.version());
                 fresh.setStatus(EmrRules.PENDING_SIGN);
                 fresh.setReviewStage(EmrRules.ATTENDING_REVIEW);
@@ -348,6 +354,51 @@ public class EmrCommandService {
                 return saved(id);
             });
         });
+    }
+
+    /**
+     * D-05 作者撤回审签：PENDING_SIGN 病历锁定编辑，仅作者本人可撤回为草稿后修改；
+     * 他人（含责任主治）不能撤回，也不能在待签状态直接保存改动待签内容。
+     */
+    public EmrRecord withdrawReview(String recordId, String idempotencyKey, VersionedActionRequest command) {
+        AuthenticatedActor actor = requireWriter();
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("请求体不能为空");
+        }
+        long id = EmrRules.parseId(recordId, "病历编号");
+        if (command.version() == null) {
+            throw new DomainExceptions.ValidationException("version 不能为空");
+        }
+        return idempotencyGuard.execute(actor.userId(), "F-14W:" + id, idempotencyKey, canonical(command), () -> {
+            flush();
+            EmrRecordEntity record = requireRecord(id);
+            WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
+            assertWithdrawable(actor, record);
+            EmrRules.requireVersion(record.getVersion(), command.version());
+            return write(() -> {
+                flush();
+                EmrRecordEntity fresh = requireRecord(id);
+                WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
+                assertWithdrawable(actor, fresh);
+                EmrRules.requireVersion(fresh.getVersion(), command.version());
+                fresh.setStatus(EmrRules.DRAFT);
+                fresh.setReviewStage(EmrRules.RESIDENT_DRAFT);
+                fresh.setUpdatedBy(EmrRules.actorId(actor));
+                touch(fresh);
+                return saved(id);
+            });
+        });
+    }
+
+    private void assertWithdrawable(AuthenticatedActor actor, EmrRecordEntity record) {
+        if (!EmrRules.PENDING_SIGN.equals(record.getStatus())) {
+            throw new DomainExceptions.StateConflictException("只有待审签病历可以撤回");
+        }
+        StaffPort.DoctorBrief doctor = requireDoctor(actor, record.getDepartmentId());
+        long doctorId = EmrRules.parseId(doctor.doctorId(), "医生编号");
+        if (!Objects.equals(record.getAuthorDoctorId(), doctorId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("只有病历作者本人可以撤回审签");
+        }
     }
 
     public SignResult sign(String recordId, String idempotencyKey, SignEmrRequest command) {
@@ -413,6 +464,7 @@ public class EmrCommandService {
                 freshVersion.setVersionStatus(EmrRules.SIGNED);
                 PersistenceFailures.update(() -> versionMapper.updateById(freshVersion), "病历版本冲突");
                 fresh.setStatus(EmrRules.SIGNED);
+                fresh.setQcStatus(EmrRules.qcStatus(EmrRules.SIGNED, fresh.getDueAt(), signedAt));
                 fresh.setReviewStage(EmrRules.SIGNED);
                 fresh.setSignedAt(signedAt);
                 fresh.setSignedBy(doctorId);
@@ -462,9 +514,28 @@ public class EmrCommandService {
                     archive.setUpdatedBy(EmrRules.actorId(actor));
                     PersistenceFailures.update(() -> archiveMapper.updateById(archive), "归档状态冲突");
                 }
-                if (EmrRules.SIGNED.equals(fresh.getStatus()) || EmrRules.ARCHIVED.equals(fresh.getStatus())) {
-                    fresh.setStatus(EmrRules.DRAFT);
+                // D-14 版本行置 SUPERSEDED + 签名失效同步：当前版本不再是有效签署版本，
+                // VALID 签名全部 REVOKED，修订产生新版本后重新签名/归档。
+                if (fresh.getCurrentVersionId() != null) {
+                    EmrRecordVersionEntity current = versionMapper.selectById(fresh.getCurrentVersionId());
+                    if (current != null && !"SUPERSEDED".equals(current.getVersionStatus())) {
+                        current.setVersionStatus("SUPERSEDED");
+                        PersistenceFailures.update(() -> versionMapper.updateById(current), "病历版本冲突");
+                    }
                 }
+                for (EmrSignatureEntity signature : signatureMapper.selectList(
+                        new LambdaQueryWrapper<EmrSignatureEntity>()
+                                .eq(EmrSignatureEntity::getRecordId, id)
+                                .eq(EmrSignatureEntity::getStatus, "VALID"))) {
+                    signature.setStatus("REVOKED");
+                    PersistenceFailures.update(() -> signatureMapper.updateById(signature), "签名状态冲突");
+                }
+                fresh.setStatus(EmrRules.DRAFT);
+                fresh.setSignedAt(null);
+                fresh.setSignedBy(null);
+                fresh.setArchivedAt(null);
+                fresh.setQcStatus(EmrRules.qcStatus(EmrRules.DRAFT, fresh.getDueAt(),
+                        LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC)));
                 fresh.setReviewStage(EmrRules.RETURNED_QC);
                 fresh.setQcReturnReason(reason);
                 fresh.setUpdatedBy(EmrRules.actorId(actor));
@@ -495,6 +566,10 @@ public class EmrCommandService {
             }
             EmrRecordEntity record = requireRecord(conflict.getRecordId());
             WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
+            if (command.applySuggestedFix()) {
+                assertEditable(record);
+                assertAuthorOrResponsible(actor, record);
+            }
             EmrRules.requireVersion(record.getVersion(), command.version());
             StaffPort.DoctorBrief doctor = requireDoctor(actor, record.getDepartmentId());
             long doctorId = EmrRules.parseId(doctor.doctorId(), "医生编号");
@@ -513,6 +588,10 @@ public class EmrCommandService {
                 }
                 EmrRecordEntity fresh = requireRecord(freshConflict.getRecordId());
                 WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
+                if (command.applySuggestedFix()) {
+                    assertEditable(fresh);
+                    assertAuthorOrResponsible(actor, fresh);
+                }
                 EmrRules.requireVersion(fresh.getVersion(), command.version());
                 if (command.applySuggestedFix()) {
                     EmrRecordVersionEntity current = requireCurrent(fresh);
@@ -687,12 +766,45 @@ public class EmrCommandService {
         if (terminal(record.getStatus())) {
             throw new DomainExceptions.StateConflictException("已签名、归档或作废的病历不能原地保存，请走修订");
         }
+        // D-05：PENDING_SIGN 锁定编辑（质控退回 RETURNED_QC 除外），
+        // 作者须先撤回审签回到草稿才能改，避免待签内容被悄悄替换。
+        if (EmrRules.PENDING_SIGN.equals(record.getStatus())
+                && !EmrRules.RETURNED_QC.equals(record.getReviewStage())) {
+            throw new DomainExceptions.StateConflictException(
+                    "病历已提交审签并锁定编辑，作者撤回审签后才能修改");
+        }
         boolean editable = EmrRules.DRAFT.equals(record.getStatus())
-                || EmrRules.PENDING_SIGN.equals(record.getStatus())
                 || EmrRules.RETURNED_QC.equals(record.getReviewStage());
         if (!editable) {
             throw new DomainExceptions.StateConflictException("当前病历状态不能保存草稿");
         }
+    }
+
+    /**
+     * D-05 保存作者/责任关系校验：作者本人可保存；住院病历的责任医生
+     * （encounter 主治/住院医师）及同科室主治/主任可保存；门诊病历仅接诊作者本人。
+     * 无关医生即使同有书写角色也不能改他人病历。
+     */
+    private void assertAuthorOrResponsible(AuthenticatedActor actor, EmrRecordEntity record) {
+        StaffPort.DoctorBrief doctor = requireDoctor(actor, record.getDepartmentId());
+        long doctorId = EmrRules.parseId(doctor.doctorId(), "医生编号");
+        if (Objects.equals(record.getAuthorDoctorId(), doctorId)) {
+            return;
+        }
+        if (EmrRules.INPATIENT.equals(record.getEmrCategory()) && record.getEncounterId() != null) {
+            InpatientEncounterEntity encounter = encounterMapper.selectById(record.getEncounterId());
+            if (encounter != null
+                    && (Objects.equals(encounter.getAttendingDoctorId(), doctorId)
+                            || Objects.equals(encounter.getResidentDoctorId(), doctorId))) {
+                return;
+            }
+            if ((actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF))
+                    && EmrPatientScope.doctorCanAccess(actor, doctorId, encounter, staffPort)) {
+                return;
+            }
+        }
+        throw new DomainExceptions.AccessDeniedForResourceException(
+                "只有病历作者本人或责任医生可以保存该病历");
     }
 
     private void assertAmendable(EmrRecordEntity record) {
@@ -708,11 +820,12 @@ public class EmrCommandService {
     }
 
     private void assertReturnable(EmrRecordEntity record, String expectedStatus) {
-        if (EmrRules.VOID.equals(record.getStatus())) {
-            throw new DomainExceptions.StateConflictException("已作废病历不能质控退回");
-        }
         if (expectedStatus != null && !expectedStatus.isBlank() && !expectedStatus.equals(record.getStatus())) {
             throw new DomainExceptions.StateConflictException("病历状态已变化");
+        }
+        // D-14 质控退回限定已签/已归档：草稿/待审签走撤回或驳回，不走质控退回。
+        if (!EmrRules.SIGNED.equals(record.getStatus()) && !EmrRules.ARCHIVED.equals(record.getStatus())) {
+            throw new DomainExceptions.StateConflictException("只有已签名或已归档病历可以质控退回");
         }
     }
 

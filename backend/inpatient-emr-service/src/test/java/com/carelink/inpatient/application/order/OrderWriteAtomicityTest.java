@@ -10,6 +10,8 @@ import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
@@ -59,6 +61,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OrderWriteAtomicityTest {
 
     @Autowired private MockMvc mockMvc;
+    @Autowired private WardMapper wardMapper;
+    @Autowired private DoctorAssignmentMapper doctorAssignmentMapper;
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -289,7 +293,9 @@ class OrderWriteAtomicityTest {
                 sqlSession,
                 clock,
                 com.carelink.inpatient.application.discharge.InsuranceSplitService.withDefaults(),
-                transactionManager
+                transactionManager,
+                wardMapper,
+                doctorAssignmentMapper
         );
     }
 

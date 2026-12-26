@@ -141,7 +141,7 @@ class DischargeReviewFixesTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())))
                 .andExpect(jsonPath("$.message", containsString("缴费单号")));
-        assertThat(encounterStatus(ctx.encounterId())).isEqualTo("IN_HOSPITAL");
+        assertThat(encounterStatus(ctx.encounterId())).isEqualTo("PENDING_DISCHARGE"); // D-11 发起后待出院
         verify(billingPort, never()).queryPayOrder(anyString());
     }
 
@@ -164,7 +164,7 @@ class DischargeReviewFixesTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())))
                 .andExpect(jsonPath("$.message", containsString("已提交")));
-        assertThat(encounterStatus(ctx.encounterId())).isEqualTo("IN_HOSPITAL");
+        assertThat(encounterStatus(ctx.encounterId())).isEqualTo("PENDING_DISCHARGE"); // D-11 发起后待出院
         assertThat(countCharges(ctx.encounterId(), "SUBMITTED")).isEqualTo(1L);
     }
 
@@ -259,6 +259,7 @@ class DischargeReviewFixesTest {
         assertThat(dischargeColumn(dischargeId, "status")).isEqualTo("SETTLEMENT_PENDING");
         assertThat(dischargeColumn(dischargeId, "pay_order_no")).isNull();
 
+        closeEncounter(ctx);
         String tag2 = tag();
         Admitted raced = admit(tag2);
         insertCharge(raced.encounterId(), "UNBILLED", null, "80.00");
@@ -328,7 +329,7 @@ class DischargeReviewFixesTest {
                         .content("{\"reason\":\"" + "长".repeat(501) + "\",\"version\":0}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code", is(ErrorCode.INVALID_PARAMETER.getCode())));
-        assertThat(dischargeColumnByEncounter(ctx.encounterId(), "status")).isEqualTo("PLANNED");
+        assertThat(dischargeColumnByEncounter(ctx.encounterId(), "status")).isEqualTo("SUMMARY_PENDING");
     }
 
     @Test
@@ -545,7 +546,7 @@ class DischargeReviewFixesTest {
                         .content(initiateBody))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.dischargeId", is(dischargeId)))
-                .andExpect(jsonPath("$.data.status", is("PLANNED")));
+                .andExpect(jsonPath("$.data.status", is("SUMMARY_PENDING")));
         mockMvc.perform(post("/api/inpatient/v1/encounters/" + ctx.encounterId() + "/charges/generate")
                         .header("Authorization", resident)
                         .header("Idempotency-Key", "idem-r3-gen-" + tag)
@@ -630,6 +631,7 @@ class DischargeReviewFixesTest {
                 .andExpect(jsonPath("$.message", containsString("合计")));
         verify(billingPort, never()).createPayOrder(any(), anyString());
 
+        closeEncounter(ctx);
         String tagNull = tag();
         Admitted missing = admit(tagNull);
         String residentNull = token("2001", RoleCode.RESIDENT, missing.wardCode());
@@ -646,6 +648,7 @@ class DischargeReviewFixesTest {
         assertThat(dischargeColumnByEncounter(missing.encounterId(), "pay_order_no")).isNull();
 
         Mockito.reset(billingPort);
+        closeEncounter(missing);
         String tagBlank = tag();
         Admitted blank = admit(tagBlank);
         String residentBlank = token("2001", RoleCode.RESIDENT, blank.wardCode());
@@ -662,6 +665,7 @@ class DischargeReviewFixesTest {
                 .andExpect(jsonPath("$.code", is(ErrorCode.EXTERNAL_DEPENDENCY_UNAVAILABLE.getCode())));
 
         Mockito.reset(billingPort);
+        closeEncounter(blank);
         String tagQuery = tag();
         Admitted queried = admit(tagQuery);
         String residentQuery = token("2001", RoleCode.RESIDENT, queried.wardCode());
@@ -675,6 +679,7 @@ class DischargeReviewFixesTest {
                 .andExpect(jsonPath("$.code", is(ErrorCode.EXTERNAL_DEPENDENCY_UNAVAILABLE.getCode())));
 
         Mockito.reset(billingPort);
+        closeEncounter(queried);
         String tagStaff = tag();
         Admitted staffDown = admit(tagStaff);
         String residentStaff = token("2001", RoleCode.RESIDENT, staffDown.wardCode());
@@ -715,7 +720,7 @@ class DischargeReviewFixesTest {
                             .header("Authorization", token))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.dischargeId", is(dischargeId)))
-                    .andExpect(jsonPath("$.data.status", is("PLANNED")));
+                    .andExpect(jsonPath("$.data.status", is("SUMMARY_PENDING")));
         }
 
         String admin = token("9001", RoleCode.ADMIN, ctx.wardCode());
@@ -734,7 +739,7 @@ class DischargeReviewFixesTest {
                         .header("Authorization", resident))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code", is(ErrorCode.NOT_FOUND.getCode())));
-        assertThat(dischargeColumn(dischargeId, "status")).isEqualTo("PLANNED");
+        assertThat(dischargeColumn(dischargeId, "status")).isEqualTo("SUMMARY_PENDING");
     }
 
     @Test
@@ -756,7 +761,7 @@ class DischargeReviewFixesTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"出院前退床\",\"version\":" + ((Number) col(assignment, "version")).intValue() + "}"))
                 .andExpect(status().isOk());
-        assertThat(encounterStatus(ctx.encounterId())).isEqualTo("IN_HOSPITAL");
+        assertThat(encounterStatus(ctx.encounterId())).isEqualTo("PENDING_DISCHARGE"); // D-11 发起后待出院
 
         mockMvc.perform(post("/api/inpatient/v1/discharges/" + dischargeId + "/complete")
                         .header("Authorization", headNurse)
@@ -837,7 +842,7 @@ class DischargeReviewFixesTest {
             assertThat(encounterStatus(ctx.encounterId())).isEqualTo("DISCHARGED");
             assertThat(dischargeColumn(dischargeId, "status")).isEqualTo("COMPLETED");
         } else {
-            assertThat(encounterStatus(ctx.encounterId())).isEqualTo("IN_HOSPITAL");
+            assertThat(encounterStatus(ctx.encounterId())).isEqualTo("PENDING_DISCHARGE"); // D-11 发起后待出院
             assertThat(dischargeColumn(dischargeId, "status")).isNotEqualTo("COMPLETED");
         }
     }
@@ -861,6 +866,12 @@ class DischargeReviewFixesTest {
         return jdbcTemplate.queryForObject(
                 "SELECT " + column + " FROM bed_assignment WHERE encounter_id = ?",
                 String.class, Long.parseLong(encounterId));
+    }
+
+    /** 同一患者多场景建住院：上一场景断言完成后置 DISCHARGED，避免重复收住院拦截挡住下一场景建数据。 */
+    private void closeEncounter(Admitted ctx) {
+        jdbcTemplate.update("UPDATE inpatient_encounter SET status = 'DISCHARGED' WHERE id = ?",
+                Long.parseLong(ctx.encounterId()));
     }
 
     private void rejectRefund(BillingPort.RefundView view) throws Exception {
@@ -895,6 +906,7 @@ class DischargeReviewFixesTest {
                         .content("{}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message", containsString("退款处理中")));
+        closeEncounter(ctx);
     }
 
     private String submitPayer(Admitted ctx, String resident, String tag, String payer, String key) throws Exception {

@@ -219,8 +219,19 @@ final class OrderViews {
             java.time.OffsetDateTime startTime,
             Integer debtBypassFlag,
             Integer isVerbal,
-            boolean dryRun
+            boolean dryRun,
+            String bypassReason
     ) {
+        PreparedOrder(String orderType, String source, Long relatedIntentId,
+                      java.time.OffsetDateTime startTime, Integer debtBypassFlag,
+                      Integer isVerbal, boolean dryRun) {
+            this(orderType, source, relatedIntentId, startTime, debtBypassFlag, isVerbal, dryRun, null);
+        }
+
+        PreparedOrder withGates(int debtBypass, int verbal, String reason) {
+            return new PreparedOrder(orderType, source, relatedIntentId, startTime,
+                    debtBypass, verbal, dryRun, reason);
+        }
     }
 
     record PreparedItem(
@@ -261,9 +272,17 @@ final class OrderViews {
                     duration = 1;
                 }
             }
-            boolean skin = Boolean.TRUE.equals(input.skinTestRequired());
+            // D-03：高危/皮试以服务端药品目录派生为下限，客户端只能加严不能降级
+            // （自报 false 不能绕过目录高危/皮试标记；自报 true 的额外谨慎保留）。
+            String itemType = OrderRules.oneOf(input.itemType(), OrderRules.ITEM_TYPES, "项目类型");
+            OrderDrugCatalog.Derived catalog = OrderDrugCatalog.derive(
+                    itemType, input.itemCode(), input.itemName());
+            OrderDrugCatalog.Derived derived = new OrderDrugCatalog.Derived(
+                    catalog.highRisk() || Boolean.TRUE.equals(input.highRisk()),
+                    catalog.skinTestRequired() || Boolean.TRUE.equals(input.skinTestRequired()));
+            boolean skin = derived.skinTestRequired();
             return new PreparedItem(
-                    OrderRules.oneOf(input.itemType(), OrderRules.ITEM_TYPES, "项目类型"),
+                    itemType,
                     OrderRules.limit(input.itemCode(), 64, "项目编码", true),
                     OrderRules.limit(input.itemName(), 255, "项目名称", true),
                     OrderRules.optionalId(input.externalItemId(), "共享域项目编号"),
@@ -278,8 +297,8 @@ final class OrderViews {
                     OrderRules.limit(input.routeCode(), 32, "给药途径", false),
                     duration,
                     detailJson,
-                    OrderRules.flag(input.highRisk()),
-                    OrderRules.flag(input.skinTestRequired()),
+                    derived.highRisk() ? 1 : 0,
+                    skin ? 1 : 0,
                     skin ? "PENDING" : null,
                     detail,
                     slots

@@ -122,7 +122,7 @@ public class HandoverService {
         List<InpatientEncounterEntity> encounters = encounterMapper.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getWardId, wardKey)
-                        .eq(InpatientEncounterEntity::getStatus, "IN_HOSPITAL")
+                        .in(InpatientEncounterEntity::getStatus, "IN_HOSPITAL", "PENDING_DISCHARGE")
                         .orderByAsc(InpatientEncounterEntity::getId));
         OffsetDateTime generatedAt = OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
         if (encounters.isEmpty()) {
@@ -228,40 +228,26 @@ public class HandoverService {
                             null
                     )
             );
+            // D-07：SBAR 过敏结论统一经 AllergyStatusText.conclude 三态判定，
+            // 未知状态码按未知待核实呈现，绝不透出英文状态码。
+            AllergyStatusText.Conclusion conclusion = AllergyStatusText.conclude(
+                    profile == null ? null : profile.allergyStatus(),
+                    profile == null || profile.items() == null ? java.util.List.of()
+                            : profile.items().stream()
+                                    .filter(java.util.Objects::nonNull)
+                                    .map(item -> new AllergyStatusText.Item(item.allergenName(), item.status()))
+                                    .toList());
+            allergyStatus = conclusion.statusCode();
             String pending = profile == null ? "" : pendingDetail(profile.items());
-            if (profile == null || profile.allergyStatus() == null || profile.allergyStatus().isBlank()
-                    || "UNKNOWN".equals(profile.allergyStatus())) {
-                allergyStatus = "UNKNOWN";
-                allergyText = pending.isEmpty() ? "过敏史未知" : "过敏史未知（待核：" + pending + "）";
-            } else if ("HAS_ALLERGY".equals(profile.allergyStatus())) {
-                String confirmed = confirmedDetail(profile.items());
-                if (confirmed.isEmpty()) {
-                    if (!pending.isEmpty()) {
-                        allergyStatus = "UNKNOWN";
-                        allergyText = "过敏史未知（待核：" + pending + "）";
-                    } else {
-                        allergyStatus = "HAS_ALLERGY";
-                        allergyText = "有过敏史（明细未返回）";
-                    }
-                } else {
-                    allergyStatus = "HAS_ALLERGY";
-                    String detail = allergyDetail(profile);
-                    allergyText = detail.isEmpty() ? "有过敏史（明细未返回）" : "有过敏史：" + detail;
+            allergyText = switch (conclusion.state()) {
+                case VERIFIED_HAS_ALLERGY -> {
+                    String detail = profile == null ? "" : allergyDetail(profile);
+                    yield detail.isEmpty() ? "有过敏史（明细未返回）" : "有过敏史：" + detail;
                 }
-            } else if ("NONE_KNOWN".equals(profile.allergyStatus())) {
-                if (!pending.isEmpty()) {
-                    allergyStatus = "UNKNOWN";
-                    allergyText = "过敏史未知（待核：" + pending + "）";
-                } else {
-                    allergyStatus = "NONE_KNOWN";
-                    allergyText = "无已知过敏";
-                }
-            } else {
-                allergyStatus = profile.allergyStatus();
-                allergyText = pending.isEmpty()
-                        ? "过敏史状态：" + profile.allergyStatus()
-                        : "过敏史状态：" + profile.allergyStatus() + "（待核：" + pending + "）";
-            }
+                case VERIFIED_NO_ALLERGY -> "无已知过敏";
+                case UNKNOWN_PENDING -> pending.isEmpty()
+                        ? "过敏史未知" : "过敏史未知（待核：" + pending + "）";
+            };
         } catch (RuntimeException ex) {
             allergyStatus = "FETCH_FAILED";
             allergyText = "过敏史未获取";

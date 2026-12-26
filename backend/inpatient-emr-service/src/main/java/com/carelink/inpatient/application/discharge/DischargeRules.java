@@ -32,9 +32,19 @@ public final class DischargeRules {
     public static final String COMPLETED = "COMPLETED";
     public static final String CANCELLED = "CANCELLED";
     public static final String IN_HOSPITAL = "IN_HOSPITAL";
+    public static final String PENDING_DISCHARGE = "PENDING_DISCHARGE";
     public static final String DISCHARGED = "DISCHARGED";
+    public static final String SUMMARY_PENDING = "SUMMARY_PENDING";
+    /** D-08 出院类型（v1.1 契约）：好转/带药/未回结果随访/自动离院/转院/死亡。 */
+    public static final java.util.Set<String> DISCHARGE_TYPES = java.util.Set.of(
+            "IMPROVED", "WITH_MEDS", "PENDING_LAB", "AGAINST_ADVICE", "TRANSFER", "DEATH");
 
     private DischargeRules() {
+    }
+
+    /** D-11 待出院仍在院：费用生成/调整/结算提交在 PENDING_DISCHARGE 下继续办理。 */
+    public static boolean inHospital(String status) {
+        return IN_HOSPITAL.equals(status) || PENDING_DISCHARGE.equals(status);
     }
 
     public static String bedChargeKey(long encounterId, LocalDate date) {
@@ -105,6 +115,53 @@ public final class DischargeRules {
         BigDecimal expected = unitPrice.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
         if (amount.compareTo(expected) != 0) {
             throw new DomainExceptions.ValidationException("金额必须等于单价乘数量并四舍五入到分");
+        }
+    }
+
+    /** D-08 出院类型规范化：空缺省 IMPROVED，非法值拒绝（不再硬编码好转）。 */
+    public static String dischargeType(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "IMPROVED";
+        }
+        String type = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!DISCHARGE_TYPES.contains(type)) {
+            throw new DomainExceptions.ValidationException(
+                    "出院类型不合法，只能为 IMPROVED/WITH_MEDS/PENDING_LAB/AGAINST_ADVICE/TRANSFER/DEATH");
+        }
+        return type;
+    }
+
+    /**
+     * D-08 按出院类型门禁（发起与完成时同口径复检）：
+     * PENDING_LAB 未回结果随访须责任人+电话；AGAINST_ADVICE 自动离院须告知书签字引用；
+     * DEATH/TRANSFER/AGAINST_ADVICE 须填写原因。IMPROVED/WITH_MEDS 无额外门禁。
+     */
+    public static void requireDischargeTypeGate(
+            String dischargeType, String reason, String followUpOwner, String followUpPhone, String consentDocRef) {
+        String type = dischargeType(dischargeType);
+        if ("PENDING_LAB".equals(type)) {
+            if (followUpOwner == null || followUpOwner.isBlank()) {
+                throw new DomainExceptions.ValidationException("未回结果出院必须填写随访责任人");
+            }
+            if (followUpPhone == null || followUpPhone.isBlank()) {
+                throw new DomainExceptions.ValidationException("未回结果出院必须填写随访联系电话");
+            }
+            if (followUpOwner.trim().length() > 64 || followUpPhone.trim().length() > 32) {
+                throw new DomainExceptions.ValidationException("随访责任人或联系电话长度超出上限");
+            }
+        }
+        if ("AGAINST_ADVICE".equals(type)
+                && (consentDocRef == null || consentDocRef.isBlank())) {
+            throw new DomainExceptions.ValidationException("自动离院必须提供告知书签字引用（consentDocRef）");
+        }
+        if (consentDocRef != null && consentDocRef.trim().length() > 128) {
+            throw new DomainExceptions.ValidationException("告知书签字引用长度不能超过 128");
+        }
+        if (("DEATH".equals(type) || "TRANSFER".equals(type) || "AGAINST_ADVICE".equals(type))
+                && (reason == null || reason.isBlank())) {
+            throw new DomainExceptions.ValidationException(
+                    ("DEATH".equals(type) ? "死亡" : "TRANSFER".equals(type) ? "转院" : "自动离院")
+                            + "出院必须填写原因");
         }
     }
 

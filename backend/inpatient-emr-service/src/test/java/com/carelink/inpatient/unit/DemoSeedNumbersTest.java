@@ -26,9 +26,9 @@ class DemoSeedNumbersTest {
         assertThat(DemoSeedNumbers.inpatientNo(4))
                 .isEqualTo("IP-" + today.format(DAY) + "-1004");
         assertThat(DemoSeedNumbers.orderNo(3))
-                .isEqualTo("ORD-" + today.format(DAY) + "-1003");
+                .isEqualTo("YZ-" + today.format(DAY) + "-1003");
         assertThat(DemoSeedNumbers.orderNo(5))
-                .isEqualTo("ORD-" + today.minusDays(2).format(DAY) + "-1005");
+                .isEqualTo("YZ-" + today.minusDays(2).format(DAY) + "-1005");
         assertThat(DemoSeedNumbers.applicationNo(8))
                 .isEqualTo("ZYSQ-" + today.minusDays(4).format(DAY) + "-1008");
         assertThat(DemoSeedNumbers.criticalAlertNo(4))

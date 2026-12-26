@@ -42,8 +42,16 @@ public final class DoctorModels {
             String doctorId,
             String role,
             String recommendationId,
-            Integer workloadSnapshot
+            Integer workloadSnapshot,
+            String reason
     ) {
+        public DoctorAssignmentRequest(String doctorId, String role, String recommendationId, Integer workloadSnapshot) {
+            this(doctorId, role, recommendationId, workloadSnapshot, null);
+        }
+    }
+
+    /** D-13 拒接：原因必填。 */
+    public record DoctorAssignmentRejectRequest(String reason, Long version) {
     }
 
     public record DoctorAssignment(
@@ -57,7 +65,14 @@ public final class DoctorModels {
             String assignedBy,
             OffsetDateTime assignedAt,
             OffsetDateTime endedAt,
-            int version
+            int version,
+            // D-13 主任确认/拒接留痕（追加字段）
+            String reason,
+            String confirmedBy,
+            OffsetDateTime confirmedAt,
+            String rejectedBy,
+            OffsetDateTime rejectedAt,
+            String rejectReason
     ) {
     }
 

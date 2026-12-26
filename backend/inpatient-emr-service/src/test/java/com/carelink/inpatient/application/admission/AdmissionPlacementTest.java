@@ -159,7 +159,7 @@ class AdmissionPlacementTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"preferredBedId\": \"94001\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status", is("ACCEPTED")));
+                .andExpect(jsonPath("$.data.status", is("WAIT_BED")));
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT ward_id FROM inpatient_encounter WHERE application_id = ?", Long.class, appId))
                 .isEqualTo(92001L);

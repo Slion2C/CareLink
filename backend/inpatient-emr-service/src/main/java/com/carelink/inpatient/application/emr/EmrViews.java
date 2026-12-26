@@ -44,7 +44,7 @@ final class EmrViews {
                 entity.getReviewStage(),
                 entity.getDueRule(),
                 utc(entity.getDueAt()),
-                entity.getQcStatus(),
+                EmrRules.qcStatus(entity.getStatus(), entity.getDueAt(), LocalDateTime.now(java.time.ZoneOffset.UTC)),
                 entity.getQcReturnReason(),
                 qcRevisionNotice,
                 EmrRules.text(entity.getCurrentVersionId()),

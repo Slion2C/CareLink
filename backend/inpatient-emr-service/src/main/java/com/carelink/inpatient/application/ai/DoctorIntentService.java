@@ -285,7 +285,7 @@ public class DoctorIntentService {
         String orderType = String.valueOf(action.parameters().getOrDefault("orderType", "STAT"));
         InpatientOrderEntity order = new InpatientOrderEntity();
         order.setVersion(0);
-        order.setOrderNo("AI" + IdWorker.getIdStr());
+        order.setOrderNo("YZ" + IdWorker.getIdStr());
         order.setEncounterId(encounter.getId());
         order.setDoctorId(doctorId);
         order.setOrderType(orderType);

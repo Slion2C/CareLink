@@ -148,6 +148,8 @@ export async function apiStream(
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
+        [REQUEST_ID_HEADER]: createRequestId(),
+        [IDEMPOTENCY_HEADER]: resolveIdempotencyKey(),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(body),

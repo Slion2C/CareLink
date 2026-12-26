@@ -6,3 +6,5 @@ carelink:
     demo-auth-enabled: true
   seed:
     enabled: true
+  integration:
+    ai-tool-enabled: true

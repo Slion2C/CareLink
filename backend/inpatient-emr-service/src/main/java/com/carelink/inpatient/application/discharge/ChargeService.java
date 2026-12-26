@@ -150,12 +150,12 @@ public class ChargeService {
         assertWard(actor, encounter);
         // 服务任务已跳过/取消的费用先作废退费再展示，避免已退服务仍显示待缴。
         // 已出院患者只读查看结算明细：查询不得再同步改账。
-        if (DischargeRules.IN_HOSPITAL.equals(encounter.getStatus())) {
+        if (DischargeRules.inHospital(encounter.getStatus())) {
             transactionTemplate.executeWithoutResult(
                     tx -> syncServiceTaskRefunds(encounter.getId(), actorIdOrNull(actor)));
         }
         int safePage = Math.max(page, 1);
-        int safeSize = size < 1 ? 50 : Math.min(size, 200);
+        int safeSize = size < 1 ? 50 : Math.min(size, 100);
         // 费用按计费日期降序（最新在前）：分页第一页即最新费用，
         // 不再升序截断把 >200 条时的最新费用挡在第一页之外。
         LambdaQueryWrapper<InpatientChargeItemEntity> query = new LambdaQueryWrapper<InpatientChargeItemEntity>()
@@ -202,7 +202,7 @@ public class ChargeService {
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
         assertWard(actor, encounter);
         // 已出院患者只读查看账户汇总：查询不得再同步改账。
-        if (DischargeRules.IN_HOSPITAL.equals(encounter.getStatus())) {
+        if (DischargeRules.inHospital(encounter.getStatus())) {
             transactionTemplate.executeWithoutResult(
                     tx -> syncServiceTaskRefunds(encounter.getId(), actorIdOrNull(actor)));
         }
@@ -287,7 +287,7 @@ public class ChargeService {
             lockWard(preview.getWardId());
         }
         InpatientEncounterEntity encounter = lockEncounter(encounterId);
-        if (!DischargeRules.IN_HOSPITAL.equals(encounter.getStatus())) {
+        if (!DischargeRules.inHospital(encounter.getStatus())) {
             throw new DomainExceptions.StateConflictException("只有在院患者可以生成日费");
         }
         syncServiceTaskRefunds(encounterId, actorIdOrNull(actor));
@@ -539,7 +539,7 @@ public class ChargeService {
             lockWard(preview.getWardId());
         }
         InpatientEncounterEntity encounter = lockEncounter(encounterId);
-        if (!DischargeRules.IN_HOSPITAL.equals(encounter.getStatus())) {
+        if (!DischargeRules.inHospital(encounter.getStatus())) {
             throw new DomainExceptions.StateConflictException("只有在院患者可以提交结算");
         }
         InpatientDischargeEntity discharge = lockDischarge(encounterId);
@@ -742,7 +742,8 @@ public class ChargeService {
                 discharge.setSettlementAmount(null);
                 discharge.setSettledAt(null);
                 discharge.setSettlementStatus(DischargeRules.UNSETTLED);
-                discharge.setStatus(DischargeRules.PLANNED);
+                // D-11 结算建单回退回小结准备态（状态机 SUMMARY_PENDING），不再回 PLANNED。
+                discharge.setStatus(DischargeRules.SUMMARY_PENDING);
                 discharge.setUpdatedBy(actorId);
                 touch(discharge);
             });
@@ -771,7 +772,7 @@ public class ChargeService {
 
     /** 已出院患者结算明细只读：调整/作废在服务端拒绝，不只靠前端隐藏入口。 */
     private void requireChargeMutable(InpatientEncounterEntity encounter, String action) {
-        if (!DischargeRules.IN_HOSPITAL.equals(encounter.getStatus())) {
+        if (!DischargeRules.inHospital(encounter.getStatus())) {
             throw new DomainExceptions.StateConflictException(
                     "患者已出院，结算明细只读，不能" + action + "费用");
         }
@@ -1034,7 +1035,7 @@ public class ChargeService {
 
     private InpatientEncounterEntity requireInHospital(String encounterId) {
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
-        if (!DischargeRules.IN_HOSPITAL.equals(encounter.getStatus())) {
+        if (!DischargeRules.inHospital(encounter.getStatus())) {
             throw new DomainExceptions.StateConflictException("只有在院患者可以办理费用");
         }
         return encounter;

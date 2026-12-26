@@ -40,6 +40,35 @@ public final class ClinicalAccess {
         throw new DomainExceptions.AccessDeniedForResourceException("无权访问该患者的住院数据");
     }
 
+    /**
+     * D-02 护士/护士长病区数据范围（写操作）：与既有读范围（assertCanRead）一致，
+     * 目标病区命中其 wardIds（病区 ID 或编码任一）或病区所属科室与 actor 科室一致时放行；
+     * 未配置病区范围（空集）不拦截，避免破坏未下发范围的演示/联调账号。主任/管理员/质控不受此限。
+     */
+    public static void assertNurseWardScope(
+            AuthenticatedActor actor, Long wardId, String wardCode, Long wardDepartmentId) {
+        if (actor == null) {
+            throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
+        }
+        boolean nurse = actor.hasRole(RoleCode.NURSE) || actor.hasRole(RoleCode.HEAD_NURSE);
+        if (!nurse || actor.hasRole(RoleCode.CHIEF)
+                || actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+            return;
+        }
+        if (actor.wardIds() == null || actor.wardIds().isEmpty() || wardId == null) {
+            return;
+        }
+        if (actor.canAccessWard(Long.toString(wardId))
+                || (wardCode != null && actor.canAccessWard(wardCode))) {
+            return;
+        }
+        if (wardDepartmentId != null && actor.departmentId() != null
+                && Long.toString(wardDepartmentId).equals(actor.departmentId().trim())) {
+            return;
+        }
+        throw new DomainExceptions.AccessDeniedForResourceException("无权操作该病区的数据");
+    }
+
     public static boolean outpatient(EmrRecordEntity record) {
         return record.getEncounterId() == null || EmrRules.OUTPATIENT.equals(record.getEmrCategory());
     }

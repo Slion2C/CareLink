@@ -453,7 +453,7 @@ class AdmissionPlacementRecommendationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"attendingDoctorId\":\"3003\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status", is("ACCEPTED")))
+                .andExpect(jsonPath("$.data.status", is("WAIT_BED")))
                 .andExpect(jsonPath("$.data.encounterStatus", is("PRE_ADMISSION")))
                 .andExpect(jsonPath("$.data.attendingDoctorId", is("3003")))
                 .andExpect(jsonPath("$.data.doctorAssignmentId", notNullValue()))

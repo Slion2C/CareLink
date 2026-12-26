@@ -168,6 +168,16 @@ public class EmrController {
         return ok(commands.submitReview(recordId, idempotencyKey, command));
     }
 
+    /** D-05 作者撤回审签：PENDING_SIGN 锁定编辑，撤回草稿后才能修改。 */
+    @PostMapping("/emr-records/{recordId}/withdraw-review")
+    public ApiResponse<EmrRecord> withdrawReview(
+            @PathVariable String recordId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) VersionedActionRequest command
+    ) {
+        return ok(commands.withdrawReview(recordId, idempotencyKey, command));
+    }
+
     @PostMapping("/emr-records/{recordId}/sign")
     public ApiResponse<SignResult> sign(
             @PathVariable String recordId,

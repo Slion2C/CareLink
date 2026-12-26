@@ -96,7 +96,7 @@ class DoctorAssignmentRegressionTest {
         List<String> fields = new ArrayList<>();
         data.fieldNames().forEachRemaining(fields::add);
         assertThat(fields).contains("assignmentId", "doctorId", "doctorName", "role", "status", "source", "version")
-                .doesNotContain("recommendationId", "workloadSnapshot", "reason");
+                .doesNotContain("recommendationId", "workloadSnapshot");
         assertThat(data.path("doctorName").asText()).isEqualTo("张志强");
         assertThat(data.path("version").isIntegralNumber()).isTrue();
         assertThat(data.path("version").asInt()).isZero();
@@ -189,7 +189,8 @@ class DoctorAssignmentRegressionTest {
     }
 
     private void assign(long encounterId, String doctorId, String role, String key) {
-        runAs("2010", RoleCode.HEAD_NURSE, () -> doctorAssignmentService.assign(
+        // D-13 主任本人分配直接生效；护士长分配为 PENDING 待主任确认（另有批次B覆盖）
+        runAs("2004", RoleCode.CHIEF, () -> doctorAssignmentService.assign(
                 Long.toString(encounterId),
                 key,
                 new DoctorAssignmentRequest(doctorId, role, null, null)

@@ -18,6 +18,8 @@ import com.carelink.inpatient.infrastructure.integration.port.BillingPort.Refund
 import com.carelink.inpatient.infrastructure.integration.port.BillingPort.RefundView;
 import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.OrderExecutionPlanEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
@@ -26,6 +28,8 @@ import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncount
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPlanMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
@@ -39,6 +43,7 @@ import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.session.SqlSession;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -49,8 +54,11 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 @Service
 public class DischargeService {
@@ -70,7 +78,53 @@ public class DischargeService {
     private final SqlSession sqlSession;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private final OrderExecutionPlanMapper planMapper;
+    private final ExecutionTaskMapper taskMapper;
 
+    /** D-10 出院护理任务标题（plan_id 为空，靠标题识别取消/去重）。 */
+    private static final List<String> DISCHARGE_TASK_TITLES = List.of(
+            "出院宣教", "出院护理交接与物品清点", "出院带药与复诊提醒核对");
+
+    @Autowired
+    public DischargeService(
+            InpatientEncounterMapper encounterMapper,
+            InpatientDischargeMapper dischargeMapper,
+            InpatientChargeItemMapper chargeMapper,
+            InpatientOrderMapper orderMapper,
+            EmrRecordMapper emrRecordMapper,
+            WardMapper wardMapper,
+            BedMapper bedMapper,
+            BedAssignmentMapper assignmentMapper,
+            BillingPort billingPort,
+            InsuranceSplitService insuranceSplit,
+            IdempotencyGuard idempotencyGuard,
+            ObjectMapper objectMapper,
+            SqlSession sqlSession,
+            Clock clock,
+            PlatformTransactionManager transactionManager,
+            OrderExecutionPlanMapper planMapper,
+            ExecutionTaskMapper taskMapper
+    ) {
+        this.encounterMapper = encounterMapper;
+        this.dischargeMapper = dischargeMapper;
+        this.chargeMapper = chargeMapper;
+        this.orderMapper = orderMapper;
+        this.emrRecordMapper = emrRecordMapper;
+        this.wardMapper = wardMapper;
+        this.bedMapper = bedMapper;
+        this.assignmentMapper = assignmentMapper;
+        this.billingPort = billingPort;
+        this.insuranceSplit = insuranceSplit;
+        this.idempotencyGuard = idempotencyGuard;
+        this.objectMapper = objectMapper;
+        this.sqlSession = sqlSession;
+        this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.planMapper = planMapper;
+        this.taskMapper = taskMapper;
+    }
+
+    /** 兼容既有单元测试直接构造（无计划/任务 mapper 时跳过停嘱计划取消与出院任务生成）。 */
     public DischargeService(
             InpatientEncounterMapper encounterMapper,
             InpatientDischargeMapper dischargeMapper,
@@ -88,26 +142,17 @@ public class DischargeService {
             Clock clock,
             PlatformTransactionManager transactionManager
     ) {
-        this.encounterMapper = encounterMapper;
-        this.dischargeMapper = dischargeMapper;
-        this.chargeMapper = chargeMapper;
-        this.orderMapper = orderMapper;
-        this.emrRecordMapper = emrRecordMapper;
-        this.wardMapper = wardMapper;
-        this.bedMapper = bedMapper;
-        this.assignmentMapper = assignmentMapper;
-        this.billingPort = billingPort;
-        this.insuranceSplit = insuranceSplit;
-        this.idempotencyGuard = idempotencyGuard;
-        this.objectMapper = objectMapper;
-        this.sqlSession = sqlSession;
-        this.clock = clock;
-        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this(encounterMapper, dischargeMapper, chargeMapper, orderMapper, emrRecordMapper,
+                wardMapper, bedMapper, assignmentMapper, billingPort, insuranceSplit,
+                idempotencyGuard, objectMapper, sqlSession, clock, transactionManager, null, null);
     }
 
     public DischargeProcess initiate(String encounterId, String idempotencyKey, InitiateDischargeRequest request) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
         InitiateDischargeRequest body = request == null ? new InitiateDischargeRequest(null, null) : request;
+        // D-08 按出院类型门禁（发起前校验，非法类型/缺随访/缺告知书/缺原因直接拒绝）。
+        DischargeRules.requireDischargeTypeGate(body.dischargeType(), body.reason(),
+                body.followUpOwner(), body.followUpPhone(), body.consentDocRef());
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
         assertWard(actor, encounter);
         return idempotencyGuard.execute(actor.userId(), "discharge.initiate", idempotencyKey, json(body), () -> {
@@ -168,6 +213,12 @@ public class DischargeService {
             // 门禁缺项一次性按实际状态列全：未结算、未缴费、小结未签字分别提示，
             // 不再用「零费用尚未结清 / 实付复核未通过」等笼统文案冒充具体缺项。
             List<String> issues = new ArrayList<>();
+            try {
+                DischargeRules.requireDischargeTypeGate(current.getDischargeType(), current.getInitiateReason(),
+                        current.getFollowUpOwner(), current.getFollowUpPhone(), current.getConsentDocRef());
+            } catch (DomainExceptions.ValidationException ex) {
+                issues.add(ex.getMessage());
+            }
             String summaryIssue = summaryGateIssue(current.getEncounterId());
             if (summaryIssue != null) {
                 issues.add(summaryIssue);
@@ -267,28 +318,208 @@ public class DischargeService {
             throw new DomainExceptions.StateConflictException("只有在院患者可以发起出院");
         }
         InpatientDischargeEntity existing = lockDischarge(encounterId);
-        if (existing != null) {
-            throw new DomainExceptions.StateConflictException("该住院已有出院流程");
-        }
         LocalDateTime now = now();
-        InpatientDischargeEntity row = new InpatientDischargeEntity();
-        row.setVersion(0);
-        row.setDischargeNo("DC" + IdWorker.getIdStr());
-        row.setEncounterId(encounterId);
-        row.setStatus(DischargeRules.PLANNED);
+        long actorId = actorId(actor);
+        String dischargeType = DischargeRules.dischargeType(body.dischargeType());
+        InpatientDischargeEntity row;
+        if (existing != null && DischargeRules.CANCELLED.equals(existing.getStatus())) {
+            // D-09 取消后可重新发起：uk_discharge_encounter 唯一键下复用取消行重置，
+            // 上一次取消留痕保留在 last_cancel_*，重开计数 +1，不再死锁。
+            row = existing;
+            if (row.getLastCancelReason() == null) {
+                row.setLastCancelReason(row.getCancelReason());
+            }
+            row.setReopenCount((row.getReopenCount() == null ? 0 : row.getReopenCount()) + 1);
+            row.setDischargeNo("CY" + IdWorker.getIdStr());
+            row.setSettlementNo(null);
+            row.setPayOrderNo(null);
+            row.setPayerUserId(null);
+            row.setSettlementAmount(null);
+            row.setSettledAt(null);
+            row.setCompletedBy(null);
+            row.setCompletedAt(null);
+            row.setDischargeSummaryRecordId(null);
+            row.setJourneySummaryRecordId(null);
+            row.setCancelReason(null);
+            row.setDrgHint(null);
+        } else if (existing != null) {
+            throw new DomainExceptions.StateConflictException("该住院已有出院流程");
+        } else {
+            row = new InpatientDischargeEntity();
+            row.setVersion(0);
+            row.setDischargeNo("CY" + IdWorker.getIdStr());
+            row.setEncounterId(encounterId);
+            row.setReopenCount(0);
+            row.setCreatedBy(actorId);
+        }
+        // D-11 状态机：发起出院即进入出院小结准备 SUMMARY_PENDING
+        //（PLANNED → SUMMARY_PENDING → SETTLEMENT_PENDING → COMPLETED）。
+        row.setStatus(DischargeRules.SUMMARY_PENDING);
         row.setPlannedDischargeDate(body.plannedDischargeDate());
-        row.setInitiatedBy(actorId(actor));
+        row.setInitiatedBy(actorId);
         row.setInitiatedAt(now);
         row.setSettlementStatus(DischargeRules.UNSETTLED);
-        row.setDischargeType("IMPROVED");
+        row.setDischargeType(dischargeType);
+        row.setInitiateReason(trimOrNull(body.reason()));
+        row.setFollowUpOwner(trimOrNull(body.followUpOwner()));
+        row.setFollowUpPhone(trimOrNull(body.followUpPhone()));
+        row.setConsentDocRef(trimOrNull(body.consentDocRef()));
         row.setDebtWarning(0);
-        row.setCreatedBy(actorId(actor));
-        row.setUpdatedBy(actorId(actor));
-        PersistenceFailures.call(() -> {
-            dischargeMapper.insert(row);
-            return null;
-        }, "该住院已有出院流程");
-        return toView(row);
+        row.setUpdatedBy(actorId);
+        if (existing != null) {
+            touch(row);
+        } else {
+            PersistenceFailures.call(() -> {
+                dischargeMapper.insert(row);
+                return null;
+            }, "该住院已有出院流程");
+        }
+        // D-10 发起出院自动停长期医嘱（未执行计划/任务取消、未提交费用作废，与手动停嘱同口径）。
+        stopLongTermOrders(encounterId, actorId, now);
+        // D-11 住院记录 IN_HOSPITAL → PENDING_DISCHARGE（完成出院才 DISCHARGED，取消回 IN_HOSPITAL）。
+        encounter.setStatus(DischargeRules.PENDING_DISCHARGE);
+        encounter.setUpdatedBy(actorId);
+        touch(encounter);
+        // D-10 生成出院护理任务（宣教/交接清点/带药复诊核对），护士站队列可见可执行。
+        createDischargeTasks(encounter, row, actorId, now);
+        return toView(dischargeMapper.selectById(row.getId()));
+    }
+
+    private void stopLongTermOrders(long encounterId, long actorId, LocalDateTime now) {
+        List<InpatientOrderEntity> orders = orderMapper.selectList(new LambdaQueryWrapper<InpatientOrderEntity>()
+                .eq(InpatientOrderEntity::getEncounterId, encounterId)
+                .eq(InpatientOrderEntity::getOrderType, "LONG")
+                .eq(InpatientOrderEntity::getStatus, "ACTIVE")
+                .last("FOR UPDATE"));
+        for (InpatientOrderEntity order : orders) {
+            order.setStatus("STOPPED");
+            order.setStopTime(now);
+            order.setStoppedBy(actorId);
+            order.setStopReason("发起出院自动停长期医嘱");
+            order.setUpdatedBy(actorId);
+            if (orderMapper.updateById(order) != 1) {
+                throw DomainExceptions.ConcurrencyConflictException.versionConflict("医嘱版本已变化");
+            }
+            cancelOpenPlans(order.getId(), actorId);
+        }
+    }
+
+    /** 与 OrderCommandService.cancelOpenPlans 同口径：未开始的计划/任务取消，未提交费用作废。 */
+    private void cancelOpenPlans(long orderId, long actorId) {
+        if (planMapper == null || taskMapper == null) {
+            return;
+        }
+        List<OrderExecutionPlanEntity> plans = planMapper.selectList(
+                new LambdaQueryWrapper<OrderExecutionPlanEntity>()
+                        .eq(OrderExecutionPlanEntity::getOrderId, orderId));
+        if (plans.isEmpty()) {
+            return;
+        }
+        List<Long> planIds = plans.stream().map(OrderExecutionPlanEntity::getId).toList();
+        Map<Long, List<ExecutionTaskEntity>> tasksByPlan = new HashMap<>();
+        for (ExecutionTaskEntity task : taskMapper.selectList(new LambdaQueryWrapper<ExecutionTaskEntity>()
+                .in(ExecutionTaskEntity::getPlanId, planIds))) {
+            tasksByPlan.computeIfAbsent(task.getPlanId(), key -> new ArrayList<>()).add(task);
+        }
+        List<Long> cancelled = new ArrayList<>();
+        for (OrderExecutionPlanEntity plan : plans) {
+            if (!Set.of("PENDING", "TASK_CREATED").contains(plan.getStatus())) {
+                continue;
+            }
+            List<ExecutionTaskEntity> tasks = tasksByPlan.getOrDefault(plan.getId(), List.of());
+            if (!tasks.isEmpty() && tasks.stream().anyMatch(task ->
+                    !Set.of("PENDING", "ASSIGNED", "DELAYED").contains(task.getStatus()))) {
+                continue;
+            }
+            plan.setStatus("CANCELLED");
+            plan.setUpdatedBy(actorId);
+            if (planMapper.updateById(plan) != 1) {
+                throw DomainExceptions.ConcurrencyConflictException.versionConflict("执行计划版本已变化");
+            }
+            cancelled.add(plan.getId());
+            for (ExecutionTaskEntity task : tasks) {
+                task.setStatus("CANCELLED");
+                task.setUpdatedBy(actorId);
+                if (taskMapper.updateById(task) != 1) {
+                    throw DomainExceptions.ConcurrencyConflictException.versionConflict("护理任务版本已变化");
+                }
+            }
+        }
+        if (cancelled.isEmpty()) {
+            return;
+        }
+        for (InpatientChargeItemEntity charge : chargeMapper.selectList(
+                new LambdaQueryWrapper<InpatientChargeItemEntity>()
+                        .eq(InpatientChargeItemEntity::getSourceType, "ORDER_ITEM")
+                        .in(InpatientChargeItemEntity::getSourceId, cancelled))) {
+            if (ChargeVoidPolicy.apply(charge, "发起出院停长期医嘱取消未执行计划，作废该次费用", actorId)
+                    != ChargeVoidPolicy.Outcome.UNCHANGED) {
+                touch(charge);
+            }
+        }
+    }
+
+    private void createDischargeTasks(
+            InpatientEncounterEntity encounter, InpatientDischargeEntity discharge, long actorId, LocalDateTime now) {
+        if (taskMapper == null || encounter.getWardId() == null) {
+            return;
+        }
+        Long open = taskMapper.selectCount(new LambdaQueryWrapper<ExecutionTaskEntity>()
+                .eq(ExecutionTaskEntity::getEncounterId, encounter.getId())
+                .isNull(ExecutionTaskEntity::getPlanId)
+                .in(ExecutionTaskEntity::getTitle, DISCHARGE_TASK_TITLES)
+                .in(ExecutionTaskEntity::getStatus, "PENDING", "ASSIGNED", "IN_PROGRESS", "DELAYED"));
+        if (open != null && open > 0) {
+            return;
+        }
+        String[] types = {"EDUCATION", "NURSING_CARE", "NURSING_CARE"};
+        String[] descriptions = {
+                "出院宣教：用药、饮食活动、复诊时间与异常情况处理告知（出院流程 " + discharge.getDischargeNo() + "）",
+                "出院护理交接与物品清点：管路/皮肤评估、物品与病历资料清点交接（出院流程 " + discharge.getDischargeNo() + "）",
+                "出院带药与复诊提醒核对：带药清单、随访安排核对（出院流程 " + discharge.getDischargeNo() + "）"};
+        for (int i = 0; i < DISCHARGE_TASK_TITLES.size(); i++) {
+            ExecutionTaskEntity task = new ExecutionTaskEntity();
+            task.setVersion(0);
+            task.setEncounterId(encounter.getId());
+            task.setWardId(encounter.getWardId());
+            task.setTaskType(types[i]);
+            task.setTitle(DISCHARGE_TASK_TITLES.get(i));
+            task.setDescription(descriptions[i]);
+            task.setPlannedAt(now.plusHours(1));
+            task.setStatus("PENDING");
+            task.setHighRisk(0);
+            task.setPoints(BigDecimal.ONE.setScale(2));
+            task.setCreatedBy(actorId);
+            task.setUpdatedBy(actorId);
+            taskMapper.insert(task);
+        }
+    }
+
+    /** 取消出院时同步取消未执行的出院护理任务，住院状态回 IN_HOSPITAL。 */
+    private void rollbackDischargeSideEffects(long encounterId, long actorId) {
+        if (taskMapper != null) {
+            for (ExecutionTaskEntity task : taskMapper.selectList(new LambdaQueryWrapper<ExecutionTaskEntity>()
+                    .eq(ExecutionTaskEntity::getEncounterId, encounterId)
+                    .isNull(ExecutionTaskEntity::getPlanId)
+                    .in(ExecutionTaskEntity::getTitle, DISCHARGE_TASK_TITLES)
+                    .in(ExecutionTaskEntity::getStatus, "PENDING", "ASSIGNED", "DELAYED"))) {
+                task.setStatus("CANCELLED");
+                task.setUpdatedBy(actorId);
+                if (taskMapper.updateById(task) != 1) {
+                    throw DomainExceptions.ConcurrencyConflictException.versionConflict("护理任务版本已变化");
+                }
+            }
+        }
+        InpatientEncounterEntity encounter = encounterMapper.selectById(encounterId);
+        if (encounter != null && DischargeRules.PENDING_DISCHARGE.equals(encounter.getStatus())) {
+            encounter.setStatus(DischargeRules.IN_HOSPITAL);
+            encounter.setUpdatedBy(actorId);
+            touch(encounter);
+        }
+    }
+
+    private static String trimOrNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private DischargeProcess completeLocked(long dischargeId, AuthenticatedActor actor, PayOrderStatusView payment) {
@@ -498,8 +729,12 @@ public class DischargeService {
         discharge.setStatus(DischargeRules.CANCELLED);
         discharge.setSettlementStatus(DischargeRules.UNSETTLED);
         discharge.setCancelReason(body.reason().trim());
+        discharge.setLastCancelReason(body.reason().trim());
+        discharge.setLastCancelledAt(now);
+        discharge.setLastCancelledBy(actorId);
         discharge.setUpdatedBy(actorId);
         touch(discharge);
+        rollbackDischargeSideEffects(discharge.getEncounterId(), actorId);
         return toView(dischargeMapper.selectById(discharge.getId()));
     }
 
@@ -558,8 +793,12 @@ public class DischargeService {
         discharge.setStatus(DischargeRules.CANCELLED);
         discharge.setSettlementStatus(DischargeRules.UNSETTLED);
         discharge.setCancelReason(reason);
+        discharge.setLastCancelReason(reason);
+        discharge.setLastCancelledAt(now());
+        discharge.setLastCancelledBy(actorId);
         discharge.setUpdatedBy(actorId);
         touch(discharge);
+        rollbackDischargeSideEffects(discharge.getEncounterId(), actorId);
         return toView(dischargeMapper.selectById(discharge.getId()));
     }
 

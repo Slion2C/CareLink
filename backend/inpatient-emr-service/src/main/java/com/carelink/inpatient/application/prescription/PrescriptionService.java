@@ -3,6 +3,7 @@ package com.carelink.inpatient.application.prescription;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.carelink.inpatient.application.allergy.AllergyStatusText;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.emr.EmrPdf;
 import com.carelink.inpatient.application.emr.EmrTexts;
@@ -193,7 +194,7 @@ public class PrescriptionService {
             long regId = parsePositiveId(registrationId, "挂号单编号");
             ValidatedCreate valid = validateCreate(command);
             OutpatientPort.RegistrationSummary summary =
-                    outpatientPort.getRegistrationSummary(Long.toString(regId), null);
+                    outpatientPort.getRegistrationSummary(Long.toString(regId), knownPatientId(regId));
             if (summary == null) {
                 throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
             }
@@ -221,14 +222,19 @@ public class PrescriptionService {
             ReentrantLock lock = lockForRegistration(regId);
             lock.lock();
             try {
-                PrescriptionView created = transactionTemplate.execute(status -> createInTx(
+                PrescriptionView created = transactionTemplate.execute(status -> {
+                    // D-06：过敏校验移入事务内复检（事务外预检后过敏事实可能已变化，
+                    // 以事务内复检结论为准才落处方）。
+                    checkAllergySafety(Long.toString(patientId), Long.toString(regId), priced.items());
+                    return createInTx(
                         regId,
                         patientId,
                         doctorKey,
                         departmentId,
                         valid,
                         priced
-                ));
+                    );
+                });
                 StringBuilder line = new StringBuilder("处方：");
                 for (PricedItem item : priced.items()) {
                     line.append(item.drugName()).append(" ").append(item.drugUsage())
@@ -340,11 +346,18 @@ public class PrescriptionService {
         } catch (RuntimeException ex) {
             throw new DomainExceptions.ExternalServiceException("患者过敏史查询失败", ex);
         }
-        String status = profile == null ? null : profile.allergyStatus();
-        if (status == null || status.isBlank() || "UNKNOWN".equalsIgnoreCase(status.trim())) {
+        // D-06 条目事实优先：状态非 HAS_ALLERGY 但有确诊条目也拦截；
+        // 状态异常/未知/仅待核条目按 UNKNOWN 拦截，绝不因状态码异常放行。
+        AllergyStatusText.Conclusion conclusion = AllergyStatusText.conclude(
+                profile == null ? null : profile.allergyStatus(),
+                profile == null || profile.items() == null ? List.of() : profile.items().stream()
+                        .filter(java.util.Objects::nonNull)
+                        .map(item -> new AllergyStatusText.Item(item.allergenName(), item.status()))
+                        .toList());
+        if (conclusion.state() == AllergyStatusText.ConclusionState.UNKNOWN_PENDING) {
             throw new DomainExceptions.StateConflictException("患者过敏史未知，禁止开立处方");
         }
-        if (!"HAS_ALLERGY".equalsIgnoreCase(status.trim())) {
+        if (conclusion.state() == AllergyStatusText.ConclusionState.VERIFIED_NO_ALLERGY) {
             return;
         }
         for (PatientPort.AllergyItem allergy : profile.items()) {
@@ -479,11 +492,32 @@ public class PrescriptionService {
         return readView(rx.getId(), false, List.of());
     }
 
+    /** R035 patientId：本地已有处方/检查单时取其患者编号补传，未知才传空。 */
+    private String knownPatientId(long registrationId) {
+        try {
+            PrescriptionEntity row = prescriptionMapper.selectOne(
+                    new LambdaQueryWrapper<PrescriptionEntity>()
+                            .eq(PrescriptionEntity::getRegistrationId, registrationId)
+                            .isNotNull(PrescriptionEntity::getPatientId)
+                            .last("LIMIT 1"));
+            if (row != null && row.getPatientId() != null) {
+                return Long.toString(row.getPatientId());
+            }
+            ExamOrderEntity exam = examOrderMapper.selectOne(new LambdaQueryWrapper<ExamOrderEntity>()
+                    .eq(ExamOrderEntity::getRegistrationId, registrationId)
+                    .isNotNull(ExamOrderEntity::getPatientId)
+                    .last("LIMIT 1"));
+            return exam == null || exam.getPatientId() == null ? null : Long.toString(exam.getPatientId());
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
     public List<PrescriptionView> listByRegistration(String registrationId) {
         AuthenticatedActor actor = ActorContext.requireActor();
         long regId = parsePositiveId(registrationId, "挂号单编号");
         OutpatientPort.RegistrationSummary summary =
-                outpatientPort.getRegistrationSummary(Long.toString(regId), null);
+                outpatientPort.getRegistrationSummary(Long.toString(regId), knownPatientId(regId));
         if (summary == null) {
             throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
         }

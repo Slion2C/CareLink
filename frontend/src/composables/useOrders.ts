@@ -37,6 +37,7 @@ export function orderActionVisibility(flags: RolePermissionFlags, status: string
     canCancel: flags.canManageOrders && CANCELLABLE.includes(status),
     canVerify: flags.canVerifyOrders && status === 'PENDING_VERIFY',
     canReject: flags.canVerifyOrders && status === 'PENDING_VERIFY',
+    canRecordSkinTest: flags.canVerifyOrders && (status === 'PENDING_VERIFY' || status === 'DRAFT'),
   }
 }
 
@@ -67,6 +68,7 @@ export function useOrders() {
   const rejectBag: WriteKeyBag = emptyWriteKey()
   const stopBag: WriteKeyBag = emptyWriteKey()
   const cancelBag: WriteKeyBag = emptyWriteKey()
+  const skinTestBag: WriteKeyBag = emptyWriteKey()
 
   function remember(error: unknown) {
     lastErrorCode.value = error instanceof ApiError ? error.code : null
@@ -227,6 +229,13 @@ export function useOrders() {
     )
   }
 
+  async function recordSkinTest(order: Order, itemId: string, result: 'NEGATIVE' | 'POSITIVE') {
+    const payload = { orderId: order.orderId, itemId, result, action: 'skin-test' }
+    return writeOrder(skinTestBag, payload, () =>
+      orderApi.recordSkinTest(order.orderId, itemId, result, stableWriteKey(skinTestBag, payload)),
+    )
+  }
+
   async function writeOrder(bag: WriteKeyBag, payload: unknown, action: () => Promise<Order>) {
     stableWriteKey(bag, payload)
     saving.value = true
@@ -269,5 +278,6 @@ export function useOrders() {
     rejectOrder,
     stopOrder,
     cancelOrder,
+    recordSkinTest,
   }
 }

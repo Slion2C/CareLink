@@ -124,12 +124,12 @@ class AdmissionWriteAtomicityTest {
                         .content("{}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
-        assertThat(statusOf(appId)).isEqualTo("ACCEPTED");
+        assertThat(statusOf(appId)).isEqualTo("WAIT_BED"); // D-11 未预留床位
         assertThat(encounterCount(appId)).isEqualTo(1L);
     }
 
     @Test
-    @DisplayName("A-07 取消 ACCEPTED 时同步作废预住院；住院记录已不是 PRE_ADMISSION 时整笔回滚")
+    @DisplayName("A-07 取消 WAIT_BED 时同步作废预住院；住院记录已不是 PRE_ADMISSION 时整笔回滚")
     void cancelAcceptedIsAtomicWithEncounter() throws Exception {
         String doctor = token("2001", RoleCode.RESIDENT);
         String nurse = token("2010", RoleCode.HEAD_NURSE);
@@ -171,7 +171,7 @@ class AdmissionWriteAtomicityTest {
                         .content("{\"reason\": \"患者已经办入院\", \"version\": " + blockedVersion + "}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
-        assertThat(statusOf(blockedId)).isEqualTo("ACCEPTED");
+        assertThat(statusOf(blockedId)).isEqualTo("WAIT_BED");
         assertThat(encounterStatus(blockedEncounter)).isEqualTo("IN_HOSPITAL");
     }
 
@@ -197,7 +197,7 @@ class AdmissionWriteAtomicityTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
 
-        assertThat(statusOf(secondId)).isEqualTo("ACCEPTED");
+        assertThat(statusOf(secondId)).isEqualTo("WAIT_BED");
         assertThat(encounterStatus(firstEncounter)).isEqualTo("PRE_ADMISSION");
         assertThat(encounterStatus(secondEncounter)).isEqualTo("PRE_ADMISSION");
     }
@@ -230,7 +230,7 @@ class AdmissionWriteAtomicityTest {
                             && args != null
                             && args.length >= 1
                             && args[0] instanceof InpatientApplicationEntity entity
-                            && "ACCEPTED".equals(entity.getStatus())) {
+                            && "WAIT_BED".equals(entity.getStatus())) { // D-11 无床接收落 WAIT_BED
                         throw new IllegalStateException("模拟申请单更新失败");
                     }
                     try {

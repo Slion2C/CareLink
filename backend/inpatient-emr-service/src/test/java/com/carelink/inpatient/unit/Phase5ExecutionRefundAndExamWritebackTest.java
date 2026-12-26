@@ -274,6 +274,9 @@ class Phase5ExecutionRefundAndExamWritebackTest {
                         .content("{\"examState\":\"DONE\",\"examResult\":\"覆盖\"}"))
                 .andExpect(status().isConflict());
 
+        // 重复住院拦截：第二轮收治前关闭第一轮住院记录。
+        jdbcTemplate.update("UPDATE inpatient_encounter SET status = 'DISCHARGED' WHERE id = ?",
+                Long.parseLong(exam.encounterId));
         Prepared drug = prepare("DRUG", "DRUG", "QD", 1);
         long drugPlanId = planIds(drug.orderId).get(0);
         mockMvc.perform(post("/internal/shen/v1/inpatient-order-plans/" + drugPlanId + "/exam-execution")

@@ -17,7 +17,7 @@ public final class DemoSeedNumbers {
     private DemoSeedNumbers() {
     }
 
-    /** 通用单号：前缀-事件日期-流水，如 ORD-20261225-1003。 */
+    /** 通用单号：前缀-事件日期-流水，如 YZ-20261225-1003。 */
     public static String no(String prefix, LocalDate eventDate, int sequence) {
         return prefix + "-" + eventDate.format(DAY) + "-" + sequence;
     }
@@ -66,7 +66,7 @@ public final class DemoSeedNumbers {
             case 1, 2, 3, 4, 7, 8, 9 -> 0;
             default -> throw new IllegalArgumentException("未知种子医嘱号序号: " + seedIndex);
         };
-        return no("ORD", DemoSeedTimes.today().minusDays(daysAgo), 1000 + seedIndex);
+        return no("YZ", DemoSeedTimes.today().minusDays(daysAgo), 1000 + seedIndex);
     }
 
     // ---- 危急值号：1 肺栓塞 2 血钾 3 肌钙蛋白 4 头颅CT（今日-2）----

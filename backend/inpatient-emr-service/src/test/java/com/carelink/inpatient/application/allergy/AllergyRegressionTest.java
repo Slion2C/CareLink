@@ -399,6 +399,9 @@ class AllergyRegressionTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code", is(ErrorCode.FORBIDDEN.getCode())));
 
+        // 重复住院拦截：新建申请前先关闭既有住院记录。
+        jdbcTemplate.update("UPDATE inpatient_encounter SET status = 'DISCHARGED' WHERE id = ?",
+                Long.parseLong(setup.encounterId()));
         MvcResult application = mockMvc.perform(post("/api/inpatient/v1/admission-applications")
                         .header("Authorization", doctor)
                         .header("Idempotency-Key", "idem-w7r-app")
@@ -521,7 +524,7 @@ class AllergyRegressionTest {
                 .andExpect(jsonPath("$.data.items[0].situation", containsString("过敏史未知（待核：")))
                 .andExpect(jsonPath("$.data.items[0].situation", containsString("花生")));
 
-        // D-07 保守安全拦截：已确认阿莫西林 + 待核海鲜混合档案下，开立阿莫西林仍被 409/50005 阻断
+        // D-15 提交预检保守拦截：已确认阿莫西林 + 待核海鲜混合档案下，提交阿莫西林医嘱即被 409/50005 阻断
         String orderBody = """
                 {"orderType":"STAT","source":"MANUAL","startTime":"2026-12-21T02:00:00Z",
                  "items":[{"itemType":"DRUG","itemCode":"DRUG-AMOX","itemName":"阿莫西林胶囊",
@@ -541,12 +544,6 @@ class AllergyRegressionTest {
                         .header("Idempotency-Key", "idem-w7r-mix-submit")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"version\":0}"))
-                .andExpect(status().isOk());
-        mockMvc.perform(post("/api/inpatient/v1/orders/" + orderId + "/verify")
-                        .header("Authorization", nurse)
-                        .header("Idempotency-Key", "idem-w7r-mix-verify")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"version\":1}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
     }

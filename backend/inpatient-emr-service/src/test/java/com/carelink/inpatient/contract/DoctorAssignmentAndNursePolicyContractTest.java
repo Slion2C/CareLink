@@ -127,8 +127,8 @@ class DoctorAssignmentAndNursePolicyContractTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code", is(ErrorCode.FORBIDDEN.getCode())));
 
-        // C-09 采纳推荐分配主治医生 3003 -> 201 ACTIVE + source=AI_SUGGESTED
-        mockMvc.perform(post("/api/inpatient/v1/encounters/" + encounterId + "/doctor-assignments")
+        // C-09 采纳推荐分配主治医生 3003 -> 201 PENDING（D-13 主任确认后生效）+ source=AI_SUGGESTED
+        MvcResult assign1Res = mockMvc.perform(post("/api/inpatient/v1/encounters/" + encounterId + "/doctor-assignments")
                         .header("Authorization", headNurse)
                         .header("Idempotency-Key", "idem-c09-assign-1")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -141,10 +141,19 @@ class DoctorAssignmentAndNursePolicyContractTest {
                                 """.formatted(recommendationId)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.doctorId", is("3003")))
-                .andExpect(jsonPath("$.data.status", is("ACTIVE")))
-                .andExpect(jsonPath("$.data.source", is("AI_SUGGESTED")));
+                .andExpect(jsonPath("$.data.status", is("PENDING")))
+                .andExpect(jsonPath("$.data.source", is("AI_SUGGESTED")))
+                .andReturn();
+        JsonNode assign1 = objectMapper.readTree(assign1Res.getResponse().getContentAsString()).path("data");
+        mockMvc.perform(post("/api/inpatient/v1/doctor-assignments/" + assign1.path("assignmentId").asText() + "/confirm")
+                        .header("Authorization", chief2004)
+                        .header("Idempotency-Key", "idem-c09-confirm-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\": " + assign1.path("version").asLong() + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("ACTIVE")));
 
-        // C-09 调整 ATTENDING 为主任 3004 -> 旧记录置 ENDED（保留历史），新记录 ACTIVE 且同步 encounter
+        // C-09 调整 ATTENDING 为主任 3004 -> 先 PENDING，主任确认后旧记录 ENDED、新记录 ACTIVE 且同步 encounter
         MvcResult assign2Res = mockMvc.perform(post("/api/inpatient/v1/encounters/" + encounterId + "/doctor-assignments")
                         .header("Authorization", headNurse)
                         .header("Idempotency-Key", "idem-c09-assign-2")
@@ -152,11 +161,20 @@ class DoctorAssignmentAndNursePolicyContractTest {
                         .content("{\"doctorId\": \"3004\", \"role\": \"ATTENDING\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.doctorId", is("3004")))
-                .andExpect(jsonPath("$.data.status", is("ACTIVE")))
+                .andExpect(jsonPath("$.data.status", is("PENDING")))
                 .andReturn();
         JsonNode assign2 = objectMapper.readTree(assign2Res.getResponse().getContentAsString()).path("data");
         String assign2Id = assign2.path("assignmentId").asText();
-        long assign2Ver = assign2.path("version").asLong();
+        MvcResult confirm2Res = mockMvc.perform(post("/api/inpatient/v1/doctor-assignments/" + assign2Id + "/confirm")
+                        .header("Authorization", chief2004)
+                        .header("Idempotency-Key", "idem-c09-confirm-2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\": " + assign2.path("version").asLong() + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("ACTIVE")))
+                .andReturn();
+        long assign2Ver = objectMapper.readTree(confirm2Res.getResponse().getContentAsString())
+                .path("data").path("version").asLong();
 
         Long encounterAttendingId = jdbcTemplate.queryForObject(
                 "SELECT attending_doctor_id FROM inpatient_encounter WHERE id = ?",

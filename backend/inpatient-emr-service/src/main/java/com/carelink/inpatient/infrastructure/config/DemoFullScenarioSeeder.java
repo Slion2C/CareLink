@@ -817,7 +817,7 @@ public class DemoFullScenarioSeeder {
                 "updated_at", now,
                 "version", 0
         );
-        return upsertBySeedNumber("inpatient_order", "order_no", "ORD", 1000 + seedIndex, legacyOrderNo, values);
+        return upsertBySeedNumber("inpatient_order", "order_no", "YZ", 1000 + seedIndex, legacyOrderNo, values);
     }
 
     private long upsertOrderItem(
@@ -1048,11 +1048,11 @@ public class DemoFullScenarioSeeder {
     }
 
     private void upsertDischarge(long encounterId, LocalDate plannedDate, LocalDateTime now) {
-        String dischargeNo = DemoSeedNumbers.no("DC", today(), 1001);
+        String dischargeNo = DemoSeedNumbers.no("CY", today(), 1001);
         Map<String, Object> values = row(
                 "discharge_no", dischargeNo,
                 "encounter_id", encounterId,
-                "status", "PLANNED",
+                "status", "SUMMARY_PENDING", // D-11 已发起出院进入小结准备态
                 "planned_discharge_date", plannedDate,
                 "initiated_by", DEMO_DOCTOR_ID,
                 "initiated_at", now.minusHours(1),
@@ -1079,7 +1079,7 @@ public class DemoFullScenarioSeeder {
                 "updated_at", now,
                 "version", 0
         );
-        upsertBySeedNumber("inpatient_discharge", "discharge_no", "DC", 1001, "DC-DEMO-10004-1", values);
+        upsertBySeedNumber("inpatient_discharge", "discharge_no", "CY", 1001, "DC-DEMO-10004-1", values);
     }
 
     private void upsertCharge(
@@ -1864,9 +1864,16 @@ public class DemoFullScenarioSeeder {
     private long upsertBySeedNumber(
             String table, String column, String prefix, int sequence, String legacyNo,
             Map<String, Object> values) {
+        // 编号前缀变更（医嘱 ORD→YZ、出院 DC→CY）后，存量种子行仍按旧前缀查重并迁移为新号。
+        String legacyPrefix = switch (prefix) {
+            case "YZ" -> "ORD";
+            case "CY" -> "DC";
+            default -> prefix;
+        };
         return upsert(table,
-                "(" + column + " LIKE ? OR " + column + " = ?)",
-                new Object[]{DemoSeedNumbers.tailPattern(prefix, sequence), legacyNo},
+                "(" + column + " LIKE ? OR " + column + " LIKE ? OR " + column + " = ?)",
+                new Object[]{DemoSeedNumbers.tailPattern(prefix, sequence),
+                        DemoSeedNumbers.tailPattern(legacyPrefix, sequence), legacyNo},
                 values);
     }
 

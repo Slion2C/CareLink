@@ -726,6 +726,7 @@ async function createAllergyInline(payload: InlineAllergyDraft) {
               <el-button v-if="editor.visibility.value?.canSaveDraft" @click="editor.saveDraft()">保存草稿</el-button>
               <el-button v-if="editor.visibility.value?.canValidate" @click="editor.validateCurrent()">校验</el-button>
               <el-button v-if="editor.visibility.value?.canSubmitReview" @click="editor.submitReview()">提交审核</el-button>
+              <el-button v-if="editor.visibility.value?.canWithdrawReview" @click="editor.withdrawReview()">撤回审签</el-button>
               <el-button v-if="editor.visibility.value?.canAmend" @click="editor.amend('医生修订')">修订</el-button>
               <el-button v-if="editor.visibility.value?.canArchive" @click="openArchive">两段归档</el-button>
               <el-radio-group v-if="editor.visibility.value?.canExport" v-model="exportFormat">

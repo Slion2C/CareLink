@@ -12,6 +12,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendation
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
@@ -84,6 +85,7 @@ class BedAllocationRegressionTest {
     @Autowired private RoomTypeMapper roomTypeMapper;
     @Autowired private CareLevelMapper careLevelMapper;
     @Autowired private InpatientEncounterMapper encounterMapper;
+    @Autowired private InpatientApplicationMapper applicationMapper;
     @Autowired private BedAssignmentMapper assignmentMapper;
     @Autowired private AiRecommendationMapper recommendationMapper;
     @Autowired private PatientPort patientPort;
@@ -176,6 +178,8 @@ class BedAllocationRegressionTest {
                 .isEqualTo(secondBed);
         assertThat(roomId).isPositive();
 
+        // 重复住院拦截：第二名同患者住院记录创建前先关闭第一条。
+        jdbcTemplate.update("UPDATE inpatient_encounter SET status = 'DISCHARGED' WHERE id = ?", encounterId);
         String rollbackTag = tag();
         long rollbackWard = createWard(admin, rollbackTag, false, List.of("802-01"));
         long rollbackBed = bedId(rollbackWard, "802-01");
@@ -519,7 +523,8 @@ class BedAllocationRegressionTest {
                 sqlSession,
                 clock,
                 transactionManager,
-                bedProperties
+                bedProperties,
+                applicationMapper
         );
     }
 

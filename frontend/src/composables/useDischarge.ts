@@ -110,7 +110,8 @@ export function dischargeActionVisibility(
   account: AccountSummary | null | undefined,
   charges: readonly ChargeItem[],
 ): DischargeActionVisibility {
-  const inHospital = encounter?.status === 'IN_HOSPITAL'
+  // 待出院仍在院办理结算/完成/取消；发起出院只限在院且无进行中流程（已取消可重新发起）。
+  const inHospital = encounter?.status === 'IN_HOSPITAL' || encounter?.status === 'PENDING_DISCHARGE'
   const hasRefundPending = charges.some((item) => item.status === 'REFUND_PENDING')
   const isZeroSettled = discharge?.settlementStatus === 'SETTLED'
     && (discharge?.settlementAmount ?? 0) === 0
@@ -125,7 +126,7 @@ export function dischargeActionVisibility(
     && discharge?.status !== 'CANCELLED'
 
   return {
-    canInitiate: flags.canInitiateDischarge && inHospital && discharge == null,
+    canInitiate: flags.canInitiateDischarge && encounter?.status === 'IN_HOSPITAL' && (discharge == null || discharge.status === 'CANCELLED'),
     canGenerateCharges: flags.canManageCharges && inHospital && discharge?.status !== 'COMPLETED',
     canSubmitCharges: flags.canManageCharges
       && inHospital
@@ -285,12 +286,13 @@ export function useDischarge() {
     clearError()
     try {
       // 在院患者办理出院结算；已出院患者保留入口，只读查看结算明细。
-      const [inHospital, discharged] = await Promise.all([
+      const [inHospital, pendingDischarge, discharged] = await Promise.all([
         encounterApi.fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 50 }),
+        encounterApi.fetchEncounters({ status: 'PENDING_DISCHARGE', page: 1, size: 50 }),
         encounterApi.fetchEncounters({ status: 'DISCHARGED', page: 1, size: 50 }),
       ])
       const seen = new Set<string>()
-      encounters.value = [...(inHospital.items ?? []), ...(discharged.items ?? [])]
+      encounters.value = [...(inHospital.items ?? []), ...(pendingDischarge.items ?? []), ...(discharged.items ?? [])]
         .filter((item) => {
           if (seen.has(item.encounterId)) {
             return false
@@ -488,6 +490,10 @@ export function useDischarge() {
     const normalized: InitiateDischargeRequest = {
       plannedDischargeDate: body?.plannedDischargeDate ? body.plannedDischargeDate.trim() : null,
       reason: body?.reason ? body.reason.trim() : null,
+      dischargeType: body?.dischargeType ?? 'IMPROVED',
+      followUpOwner: body?.followUpOwner ? body.followUpOwner.trim() : null,
+      followUpPhone: body?.followUpPhone ? body.followUpPhone.trim() : null,
+      consentDocRef: body?.consentDocRef ? body.consentDocRef.trim() : null,
     }
     return runWrite(
       initiateBag,

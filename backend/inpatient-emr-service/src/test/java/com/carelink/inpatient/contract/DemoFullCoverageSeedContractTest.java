@@ -280,7 +280,7 @@ class DemoFullCoverageSeedContractTest {
 
         // 4. 种子住院号 3 已发起出院计划草稿且结算未完成；费用覆盖待结算/已提交/已结算/作废
         JsonNode discharge = getJson("/api/inpatient/v1/encounters/" + e3 + "/discharge", attending);
-        assertThat(discharge.path("status").asText()).isEqualTo("PLANNED");
+        assertThat(discharge.path("status").asText()).isEqualTo("SUMMARY_PENDING");
         assertThat(discharge.path("settlementStatus").asText()).isEqualTo("UNSETTLED");
 
         JsonNode charges1 = getJson("/api/inpatient/v1/encounters/" + e1 + "/charges?page=1&size=50", attending);
@@ -458,7 +458,7 @@ class DemoFullCoverageSeedContractTest {
         long w01 = wardId("W01");
         String e1 = encounterId(DemoSeedNumbers.inpatientNo(1));
 
-        int orderCount = count("SELECT COUNT(*) FROM inpatient_order WHERE order_no LIKE 'ORD-%-10%'");
+        int orderCount = count("SELECT COUNT(*) FROM inpatient_order WHERE order_no LIKE 'YZ-%-10%'");
         int alertCount = count("SELECT COUNT(*) FROM critical_value_alert WHERE alert_no LIKE 'CVA-%-10%'");
         int recordCount = count("SELECT COUNT(*) FROM emr_record WHERE record_no LIKE 'EMR-%-13%'");
         int applyCount = count("SELECT COUNT(*) FROM inpatient_application WHERE apply_no LIKE 'ZYSQ-%-10%'");
@@ -487,7 +487,7 @@ class DemoFullCoverageSeedContractTest {
         reset();
         reset();
 
-        assertThat(count("SELECT COUNT(*) FROM inpatient_order WHERE order_no LIKE 'ORD-%-10%'"))
+        assertThat(count("SELECT COUNT(*) FROM inpatient_order WHERE order_no LIKE 'YZ-%-10%'"))
                 .isEqualTo(orderCount);
         assertThat(count("SELECT COUNT(*) FROM critical_value_alert WHERE alert_no LIKE 'CVA-%-10%'"))
                 .isEqualTo(alertCount);

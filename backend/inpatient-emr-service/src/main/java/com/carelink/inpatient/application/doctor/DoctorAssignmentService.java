@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.doctor.DoctorModels.DoctorAssignment;
+import com.carelink.inpatient.application.doctor.DoctorModels.DoctorAssignmentRejectRequest;
 import com.carelink.inpatient.application.doctor.DoctorModels.DoctorAssignmentRequest;
 import com.carelink.inpatient.application.doctor.DoctorModels.DoctorCandidate;
 import com.carelink.inpatient.application.doctor.DoctorModels.DoctorRecommendation;
@@ -236,8 +237,64 @@ public class DoctorAssignmentService {
                 requireUsableRecommendation(recommendationId, id, TYPE_DOCTOR);
             }
             Long actorId = requireActorId(actor);
+            // D-13 医生分配先 PENDING、主任确认后生效；主任本人分配视为已确认直接生效。
+            boolean chief = actor.hasRole(RoleCode.CHIEF);
+            String reason = optional(command.reason());
+            if (reason != null && reason.length() > 500) {
+                throw new DomainExceptions.ValidationException("分配原因不能超过 500 字");
+            }
             return write(() -> assignInTransaction(
-                    encounter.getId(), doctorId, role, recommendationId, command.workloadSnapshot(), actorId));
+                    encounter.getId(), doctorId, role, recommendationId, command.workloadSnapshot(), actorId,
+                    null, !chief, reason));
+        });
+    }
+
+    /** D-13 主任确认：PENDING → ACTIVE，结束同角色原 ACTIVE 并同步住院记录责任医生。 */
+    public DoctorAssignment confirm(String assignmentId, String idempotencyKey, VersionedActionRequest command) {
+        AuthenticatedActor actor = ActorContext.requireRole(RoleCode.CHIEF);
+        long id = requiredId(assignmentId, "医生分配编号");
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("version 必填且不能为负");
+        }
+        requireVersion(command.version());
+        return idempotencyGuard.execute(actor.userId(), "C-10C:" + id, idempotencyKey, canonical(command), () -> {
+            DoctorAssignmentEntity assignment = requireAssignment(id);
+            if (!"PENDING".equals(assignment.getStatus())) {
+                throw new DomainExceptions.StateConflictException("只有待主任确认的医生分配可以确认生效");
+            }
+            requireExactVersion(assignment.getVersion(), command.version());
+            Long actorId = requireActorId(actor);
+            return write(() -> confirmInTransaction(id, actorId, command.version()));
+        });
+    }
+
+    /** D-13 拒接：被分配医生本人（或主任）拒接待确认分配，原因必填并留痕；重新分配另起一行。 */
+    public DoctorAssignment reject(String assignmentId, String idempotencyKey, DoctorAssignmentRejectRequest command) {
+        AuthenticatedActor actor = ActorContext.requireRole(
+                RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
+        long id = requiredId(assignmentId, "医生分配编号");
+        if (command == null || command.reason() == null || command.reason().isBlank()) {
+            throw new DomainExceptions.ValidationException("拒接必须填写原因");
+        }
+        String reason = command.reason().trim();
+        if (reason.length() > 500) {
+            throw new DomainExceptions.ValidationException("拒接原因不能超过 500 字");
+        }
+        requireVersion(command.version());
+        return idempotencyGuard.execute(actor.userId(), "C-10R:" + id, idempotencyKey, canonical(command), () -> {
+            DoctorAssignmentEntity assignment = requireAssignment(id);
+            if (!"PENDING".equals(assignment.getStatus())) {
+                throw new DomainExceptions.StateConflictException("只有待主任确认的医生分配可以拒接");
+            }
+            requireExactVersion(assignment.getVersion(), command.version());
+            if (!actor.hasRole(RoleCode.CHIEF)) {
+                StaffPort.DoctorIdentity identity = requireActiveDoctor(actor.userId());
+                if (!identity.doctorId().equals(text(assignment.getDoctorId()))) {
+                    throw new DomainExceptions.AccessDeniedForResourceException("只有被分配的医生本人可以拒接");
+                }
+            }
+            Long actorId = requireActorId(actor);
+            return write(() -> rejectInTransaction(id, reason, actorId, command.version()));
         });
     }
 
@@ -661,9 +718,12 @@ public class DoctorAssignmentService {
             String role,
             Long recommendationId,
             Integer workloadSnapshot,
-            Long actorId
+            Long actorId,
+            Long applicationId
     ) {
-        return assignInTransaction(encounterId, doctorId, role, recommendationId, workloadSnapshot, actorId, null);
+        // 入院接收初始指派直接生效（患者入院即需责任医生）；后续调整分配走 PENDING 主任确认。
+        return assignInTransaction(encounterId, doctorId, role, recommendationId, workloadSnapshot, actorId,
+                applicationId, false, null);
     }
 
     private DoctorAssignment assignInTransaction(
@@ -673,7 +733,9 @@ public class DoctorAssignmentService {
             Long recommendationId,
             Integer workloadSnapshot,
             Long actorId,
-            Long applicationId
+            Long applicationId,
+            boolean pending,
+            String reason
     ) {
         sqlSession.clearCache();
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
@@ -689,18 +751,22 @@ public class DoctorAssignmentService {
         }
         sqlSession.clearCache();
         encounter = requireEncounter(encounterId);
-        List<DoctorAssignmentEntity> current = assignmentMapper.selectList(new LambdaQueryWrapper<DoctorAssignmentEntity>()
-                .eq(DoctorAssignmentEntity::getEncounterId, encounterId)
-                .eq(DoctorAssignmentEntity::getRole, role)
-                .eq(DoctorAssignmentEntity::getStatus, "ACTIVE"));
-        for (DoctorAssignmentEntity previous : current) {
-            previous.setStatus("ENDED");
-            previous.setEndedAt(now);
-            previous.setUpdatedBy(actorId);
-            int rows = assignmentMapper.updateById(previous);
-            if (rows != 1) {
+        // D-13 新分配取代同角色旧待确认行（SUPERSEDED 留痕）；PENDING 不结束现任 ACTIVE，
+        // 主任确认生效时才结束现任并同步责任医生，避免确认前患者无人负责。
+        for (DoctorAssignmentEntity stale : assignmentMapper.selectList(
+                new LambdaQueryWrapper<DoctorAssignmentEntity>()
+                        .eq(DoctorAssignmentEntity::getEncounterId, encounterId)
+                        .eq(DoctorAssignmentEntity::getRole, role)
+                        .eq(DoctorAssignmentEntity::getStatus, "PENDING"))) {
+            stale.setStatus("SUPERSEDED");
+            stale.setEndedAt(now);
+            stale.setUpdatedBy(actorId);
+            if (assignmentMapper.updateById(stale) != 1) {
                 throw DomainExceptions.ConcurrencyConflictException.versionConflict("医生分配已被并发修改，请刷新后重试");
             }
+        }
+        if (!pending) {
+            endActiveAssignments(encounterId, role, actorId, now);
         }
         int workload = workloadSnapshot != null ? workloadSnapshot : activePatientCount(Long.toString(doctorId));
         DoctorAssignmentEntity assignment = new DoctorAssignmentEntity();
@@ -708,7 +774,12 @@ public class DoctorAssignmentService {
         assignment.setEncounterId(encounterId);
         assignment.setDoctorId(doctorId);
         assignment.setRole(role);
-        assignment.setStatus("ACTIVE");
+        assignment.setStatus(pending ? "PENDING" : "ACTIVE");
+        assignment.setReason(reason);
+        if (!pending && applicationId == null) {
+            assignment.setConfirmedBy(actorId);
+            assignment.setConfirmedAt(now);
+        }
         assignment.setSource(recommendationId == null ? "MANUAL" : "AI_SUGGESTED");
         assignment.setRecommendationId(recommendationId);
         assignment.setWorkloadSnapshot(workload);
@@ -717,7 +788,7 @@ public class DoctorAssignmentService {
         assignment.setCreatedBy(actorId);
         assignment.setUpdatedBy(actorId);
         assignmentMapper.insert(assignment);
-        if ("ATTENDING".equals(role) || "RESIDENT".equals(role)) {
+        if (!pending && ("ATTENDING".equals(role) || "RESIDENT".equals(role))) {
             LambdaUpdateWrapper<InpatientEncounterEntity> update = new LambdaUpdateWrapper<InpatientEncounterEntity>()
                     .eq(InpatientEncounterEntity::getId, encounter.getId())
                     .eq(InpatientEncounterEntity::getVersion, encounter.getVersion())
@@ -743,6 +814,94 @@ public class DoctorAssignmentService {
         }
         sqlSession.clearCache();
         DoctorAssignmentEntity stored = assignmentMapper.selectById(assignment.getId());
+        return toAssignment(stored == null ? assignment : stored);
+    }
+
+    private void endActiveAssignments(long encounterId, String role, Long actorId, LocalDateTime now) {
+        List<DoctorAssignmentEntity> current = assignmentMapper.selectList(
+                new LambdaQueryWrapper<DoctorAssignmentEntity>()
+                        .eq(DoctorAssignmentEntity::getEncounterId, encounterId)
+                        .eq(DoctorAssignmentEntity::getRole, role)
+                        .eq(DoctorAssignmentEntity::getStatus, "ACTIVE"));
+        for (DoctorAssignmentEntity previous : current) {
+            previous.setStatus("ENDED");
+            previous.setEndedAt(now);
+            previous.setUpdatedBy(actorId);
+            if (assignmentMapper.updateById(previous) != 1) {
+                throw DomainExceptions.ConcurrencyConflictException.versionConflict("医生分配已被并发修改，请刷新后重试");
+            }
+        }
+    }
+
+    private DoctorAssignment confirmInTransaction(long assignmentId, Long actorId, Long version) {
+        sqlSession.clearCache();
+        DoctorAssignmentEntity assignment = requireAssignment(assignmentId);
+        if (!"PENDING".equals(assignment.getStatus())) {
+            throw new DomainExceptions.StateConflictException("只有待主任确认的医生分配可以确认生效");
+        }
+        requireExactVersion(assignment.getVersion(), version);
+        LocalDateTime now = utcNow();
+        InpatientEncounterEntity encounter = requireEncounter(assignment.getEncounterId());
+        int bumped = encounterMapper.update(null, new LambdaUpdateWrapper<InpatientEncounterEntity>()
+                .eq(InpatientEncounterEntity::getId, encounter.getId())
+                .eq(InpatientEncounterEntity::getVersion, encounter.getVersion())
+                .set(InpatientEncounterEntity::getUpdatedBy, actorId)
+                .set(InpatientEncounterEntity::getUpdatedAt, now)
+                .set(InpatientEncounterEntity::getVersion, encounter.getVersion() + 1));
+        if (bumped != 1) {
+            throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录已被并发修改，请刷新后重试");
+        }
+        sqlSession.clearCache();
+        encounter = requireEncounter(assignment.getEncounterId());
+        endActiveAssignments(assignment.getEncounterId(), assignment.getRole(), actorId, now);
+        sqlSession.clearCache();
+        assignment = requireAssignment(assignmentId);
+        assignment.setStatus("ACTIVE");
+        assignment.setConfirmedBy(actorId);
+        assignment.setConfirmedAt(now);
+        assignment.setUpdatedBy(actorId);
+        if (assignmentMapper.updateById(assignment) != 1) {
+            throw DomainExceptions.ConcurrencyConflictException.versionConflict("医生分配已被并发修改，请刷新后重试");
+        }
+        if ("ATTENDING".equals(assignment.getRole()) || "RESIDENT".equals(assignment.getRole())) {
+            LambdaUpdateWrapper<InpatientEncounterEntity> update = new LambdaUpdateWrapper<InpatientEncounterEntity>()
+                    .eq(InpatientEncounterEntity::getId, encounter.getId())
+                    .eq(InpatientEncounterEntity::getVersion, encounter.getVersion())
+                    .set(InpatientEncounterEntity::getUpdatedBy, actorId)
+                    .set(InpatientEncounterEntity::getUpdatedAt, now)
+                    .set(InpatientEncounterEntity::getVersion, encounter.getVersion() + 1);
+            if ("ATTENDING".equals(assignment.getRole())) {
+                update.set(InpatientEncounterEntity::getAttendingDoctorId, assignment.getDoctorId());
+            } else {
+                update.set(InpatientEncounterEntity::getResidentDoctorId, assignment.getDoctorId());
+            }
+            if (encounterMapper.update(null, update) != 1) {
+                throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录已被并发修改，请刷新后重试");
+            }
+        }
+        sqlSession.clearCache();
+        DoctorAssignmentEntity stored = assignmentMapper.selectById(assignmentId);
+        return toAssignment(stored == null ? assignment : stored);
+    }
+
+    private DoctorAssignment rejectInTransaction(long assignmentId, String reason, Long actorId, Long version) {
+        sqlSession.clearCache();
+        DoctorAssignmentEntity assignment = requireAssignment(assignmentId);
+        if (!"PENDING".equals(assignment.getStatus())) {
+            throw new DomainExceptions.StateConflictException("只有待主任确认的医生分配可以拒接");
+        }
+        requireExactVersion(assignment.getVersion(), version);
+        assignment.setStatus("REJECTED");
+        assignment.setRejectedBy(actorId);
+        assignment.setRejectedAt(utcNow());
+        assignment.setRejectReason(reason);
+        assignment.setEndedAt(utcNow());
+        assignment.setUpdatedBy(actorId);
+        if (assignmentMapper.updateById(assignment) != 1) {
+            throw DomainExceptions.ConcurrencyConflictException.versionConflict("医生分配已被并发修改，请刷新后重试");
+        }
+        sqlSession.clearCache();
+        DoctorAssignmentEntity stored = assignmentMapper.selectById(assignmentId);
         return toAssignment(stored == null ? assignment : stored);
     }
 
@@ -886,7 +1045,13 @@ public class DoctorAssignmentService {
                 text(entity.getAssignedBy()),
                 utc(entity.getAssignedAt()),
                 utc(entity.getEndedAt()),
-                entity.getVersion() == null ? 0 : entity.getVersion()
+                entity.getVersion() == null ? 0 : entity.getVersion(),
+                entity.getReason(),
+                text(entity.getConfirmedBy()),
+                utc(entity.getConfirmedAt()),
+                text(entity.getRejectedBy()),
+                utc(entity.getRejectedAt()),
+                entity.getRejectReason()
         );
     }
 

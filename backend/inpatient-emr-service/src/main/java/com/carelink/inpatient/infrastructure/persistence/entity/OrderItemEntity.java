@@ -5,6 +5,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -32,4 +33,7 @@ public class OrderItemEntity extends AuditedEntity {
     private Integer highRisk;
     private Integer skinTestRequired;
     private String skinTestResult;
+    /** D-03 皮试结果录入人/时间审计。 */
+    private Long skinTestRecordedBy;
+    private LocalDateTime skinTestRecordedAt;
 }

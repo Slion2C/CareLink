@@ -37,6 +37,7 @@ export interface EmrActionVisibility {
   canSaveDraft: boolean
   canValidate: boolean
   canSubmitReview: boolean
+  canWithdrawReview: boolean
   canSign: boolean
   canArchive: boolean
   canAmend: boolean
@@ -60,6 +61,7 @@ export function emrActionVisibility(
     canSaveDraft: draft && flags.canEditEmr,
     canValidate: draft && flags.canEditEmr,
     canSubmitReview: draft && flags.canEditEmr,
+    canWithdrawReview: pendingSign && flags.canEditEmr,
     canSign: (draft || pendingSign) && unresolvedConflictCount <= 0 && canSignRole,
     canArchive: signed && canArchiveRole,
     canAmend: (signed || archived) && flags.canEditEmr,
@@ -483,6 +485,29 @@ export function useEmrEditor() {
     }
   }
 
+  async function withdrawReview() {
+    if (!store.current) {
+      return
+    }
+    const recordId = store.current.recordId
+    const version = store.current.version
+    const snapshot = captureWrite(recordId)
+    const key = stableWriteKey(actionBag, { action: 'withdraw', recordId, version })
+    try {
+      const saved = await emrApi.withdrawEmrReview(recordId, version, key)
+      resetWriteKey(actionBag)
+      if (!writeAlive(snapshot)) {
+        return
+      }
+      store.current = saved
+      await openRecord(recordId)
+    } catch (error) {
+      if (writeAlive(snapshot)) {
+        report(error, '撤回审签失败')
+      }
+    }
+  }
+
   async function sign(attestation: string) {
     if (!store.current?.currentVersionId || !visibility.value?.canSign) {
       return
@@ -730,6 +755,7 @@ export function useEmrEditor() {
     saveDraft,
     validateCurrent,
     submitReview,
+    withdrawReview,
     sign,
     amend,
     proposeArchive,

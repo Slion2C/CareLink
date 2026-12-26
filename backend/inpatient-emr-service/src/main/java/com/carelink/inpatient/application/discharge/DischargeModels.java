@@ -17,7 +17,22 @@ public final class DischargeModels {
     private DischargeModels() {
     }
 
-    public record InitiateDischargeRequest(LocalDate plannedDischargeDate, String reason) {
+    /**
+     * D-08 出院类型入参：dischargeType 缺省 IMPROVED；PENDING_LAB 须随访责任人+电话，
+     * AGAINST_ADVICE 须告知书签字引用，DEATH/TRANSFER/AGAINST_ADVICE 须填写原因（reason）。
+     */
+    public record InitiateDischargeRequest(
+            LocalDate plannedDischargeDate,
+            String reason,
+            String dischargeType,
+            String followUpOwner,
+            String followUpPhone,
+            String consentDocRef
+    ) {
+        /** 兼容旧构造：好转出院、无随访/告知书字段。 */
+        public InitiateDischargeRequest(LocalDate plannedDischargeDate, String reason) {
+            this(plannedDischargeDate, reason, null, null, null, null);
+        }
     }
 
     public record CompleteDischargeRequest(String settlementNo, String note) {

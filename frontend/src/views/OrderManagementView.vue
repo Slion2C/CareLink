@@ -52,6 +52,9 @@ const cancelOpen = ref(false)
 const rejectOpen = ref(false)
 const activeOrder = ref<Order | null>(null)
 const reason = ref('')
+const skinTestOpen = ref(false)
+const skinTestTarget = ref<{ order: Order; itemId: string; itemName: string } | null>(null)
+const skinTestResult = ref<'NEGATIVE' | 'POSITIVE'>('NEGATIVE')
 const patientKeyword = ref('')
 const wardFilter = ref('')
 const { wardLabel, loadWardNames } = useWardNames()
@@ -103,6 +106,8 @@ function createDefaultOrderForm(): OrderCreateRequest {
     source: 'MANUAL',
     debtBypassFlag: false,
     isVerbal: false,
+    debtBypassReason: '',
+    emergencyReason: '',
     items: [
       {
         itemType: 'DRUG',
@@ -587,7 +592,44 @@ async function showPlans(order: Order) {
   }
 }
 
+function gateReasonError(): string | null {
+  if (form.debtBypassFlag && !form.debtBypassReason?.trim()) return '申请欠费绕过必须填写欠费绕过理由'
+  if (form.isVerbal && !form.emergencyReason?.trim() && !form.debtBypassReason?.trim()) {
+    return '口头抢救医嘱必须填写急诊抢救理由'
+  }
+  return null
+}
+
+function skinTestItems(order: Order) {
+  return (order.items ?? []).filter((item) => item.skinTestRequired)
+}
+
+function skinTestLabel(result?: string | null) {
+  if (result === 'NEGATIVE') return '皮试阴性'
+  if (result === 'POSITIVE') return '皮试阳性'
+  return '皮试待检'
+}
+
+function openSkinTest(order: Order, itemId: string, itemName: string) {
+  skinTestTarget.value = { order, itemId, itemName }
+  skinTestResult.value = 'NEGATIVE'
+  skinTestOpen.value = true
+}
+
+async function confirmSkinTest() {
+  if (!skinTestTarget.value) return
+  try {
+    await orders.recordSkinTest(skinTestTarget.value.order, skinTestTarget.value.itemId, skinTestResult.value)
+    skinTestOpen.value = false
+    ElMessage.success(skinTestResult.value === 'NEGATIVE' ? '皮试阴性已录入，可校对通过' : '皮试阳性已录入，校对将被拦截，请通知医生更换药品')
+  } catch {
+    ElMessage.error(orders.errorMessage.value || '皮试结果录入失败')
+  }
+}
+
 async function preview() {
+  const gateError = gateReasonError()
+  if (gateError) { ElMessage.warning(gateError); return }
   try {
     await orders.previewOrder(form)
     ElMessage.success('已生成拆分预览')
@@ -597,6 +639,8 @@ async function preview() {
 }
 
 async function createFormal() {
+  const gateError = gateReasonError()
+  if (gateError) { ElMessage.warning(gateError); return }
   try {
     const created = await orders.createOrder(form)
     await orders.submitOrder(created)
@@ -863,6 +907,16 @@ async function confirmReject() {
                   生效 {{ row.startTime ? fmtDateTime(row.startTime) : '—' }}
                   <span v-if="row.verifiedBy"> · 校对 {{ nameWithId(row.verifiedByName, row.verifiedBy) }}</span>
                 </div>
+                <div v-for="item in skinTestItems(row)" :key="item.itemId" class="muted">
+                  {{ item.itemName }} · {{ skinTestLabel(item.skinTestResult) }}
+                  <el-button
+                    v-if="actions(row).canRecordSkinTest"
+                    link
+                    type="warning"
+                    :disabled="orders.saving.value"
+                    @click="openSkinTest(row, item.itemId, item.itemName)"
+                  >录入皮试结果</el-button>
+                </div>
                 <div v-if="row.status === 'RETURNED' && row.rejectReason" class="reject">驳回原因：{{ row.rejectReason }}</div>
                 <div v-if="row.status === 'STOPPED' && row.stopReason" class="muted">停嘱原因：{{ row.stopReason }}</div>
               </div>
@@ -1078,6 +1132,26 @@ async function confirmReject() {
           <el-checkbox v-model="form.isVerbal">口头</el-checkbox>
           <el-checkbox v-model="form.debtBypassFlag">免欠费</el-checkbox>
         </el-form-item>
+        <el-form-item v-if="form.debtBypassFlag" label="欠费绕过理由">
+          <el-input
+            v-model="form.debtBypassReason"
+            type="textarea"
+            :rows="2"
+            maxlength="200"
+            show-word-limit
+            placeholder="欠费急抢救绕过理由（主治/主任授权，服务端审计）"
+          />
+        </el-form-item>
+        <el-form-item v-if="form.isVerbal || form.orderType === 'STAT'" label="急诊抢救理由">
+          <el-input
+            v-model="form.emergencyReason"
+            type="textarea"
+            :rows="2"
+            maxlength="200"
+            show-word-limit
+            placeholder="急诊抢救/口头医嘱理由（口头医嘱必填，服务端审计）"
+          />
+        </el-form-item>
       </el-form>
       <div v-if="orders.previewPlans.value.length" class="preview">
         <p>拆分预览 {{ orders.previewPlans.value.length }} 条</p>
@@ -1111,6 +1185,18 @@ async function confirmReject() {
         </el-table-column>
       </el-table>
     </el-drawer>
+
+    <el-dialog v-model="skinTestOpen" title="录入皮试结果" width="420px">
+      <p class="muted">{{ skinTestTarget?.itemName }}：皮试阴性才可校对通过与执行；阳性将拦截校对。</p>
+      <el-radio-group v-model="skinTestResult">
+        <el-radio value="NEGATIVE">阴性</el-radio>
+        <el-radio value="POSITIVE">阳性</el-radio>
+      </el-radio-group>
+      <template #footer>
+        <el-button @click="skinTestOpen = false">取消</el-button>
+        <el-button type="primary" :loading="orders.saving.value" @click="confirmSkinTest">确认录入</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="stopOpen" title="停止医嘱" width="420px">
       <el-alert

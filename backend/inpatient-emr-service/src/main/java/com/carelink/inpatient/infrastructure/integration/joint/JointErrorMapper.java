@@ -24,6 +24,9 @@ public final class JointErrorMapper {
     }
 
     public static RuntimeException fromHttpStatus(int status, String message) {
+        if (status == 401) {
+            return new DomainExceptions.ServiceAuthException(text(message, "内部服务鉴权失败，请检查服务密钥配置"));
+        }
         if (status == 403) {
             return new DomainExceptions.AccessDeniedForResourceException(text(message, "外部服务拒绝访问"));
         }
@@ -38,6 +41,9 @@ public final class JointErrorMapper {
 
     public static RuntimeException fromBusinessCode(int code, String message) {
         int mapped = mappedStatus(code);
+        if (mapped == 401) {
+            return new DomainExceptions.ServiceAuthException(text(message, "内部服务鉴权失败，请检查服务密钥配置"));
+        }
         if (mapped == 403) {
             return new DomainExceptions.AccessDeniedForResourceException(text(message, "外部服务拒绝访问"));
         }
@@ -58,14 +64,14 @@ public final class JointErrorMapper {
         if (mappedStatus(code) != 0) {
             return fromBusinessCode(code, message);
         }
-        if (httpStatus == 403 || httpStatus == 404 || httpStatus == 409) {
+        if (httpStatus == 401 || httpStatus == 403 || httpStatus == 404 || httpStatus == 409) {
             return fromHttpStatus(httpStatus, message);
         }
         return fromBusinessCode(code, message);
     }
 
     private static int mappedStatus(int code) {
-        if (code == 403 || code == 404 || code == 409) {
+        if (code == 401 || code == 403 || code == 404 || code == 409) {
             return code;
         }
         int prefix = code / 1000;

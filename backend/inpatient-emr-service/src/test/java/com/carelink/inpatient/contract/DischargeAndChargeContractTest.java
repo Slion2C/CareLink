@@ -797,14 +797,14 @@ class DischargeAndChargeContractTest {
         String nurse = tokenFor("2011", RoleCode.NURSE, Set.of(ctx.wardCode()));
         String headNurse = tokenFor("2010", RoleCode.HEAD_NURSE, Set.of(ctx.wardCode()));
 
-        // 开立一条医嘱并提交、护士校对为 ACTIVE
+        // 开立一条 STAT 医嘱（D-10 只自动停长期医嘱，STAT 未停仍阻断完成）并校对为 ACTIVE
         MvcResult ordRes = mockMvc.perform(post("/api/inpatient/v1/encounters/" + ctx.encounterId() + "/orders")
                         .header("Authorization", resident)
                         .header("Idempotency-Key", "idem-ao-ord-" + tag)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "orderType": "LONG",
+                                  "orderType": "STAT",
                                   "startTime": "2026-12-21T01:00:00Z",
                                   "source": "MANUAL",
                                   "dryRun": false,
@@ -814,8 +814,6 @@ class DischargeAndChargeContractTest {
                                     "itemName": "心电监护",
                                     "quantity": 1.000,
                                     "unit": "次",
-                                    "frequencyCode": "QD",
-                                    "durationDays": 1,
                                     "unitPrice": 0.00,
                                     "highRisk": false,
                                     "skinTestRequired": false

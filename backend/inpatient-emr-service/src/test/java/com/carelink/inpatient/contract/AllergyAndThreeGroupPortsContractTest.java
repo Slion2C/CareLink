@@ -633,7 +633,7 @@ class AllergyAndThreeGroupPortsContractTest {
                 .andExpect(jsonPath("$.data.items[0].severity", is("MODERATE")))
                 .andExpect(jsonPath("$.data.items[0].status", is("CONFIRMED")));
 
-        // 5. 关键联动：患者 10001 原桩为 NONE_KNOWN，现经本地表确认阿莫西林过敏 -> 开“阿莫西林胶囊”必须触发 D-07 硬拦截 409/50005
+        // 5. 关键联动：患者 10001 原桩为 NONE_KNOWN，现经本地表确认阿莫西林过敏 -> 开“阿莫西林胶囊”提交预检（D-15）硬拦截 409/50005
         MvcResult createOrd = mockMvc.perform(post("/api/inpatient/v1/encounters/" + encounterId + "/orders")
                         .header("Authorization", doctor)
                         .header("Idempotency-Key", "idem-li-ord-" + tag)
@@ -664,13 +664,6 @@ class AllergyAndThreeGroupPortsContractTest {
                         .header("Idempotency-Key", "idem-li-sub-" + tag)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"version\":0}"))
-                .andExpect(status().isOk());
-
-        mockMvc.perform(post("/api/inpatient/v1/orders/" + orderId + "/verify")
-                        .header("Authorization", nurse)
-                        .header("Idempotency-Key", "idem-li-ver-" + tag)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"version\":1}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
     }

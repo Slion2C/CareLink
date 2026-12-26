@@ -107,6 +107,10 @@ export interface DoctorAssignment {
   assignedAt?: string | null
   endedAt?: string | null
   version: number
+  reason?: string | null
+  confirmedAt?: string | null
+  rejectedAt?: string | null
+  rejectReason?: string | null
 }
 
 export interface DoctorRecommendationRequest {
@@ -219,6 +223,24 @@ export function acceptDoctorAssignment(
   idempotencyKey: string,
 ): Promise<DoctorAssignment> {
   return apiPost<DoctorAssignment>(`/doctor-assignments/${assignmentId}/accept`, body, idempotencyKey)
+}
+
+/** 主任确认待生效的医生分配（PENDING → ACTIVE）。 */
+export function confirmDoctorAssignment(
+  assignmentId: string,
+  body: { version?: number },
+  idempotencyKey: string,
+): Promise<DoctorAssignment> {
+  return apiPost<DoctorAssignment>(`/doctor-assignments/${assignmentId}/confirm`, body, idempotencyKey)
+}
+
+/** 被分配医生拒接待确认分配（原因必填，留痕后重新分配）。 */
+export function rejectDoctorAssignment(
+  assignmentId: string,
+  body: { reason: string; version?: number },
+  idempotencyKey: string,
+): Promise<DoctorAssignment> {
+  return apiPost<DoctorAssignment>(`/doctor-assignments/${assignmentId}/reject`, body, idempotencyKey)
 }
 
 export function fetchDoctorAssignments(encounterId: string): Promise<DoctorAssignment[]> {

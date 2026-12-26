@@ -6,6 +6,7 @@ import com.carelink.inpatient.application.order.OrderModels.OrderCancelRequest;
 import com.carelink.inpatient.application.order.OrderModels.OrderCreateRequest;
 import com.carelink.inpatient.application.order.OrderModels.OrderStopRequest;
 import com.carelink.inpatient.application.order.OrderModels.ReasonRequest;
+import com.carelink.inpatient.application.order.OrderModels.SkinTestResultRequest;
 import com.carelink.inpatient.application.order.OrderModels.VersionedActionRequest;
 import com.carelink.inpatient.application.order.OrderQueryService;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
@@ -73,6 +74,17 @@ public class OrderController {
             @RequestBody(required = false) VersionedActionRequest command
     ) {
         return ok(commands.verify(orderId, idempotencyKey, command));
+    }
+
+    /** D-03 皮试结果录入（护士）：NEGATIVE / POSITIVE，校对前录入并审计。 */
+    @PostMapping("/orders/{orderId}/items/{itemId}/skin-test")
+    public ApiResponse<Order> recordSkinTest(
+            @PathVariable String orderId,
+            @PathVariable String itemId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) SkinTestResultRequest command
+    ) {
+        return ok(commands.recordSkinTest(orderId, itemId, idempotencyKey, command));
     }
 
     @PostMapping("/orders/{orderId}/reject")

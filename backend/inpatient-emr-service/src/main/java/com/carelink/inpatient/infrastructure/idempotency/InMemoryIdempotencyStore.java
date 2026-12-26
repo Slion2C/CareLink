@@ -1,7 +1,5 @@
 package com.carelink.inpatient.infrastructure.idempotency;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -11,10 +9,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 单机幂等存储。每 64 次写入或容量顶满时清扫过期快照，避免每次 save 全表扫描。
- * 多实例部署需替换为 Redis。
+ * 单机幂等存储（进程内快路径/单测用）。生产装配为 {@link DbIdempotencyStore}（V15 落库），
+ * 本类只作为其内存层，不再注册为 Bean。每 64 次写入或容量顶满时清扫过期快照。
  */
-@Component
 public class InMemoryIdempotencyStore implements IdempotencyStore {
 
     static final int DEFAULT_MAX_CAPACITY = 10_000;
@@ -33,7 +30,6 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
         this(maxCapacity, Clock.systemUTC());
     }
 
-    @Autowired
     public InMemoryIdempotencyStore(Clock clock) {
         this(DEFAULT_MAX_CAPACITY, clock);
     }

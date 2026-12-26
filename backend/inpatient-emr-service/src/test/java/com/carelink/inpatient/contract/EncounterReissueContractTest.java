@@ -54,19 +54,23 @@ class EncounterReissueContractTest {
     }
 
     private JsonNode createPreAdmission(String doctor, String headNurse, String suffix) throws Exception {
+        return createPreAdmission(doctor, headNurse, suffix, "10002");
+    }
+
+    private JsonNode createPreAdmission(String doctor, String headNurse, String suffix, String patientId) throws Exception {
         MvcResult appRes = mockMvc.perform(post("/api/inpatient/v1/admission-applications")
                         .header("Authorization", doctor)
                         .header("Idempotency-Key", "idem-reissue-app-" + suffix)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "patientId": "10002",
+                                  "patientId": "%s",
                                   "sourceType": "EMERGENCY",
                                   "targetDepartmentId": "1001",
                                   "applicantDepartmentId": "1001",
                                   "admissionReason": "重发住院号边界测试"
                                 }
-                                """))
+                                """.formatted(patientId)))
                 .andExpect(status().isCreated())
                 .andReturn();
         String appId = objectMapper.readTree(appRes.getResponse().getContentAsString()).path("data").path("applicationId").asText();
@@ -165,7 +169,7 @@ class EncounterReissueContractTest {
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
 
         // 场景 2：已有住院费用项 -> 409 / 50005
-        JsonNode accCharge = createPreAdmission(doctor, headNurse, "BLK-CHG");
+        JsonNode accCharge = createPreAdmission(doctor, headNurse, "BLK-CHG", "10001"); // 独立患者：场景1预住院未关闭，同患者会被重复收住院拦截
         long encChargeId = Long.parseLong(accCharge.path("encounterId").asText());
         jdbcTemplate.update(
                 "INSERT INTO inpatient_charge_item (id, charge_key, encounter_id, source_type, item_code, item_name, quantity, unit_price, amount, charge_date, status) " +

@@ -128,10 +128,10 @@ Check-True ($frontendDockerfile -match 'HEALTHCHECK') "frontend defines HEALTHCH
 Check-True ($nginx -match 'try_files\s+\$uri\s+\$uri/\s+/index\.html') "nginx SPA fallback try_files configured"
 Check-True ($nginx -match 'proxy_pass\s+http://inpatient-emr-service:8082') "nginx proxies to inpatient-emr-service:8082"
 $proxyPassCount = ([regex]::Matches($nginx, 'proxy_pass\s+http://inpatient-emr-service:8082')).Count
-Check-True ($proxyPassCount -ge 3) "nginx proxies /api/, /open/ and /internal/"
+Check-True ($proxyPassCount -eq 2) "nginx proxies only /api/ and /open/ (internal not publicly proxied)"
 Check-True ($nginx -match '(?m)^\s*location\s+/api/\s*\{') "nginx defines /api/ location"
 Check-True ($nginx -match '(?m)^\s*location\s+/open/\s*\{') "nginx defines /open/ location"
-Check-True ($nginx -match '(?m)^\s*location\s+/internal/\s*\{') "nginx defines /internal/ location"
+Check-True ($nginx -match '(?m)^\s*location\s+/internal/\s*\{\s*return\s+404;') "nginx blocks /internal/ with 404"
 Check-True ($nginx -match 'proxy_buffering\s+off') "nginx disables proxy_buffering for SSE"
 
 # ---- .env.example ----

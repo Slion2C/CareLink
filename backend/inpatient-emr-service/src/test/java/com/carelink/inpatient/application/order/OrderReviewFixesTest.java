@@ -14,6 +14,8 @@ import com.carelink.inpatient.infrastructure.integration.port.PatientPort.Allerg
 import com.carelink.inpatient.infrastructure.integration.port.PatientPort.AllergyProfile;
 import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
@@ -70,6 +72,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OrderReviewFixesTest {
 
     @Autowired private MockMvc mockMvc;
+    @Autowired private WardMapper wardMapper;
+    @Autowired private DoctorAssignmentMapper doctorAssignmentMapper;
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -217,7 +221,7 @@ class OrderReviewFixesTest {
     @Test
     @DisplayName("写事务内再次核对过敏，窗口内新增冲突会回滚校对")
     void allergyRecheckInsideWriteRollsBack() throws Exception {
-        Prepared prepared = prepare("R2RE", "825", "复核用青霉素", "idem-t3a-r2-re");
+        Prepared prepared = prepare("R2RE", "825", "复核用阿司匹林", "idem-t3a-r2-re");
         AtomicInteger calls = new AtomicInteger();
         PatientPort patients = allergies((proxy, method, args) -> {
             if (!"getAllergies".equals(method.getName())) {
@@ -226,7 +230,7 @@ class OrderReviewFixesTest {
             if (calls.incrementAndGet() == 1) {
                 return profile("NONE_KNOWN");
             }
-            return profile("HAS_ALLERGY", allergen("青霉素", "PENDING"));
+            return profile("HAS_ALLERGY", allergen("阿司匹林", "PENDING"));
         });
         OrderCommandService local = service(patients, staffPort, notificationPort);
 
@@ -241,6 +245,8 @@ class OrderReviewFixesTest {
     void excludedAllergenDoesNotBlockVerify() throws Exception {
         Prepared prepared = prepare("R2EXC", "826", "注射用青霉素钠", "idem-t3a-r2-exc");
         OrderCommandService local = service(allergies(profile("HAS_ALLERGY", allergen("青霉素", "EXCLUDED"))), staffPort, notificationPort);
+        // D-03：青霉素需皮试，录入阴性后校对才放行（已排除过敏原本身不拦截）。
+        jdbcTemplate.update("UPDATE order_item SET skin_test_result = 'NEGATIVE' WHERE order_id = ?", prepared.orderKey);
 
         runAs("2011", RoleCode.NURSE, () -> {
             Order saved = local.verify(prepared.orderId, "idem-t3a-r2-exc-ver", new VersionedActionRequest(prepared.version, null));
@@ -269,6 +275,8 @@ class OrderReviewFixesTest {
                     .satisfies(error -> caught[0] = (InpatientException) error));
             assertThat(caught[0].getMessage()).contains("过敏硬拦截").contains("β-内酰胺");
             assertStillPending(prepared);
+            // 重复住院拦截下，下一轮收治前先关闭本轮住院记录。
+            jdbcTemplate.update("UPDATE inpatient_encounter SET status = 'DISCHARGED' WHERE id = ?", prepared.encounterKey);
         }
     }
 
@@ -280,6 +288,7 @@ class OrderReviewFixesTest {
                 allergies(profile("HAS_ALLERGY", allergen("青霉素", "CONFIRMED", "MODERATE"))),
                 staffPort, notificationPort);
 
+        jdbcTemplate.update("UPDATE order_item SET skin_test_result = 'NEGATIVE' WHERE order_id = ?", prepared.orderKey);
         InpatientException error = assertVerifyRejected(local, prepared, "idem-t3a-r2mod-ver1");
         assertThat(error.getMessage()).contains("过敏交叉警告").contains("请填写确认理由");
         assertStillPending(prepared);
@@ -571,7 +580,9 @@ class OrderReviewFixesTest {
                 sqlSession,
                 clock,
                 com.carelink.inpatient.application.discharge.InsuranceSplitService.withDefaults(),
-                transactionManager
+                transactionManager,
+                wardMapper,
+                doctorAssignmentMapper
         );
     }
 

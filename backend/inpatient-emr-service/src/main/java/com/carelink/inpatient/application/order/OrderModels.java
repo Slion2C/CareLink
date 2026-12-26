@@ -45,8 +45,25 @@ public final class OrderModels {
             String relatedIntentId,
             Boolean debtBypassFlag,
             Boolean isVerbal,
-            Boolean dryRun
+            Boolean dryRun,
+            // D-01/D-03 服务端门禁理由：欠费绕过与急诊抢救/口头医嘱例外必填并审计，
+            // debtBypassFlag/isVerbal 仅为客户端申请，是否成立由服务端判定。
+            String debtBypassReason,
+            String emergencyReason
     ) {
+        /** 兼容旧构造：无门禁理由。 */
+        public OrderCreateRequest(
+                String orderType, OffsetDateTime startTime, List<OrderItemInput> items,
+                String source, String relatedIntentId, Boolean debtBypassFlag,
+                Boolean isVerbal, Boolean dryRun
+        ) {
+            this(orderType, startTime, items, source, relatedIntentId, debtBypassFlag,
+                    isVerbal, dryRun, null, null);
+        }
+    }
+
+    /** D-03 皮试结果录入：result 仅 NEGATIVE / POSITIVE，version 为医嘱明细版本（可选乐观锁）。 */
+    public record SkinTestResultRequest(String result, Long version) {
     }
 
     public record VersionedActionRequest(Long version, String comment) {

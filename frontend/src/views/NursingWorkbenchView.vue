@@ -200,6 +200,12 @@ async function confirmAssign() {
     ElMessage.warning('请填写责任护士')
     return
   }
+  if (activeTask.value.assignedNurseId
+    && String(activeTask.value.assignedNurseId) !== nurseId.value.trim()
+    && !comment.value.trim()) {
+    ElMessage.warning('改派护理任务必须填写改派原因')
+    return
+  }
   try {
     await nursing.assignTask(activeTask.value, {
       nurseId: nurseId.value.trim(),
@@ -419,8 +425,9 @@ async function confirmSkip() {
             <el-option label="大夜班" value="NIGHT" />
           </el-select>
         </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="comment" type="textarea" />
+        <el-form-item label="改派原因">
+          <el-input v-model="comment" type="textarea" maxlength="500" show-word-limit
+            :placeholder="activeTask?.assignedNurseId ? '换人改派必填，落改派历史' : '分派说明（可选）'" />
         </el-form-item>
       </el-form>
       <template #footer>

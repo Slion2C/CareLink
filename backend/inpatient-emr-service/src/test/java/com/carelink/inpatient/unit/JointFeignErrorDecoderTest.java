@@ -43,7 +43,14 @@ class JointFeignErrorDecoderTest {
 
         Exception text = JointErrorBodies.toException(404, "doctor missing", objectMapper);
         assertThat(text).isInstanceOf(DomainExceptions.ResourceNotFoundException.class);
-        assertThat(text).hasMessage("doctor missing");
+        assertThat(text).hasMessage("外部资源不存在"); // 非 JSON 上游体不透传原文
+    }
+
+    @Test
+    void unauthorizedMapsToServiceAuthNotExternalDependency() {
+        Exception auth = decoder.decode("Common#get", response(401, "<html>gateway auth failed</html>"));
+        assertThat(auth).isInstanceOf(DomainExceptions.ServiceAuthException.class);
+        assertThat(auth.getMessage()).doesNotContain("gateway");
     }
 
     private static Response response(int status, String body) {

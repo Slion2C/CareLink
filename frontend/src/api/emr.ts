@@ -262,6 +262,10 @@ export function submitEmrReview(recordId: string, version: number, idempotencyKe
   return apiPost(`/emr-records/${recordId}/submit-review`, { version }, idempotencyKey)
 }
 
+export function withdrawEmrReview(recordId: string, version: number, idempotencyKey: string): Promise<EmrRecord> {
+  return apiPost(`/emr-records/${recordId}/withdraw-review`, { version }, idempotencyKey)
+}
+
 export function signEmr(
   recordId: string,
   body: { versionId: string; attestation: string; reviewed: boolean; overrideReason?: string },

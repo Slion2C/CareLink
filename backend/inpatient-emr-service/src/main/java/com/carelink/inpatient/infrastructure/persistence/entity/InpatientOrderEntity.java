@@ -32,6 +32,8 @@ public class InpatientOrderEntity extends AuditedEntity {
     private LocalDateTime rejectedAt;
     private String rejectReason;
     private Integer debtBypassFlag;
+    /** D-01 服务端门禁审计理由（欠费绕过/急诊抢救/口头医嘱例外）。 */
+    private String bypassReason;
 
     @TableField("is_verbal")
     private Integer isVerbal;

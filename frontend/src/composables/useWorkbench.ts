@@ -284,6 +284,60 @@ export function useWorkbench() {
     }
   }
 
+  async function confirmDoctor(assignmentId: string, encounterId: string, version?: number, idempotencyKey?: string) {
+    saving.value = true
+    errorMessage.value = ''
+    try {
+      const confirmed = await encounterApi.confirmDoctorAssignment(
+        assignmentId,
+        { version },
+        idempotencyKey ?? writeKey('dcf'),
+      )
+      const [events, doctors] = await Promise.all([
+        encounterApi.fetchTimeline(encounterId, { page: 1, size: 20 }),
+        encounterApi.fetchDoctorAssignments(encounterId),
+      ])
+      timeline.value = events.items
+      doctorAssignments.value = doctors
+      return confirmed
+    } catch (error) {
+      errorMessage.value = messageOf(error)
+      throw error
+    } finally {
+      saving.value = false
+    }
+  }
+
+  async function rejectDoctor(
+    assignmentId: string,
+    encounterId: string,
+    reason: string,
+    version?: number,
+    idempotencyKey?: string,
+  ) {
+    saving.value = true
+    errorMessage.value = ''
+    try {
+      const rejected = await encounterApi.rejectDoctorAssignment(
+        assignmentId,
+        { reason, version },
+        idempotencyKey ?? writeKey('drj'),
+      )
+      const [events, doctors] = await Promise.all([
+        encounterApi.fetchTimeline(encounterId, { page: 1, size: 20 }),
+        encounterApi.fetchDoctorAssignments(encounterId),
+      ])
+      timeline.value = events.items
+      doctorAssignments.value = doctors
+      return rejected
+    } catch (error) {
+      errorMessage.value = messageOf(error)
+      throw error
+    } finally {
+      saving.value = false
+    }
+  }
+
   return {
     inHospitalCount,
     preAdmissionCount,
@@ -311,5 +365,7 @@ export function useWorkbench() {
     recommendDoctor,
     assignDoctor,
     acceptDoctor,
+    confirmDoctor,
+    rejectDoctor,
   }
 }

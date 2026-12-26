@@ -30,6 +30,9 @@ final class EmrRules {
     static final String ON_TIME = "ON_TIME";
     static final String BLOCKING = "BLOCKING";
     static final String WARNING = "WARNING";
+    static final String OVERDUE = "OVERDUE";
+    /** D-18 临期预警窗口与前端 useQualityControl.QC_DUE_WARNING_HOURS 对齐。 */
+    static final Duration QC_WARNING_WINDOW = Duration.ofHours(6);
     static final String ALLERGY_SOURCE = "患者过敏档案(SH-EMR-01)";
 
     static final Set<String> INPATIENT_TYPES = Set.of(
@@ -65,6 +68,24 @@ final class EmrRules {
         };
         LocalDateTime at = LocalDateTime.ofInstant(now.plus(duration), ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
         return new Due(rule, at);
+    }
+
+    /**
+     * D-18 qc_status 按 dueAt 刷新：已归档/作废不计时效；无截止时间保持 ON_TIME；
+     * 已过截止 OVERDUE，剩余 ≤6 小时 WARNING，其余 ON_TIME。已签名但未归档仍按时效展示，
+     * 与前端 qcDueState 口径一致（终态 ARCHIVED/VOID 才消除）。
+     */
+    static String qcStatus(String status, LocalDateTime dueAt, LocalDateTime now) {
+        if (ARCHIVED.equals(status) || VOID.equals(status) || dueAt == null || now == null) {
+            return ON_TIME;
+        }
+        if (now.isAfter(dueAt)) {
+            return OVERDUE;
+        }
+        if (!dueAt.isAfter(now.plus(QC_WARNING_WINDOW))) {
+            return WARNING;
+        }
+        return ON_TIME;
     }
 
     static long parseId(String raw, String label) {

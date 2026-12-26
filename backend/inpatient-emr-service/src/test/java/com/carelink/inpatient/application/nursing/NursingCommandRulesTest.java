@@ -227,7 +227,7 @@ class NursingCommandRulesTest {
                         .header("Authorization", token("2010", RoleCode.HEAD_NURSE, prepared.wardId))
                         .header("Idempotency-Key", "idem-t3b-move-re")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"nurseId\":\"4012\",\"shiftCode\":\"EVENING\",\"version\":" + prepared.version + "}"))
+                        .content("{\"nurseId\":\"4012\",\"shiftCode\":\"EVENING\",\"comment\":\"班次调整改派\",\"version\":" + prepared.version + "}"))
                 .andExpect(status().isOk());
 
         assertThat(count(
