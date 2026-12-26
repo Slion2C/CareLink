@@ -15,7 +15,7 @@ export function useDemoAuth() {
     } catch (error) {
       errorMessage.value = error instanceof ApiError && error.message
         ? error.message
-        : '演示登录失败，请确认本地已开启演示签发'
+        : '登录失败，请确认本地服务已启动'
       throw error
     } finally {
       loading.value = false

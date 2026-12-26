@@ -2,8 +2,10 @@ package com.carelink.inpatient.application.encounter;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.carelink.inpatient.application.admission.ActiveEncounterGuard;
 import com.carelink.inpatient.application.admission.AdmissionRules;
 import com.carelink.inpatient.application.bed.BedModels.ReasonRequest;
+import com.carelink.inpatient.application.common.DisplayNameResolver;
 import com.carelink.inpatient.application.config.BedApprovalMarks;
 import com.carelink.inpatient.application.encounter.EncounterModels.AdmitEncounterRequest;
 import com.carelink.inpatient.application.encounter.EncounterModels.Encounter;
@@ -143,6 +145,9 @@ public class EncounterCommandService {
             if (!"PRE_ADMISSION".equals(encounter.getStatus())) {
                 throw new DomainExceptions.StateConflictException("只有预住院记录可以办理正式入院");
             }
+            // 重复住院拦截：除本条预住院外患者不得另有未出院住院记录
+            ActiveEncounterGuard.requireNoActiveEncounter(
+                    encounterMapper, wardMapper, bedMapper, encounter.getPatientId(), encounter.getId());
             requireOptionalVersion(encounter.getVersion(), safe.version());
             if (attending != null) {
                 requireDoctor(attending, encounter.getAdmittingDepartmentId());
@@ -244,6 +249,8 @@ public class EncounterCommandService {
         if (!"PRE_ADMISSION".equals(encounter.getStatus())) {
             throw new DomainExceptions.StateConflictException("只有预住院记录可以办理正式入院");
         }
+        ActiveEncounterGuard.requireNoActiveEncounter(
+                encounterMapper, wardMapper, bedMapper, encounter.getPatientId(), encounter.getId());
         requireOptionalVersion(encounter.getVersion(), plan.version);
         LocalDateTime admissionTime = plan.admissionTime == null ? AdmissionRules.utcNow(clock) : plan.admissionTime;
         Long wardId = encounter.getWardId();
@@ -1170,7 +1177,17 @@ public class EncounterCommandService {
 
     private Encounter reload(long id) {
         sqlSession.clearCache();
-        return EncounterModels.toEncounter(requireEncounter(id));
+        InpatientEncounterEntity entity = requireEncounter(id);
+        // 写操作回包同样带展示姓名，避免前端用回包覆盖列表行后姓名消失。
+        DisplayNameResolver names = new DisplayNameResolver(staffPort, patientPort);
+        return EncounterModels.toEncounter(entity).withDisplayNames(
+                names.patientName(EncounterModels.text(entity.getPatientId()),
+                        new PatientAccessContext(
+                                PatientAccessContext.PURPOSE_INPATIENT_RECORD, null,
+                                EncounterModels.text(entity.getId()), null)),
+                names.doctorName(EncounterModels.text(entity.getAttendingDoctorId())),
+                names.doctorName(EncounterModels.text(entity.getResidentDoctorId())),
+                names.nurseName(EncounterModels.text(entity.getPrimaryNurseId())));
     }
 
     private <T> T write(java.util.function.Supplier<T> action) {

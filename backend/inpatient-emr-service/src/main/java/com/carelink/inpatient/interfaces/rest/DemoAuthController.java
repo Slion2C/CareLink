@@ -35,19 +35,19 @@ public class DemoAuthController {
     @PostMapping("/token")
     public ApiResponse<DemoTokenView> issue(@RequestBody DemoTokenCommand command) {
         if (command == null || command.role() == null || command.role().isBlank()) {
-            throw new DomainExceptions.ValidationException("演示角色不能为空");
+            throw new DomainExceptions.ValidationException("登录岗位不能为空");
         }
         RoleCode role;
         try {
             role = RoleCode.valueOf(command.role().trim());
         } catch (IllegalArgumentException ex) {
-            throw new DomainExceptions.ValidationException("演示角色不在允许的角色范围内");
+            throw new DomainExceptions.ValidationException("登录岗位不在允许范围内");
         }
         WorkstationMode workstation;
         try {
             workstation = WorkstationMode.parseOptional(command.workstation());
         } catch (IllegalArgumentException ex) {
-            throw new DomainExceptions.ValidationException("演示工作站类型不在允许范围内");
+            throw new DomainExceptions.ValidationException("工作站类型不在允许范围内");
         }
         if (workstation == WorkstationMode.OUTPATIENT && !role.isOutpatientClinicalRole()) {
             throw new DomainExceptions.ValidationException("仅医生角色可登录门诊医生站");
@@ -92,17 +92,18 @@ public class DemoAuthController {
 
     private static DemoIdentity identity(RoleCode role) {
         return switch (role) {
-            case ADMIN -> new DemoIdentity("90001", "demo_admin", Set.of(), "1001");
-            case RESIDENT -> new DemoIdentity("90002", "demo_resident", Set.of("W01"), "1001");
-            case ATTENDING -> new DemoIdentity("90003", "demo_attending", Set.of("W01"), "1001");
-            case CHIEF -> new DemoIdentity("90004", "demo_chief", Set.of("W01"), "1001");
-            case NURSE -> new DemoIdentity("90005", "demo_nurse", Set.of("W01"), "1001");
-            case HEAD_NURSE -> new DemoIdentity("90006", "demo_head_nurse", Set.of("W01"), "1001");
-            case QC_OFFICER -> new DemoIdentity("90007", "demo_qc", Set.of(), "1001");
-            case PATIENT -> new DemoIdentity("10001", "demo_patient", Set.of(), null);
-            case DOCTOR -> new DemoIdentity("2001", "demo_doctor", Set.of("W01"), "1001");
-            case EXAM_DOCTOR -> new DemoIdentity("2005", "demo_exam_doctor", Set.of(), "1003");
-            case PHARMACIST -> new DemoIdentity("2006", "demo_pharmacist", Set.of(), "1004");
+            // username 为顶栏展示的真实姓名（与医护目录一致），岗位由 roles 展示
+            case ADMIN -> new DemoIdentity("90001", "陈国强", Set.of(), "1001");
+            case RESIDENT -> new DemoIdentity("90002", "王建军", Set.of("W01"), "1001");
+            case ATTENDING -> new DemoIdentity("90003", "张志强", Set.of("W01"), "1001");
+            case CHIEF -> new DemoIdentity("90004", "刘国栋", Set.of("W01"), "1001");
+            case NURSE -> new DemoIdentity("90005", "周丽娟", Set.of("W01"), "1001");
+            case HEAD_NURSE -> new DemoIdentity("90006", "吴秀英", Set.of("W01"), "1001");
+            case QC_OFFICER -> new DemoIdentity("90007", "郑海峰", Set.of(), "1001");
+            case PATIENT -> new DemoIdentity("10001", "张心内", Set.of(), null);
+            case DOCTOR -> new DemoIdentity("2001", "王建军", Set.of("W01"), "1001");
+            case EXAM_DOCTOR -> new DemoIdentity("2005", "陈慧", Set.of(), "1003");
+            case PHARMACIST -> new DemoIdentity("2006", "赵敏", Set.of(), "1004");
         };
     }
 

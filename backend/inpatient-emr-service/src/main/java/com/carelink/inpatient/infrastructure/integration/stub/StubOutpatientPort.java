@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -34,6 +35,8 @@ public class StubOutpatientPort implements OutpatientPort {
     static final String NUMERIC_REGISTRATION_ID = "50001";
     static final String NUMERIC_PATIENT_ID = "10001";
     private static final LocalDate VISIT_DATE = LocalDate.of(2026, 12, 20);
+    /** 历史处方挂号：患者 10005 三天前已就诊（种子历史处方挂此号，不挂今日候诊号）。 */
+    static final String HISTORICAL_REGISTRATION_ID = "59004";
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
 
     private final Object lock = new Object();
@@ -84,23 +87,91 @@ public class StubOutpatientPort implements OutpatientPort {
 
     /**
      * 本地演示/沙箱辅助：初始化当日测试候诊队列（含已签到与未签到样本，保留 60003）。
+     * 签到/候诊状态与当前时段自洽（上海时间）：
+     * 开诊时段（08:00–17:30）已签到候诊、签到时刻为近半小时内错开；
+     * 晚间（17:30 后）已签到者今日上午已就诊（VISITED），未签到者保持预约未到诊；
+     * 清晨/深夜（08:00 前）今日门诊未开，全部为今日预约未签到（RESERVED），不出现深夜刚签到候诊。
      */
     public void seedLocalDemoQueue(LocalDate visitDate) {
+        seedLocalDemoQueue(visitDate, LocalDateTime.now(SHANGHAI));
+    }
+
+    /** 指定上海当前时刻种队列（单测确定性入口）；visitDate 非今日时按该日开诊时段签到候诊锚定。 */
+    public void seedLocalDemoQueue(LocalDate visitDate, LocalDateTime shanghaiNow) {
         if (visitDate == null) {
             throw new DomainExceptions.ValidationException("初始化演示队列日期不能为空");
         }
-        OffsetDateTime checkedInAt = OffsetDateTime.now(ZoneOffset.UTC);
+        LocalDateTime anchor = shanghaiNow == null ? LocalDateTime.now(SHANGHAI) : shanghaiNow;
+        boolean sameDay = visitDate.equals(anchor.toLocalDate());
+        LocalTime time = sameDay ? anchor.toLocalTime() : LocalTime.of(9, 30);
         clearPersistedForDate(visitDate);
         synchronized (lock) {
             queue.entrySet().removeIf(entry -> visitDate.equals(entry.getValue().visitDate));
-            queue.put("60001", checkedInEntry("60001", "10001", "3001", "1001", visitDate, 1, checkedInAt));
-            queue.put("60002", checkedInEntry("60002", "10002", "3001", "1001", visitDate, 2, checkedInAt));
-            queue.put("60003", new QueueEntry("60003", "10005", "3002", "1002", visitDate, 1, "RESERVED"));
-            queue.put("60004", checkedInEntry("60004", "10005", "3001", "1001", visitDate, 3, checkedInAt));
-            queue.put("60005", new QueueEntry("60005", "10001", "3001", "1001", visitDate, 4, "RESERVED"));
-            queue.put("60011", checkedInEntry("60011", "10001", "3004", "1001", visitDate, 1, checkedInAt));
-            queue.put("60012", new QueueEntry("60012", "10002", "3004", "1001", visitDate, 2, "RESERVED"));
+            if (!sameDay || (time.isAfter(LocalTime.of(7, 59)) && !time.isAfter(LocalTime.of(17, 30)))) {
+                // 开诊时段：签到时刻错开在近半小时内（不早于 07:45）
+                OffsetDateTime base = sameDay
+                        ? anchor.atZone(SHANGHAI).toOffsetDateTime().withOffsetSameInstant(ZoneOffset.UTC)
+                        : visitDate.atTime(9, 30).atZone(SHANGHAI)
+                                .toOffsetDateTime().withOffsetSameInstant(ZoneOffset.UTC);
+                OffsetDateTime earliest = visitDate.atTime(7, 45).atZone(SHANGHAI)
+                        .toOffsetDateTime().withOffsetSameInstant(ZoneOffset.UTC);
+                queue.put("60001", checkedInEntry("60001", "10001", "3001", "1001", visitDate, 1,
+                        maxOffset(earliest, base.minusMinutes(25))));
+                queue.put("60002", checkedInEntry("60002", "10002", "3001", "1001", visitDate, 2,
+                        maxOffset(earliest, base.minusMinutes(18))));
+                queue.put("60003", new QueueEntry("60003", "10005", "3002", "1002", visitDate, 1, "RESERVED"));
+                queue.put("60004", checkedInEntry("60004", "10005", "3001", "1001", visitDate, 3,
+                        maxOffset(earliest, base.minusMinutes(8))));
+                queue.put("60005", new QueueEntry("60005", "10001", "3001", "1001", visitDate, 4, "RESERVED"));
+                queue.put("60011", checkedInEntry("60011", "10001", "3004", "1001", visitDate, 1,
+                        maxOffset(earliest, base.minusMinutes(12))));
+                queue.put("60012", new QueueEntry("60012", "10002", "3004", "1001", visitDate, 2, "RESERVED"));
+            } else if (time.isAfter(LocalTime.of(17, 30))) {
+                // 晚间：今日上午已就诊，签到/叫号/到诊锚定上午错开
+                queue.put("60001", visitedEntry("60001", "10001", "3001", "1001", visitDate, 1, 8, 35));
+                queue.put("60002", visitedEntry("60002", "10002", "3001", "1001", visitDate, 2, 8, 50));
+                queue.put("60003", new QueueEntry("60003", "10005", "3002", "1002", visitDate, 1, "RESERVED"));
+                queue.put("60004", visitedEntry("60004", "10005", "3001", "1001", visitDate, 3, 9, 5));
+                queue.put("60005", new QueueEntry("60005", "10001", "3001", "1001", visitDate, 4, "RESERVED"));
+                queue.put("60011", visitedEntry("60011", "10001", "3004", "1001", visitDate, 1, 8, 45));
+                queue.put("60012", new QueueEntry("60012", "10002", "3004", "1001", visitDate, 2, "RESERVED"));
+            } else {
+                // 清晨/深夜：今日预约未签到，开诊后可签到演示
+                queue.put("60001", new QueueEntry("60001", "10001", "3001", "1001", visitDate, 1, "RESERVED"));
+                queue.put("60002", new QueueEntry("60002", "10002", "3001", "1001", visitDate, 2, "RESERVED"));
+                queue.put("60003", new QueueEntry("60003", "10005", "3002", "1002", visitDate, 1, "RESERVED"));
+                queue.put("60004", new QueueEntry("60004", "10005", "3001", "1001", visitDate, 3, "RESERVED"));
+                queue.put("60005", new QueueEntry("60005", "10001", "3001", "1001", visitDate, 4, "RESERVED"));
+                queue.put("60011", new QueueEntry("60011", "10001", "3004", "1001", visitDate, 1, "RESERVED"));
+                queue.put("60012", new QueueEntry("60012", "10002", "3004", "1001", visitDate, 2, "RESERVED"));
+            }
         }
+    }
+
+    private static OffsetDateTime maxOffset(OffsetDateTime left, OffsetDateTime right) {
+        return left.isAfter(right) ? left : right;
+    }
+
+    private static QueueEntry visitedEntry(
+            String registrationId,
+            String patientId,
+            String doctorId,
+            String departmentId,
+            LocalDate visitDate,
+            int queueNo,
+            int checkInHour,
+            int checkInMinute
+    ) {
+        QueueEntry entry = new QueueEntry(
+                registrationId, patientId, doctorId, departmentId, visitDate, queueNo, "VISITED");
+        OffsetDateTime checkedInAt = visitDate.atTime(checkInHour, checkInMinute).atZone(SHANGHAI)
+                .toOffsetDateTime().withOffsetSameInstant(ZoneOffset.UTC);
+        entry.checkedInAt = checkedInAt;
+        entry.calledAt = checkedInAt.plusMinutes(20);
+        entry.calledBy = doctorId;
+        entry.callCount = 1;
+        entry.arrivedAt = checkedInAt.plusMinutes(22);
+        return entry;
     }
 
     /**
@@ -206,6 +277,15 @@ public class StubOutpatientPort implements OutpatientPort {
         if ("50005".equals(registrationId)) {
             if ("10005".equals(patientId)) {
                 return new VisitValidity(true, "50005", "10005", "3001", "1001", VISIT_DATE, "SLOT-1", "VISITED");
+            }
+            return new VisitValidity(false, registrationId, patientId, null, null, visitDate, null, "MISMATCH");
+        }
+        if (HISTORICAL_REGISTRATION_ID.equals(registrationId)) {
+            LocalDate historicalDate = LocalDate.now(SHANGHAI).minusDays(3);
+            if ("10005".equals(patientId)
+                    && (visitDate == null || historicalDate.equals(visitDate))) {
+                return new VisitValidity(true, HISTORICAL_REGISTRATION_ID, "10005", "3001", "1001",
+                        historicalDate, "SLOT-1", "VISITED");
             }
             return new VisitValidity(false, registrationId, patientId, null, null, visitDate, null, "MISMATCH");
         }
@@ -547,6 +627,12 @@ public class StubOutpatientPort implements OutpatientPort {
         if ("50005".equals(registrationId)) {
             return new RegistrationSummary(
                     "50005", "10005", "3001", "1001", VISIT_DATE, "09:00", "09:15", "VISITED"
+            );
+        }
+        if (HISTORICAL_REGISTRATION_ID.equals(registrationId)) {
+            return new RegistrationSummary(
+                    HISTORICAL_REGISTRATION_ID, "10005", "3001", "1001",
+                    LocalDate.now(SHANGHAI).minusDays(3), "09:00", "09:15", "VISITED"
             );
         }
         if ("50099".equals(registrationId)) {

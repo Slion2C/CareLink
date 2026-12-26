@@ -14,7 +14,7 @@ vi.mock('vue-router', () => ({
 
 /**
  * AGY 电子病历页本地演示 mock 病历自动加载契约测试：
- * 住院轨道未指定 encounterId 时自动加载在院患者并优先选中演示住院 IP-DEMO-001；
+ * 住院轨道未指定 encounterId 时自动加载在院患者并优先选中住院号流水 1001 的在院患者；
  * 不覆盖已有 encounterId、门诊轨道不触发；页面挂载先确保上下文再加载病历。
  * 严禁编码实现方删改断言。
  */
@@ -22,7 +22,7 @@ vi.mock('vue-router', () => ({
 function encounterOf(overrides: Partial<Encounter> = {}): Encounter {
   return {
     encounterId: 'enc-demo-1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     applicationId: 'app-1',
     patientId: '10001',
     status: 'IN_HOSPITAL',
@@ -61,7 +61,7 @@ describe('EMR Demo Mock Context Contract', () => {
     vi.restoreAllMocks()
   })
 
-  it('ensureEncounterContext auto-selects demo inpatient encounter when empty and prefers IP-DEMO-001', async () => {
+  it('ensureEncounterContext auto-selects demo inpatient encounter when empty and prefers the -1001 inpatient number', async () => {
     const spy = vi.spyOn(encounterApi, 'fetchEncounters').mockResolvedValue(pageOf([
       encounterOf({ encounterId: 'enc-other', inpatientNo: 'IP-OTHER', patientId: '10009' }),
       encounterOf(),
@@ -125,6 +125,6 @@ describe('EMR Demo Mock Context Contract', () => {
     expect(composable).toContain('ensureEncounterContext')
     expect(composable).toContain('fetchEncounters')
     expect(composable).toContain("status: 'IN_HOSPITAL'")
-    expect(composable).toContain('IP-DEMO-001')
+    expect(composable).toContain('/-1001$/')
   })
 })

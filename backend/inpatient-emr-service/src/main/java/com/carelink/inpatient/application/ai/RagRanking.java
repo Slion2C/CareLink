@@ -1,5 +1,8 @@
 package com.carelink.inpatient.application.ai;
 
+import com.carelink.inpatient.application.emr.EmrRecordOrdering;
+
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -34,7 +37,17 @@ public final class RagRanking {
     public record Skill(String code, List<String> keywords, List<String> scope, Double minScore, int topK) {
     }
 
-    public record HistoryHit(String kind, String ref, String excerpt, double score) {
+    /**
+     * 病史命中。recordDate/recordType/recordSeq 为临床排序键（规范类 EMR_HISTORY 无日期为 null），
+     * 仅在相关性同分时兜底，不覆盖相关性主序。
+     */
+    public record HistoryHit(
+            String kind, String ref, String excerpt, double score,
+            LocalDate recordDate, String recordType, Integer recordSeq
+    ) {
+        public HistoryHit(String kind, String ref, String excerpt, double score) {
+            this(kind, ref, excerpt, score, null, null, null);
+        }
     }
 
     public record GuidelineHit(String docCode, String version, String title, double score) {
@@ -92,7 +105,17 @@ public final class RagRanking {
             kept.addAll(history);
         }
         kept.addAll(fromDocs);
-        kept.sort((left, right) -> Double.compare(right.score(), left.score()));
+        // 相关性为主序；同分（患者病史恒 1.0、规范命中同分）按临床序兜底：
+        // 同日出院小结在入院记录之前，无日期的规范类病史同分沉底。
+        kept.sort((left, right) -> {
+            int diff = Double.compare(right.score(), left.score());
+            if (diff != 0) {
+                return diff;
+            }
+            return EmrRecordOrdering.compareClinicalKeys(
+                    left.recordDate(), left.recordType(), left.recordSeq(), null, parseRef(left.ref()),
+                    right.recordDate(), right.recordType(), right.recordSeq(), null, parseRef(right.ref()));
+        });
         if (kept.size() > 5) {
             kept = new ArrayList<>(kept.subList(0, 5));
         }
@@ -194,6 +217,14 @@ public final class RagRanking {
             }
         }
         return found;
+    }
+
+    private static Long parseRef(String ref) {
+        try {
+            return ref == null ? null : Long.parseLong(ref.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private static String safe(String value) {

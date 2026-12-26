@@ -806,6 +806,31 @@ public class ExamService {
         return readOrderView(orderId);
     }
 
+    /**
+     * 按挂号恢复检查单列表（刷新/重登后 UI 恢复）：与处方 listByRegistration 同口径，
+     * 先核挂号归属再返回该挂号全部检查单（含缴费/签到状态），最新在前。
+     */
+    public List<ExamOrderView> listByRegistration(String registrationId) {
+        AuthenticatedActor actor = ActorContext.requireActor();
+        long regId = parseId(registrationId, "挂号单编号");
+        OutpatientPort.RegistrationSummary summary =
+                outpatientPort.getRegistrationSummary(Long.toString(regId), null);
+        if (summary == null) {
+            throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
+        }
+        authorizeRegistrationRead(actor, summary);
+        List<ExamOrderEntity> rows = orderMapper.selectList(new LambdaQueryWrapper<ExamOrderEntity>()
+                .eq(ExamOrderEntity::getRegistrationId, regId)
+                .orderByDesc(ExamOrderEntity::getCreatedAt)
+                .orderByDesc(ExamOrderEntity::getId));
+        List<ExamOrderView> result = new ArrayList<>();
+        for (ExamOrderEntity row : rows) {
+            authorizeRead(actor, row);
+            result.add(readOrderView(row.getId()));
+        }
+        return List.copyOf(result);
+    }
+
     // ---------------------------------------------------------------------
     // SH-EXAM-06 撤销
     // ---------------------------------------------------------------------
@@ -1687,6 +1712,42 @@ public class ExamService {
         throw new DomainExceptions.AccessDeniedForResourceException("无权访问该检查申请");
     }
 
+    private void authorizeRegistrationRead(
+            AuthenticatedActor actor, OutpatientPort.RegistrationSummary summary) {
+        if (actor.hasRole(RoleCode.PATIENT)) {
+            requireSelf(summary.patientId(), actor.userId());
+            return;
+        }
+        if (!actor.isStaff()) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该挂号检查单");
+        }
+        if (actor.hasRole(RoleCode.ADMIN)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("管理员无权访问检查申请");
+        }
+        if (actor.hasRole(RoleCode.QC_OFFICER)) {
+            return;
+        }
+        long departmentId = parseId(summary.departmentId(), "科室编号");
+        if (isDoctor(actor)) {
+            String doctorId = requireCurrentDoctorId(actor);
+            if (doctorId.equals(summary.doctorId() == null ? "" : summary.doctorId().trim())
+                    || (actor.departmentId() != null
+                        && actor.departmentId().trim().equals(Long.toString(departmentId)))
+                    || doctorBelongsToDepartment(doctorId, departmentId)) {
+                return;
+            }
+            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该挂号检查单");
+        }
+        if (actor.hasRole(RoleCode.NURSE) || actor.hasRole(RoleCode.HEAD_NURSE)) {
+            if (actor.departmentId() != null
+                    && actor.departmentId().trim().equals(Long.toString(departmentId))) {
+                return;
+            }
+            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该挂号检查单");
+        }
+        throw new DomainExceptions.AccessDeniedForResourceException("无权访问该挂号检查单");
+    }
+
     private Long authorizeCheckIn(AuthenticatedActor actor, ExamOrderEntity order) {
         if (actor.hasRole(RoleCode.PATIENT)) {
             requireSelf(Long.toString(order.getPatientId()), actor.userId());
@@ -1837,6 +1898,8 @@ public class ExamService {
                 order.getAdviceStatus(),
                 order.getCancelState(),
                 order.getVersion(),
+                toOffset(order.getCreatedAt()),
+                toOffset(order.getUpdatedAt()),
                 items
         );
     }

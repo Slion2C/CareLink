@@ -1,5 +1,6 @@
 package com.carelink.inpatient.contract;
 
+import com.carelink.inpatient.infrastructure.config.DemoSeedNumbers;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -92,7 +93,7 @@ class EmrPatientTimelineContractTest {
                 .andReturn();
         JsonNode boxes = objectMapper.readTree(res.getResponse().getContentAsString()).path("data");
         Long demoEncounterId = jdbcTemplate.queryForObject(
-                "SELECT id FROM inpatient_encounter WHERE inpatient_no = 'IP-DEMO-001'", Long.class);
+                "SELECT id FROM inpatient_encounter WHERE inpatient_no = '" + DemoSeedNumbers.inpatientNo(1) + "'", Long.class);
         JsonNode patient = null;
         for (JsonNode box : boxes) {
             if ("10001".equals(box.path("patientId").asText())) {
@@ -102,12 +103,12 @@ class EmrPatientTimelineContractTest {
         }
         assertThat(patient).isNotNull();
         assertThat(patient.path("patientName").asText()).isNotBlank();
-        assertThat(patient.path("inpatientNo").asText()).isEqualTo("IP-DEMO-001");
+        assertThat(patient.path("inpatientNo").asText()).isEqualTo(DemoSeedNumbers.inpatientNo(1));
         assertThat(patient.path("encounterId").asText()).isEqualTo(Long.toString(demoEncounterId));
         assertThat(patient.path("admissionDiagnosisName").asText()).contains("肺炎");
         assertThat(patient.path("allergyStatus").asText()).isNotBlank();
         assertThat(patient.path("recordCount").asInt()).isGreaterThanOrEqualTo(7);
-        assertThat(patient.path("latestRecordTitle").asText()).isEqualTo("日常病程记录（入院第2天）");
+        assertThat(patient.path("latestRecordTitle").asText()).isEqualTo("日常病程记录（入院第3天）");
         assertThat(patient.path("latestRecordEmrCategory").asText()).isEqualTo("INPATIENT");
         assertThat(patient.path("latestRecordStatus").asText()).isEqualTo("DRAFT");
     }
@@ -148,7 +149,7 @@ class EmrPatientTimelineContractTest {
         }
         assertThat(categories).contains("INPATIENT", "OUTPATIENT");
         assertThat(statuses).contains("DRAFT", "SIGNED");
-        assertThat(latestTitle).isEqualTo("日常病程记录（入院第2天）");
+        assertThat(latestTitle).isEqualTo("日常病程记录（入院第3天）");
 
         // 最新记录（日常病程）带出章节正文
         JsonNode latest = items.get(0);

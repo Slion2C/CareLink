@@ -298,7 +298,7 @@ function handleKeydown(event: KeyboardEvent) {
           :data-alert="tocAlerts[index]?.danger ? tocAlerts[index]?.label : undefined"
           @click="goTo(index)"
         >
-          <span class="emr-book__toc-title">{{ index + 1 }}. {{ page.title }}</span>
+          <span class="emr-book__toc-title">{{ index + 1 }}. {{ page.dateLabel ? `${page.dateLabel} ` : '' }}{{ page.title }}</span>
           <span v-if="tocAlerts[index]?.danger" class="emr-book__toc-alert">
             <span class="emr-book__toc-alert-dot" aria-hidden="true"></span>
             {{ tocAlerts[index]?.label }}

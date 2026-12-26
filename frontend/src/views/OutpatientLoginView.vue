@@ -78,7 +78,7 @@ async function loginAs(role: RoleCode) {
     })
     await goNext(issued.roles, 'OUTPATIENT')
   } catch (error) {
-    ElMessage.error(demo.errorMessage.value || '门诊演示登录失败')
+    ElMessage.error(demo.errorMessage.value || '门诊登录失败，请重试')
   }
 }
 

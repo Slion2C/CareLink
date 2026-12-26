@@ -34,7 +34,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
     patientId: '10001',
     patientName: '张建国',
     encounterId: 'enc-1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     wardId: 'W01',
     bedId: 'bed-501-01',
     admissionDiagnosisName: '社区获得性肺炎',
@@ -53,7 +53,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
 function recordOf(overrides: Partial<EmrRecord> = {}): EmrRecord {
   return {
     recordId: 'r-1',
-    recordNo: 'EMR-DEMO-1',
+    recordNo: 'EMR-20261223-1201',
     emrCategory: 'INPATIENT',
     encounterId: 'enc-1',
     registrationId: null,
@@ -155,7 +155,7 @@ describe('EMR Patient Timeline Contract', () => {
   it('useEmrPatientTimeline loads patient boxes, auto-selects first patient, timeline and allergy', async () => {
     const patientsSpy = vi.spyOn(emrApi, 'fetchEmrPatients').mockResolvedValue([
       boxOf(),
-      boxOf({ patientId: '10005', inpatientNo: 'IP-DEMO-002', encounterId: 'enc-2' }),
+      boxOf({ patientId: '10005', inpatientNo: 'IP-20261224-1002', encounterId: 'enc-2' }),
     ])
     const timelineSpy = vi.spyOn(emrApi, 'fetchPatientEmrTimeline').mockImplementation(async (patientId) => (
       patientId === '10001'
@@ -179,13 +179,13 @@ describe('EMR Patient Timeline Contract', () => {
     expect(patientsSpy).toHaveBeenCalledTimes(1)
     expect(station.patients.value.map((row) => row.patientId)).toEqual(['10001', '10005'])
     expect(station.selectedPatientId.value).toBe('10001')
-    expect(station.selectedPatient.value?.inpatientNo).toBe('IP-DEMO-001')
+    expect(station.selectedPatient.value?.inpatientNo).toBe('IP-20261223-1001')
     expect(timelineSpy).toHaveBeenCalledWith('10001')
     expect(allergySpy).toHaveBeenCalledWith('10001', { purpose: 'INPATIENT_RECORD', encounterId: 'enc-1' })
     expect(station.timeline.value.map((row) => row.record.recordId)).toEqual(['r-new', 'r-old'])
     expect(station.allergyProfile.value?.allergyStatus).toBe('NONE_KNOWN')
 
-    await station.selectPatient(boxOf({ patientId: '10005', inpatientNo: 'IP-DEMO-002', encounterId: 'enc-2' }))
+    await station.selectPatient(boxOf({ patientId: '10005', inpatientNo: 'IP-20261224-1002', encounterId: 'enc-2' }))
     expect(station.selectedPatientId.value).toBe('10005')
     expect(station.timeline.value[0].record.recordId).toBe('r-other')
     expect(station.allergyProfile.value?.allergyStatus).toBe('HAS_ALLERGY')

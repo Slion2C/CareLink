@@ -62,7 +62,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
     patientId: '10001',
     patientName: '张建国',
     encounterId: 'enc-1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     wardId: 'W01',
     bedId: '501-01',
     admissionDiagnosisName: '社区获得性肺炎',
@@ -81,7 +81,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
 function recordOf(overrides: Partial<EmrRecord> = {}): EmrRecord {
   return {
     recordId: 'r-1',
-    recordNo: 'EMR-DEMO-1',
+    recordNo: 'EMR-20261223-1201',
     emrCategory: 'INPATIENT',
     encounterId: 'enc-1',
     registrationId: null,
@@ -661,9 +661,9 @@ describe('EMR 病历书危急项标红 + 过敏史内联核实 + AI 精准定位
   it('focusRecordId 自动翻页定位对应病历页（含异步 items 加载命中、手动翻页不拉回、新 focus 到达再定位）', async () => {
     const patient = boxOf()
     const items = [
-      itemOf(recordOf({ recordId: 'r-1', title: '入院记录' })),
-      itemOf(recordOf({ recordId: 'r-2', title: '首次病程记录' })),
-      itemOf(recordOf({ recordId: 'r-3', title: '日常病程记录' })),
+      itemOf(recordOf({ recordId: 'r-1', title: '入院记录', createdAt: '2026-12-23T03:00:00Z' })),
+      itemOf(recordOf({ recordId: 'r-2', title: '首次病程记录', createdAt: '2026-12-23T02:00:00Z' })),
+      itemOf(recordOf({ recordId: 'r-3', title: '日常病程记录', createdAt: '2026-12-23T01:00:00Z' })),
     ]
     const book = captureBook({
       patient,

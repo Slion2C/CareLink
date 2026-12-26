@@ -131,7 +131,7 @@ class AiPastHistorySynthesisUnitTest {
 
     @Test
     void outpatientOnlyPatientIdIsRejectedForChiefEvenWhenInpatientRecordExists() throws Exception {
-        // 演示数据存在同科室住院记录 IP-DEMO-001（admittingDepartmentId=1001），门诊 CHIEF 仅传 patientId 必须被拒。
+        // 演示数据存在同科室住院记录 IP-20261223-1001（admittingDepartmentId=1001），门诊 CHIEF 仅传 patientId 必须被拒。
         String chiefOp = login("CHIEF", "OUTPATIENT");
         mockMvc.perform(post("/internal/inpatient/v1/ai/tools/get_emr_history:execute")
                         .header("Authorization", chiefOp)

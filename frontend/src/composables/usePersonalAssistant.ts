@@ -1,4 +1,4 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchEmrPatients, type EmrPatientBox } from '../api/emr'
@@ -19,7 +19,7 @@ import {
   type AssistantTurn,
 } from '../api/assistant'
 import { useAuthStore } from '../stores/auth'
-import { labelOf, sanitizeDisplayText } from '../utils/labels'
+import { fmtDateTime, labelOf, sanitizeDisplayText } from '../utils/labels'
 import {
   PROACTIVE_NOTICE_EVENT,
   clearActiveProactiveBriefing,
@@ -33,6 +33,42 @@ import {
 } from './proactiveUrgentBriefing'
 
 export { formatDurationSeconds, modelDisplayLabel }
+
+const ID_LIKE_TITLE = /^[0-9]+$|^[0-9a-fA-F]{16,}(-e[0-9A-Za-z_-]+)?$|^[0-9a-fA-F-]{32,}$|^会话\s*[0-9]+$/
+
+/** 会话主题标题：后端按首问提炼（患者·事项）；编号式旧标题一律显示「新会话」，绝不展示编号。 */
+export function sessionTitle(item: AssistantSessionInfo): string {
+  const title = (item.title || '').trim()
+  return !title || ID_LIKE_TITLE.test(title) ? '新会话' : title
+}
+
+/** 历史会话下拉主行：主题标题（选中态也只显示标题，不显示 sessionId 编号）。 */
+export function sessionOptionLabel(item: AssistantSessionInfo): string {
+  return sessionTitle(item)
+}
+
+/** 历史会话下拉副行：更新日期时间 · 消息数。 */
+export function sessionOptionSubLabel(item: AssistantSessionInfo): string {
+  const parts: string[] = []
+  if (item.updatedAt) parts.push(fmtDateTime(item.updatedAt))
+  parts.push(`${item.turnCount ?? 0} 条消息`)
+  return parts.join(' · ')
+}
+
+/** 历史会话按更新时间降序（后端已降序，前端防御性复排；无时间沉底）。 */
+export function sortSessionsByUpdatedDesc(
+  items: readonly AssistantSessionInfo[],
+): AssistantSessionInfo[] {
+  return [...items].sort((a, b) => {
+    const timeA = a.updatedAt ? Date.parse(a.updatedAt) : Number.NaN
+    const timeB = b.updatedAt ? Date.parse(b.updatedAt) : Number.NaN
+    const validA = Number.isFinite(timeA)
+    const validB = Number.isFinite(timeB)
+    if (validA !== validB) return validA ? -1 : 1
+    if (validA && timeA !== timeB) return timeB - timeA
+    return String(a.sessionId).localeCompare(String(b.sessionId))
+  })
+}
 
 const TOOL_LABELS: Record<string, string> = {
   navigate: '跳转页面', patient_info: '查询患者信息', patient_emr: '读取病历摘要',
@@ -59,6 +95,97 @@ const ARG_VALUE_LABELS: Record<string, string> = {
 }
 
 const PATIENT_CONTEXT_ROUTES = new Set(['/emr', '/orders', '/beds', '/discharge'])
+
+/**
+ * 当前会话快照（sessionStorage）：面板跨路由卸载重挂、关闭再打开时同步恢复
+ * 会话 id / 消息 / 已选患者，不依赖后端拉取成功。仅存当前会话一份：
+ * 新建会话、切换患者时清除，切换历史会话时整体覆盖，
+ * 因此不会恢复已结束或已被切换掉的旧会话。
+ * 待确认动作（confirmToken 为一次性令牌）不入快照，避免恢复出失效令牌。
+ */
+export const ASSISTANT_SNAPSHOT_KEY = 'ai-assistant-current'
+const ASSISTANT_SESSION_KEY = 'ai-assistant-session'
+const ASSISTANT_PATIENT_KEY = 'ai-assistant-patient'
+const SNAPSHOT_MAX_TURNS = 100
+
+export interface AssistantSessionSnapshot {
+  v: 1
+  userId: string
+  workspace: string | null
+  sessionId: string
+  encounterId: string
+  turns: AssistantTurn[]
+  updatedAt: string
+}
+
+function sanitizeSnapshotTurn(raw: unknown): AssistantTurn | null {
+  if (!raw || typeof raw !== 'object') return null
+  const turn = raw as Record<string, unknown>
+  if (turn.role !== 'user' && turn.role !== 'assistant') return null
+  if (typeof turn.text !== 'string') return null
+  const steps = Array.isArray(turn.steps)
+    ? turn.steps.filter((step): step is AssistantStep => Boolean(
+      step && typeof step === 'object'
+      && typeof (step as AssistantStep).tool === 'string',
+    )).map((step) => ({
+      tool: step.tool,
+      argsSummary: typeof step.argsSummary === 'string' ? step.argsSummary : '',
+      resultSummary: typeof step.resultSummary === 'string' ? step.resultSummary : '',
+      durationMs: step.durationMs ?? 0,
+    }))
+    : undefined
+  return {
+    role: turn.role,
+    text: turn.text,
+    createdAt: typeof turn.createdAt === 'string' ? turn.createdAt : null,
+    ...(steps?.length ? { steps } : {}),
+    // 恢复后工具调用明细默认折叠，不沿用离开页面前的展开状态
+    cotOpen: false,
+    modelName: typeof turn.modelName === 'string' ? turn.modelName : null,
+    ...(turn.stopped === true ? { stopped: true } : {}),
+  }
+}
+
+/**
+ * 解析快照并做归属校验：换账号登录（同一标签页 sessionStorage 不清）或
+ * 住院/门诊工作站不一致时不恢复，避免串话；返回 null 且不删除，
+ * 由调用方决定是否保留给原账号/工作站切回时恢复。
+ */
+export function parseAssistantSnapshot(
+  raw: string | null,
+  userId: string | null | undefined,
+  workspace: string | null | undefined,
+): AssistantSessionSnapshot | null {
+  if (!raw) return null
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(raw) as Record<string, unknown>
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) return null
+  if (typeof parsed.userId !== 'string' || !parsed.userId) return null
+  if (userId && parsed.userId !== userId) return null
+  const snapshotWorkspace = typeof parsed.workspace === 'string' ? parsed.workspace : null
+  if (snapshotWorkspace && workspace && snapshotWorkspace !== workspace) return null
+  const turns = Array.isArray(parsed.turns)
+    ? parsed.turns
+      .map(sanitizeSnapshotTurn)
+      .filter((turn): turn is AssistantTurn => turn !== null)
+      .slice(-SNAPSHOT_MAX_TURNS)
+    : []
+  const sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId : ''
+  if (!sessionId && turns.length === 0) return null
+  return {
+    v: 1,
+    userId: parsed.userId,
+    workspace: snapshotWorkspace,
+    sessionId,
+    encounterId: typeof parsed.encounterId === 'string' ? parsed.encounterId : '',
+    turns,
+    updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+  }
+}
 
 function withPatientContextQuery(target: string, encounterId: string) {
   if (!target || !encounterId) return target
@@ -169,6 +296,104 @@ export function usePersonalAssistant() {
   let hydratingCount = 0
   let initialHydrating = false
   let deferredProactiveNotice: ProactiveNoticePayload | null = null
+  let persistTimer: ReturnType<typeof setTimeout> | null = null
+  // 快照归属不匹配（换账号/换工作站）而未恢复时，禁止空状态覆盖删除原快照；
+  // 用户真正开始新对话/切换会话/切换患者后才解除，届时以当前状态覆盖。
+  let persistSuppressed = false
+
+  function readSnapshot(): AssistantSessionSnapshot | null {
+    try {
+      return parseAssistantSnapshot(
+        sessionStorage.getItem(ASSISTANT_SNAPSHOT_KEY),
+        auth.userId,
+        auth.workspace,
+      )
+    } catch {
+      return null
+    }
+  }
+
+  function applySnapshot(snapshot: AssistantSessionSnapshot) {
+    sessionId.value = snapshot.sessionId
+    turns.value = snapshot.turns
+    if (!isOutpatient.value) {
+      selectedEncounterId.value = snapshot.encounterId
+      if (snapshot.encounterId) {
+        sessionStorage.setItem(ASSISTANT_PATIENT_KEY, snapshot.encounterId)
+      } else {
+        sessionStorage.removeItem(ASSISTANT_PATIENT_KEY)
+      }
+    }
+  }
+
+  /** 同步落盘当前会话；无会话且无消息时清除快照与旧版 session 键（已结束会话不恢复）。 */
+  function persistCurrentSnapshot() {
+    if (persistTimer) {
+      clearTimeout(persistTimer)
+      persistTimer = null
+    }
+    if (persistSuppressed) return
+    // 登出竞态下 auth 已清空时不覆盖原快照（归属校验会阻止其他账号恢复它）
+    if (!auth.userId) return
+    try {
+      if (!sessionId.value && turns.value.length === 0) {
+        sessionStorage.removeItem(ASSISTANT_SNAPSHOT_KEY)
+        sessionStorage.removeItem(ASSISTANT_SESSION_KEY)
+        return
+      }
+      const build = (maxTurns: number) => JSON.stringify({
+        v: 1,
+        userId: auth.userId || '',
+        workspace: auth.workspace ?? null,
+        sessionId: sessionId.value,
+        encounterId: isOutpatient.value ? '' : selectedEncounterId.value,
+        turns: turns.value.slice(-maxTurns)
+          .map((turn) => sanitizeSnapshotTurn(turn))
+          .filter((turn): turn is AssistantTurn => turn !== null),
+        updatedAt: new Date().toISOString(),
+      } satisfies AssistantSessionSnapshot)
+      try {
+        sessionStorage.setItem(ASSISTANT_SNAPSHOT_KEY, build(SNAPSHOT_MAX_TURNS))
+      } catch {
+        // 配额不足时只保留最近 20 条重试，仍失败则放弃持久化、不影响对话本身
+        sessionStorage.setItem(ASSISTANT_SNAPSHOT_KEY, build(20))
+      }
+      if (sessionId.value) {
+        sessionStorage.setItem(ASSISTANT_SESSION_KEY, sessionId.value)
+      } else {
+        sessionStorage.removeItem(ASSISTANT_SESSION_KEY)
+      }
+    } catch {
+      // 存储不可用时静默降级为仅内存会话
+    }
+  }
+
+  function schedulePersist() {
+    if (persistTimer) clearTimeout(persistTimer)
+    // 流式逐 token 更新时防抖合并写，避免每 token 序列化整段历史
+    persistTimer = setTimeout(() => {
+      persistTimer = null
+      persistCurrentSnapshot()
+    }, 250)
+  }
+
+  // 挂载即同步恢复当前会话（消息 + 已选患者），面板关闭状态下重挂也不丢；
+  // 打开面板时直接呈现，不再等后端拉取。归属不匹配的快照保留但不恢复。
+  const initialSnapshotRaw = (() => {
+    try {
+      return sessionStorage.getItem(ASSISTANT_SNAPSHOT_KEY)
+    } catch {
+      return null
+    }
+  })()
+  const initialSnapshot = parseAssistantSnapshot(initialSnapshotRaw, auth.userId, auth.workspace)
+  if (initialSnapshot) {
+    applySnapshot(initialSnapshot)
+  } else if (initialSnapshotRaw) {
+    persistSuppressed = true
+  }
+
+  watch([turns, sessionId], schedulePersist, { deep: true })
 
   const panelStyle = computed(() => {
     if (panelPosition.value === null) return {}
@@ -182,11 +407,27 @@ export function usePersonalAssistant() {
   const selectedPatient = computed(
     () => patients.value.find((item) => String(item.encounterId) === selectedEncounterId.value) || null,
   )
-  const filteredSessions = computed(() => sessions.value.filter((item) => (
-    selectedEncounterId.value
-      ? String(item.encounterId ?? '') === selectedEncounterId.value
-      : !item.encounterId
-  )))
+  const filteredSessions = computed(() => {
+    const filtered = sessions.value.filter((item) => (
+      selectedEncounterId.value
+        ? String(item.encounterId ?? '') === selectedEncounterId.value
+        : !item.encounterId
+    ))
+    // 当前会话必须在选项内，否则下拉选中态会把 sessionId 编号当文案显示；
+    // 列表尚未刷新到当前会话时，用首条提问临时派生标题占位，刷新后自动换成后端主题标题。
+    if (sessionId.value && !filtered.some((item) => item.sessionId === sessionId.value)) {
+      const known = sessions.value.find((item) => item.sessionId === sessionId.value)
+      const firstUser = turns.value.find((turn) => turn.role === 'user')?.text?.trim()
+      filtered.unshift(known ?? {
+        sessionId: sessionId.value,
+        title: firstUser ? firstUser.slice(0, 16) : '新会话',
+        turnCount: turns.value.filter((turn) => turn.role === 'user').length,
+        encounterId: selectedEncounterId.value || null,
+        updatedAt: null,
+      })
+    }
+    return sortSessionsByUpdatedDesc(filtered)
+  })
   const lastAssistantIndex = computed(() => {
     for (let i = turns.value.length - 1; i >= 0; i -= 1) {
       if (turns.value[i].role === 'assistant') return i
@@ -367,8 +608,10 @@ export function usePersonalAssistant() {
     if (saved && patients.value.some((item) => item.encounterId === saved)) {
       selectedEncounterId.value = saved
     } else if (selectedEncounterId.value === selectionAtStart && selectedEncounterId.value) {
+      // 已选患者不在可访问列表（出院/转科等）：同步清掉快照里的患者，避免下次挂载反复恢复失效患者
       selectedEncounterId.value = ''
       sessionStorage.removeItem('ai-assistant-patient')
+      persistCurrentSnapshot()
     }
   }
 
@@ -394,6 +637,7 @@ export function usePersonalAssistant() {
   }
 
   async function switchSession(id: string) {
+    persistSuppressed = false
     hydratingCount += 1
     try {
       abortActiveStream()
@@ -404,12 +648,16 @@ export function usePersonalAssistant() {
       pendingAction.value = null
       proactiveActions.value = []
       sessionError.value = ''
+      // 立即以新会话覆盖快照：切换后跨页/关闭再打开恢复的是切到的会话，
+      // 不会复活切换前的旧会话；拉取失败时快照为该 id + 空消息，打开时可重试拉取
+      persistCurrentSnapshot()
       if (!id) return
       try {
         const result = await openAssistantSession(id)
         if (seq !== chatSeq || id !== sessionId.value) return
-        turns.value = result.history
+        turns.value = Array.isArray(result.history) ? result.history : []
         sessionError.value = ''
+        persistCurrentSnapshot()
         await scrollBottom()
       } catch {
         if (seq !== chatSeq || id !== sessionId.value) return
@@ -421,6 +669,7 @@ export function usePersonalAssistant() {
   }
 
   function newSession() {
+    persistSuppressed = false
     abortActiveStream()
     chatSeq += 1
     loading.value = false
@@ -429,6 +678,8 @@ export function usePersonalAssistant() {
     pendingAction.value = null
     proactiveActions.value = []
     sessionError.value = ''
+    // 新建即结束当前会话：同步清除快照，关闭再打开/跨页重挂不会恢复已结束会话
+    persistCurrentSnapshot()
   }
 
   function onPatientChange(value: string | number | null | undefined) {
@@ -455,12 +706,47 @@ export function usePersonalAssistant() {
     void loadSessions()
   }
 
+  /**
+   * 打开面板时补恢复：正常路径挂载时已同步恢复快照，这里只处理
+   * ① 快照在本实例挂载后才被写入（另一实例/路由重挂竞态）；
+   * ② 旧版本只存了 session id、没有消息快照，需向后端拉取；
+   * ③ 已有 session id 但消息为空（上次切换拉取失败），重试拉取。
+   * 已新建会话（快照已清）时三者皆不命中，保持空白新会话。
+   */
+  function restoreOnOpen() {
+    if (loading.value || hydratingCount > 0) return
+    if (turns.value.length === 0 && !sessionId.value) {
+      const snapshot = readSnapshot()
+      if (snapshot) {
+        persistSuppressed = false
+        applySnapshot(snapshot)
+        if (snapshot.sessionId && snapshot.turns.length === 0) {
+          void switchSession(snapshot.sessionId)
+        }
+        return
+      }
+      // 快照归属不匹配时旧版 session 键大概率同属原账号，不恢复以免串话
+      if (persistSuppressed) return
+      const legacySessionId = sessionStorage.getItem(ASSISTANT_SESSION_KEY) || ''
+      if (legacySessionId) void switchSession(legacySessionId)
+      return
+    }
+    if (sessionId.value && turns.value.length === 0) {
+      void switchSession(sessionId.value)
+    }
+  }
+
   function toggleOpen() {
     open.value = !open.value
     sessionStorage.setItem('ai-assistant-open', open.value ? '1' : '0')
     if (open.value) {
+      restoreOnOpen()
       void loadPatients()
       void loadSessions()
+      void scrollBottom()
+    } else {
+      // 关闭即落盘，跨路由卸载重挂后打开仍是同一会话
+      persistCurrentSnapshot()
     }
   }
 
@@ -494,7 +780,7 @@ export function usePersonalAssistant() {
         confirmReason.value.trim() || undefined,
       )
       if (contextSeq !== chatSeq) return
-      turns.value.push({ role: 'assistant', text: sanitizeDisplayText(result.message) })
+      turns.value.push({ role: 'assistant', text: sanitizeDisplayText(result.message), createdAt: new Date().toISOString() })
       const tokenInvalid = result.message.includes('已失效') || result.message.includes('已确认过')
       const retryableDraftFailure = isEmrDraft && !result.ok && !tokenInvalid
       if (result.ok && result.navigateTo) {
@@ -515,12 +801,13 @@ export function usePersonalAssistant() {
     } catch {
       if (contextSeq !== chatSeq) return
       if (isEmrDraft) {
-        turns.value.push({ role: 'assistant', text: '确认失败，请检查草稿内容后重试。' })
+        turns.value.push({ role: 'assistant', text: '确认失败，请检查草稿内容后重试。', createdAt: new Date().toISOString() })
       } else {
-        turns.value.push({ role: 'assistant', text: '确认失败，请跳转页面处理。' })
+        turns.value.push({ role: 'assistant', text: '确认失败，请跳转页面处理。', createdAt: new Date().toISOString() })
       }
     } finally {
       confirming.value = false
+      if (contextSeq === chatSeq) persistCurrentSnapshot()
       await scrollBottom()
     }
   }
@@ -620,6 +907,7 @@ export function usePersonalAssistant() {
   async function send(directMessage?: string | Event) {
     const message = (typeof directMessage === 'string' ? directMessage : input.value).trim()
     if (!message || loading.value) return
+    persistSuppressed = false
     const contextSeq = chatSeq
     const requestEncounterId = isOutpatient.value ? '' : selectedEncounterId.value
     let expectedEncounterId = requestEncounterId
@@ -627,7 +915,7 @@ export function usePersonalAssistant() {
     pendingAction.value = null
     proactiveActions.value = []
     confirmReason.value = ''
-    turns.value.push({ role: 'user', text: message })
+    turns.value.push({ role: 'user', text: message, createdAt: new Date().toISOString() })
     loading.value = true
     const controller = new AbortController()
     activeStreamController = controller
@@ -637,7 +925,7 @@ export function usePersonalAssistant() {
       const wardId = isOutpatient.value ? undefined : (/^\d+$/.test(rawWard) ? rawWard : undefined)
       if (contextSeq !== chatSeq) return
       // 流式：先放一个进行中的助手气泡，步骤与回答增量实时填充（必须为响应式对象，直接改属性才能触发视图更新）
-      const liveTurn = reactive<AssistantTurn>({ role: 'assistant', text: '', steps: [], cotOpen: true })
+      const liveTurn = reactive<AssistantTurn>({ role: 'assistant', text: '', steps: [], cotOpen: true, createdAt: new Date().toISOString() })
       turns.value.push(liveTurn)
       let result: AssistantChatReply | null = null
       await streamAssistantChat({
@@ -687,7 +975,7 @@ export function usePersonalAssistant() {
       }
       turns.value = finalResult.history.length
         ? finalResult.history
-        : [...turns.value.slice(0, -1), { role: 'assistant', text: finalResult.reply }]
+        : [...turns.value.slice(0, -1), { role: 'assistant', text: finalResult.reply, createdAt: new Date().toISOString() }]
       const lastAssistant = [...turns.value].reverse().find((t) => t.role === 'assistant')
       if (lastAssistant) {
         if (finalResult.steps?.length) lastAssistant.steps = finalResult.steps
@@ -709,11 +997,15 @@ export function usePersonalAssistant() {
         if (last?.role === 'assistant' && !last.text && !last.steps?.length) {
           last.text = '助手暂时不可用，请稍后重试。'
         } else {
-          turns.value.push({ role: 'assistant', text: '助手暂时不可用，请稍后重试。' })
+          turns.value.push({ role: 'assistant', text: '助手暂时不可用，请稍后重试。', createdAt: new Date().toISOString() })
         }
       }
     } finally {
       if (activeStreamController === controller) activeStreamController = null
+      if (contextSeq === chatSeq) {
+        // 成功/停止/失败都落盘：未建会话的提问与已停止的半截回答跨页也不丢
+        persistCurrentSnapshot()
+      }
       if (contextSeq === chatSeq && expectedEncounterId === selectedEncounterId.value) {
         loading.value = false
         await scrollBottom()
@@ -776,17 +1068,24 @@ export function usePersonalAssistant() {
     }
     const openAtMount = open.value
     const savedSession = sessionStorage.getItem('ai-assistant-session') || ''
+    // 快照已在 setup 同步恢复消息时不再向后端拉取（避免覆盖本地未同步的停止/确认消息）；
+    // 仅旧版本只有 session id、或快照消息为空时才走后端恢复
+    const snapshotAlreadyRestored = Boolean(savedSession)
+      && sessionId.value === savedSession
+      && turns.value.length > 0
     const shouldHydrateSaved = openAtMount && Boolean(savedSession)
+      && !snapshotAlreadyRestored && !persistSuppressed
     initialHydrating = shouldHydrateSaved
     if (shouldHydrateSaved) {
       hydratingCount += 1
     }
     try {
       await loadPatients()
-      // 仅按挂载时的初始开关决定是否恢复历史会话；中途主动播报打开面板不得触发 switchSession 覆盖播报
+      // 仅按挂载时的初始开关决定是否向后端恢复历史会话；中途主动播报打开面板不得触发 switchSession 覆盖播报。
+      // 面板关闭时挂载不拉取，消息已由快照恢复，旧版数据在打开面板时补拉（restoreOnOpen）。
       if (openAtMount) {
         await loadSessions()
-        if (savedSession) await switchSession(savedSession)
+        if (shouldHydrateSaved) await switchSession(savedSession)
       }
     } finally {
       if (shouldHydrateSaved) {
@@ -804,6 +1103,8 @@ export function usePersonalAssistant() {
   })
 
   onBeforeUnmount(() => {
+    // 跨路由卸载前 flush 防抖中的快照写，重挂载后恢复同一会话
+    persistCurrentSnapshot()
     abortActiveStream()
     stopDragging()
     if (copiedTimer) {
@@ -842,6 +1143,9 @@ export function usePersonalAssistant() {
     isOutpatient,
     selectedPatient,
     filteredSessions,
+    sessionOptionLabel,
+    sessionOptionSubLabel,
+    sessionTitle,
     lastAssistantIndex,
     hasUserTurn,
     patientHint,

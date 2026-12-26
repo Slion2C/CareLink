@@ -53,6 +53,32 @@ export type { Encounter } from '../api/encounters'
 
 export const PAYER_ID_PATTERN = /^[1-9][0-9]{0,18}$/
 
+export const CHARGE_PAGE_SIZE = 200
+/** 费用分页拉全的页数上限（200×100=20000 条），防异常 total 无限拉取。 */
+export const CHARGE_MAX_PAGES = 100
+
+/**
+ * 费用分页拉全：后端按计费日期降序，第一页即最新费用；汇总（未出账金额等）
+ * 基于全量列表计算，不能只取第一页 200 条把最新/其余费用截掉。
+ */
+export async function fetchAllCharges(
+  encounterId: string,
+  fetchPage: (page: number, size: number) => Promise<{ items?: ChargeItem[] | null, total?: number | null }>
+    = (page, size) => dischargeApi.fetchCharges(encounterId, { page, size }),
+): Promise<ChargeItem[]> {
+  const all: ChargeItem[] = []
+  for (let page = 1; page <= CHARGE_MAX_PAGES; page++) {
+    const result = await fetchPage(page, CHARGE_PAGE_SIZE)
+    const items = result?.items ?? []
+    all.push(...items)
+    const total = result?.total ?? all.length
+    if (items.length === 0 || all.length >= total) {
+      break
+    }
+  }
+  return all
+}
+
 export function validatePayerUserId(raw: string, actorUserId?: string | null): string | null {
   const value = (raw ?? '').trim()
   if (!PAYER_ID_PATTERN.test(value)) {
@@ -285,10 +311,15 @@ export function useDischarge() {
     const alive = () => asyncScopeAllows(scope, token, selectedEncounterId.value === encounterId)
     const results = await Promise.allSettled([
       dischargeApi.fetchEncounterDischarge(encounterId),
-      dischargeApi.fetchCharges(encounterId, { page: 1, size: 200 }),
+      fetchAllCharges(encounterId),
       dischargeApi.fetchAccount(encounterId),
       emrApi.fetchInpatientRecords(encounterId, 1, 100),
-      orderApi.fetchOrders(encounterId, { page: 1, size: 50 }),
+      // 未关闭医嘱数取后端按状态过滤的分页 total 全量计数（与服务端出院门禁
+      // PENDING_VERIFY + ACTIVE 口径一致），不能只数列表前 50 条，否则超量时低估。
+      Promise.all([
+        orderApi.fetchOrders(encounterId, { status: 'PENDING_VERIFY', page: 1, size: 1 }),
+        orderApi.fetchOrders(encounterId, { status: 'ACTIVE', page: 1, size: 1 }),
+      ]),
     ])
     if (!alive()) {
       return { alive: false, error: null }
@@ -301,7 +332,7 @@ export function useDischarge() {
       firstError = dischargeResult.reason
     }
     if (chargesResult.status === 'fulfilled') {
-      charges.value = chargesResult.value?.items ?? []
+      charges.value = chargesResult.value ?? []
     } else {
       firstError = firstError ?? chargesResult.reason
     }
@@ -321,10 +352,10 @@ export function useDischarge() {
       firstError = firstError ?? emrResult.reason
     }
     if (ordersResult.status === 'fulfilled') {
-      const orders = (ordersResult.value?.items ?? []) as Array<{ status?: string | null }>
-      openOrderCount.value = orders.filter(
-        (item) => item.status === 'PENDING_VERIFY' || item.status === 'ACTIVE',
-      ).length
+      openOrderCount.value = (ordersResult.value ?? []).reduce(
+        (sum, page) => sum + (page?.total ?? 0),
+        0,
+      )
     } else {
       firstError = firstError ?? ordersResult.reason
     }

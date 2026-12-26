@@ -189,7 +189,7 @@ function switchWorkstation(path: string) {
       </div>
 
       <div v-if="showDemoSwitch" class="shell__demo">
-        <p>演示角色</p>
+        <p>切换岗位</p>
         <div class="shell__demo-grid">
           <el-button
             v-for="role in demoRoles"
@@ -237,7 +237,7 @@ function switchWorkstation(path: string) {
             type="primary"
             @click="sandboxOpen = true"
           >
-            测试沙箱
+            联调工具
           </el-button>
           <el-button
             v-if="auth.isOutpatientWorkspace"

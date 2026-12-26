@@ -29,11 +29,11 @@ const NOW = Date.parse('2026-12-23T08:00:00Z')
 function rowOf(overrides: Partial<QcRow> = {}): QcRow {
   return {
     encounterId: 'E1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     patientId: '10001',
     wardId: 'W001',
     recordId: 'R1',
-    recordNo: 'EMR-DEMO-001',
+    recordNo: 'EMR-20261223-1201',
     recordType: 'ADMISSION',
     title: '入院记录',
     status: 'SIGNED',
@@ -51,7 +51,7 @@ function pageOf<T>(items: T[]) {
 function recordOf(overrides: Partial<EmrRecord> = {}): EmrRecord {
   return {
     recordId: 'R1',
-    recordNo: 'EMR-DEMO-001',
+    recordNo: 'EMR-20261223-1201',
     emrCategory: 'INPATIENT',
     encounterId: 'E1',
     registrationId: null,
@@ -154,7 +154,7 @@ describe('QC gating workbench behavior', () => {
     expect(qcDueState(pending, NOW)).toBe('WARNING')
     expect(qcDueLabel(pending, NOW)).toBe('剩余 4h')
     expect(qcDueState(archived, NOW)).toBe('ON_TIME')
-    expect(qcDueLabel(archived, NOW)).toBe('剩余 12h')
+    expect(qcDueLabel(archived, NOW)).toBe('已归档')
     expect(qcDueState(noDue, NOW)).toBe('ON_TIME')
     expect(qcDueLabel(noDue, NOW)).toBe('未设时限')
     expect(qcDueState(invalidDue, NOW)).toBe('WARNING')
@@ -451,7 +451,7 @@ describe('QC gating workbench behavior', () => {
       bedId: 'B1',
       diagnosis: '社区获得性肺炎',
       recordId: 'R1',
-      recordNo: 'EMR-DEMO-001',
+      recordNo: 'EMR-20261223-1201',
       recordType: 'ADMISSION',
       title: '入院记录',
       status: 'SIGNED',

@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 模块 B 的请求与视图。Encounter 严格对齐接口说明书 26 个字段。
+ * 模块 B 的请求与视图。Encounter 对齐接口说明书 26 个字段，另带 4 个沈组本地展示姓名字段。
  */
 public final class EncounterModels {
 
@@ -43,8 +43,43 @@ public final class EncounterModels {
             String reissueReason,
             Integer version,
             OffsetDateTime createdAt,
-            String sourceRegistrationId
+            String sourceRegistrationId,
+            // 展示姓名（沈组本地增量字段，查不到为 null，前端以编号副行兜底，不冒充姓名）
+            String patientName,
+            String attendingDoctorName,
+            String residentDoctorName,
+            String primaryNurseName
     ) {
+        /** 兼容旧构造：无展示姓名。 */
+        public Encounter(
+                String encounterId, String inpatientNo, String applicationId, String patientId,
+                String status, String admittingDepartmentId, String wardId, String roomId,
+                String bedId, String attendingDoctorId, String residentDoctorId, String primaryNurseId,
+                String careLevelId, String insuranceType, String severity, String admissionType,
+                String admissionDiagnosisCode, String admissionDiagnosisName,
+                OffsetDateTime admissionTime, LocalDate expectedDischargeDate,
+                OffsetDateTime dischargeTime, String replacedByEncounterId, String reissueReason,
+                Integer version, OffsetDateTime createdAt, String sourceRegistrationId
+        ) {
+            this(encounterId, inpatientNo, applicationId, patientId, status, admittingDepartmentId,
+                    wardId, roomId, bedId, attendingDoctorId, residentDoctorId, primaryNurseId,
+                    careLevelId, insuranceType, severity, admissionType, admissionDiagnosisCode,
+                    admissionDiagnosisName, admissionTime, expectedDischargeDate, dischargeTime,
+                    replacedByEncounterId, reissueReason, version, createdAt, sourceRegistrationId,
+                    null, null, null, null);
+        }
+
+        public Encounter withDisplayNames(
+                String patientName, String attendingDoctorName,
+                String residentDoctorName, String primaryNurseName) {
+            return new Encounter(encounterId, inpatientNo, applicationId, patientId, status,
+                    admittingDepartmentId, wardId, roomId, bedId, attendingDoctorId,
+                    residentDoctorId, primaryNurseId, careLevelId, insuranceType, severity,
+                    admissionType, admissionDiagnosisCode, admissionDiagnosisName, admissionTime,
+                    expectedDischargeDate, dischargeTime, replacedByEncounterId, reissueReason,
+                    version, createdAt, sourceRegistrationId,
+                    patientName, attendingDoctorName, residentDoctorName, primaryNurseName);
+        }
     }
 
     public record AdmitEncounterRequest(

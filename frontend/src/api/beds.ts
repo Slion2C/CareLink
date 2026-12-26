@@ -29,6 +29,7 @@ export interface BedCandidate {
   roomId: string
   roomNo: string
   wardId: string
+  wardName?: string | null
   roomType?: string | null
   score: number
   reasons: string[]

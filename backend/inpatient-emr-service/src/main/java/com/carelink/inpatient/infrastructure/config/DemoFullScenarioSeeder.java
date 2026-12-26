@@ -313,32 +313,33 @@ public class DemoFullScenarioSeeder {
         Long careLevel2 = queryId("SELECT id FROM care_level WHERE level_code = ?", "LEVEL_2");
 
         // 入出院申请（8 条，覆盖 DRAFT/SUBMITTED/ACCEPTED/ADMITTED/REJECTED/CANCELLED）
-        long app1 = upsertApplication("ZYSQ-DEMO-001", 10001L, "INTERNAL", "J18.9", "社区获得性肺炎",
-                "本地演示预置在院患者", "NORMAL", "STABLE", "EMPLOYEE_MI", "ADMITTED",
+        long app1 = upsertApplication(1, "ZYSQ-DEMO-001", 10001L, "INTERNAL", "J18.9", "社区获得性肺炎",
+                "社区获得性肺炎收住院治疗", "NORMAL", "STABLE", "EMPLOYEE_MI", "ADMITTED",
                 shanghaiAt(today.minusDays(2), 8, 30), shanghaiAt(today.minusDays(2), 8, 50), null, null, null, null, now);
-        long app2 = upsertApplication("ZYSQ-DEMO-002", 10002L, "INTERNAL", "R50.9", "发热待查",
+        long app2 = upsertApplication(2, "ZYSQ-DEMO-002", 10002L, "INTERNAL", "R50.9", "发热待查",
                 "发热伴咳嗽待查，申请住院进一步评估", "URGENT", "STABLE", null, "SUBMITTED",
-                shanghaiAt(today, 7, 30), null, null, null, null, null, now);
-        upsertApplication("ZYSQ-DEMO-003", 10005L, "INTERNAL", "J44.1", "慢性阻塞性肺疾病急性加重",
-                "慢阻肺急性加重，拟住院治疗（演示草稿）", "NORMAL", "SERIOUS", "RESIDENT_MI", "DRAFT",
+                DemoSeedTimes.pastCapped(shanghaiAt(today, 7, 30), now, 50), null, null, null, null, null, now);
+        upsertApplication(3, "ZYSQ-DEMO-003", 10005L, "INTERNAL", "J44.1", "慢性阻塞性肺疾病急性加重",
+                "慢阻肺急性加重，拟住院治疗", "NORMAL", "SERIOUS", "RESIDENT_MI", "DRAFT",
                 null, null, null, null, null, null, now);
-        long app4 = upsertApplication("ZYSQ-DEMO-004", 10002L, "INTERNAL", "J18.9", "社区获得性肺炎",
+        long app4 = upsertApplication(4, "ZYSQ-DEMO-004", 10002L, "INTERNAL", "J18.9", "社区获得性肺炎",
                 "社区获得性肺炎，已接收并预留床位（预住院）", "URGENT", "STABLE", null, "ACCEPTED",
-                shanghaiAt(today, 6, 30), shanghaiAt(today, 7, 10), null, null, null, null, now);
-        upsertApplication("ZYSQ-DEMO-005", 10004L, "INTERNAL", "R07.4", "胸痛待查",
+                DemoSeedTimes.pastCapped(shanghaiAt(today, 6, 30), now, 110),
+                DemoSeedTimes.pastCapped(shanghaiAt(today, 7, 10), now, 70), null, null, null, null, now);
+        upsertApplication(5, "ZYSQ-DEMO-005", 10004L, "INTERNAL", "R07.4", "胸痛待查",
                 "胸痛待查，申请住院评估", "URGENT", "SERIOUS", "SELF_PAY", "REJECTED",
                 shanghaiAt(today.minusDays(1), 16, 0), null,
                 shanghaiAt(today.minusDays(1), 16, 25), "当前病区无隔离床位，建议转入急诊留观", null, null, now);
-        upsertApplication("ZYSQ-DEMO-006", 10001L, "INTERNAL", "I10", "高血压3级",
+        upsertApplication(6, "ZYSQ-DEMO-006", 10001L, "INTERNAL", "I10", "高血压3级",
                 "血压控制不佳，拟住院调整方案（已取消）", "NORMAL", "STABLE", "EMPLOYEE_MI", "CANCELLED",
                 shanghaiAt(today.minusDays(2), 15, 0), null, null, null,
                 shanghaiAt(today.minusDays(2), 16, 0), "患者家属取消住院申请", now);
-        long app7 = upsertApplication("ZYSQ-DEMO-007", 10005L, "INTERNAL", "J44.1", "慢性阻塞性肺疾病急性加重",
+        long app7 = upsertApplication(7, "ZYSQ-DEMO-007", 10005L, "INTERNAL", "J44.1", "慢性阻塞性肺疾病急性加重",
                 "慢阻肺急性加重，需住院抗感染及平喘治疗", "URGENT", "SERIOUS", "RESIDENT_MI", "ADMITTED",
                 shanghaiAt(today.minusDays(1), 8, 20), shanghaiAt(today.minusDays(1), 8, 40), null, null, null, null, now);
-        long app8 = upsertApplication("ZYSQ-DEMO-008", 10004L, "EMERGENCY", "I24.9", "非ST段抬高型急性冠脉综合征",
+        long app8 = upsertApplication(8, "ZYSQ-DEMO-008", 10004L, "EMERGENCY", "I24.9", "非ST段抬高型急性冠脉综合征",
                 "胸痛，心电图及心肌酶提示 NSTEMI，急诊收住院", "EMERGENCY", "CRITICAL", "EMPLOYEE_MI", "ADMITTED",
-                shanghaiAt(today.minusDays(1), 10, 0), shanghaiAt(today.minusDays(1), 10, 15), null, null, null, null, now);
+                shanghaiAt(today.minusDays(4), 10, 0), shanghaiAt(today.minusDays(4), 10, 15), null, null, null, null, now);
 
         Long bed50101 = upsertBed(wardId, roomIds.get("501"), "501-01", "AVAILABLE", null, 0, null, null, null, now);
         Long bed50102 = upsertBed(wardId, roomIds.get("501"), "501-02", "AVAILABLE", null, 0, null, null, null, now);
@@ -349,23 +350,23 @@ public class DemoFullScenarioSeeder {
         Long bed50402 = upsertBed(wardId, roomIds.get("504"), "504-02", "AVAILABLE", null, 0, null, null, null, now);
         Long bed50501 = upsertBed(wardId, roomIds.get("505"), "505-01", "AVAILABLE", null, 0, null, null, null, now);
 
-        // 住院记录：既有 IP-DEMO-001 + 新增 IP-DEMO-002/003 + 预住院 IP-DEMO-PRE-001
+        // 住院记录：在院 3 人 + 预住院 1 人（编号见 DemoSeedNumbers.inpatientNo）
         LocalDateTime admission1 = shanghaiAt(today.minusDays(2), 9, 0);
         LocalDateTime admission2 = shanghaiAt(today.minusDays(1), 9, 0);
-        LocalDateTime admission3 = shanghaiAt(today.minusDays(1), 11, 0);
-        long e1 = upsertEncounter("IP-DEMO-001", app1, 10001L, wardId, roomIds.get("501"), bed50101,
+        LocalDateTime admission3 = shanghaiAt(today.minusDays(4), 11, 0);
+        long e1 = upsertEncounter(1, "IP-DEMO-001", app1, 10001L, wardId, roomIds.get("501"), bed50101,
                 DEMO_DOCTOR_ID, null, DEMO_NURSE_ID, careLevel1,
                 "ELECTIVE", "J18.9", "社区获得性肺炎", "IN_HOSPITAL",
                 admission1, today.plusDays(3), "EMPLOYEE_MI", "STABLE", now);
-        long pre = upsertEncounter("IP-DEMO-PRE-001", app4, 10002L, wardId, roomIds.get("503"), bed50301,
+        long pre = upsertEncounter(4, "IP-DEMO-PRE-001", app4, 10002L, wardId, roomIds.get("503"), bed50301,
                 3002L, null, 4012L, careLevel2,
                 "ELECTIVE", "J18.9", "社区获得性肺炎", "PRE_ADMISSION",
                 null, today.plusDays(3), null, "STABLE", now);
-        long e2 = upsertEncounter("IP-DEMO-002", app7, 10005L, wardId, roomIds.get("502"), bed50201,
+        long e2 = upsertEncounter(2, "IP-DEMO-002", app7, 10005L, wardId, roomIds.get("502"), bed50201,
                 DEMO_DOCTOR_ID, 3002L, 4012L, careLevel2,
                 "EMERGENCY", "J44.1", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL",
                 admission2, today.plusDays(4), "RESIDENT_MI", "SERIOUS", now);
-        long e3 = upsertEncounter("IP-DEMO-003", app8, 10004L, wardId, roomIds.get("502"), bed50202,
+        long e3 = upsertEncounter(3, "IP-DEMO-003", app8, 10004L, wardId, roomIds.get("502"), bed50202,
                 DEMO_DOCTOR_ID, null, DEMO_NURSE_ID, careLevel1,
                 "EMERGENCY", "I24.9", "非ST段抬高型急性冠脉综合征", "IN_HOSPITAL",
                 admission3, today.plusDays(1), "EMPLOYEE_MI", "CRITICAL", now);
@@ -384,11 +385,11 @@ public class DemoFullScenarioSeeder {
         upsertBed(wardId, roomIds.get("503"), "503-01", "RESERVED", pre, 0, null, null, null, now);
         upsertBed(wardId, roomIds.get("504"), "504-01", "CLEANING", null, 0, null, null, "终末消毒中", now);
         upsertBed(wardId, roomIds.get("504"), "504-02", "MAINTENANCE", null, 0, null, null, "设备维修中", now);
-        upsertBed(wardId, roomIds.get("505"), "505-01", "AVAILABLE", null, 1, "院感封控演示锁定", null, null, now);
+        upsertBed(wardId, roomIds.get("505"), "505-01", "AVAILABLE", null, 1, "院感封控锁定", null, null, now);
 
         // 床位分配：三名在院患者 ACTIVE ADMISSION（started_at 对齐入院时间），预住院患者 RESERVED ADMISSION
         upsertBedAssignment(e1, bed50101, wardId, roomIds.get("501"), "ADMISSION", "ACTIVE",
-                now, admission1, null, "本地演示预置在院患者", DEMO_NURSE_ID);
+                now, admission1, null, "收住院治疗", DEMO_NURSE_ID);
         upsertBedAssignment(e2, bed50201, wardId, roomIds.get("502"), "ADMISSION", "ACTIVE",
                 now, admission2, null, "慢阻肺急性加重收住院", DEMO_NURSE_ID);
         upsertBedAssignment(e3, bed50202, wardId, roomIds.get("502"), "ADMISSION", "ACTIVE",
@@ -398,7 +399,8 @@ public class DemoFullScenarioSeeder {
     }
 
     private long upsertApplication(
-            String applyNo,
+            int seedIndex,
+            String legacyApplyNo,
             long patientId,
             String sourceType,
             String diagnosisCode,
@@ -417,8 +419,11 @@ public class DemoFullScenarioSeeder {
             LocalDateTime now
     ) {
         Long acceptedBy = acceptedAt == null ? null : DEMO_NURSE_ID;
+        // 草稿创建时间按业务时点派生：早于提交/拒收/取消，避免展开行时间倒序
+        LocalDateTime createdAt = earliest(submittedAt, acceptedAt, rejectedAt, cancelledAt);
+        createdAt = createdAt == null ? now.minusHours(2) : createdAt.minusMinutes(30);
         Map<String, Object> values = row(
-                "apply_no", applyNo,
+                "apply_no", DemoSeedNumbers.applicationNo(seedIndex),
                 "patient_id", patientId,
                 "source_visit_id", null,
                 "source_type", sourceType,
@@ -449,16 +454,17 @@ public class DemoFullScenarioSeeder {
                 "insurance_overridden", 0,
                 "source_registration_id", null,
                 "created_by", DEMO_ACTOR_ID,
-                "created_at", now,
+                "created_at", createdAt,
                 "updated_by", DEMO_ACTOR_ID,
                 "updated_at", now,
                 "version", 0
         );
-        return upsert("inpatient_application", "apply_no = ?", new Object[]{applyNo}, values);
+        return upsertBySeedNumber("inpatient_application", "apply_no", "ZYSQ", 1000 + seedIndex, legacyApplyNo, values);
     }
 
     private long upsertEncounter(
-            String inpatientNo,
+            int seedIndex,
+            String legacyInpatientNo,
             long applicationId,
             long patientId,
             long wardId,
@@ -478,8 +484,9 @@ public class DemoFullScenarioSeeder {
             String severity,
             LocalDateTime now
     ) {
+        LocalDateTime createdAt = admissionTime == null ? now.minusHours(1) : admissionTime.minusMinutes(15);
         Map<String, Object> values = row(
-                "inpatient_no", inpatientNo,
+                "inpatient_no", DemoSeedNumbers.inpatientNo(seedIndex),
                 "application_id", applicationId,
                 "patient_id", patientId,
                 "source_visit_id", null,
@@ -505,12 +512,13 @@ public class DemoFullScenarioSeeder {
                 "severity", severity,
                 "source_registration_id", null,
                 "created_by", DEMO_ACTOR_ID,
-                "created_at", now,
+                "created_at", createdAt,
                 "updated_by", DEMO_ACTOR_ID,
                 "updated_at", now,
                 "version", 0
         );
-        return upsert("inpatient_encounter", "inpatient_no = ?", new Object[]{inpatientNo}, values);
+        return upsertBySeedNumber("inpatient_encounter", "inpatient_no", "IP",
+                DemoSeedNumbers.inpatientSequence(seedIndex), legacyInpatientNo, values);
     }
 
     private long upsertBed(
@@ -561,6 +569,7 @@ public class DemoFullScenarioSeeder {
             long assignedBy
     ) {
         LocalDateTime now = nowUtc();
+        LocalDateTime reserved = startedAt == null ? reservedAt : startedAt.minusMinutes(30);
         Map<String, Object> values = row(
                 "encounter_id", encounterId,
                 "bed_id", bedId,
@@ -571,7 +580,7 @@ public class DemoFullScenarioSeeder {
                 "reason", reason,
                 "recommendation_id", null,
                 "assigned_by", assignedBy,
-                "reserved_at", reservedAt,
+                "reserved_at", reserved,
                 "started_at", startedAt,
                 "ended_at", endedAt,
                 "ended_by", null,
@@ -579,7 +588,7 @@ public class DemoFullScenarioSeeder {
                 "secondary_approved_by", null,
                 "secondary_approved_at", null,
                 "created_by", DEMO_NURSE_ID,
-                "created_at", now,
+                "created_at", reserved,
                 "updated_by", DEMO_NURSE_ID,
                 "updated_at", now,
                 "version", 0
@@ -590,19 +599,28 @@ public class DemoFullScenarioSeeder {
     }
 
     private void seedDoctorAssignments(LocalDateTime now) {
-        Long e1 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-001");
-        Long e2 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-002");
-        Long e3 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-003");
-        for (Long encounterId : List.of(e1, e2, e3)) {
-            if (encounterId == null) {
-                continue;
-            }
-            upsertDoctorAssignment(encounterId, DEMO_DOCTOR_ID, "ATTENDING", "ACTIVE",
-                    null, "演示主治医生接诊", now.minusDays(1), now);
-        }
+        Long e1 = seedEncounterId(1, "IP-DEMO-001");
+        Long e2 = seedEncounterId(2, "IP-DEMO-002");
+        Long e3 = seedEncounterId(3, "IP-DEMO-003");
+        // 主治分配不早于各患者入院（入院后 1 小时接诊）
+        LocalDate today = today();
+        Map<Long, LocalDateTime> attendingSince = new LinkedHashMap<>();
         if (e1 != null) {
+            attendingSince.put(e1, shanghaiAt(today.minusDays(2), 10, 0));
+        }
+        if (e2 != null) {
+            attendingSince.put(e2, shanghaiAt(today.minusDays(1), 10, 0));
+        }
+        if (e3 != null) {
+            attendingSince.put(e3, shanghaiAt(today.minusDays(4), 12, 0));
+        }
+        attendingSince.forEach((encounterId, assignedAt) -> upsertDoctorAssignment(
+                encounterId, DEMO_DOCTOR_ID, "ATTENDING", "ACTIVE",
+                null, "主治医师接诊", assignedAt, now));
+        if (e1 != null) {
+            // 会诊分配与会诊医嘱对齐：医嘱 now-6h 提交、now-5h 校对后分配，会诊 now-1h 结束
             upsertDoctorAssignment(e1, 3003L, "CONSULTANT", "ENDED",
-                    now.minusDays(1), "既往会诊分配（历史展示）", now.minusDays(2), now);
+                    now.minusHours(1), "心内科会诊已完成（历史展示）", now.minusHours(4), now);
         }
     }
 
@@ -629,7 +647,7 @@ public class DemoFullScenarioSeeder {
                 "assigned_at", assignedAt,
                 "ended_at", endedAt,
                 "created_by", DEMO_ACTOR_ID,
-                "created_at", now,
+                "created_at", assignedAt,
                 "updated_by", DEMO_ACTOR_ID,
                 "updated_at", now,
                 "version", 0
@@ -644,8 +662,8 @@ public class DemoFullScenarioSeeder {
     // ---------------------------------------------------------------------
 
     private void seedOrders(LocalDate today, LocalDateTime now) {
-        Long e1 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-001");
-        Long e2 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-002");
+        Long e1 = seedEncounterId(1, "IP-DEMO-001");
+        Long e2 = seedEncounterId(2, "IP-DEMO-002");
         if (e1 == null || e2 == null) {
             return;
         }
@@ -653,27 +671,32 @@ public class DemoFullScenarioSeeder {
         BigDecimal croPrice = new BigDecimal("38.50");
 
         long activeOrder = upsertOrder(
-                "ORD-DEMO-001-ACTIVE", e1, "LONG", "ACTIVE",
-                now.minusHours(2), shanghaiAt(today, 8, 0), null, null, null,
+                1, "ORD-DEMO-001-ACTIVE", e1, "LONG", "ACTIVE",
+                now.minusHours(2), now.minusHours(2), null, null, null,
                 now.minusHours(1), DEMO_NURSE_ID, null, null, null, null, null, now
         );
         long nsItem = upsertOrderItem(activeOrder, "DRUG-NS250", "DRUG", "0.9%氯化钠注射液 250ml",
                 BigDecimal.ONE, "袋", nsPrice, "250ml", "ml", "QD", "IVGTT", 3, 0, 0, null, "ACTIVE", null, now);
         long croItem = upsertOrderItem(activeOrder, "DRUG-CRO2G", "DRUG", "注射用头孢曲松钠 2g",
                 BigDecimal.ONE, "瓶", croPrice, "2g", "g", "QD", "IVGTT", 3, 1, 0, null, "ACTIVE", null, now);
-        upsertPlan(activeOrder, croItem, today, shanghaiAt(today, 9, 0), 1, "DAILY", BigDecimal.ONE, "TASK_CREATED", now);
-        upsertPlan(activeOrder, nsItem, today, shanghaiAt(today, 9, 0), 1, "DAILY", BigDecimal.ONE, "TASK_CREATED", now);
+        // 执行计划与护理任务同锚：待执行头孢计划顺延到 now 之后今日剩余时段，输液计划对齐执行中任务
+        upsertPlan(activeOrder, croItem, today,
+                DemoSeedTimes.futureToday(shanghaiAt(today, 10, 0), now, 45, 50),
+                1, "DAILY", BigDecimal.ONE, "TASK_CREATED", now);
+        upsertPlan(activeOrder, nsItem, today,
+                DemoSeedTimes.inProgressStartedAt(shanghaiAt(today, 9, 2), now).minusMinutes(2),
+                1, "DAILY", BigDecimal.ONE, "TASK_CREATED", now);
 
         long draftOrder = upsertOrder(
-                "ORD-DEMO-001-DRAFT", e1, "LONG", "DRAFT",
-                null, shanghaiAt(today, 8, 0), null, null, null,
+                2, "ORD-DEMO-001-DRAFT", e1, "LONG", "DRAFT",
+                null, DemoSeedTimes.futureToday(shanghaiAt(today, 8, 0), now, 120, 15), null, null, null,
                 null, null, null, null, null, null, null, now
         );
         upsertOrderItem(draftOrder, "DRUG-ATORVA20", "DRUG", "阿托伐他汀钙片 20mg",
                 BigDecimal.ONE, "盒", new BigDecimal("12.00"), "20mg", "mg", "QN", "PO", 7, 0, 0, null, "ACTIVE", null, now);
 
         long pendingOrder = upsertOrder(
-                "ORD-DEMO-001-PENDING", e1, "STAT", "PENDING_VERIFY",
+                3, "ORD-DEMO-001-PENDING", e1, "STAT", "PENDING_VERIFY",
                 now.minusMinutes(30), now.minusMinutes(30), null, null, null,
                 null, null, null, null, null, null, null, now
         );
@@ -681,7 +704,7 @@ public class DemoFullScenarioSeeder {
                 BigDecimal.ONE, "次", new BigDecimal("80.00"), null, null, null, null, null, 0, 0, null, "ACTIVE", null, now);
 
         long returnedOrder = upsertOrder(
-                "ORD-DEMO-001-RETURNED", e1, "LONG", "RETURNED",
+                4, "ORD-DEMO-001-RETURNED", e1, "LONG", "RETURNED",
                 now.minusHours(2), now.minusHours(2), null, null, null,
                 null, null, now.minusHours(1), DEMO_NURSE_ID, "剂量与说明书不符，请核对后重开", null, null, now
         );
@@ -689,23 +712,23 @@ public class DemoFullScenarioSeeder {
                 BigDecimal.ONE, "次", new BigDecimal("30.00"), null, null, "BID", "INHALE", 3, 0, 0, null, "ACTIVE", null, now);
 
         long stoppedOrder = upsertOrder(
-                "ORD-DEMO-001-STOPPED", e1, "LONG", "STOPPED",
+                5, "ORD-DEMO-001-STOPPED", e1, "LONG", "STOPPED",
                 now.minusDays(2), now.minusDays(2), now.minusHours(3), DEMO_DOCTOR_ID, "症状好转，按计划停用",
-                now.minusDays(2), DEMO_NURSE_ID, null, null, null, null, null, now
+                now.minusDays(2).plusMinutes(30), DEMO_NURSE_ID, null, null, null, null, null, now
         );
         upsertOrderItem(stoppedOrder, "EXAM-CT-CHEST", "EXAM", "胸部CT平扫",
                 BigDecimal.ONE, "次", new BigDecimal("280.00"), null, null, null, null, null, 0, 0, null, "ACTIVE", null, now);
 
         long completedOrder = upsertOrder(
-                "ORD-DEMO-001-COMPLETED", e1, "STAT", "COMPLETED",
+                6, "ORD-DEMO-001-COMPLETED", e1, "STAT", "COMPLETED",
                 now.minusDays(1), now.minusDays(1), now.minusDays(1).plusHours(2), null, null,
-                now.minusDays(1), DEMO_NURSE_ID, null, null, null, null, null, now
+                now.minusDays(1).plusMinutes(30), DEMO_NURSE_ID, null, null, null, null, null, now
         );
         upsertOrderItem(completedOrder, "LAB-MYO", "LAB", "心肌酶谱",
                 BigDecimal.ONE, "次", new BigDecimal("120.00"), null, null, null, null, null, 0, 0, null, "ACTIVE", null, now);
 
         long cancelledOrder = upsertOrder(
-                "ORD-DEMO-001-CANCELLED", e1, "PRN", "CANCELLED",
+                7, "ORD-DEMO-001-CANCELLED", e1, "PRN", "CANCELLED",
                 null, null, null, null, null,
                 null, null, null, null, null, now.minusHours(4), "患者拒绝用药，取消临时医嘱", now
         );
@@ -713,7 +736,7 @@ public class DemoFullScenarioSeeder {
                 BigDecimal.ONE, "盒", new BigDecimal("8.50"), "0.3g", "g", "PRN", "PO", 1, 0, 0, null, "CANCELLED", "医嘱取消", now);
 
         long consultOrder = upsertOrder(
-                "ORD-DEMO-001-CONSULT", e1, "LONG", "ACTIVE",
+                8, "ORD-DEMO-001-CONSULT", e1, "LONG", "ACTIVE",
                 now.minusHours(6), now.minusHours(6), null, null, null,
                 now.minusHours(5), DEMO_NURSE_ID, null, null, null, null, null, now
         );
@@ -722,10 +745,10 @@ public class DemoFullScenarioSeeder {
         upsertOrderItem(consultOrder, "NURSING-CARE-1", "NURSING", "一级护理常规",
                 BigDecimal.ONE, "日", new BigDecimal("80.00"), null, null, "QD", null, 3, 0, 0, null, "ACTIVE", null, now);
 
-        // IP-DEMO-002（青霉素过敏）：待校对阿莫西林 + 安全用药 ACTIVE 医嘱
+        // 周过敏（住院号序号 2，青霉素过敏）：待校对阿莫西林 + 安全用药 ACTIVE 医嘱
         // 过敏单必须带 startTime：为空时校对先报「开始时间不能为空」，掩盖过敏拦截演示。
         long allergyOrder = upsertOrder(
-                "ORD-DEMO-002-ALLERGY", e2, "LONG", "PENDING_VERIFY",
+                9, "ORD-DEMO-002-ALLERGY", e2, "LONG", "PENDING_VERIFY",
                 now.minusMinutes(20), now.minusMinutes(20), null, null, null,
                 null, null, null, null, null, null, null, now
         );
@@ -733,16 +756,17 @@ public class DemoFullScenarioSeeder {
                 new BigDecimal("2"), "盒", new BigDecimal("18.00"), "0.25g", "g", "TID", "PO", 5, 0, 0, null, "ACTIVE", null, now);
 
         long safeOrder = upsertOrder(
-                "ORD-DEMO-002-SAFE", e2, "LONG", "ACTIVE",
+                10, "ORD-DEMO-002-SAFE", e2, "LONG", "ACTIVE",
                 now.minusDays(1), now.minusDays(1), null, null, null,
-                now.minusDays(1), DEMO_NURSE_ID, null, null, null, null, null, now
+                now.minusDays(1).plusMinutes(30), DEMO_NURSE_ID, null, null, null, null, null, now
         );
         upsertOrderItem(safeOrder, "DRUG-IPRA-2ML", "DRUG", "吸入用异丙托溴铵溶液 2ml",
                 BigDecimal.ONE, "支", new BigDecimal("15.00"), "2ml", "ml", "TID", "INHALE", 3, 0, 0, null, "ACTIVE", null, now);
     }
 
     private long upsertOrder(
-            String orderNo,
+            int seedIndex,
+            String legacyOrderNo,
             long encounterId,
             String orderType,
             String status,
@@ -760,8 +784,13 @@ public class DemoFullScenarioSeeder {
             String cancelReason,
             LocalDateTime now
     ) {
+        LocalDateTime createdAt = earliest(submittedAt, startTime, cancelledAt, rejectedAt, verifiedAt);
+        createdAt = createdAt == null ? now.minusHours(1) : createdAt.minusMinutes(10);
+        if (createdAt.isAfter(now)) {
+            createdAt = now.minusMinutes(5);
+        }
         Map<String, Object> values = row(
-                "order_no", orderNo,
+                "order_no", DemoSeedNumbers.orderNo(seedIndex),
                 "encounter_id", encounterId,
                 "doctor_id", DEMO_DOCTOR_ID,
                 "order_type", orderType,
@@ -783,12 +812,12 @@ public class DemoFullScenarioSeeder {
                 "debt_bypass_flag", 0,
                 "is_verbal", 0,
                 "created_by", 90003L,
-                "created_at", now,
+                "created_at", createdAt,
                 "updated_by", 90003L,
                 "updated_at", now,
                 "version", 0
         );
-        return upsert("inpatient_order", "order_no = ?", new Object[]{orderNo}, values);
+        return upsertBySeedNumber("inpatient_order", "order_no", "ORD", 1000 + seedIndex, legacyOrderNo, values);
     }
 
     private long upsertOrderItem(
@@ -812,6 +841,8 @@ public class DemoFullScenarioSeeder {
             LocalDateTime now
     ) {
         BigDecimal amount = money(quantity, unitPrice);
+        LocalDateTime createdAt = queryTime(
+                "SELECT created_at FROM inpatient_order WHERE id = ?", orderId);
         Map<String, Object> values = row(
                 "order_id", orderId,
                 "item_type", itemType,
@@ -835,7 +866,7 @@ public class DemoFullScenarioSeeder {
                 "skin_test_required", skinTestRequired,
                 "skin_test_result", skinTestResult,
                 "created_by", 90003L,
-                "created_at", now,
+                "created_at", createdAt == null ? now : createdAt,
                 "updated_by", 90003L,
                 "updated_at", now,
                 "version", 0
@@ -856,6 +887,10 @@ public class DemoFullScenarioSeeder {
             String status,
             LocalDateTime now
     ) {
+        LocalDateTime createdAt = plannedTime.minusHours(1);
+        if (createdAt.isAfter(now)) {
+            createdAt = now.minusMinutes(5);
+        }
         Map<String, Object> values = row(
                 "order_id", orderId,
                 "order_item_id", orderItemId,
@@ -866,7 +901,7 @@ public class DemoFullScenarioSeeder {
                 "planned_quantity", plannedQuantity,
                 "status", status,
                 "created_by", 90003L,
-                "created_at", now,
+                "created_at", createdAt,
                 "updated_by", 90003L,
                 "updated_at", now,
                 "version", 0
@@ -881,33 +916,33 @@ public class DemoFullScenarioSeeder {
     // ---------------------------------------------------------------------
 
     private void seedCriticalValues(LocalDateTime now) {
-        Long e1 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-001");
-        Long e2 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-002");
-        Long e3 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-003");
+        Long e1 = seedEncounterId(1, "IP-DEMO-001");
+        Long e2 = seedEncounterId(2, "IP-DEMO-002");
+        Long e3 = seedEncounterId(3, "IP-DEMO-003");
         if (e1 == null || e2 == null || e3 == null) {
             return;
         }
         // 所有危急值时间均相对当前时间生成，确保任意时刻启动/重置后基线语义一致
         upsertCriticalValue(
-                "CVA-DEMO-001", e1, "IP-DEMO-001", "501-01", "PACS",
+                1, "CVA-DEMO-001", e1, DemoSeedNumbers.inpatientNo(1), "501-01", "PACS",
                 "胸部CT示肺栓塞", "肺动脉主干充盈缺损", "无",
                 now.minusHours(3), now.minusHours(2), "UNACKED", 1,
                 null, null, null, now
         );
         upsertCriticalValue(
-                "CVA-DEMO-002", e2, "IP-DEMO-002", "502-01", "LIS",
+                2, "CVA-DEMO-002", e2, DemoSeedNumbers.inpatientNo(2), "502-01", "LIS",
                 "血钾（K+）", "6.8 mmol/L", "3.5-5.3 mmol/L",
                 now.minusMinutes(10), now.plusMinutes(30), "UNACKED", 0,
                 null, null, null, now
         );
         upsertCriticalValue(
-                "CVA-DEMO-003", e1, "IP-DEMO-001", "501-01", "LIS",
+                3, "CVA-DEMO-003", e1, DemoSeedNumbers.inpatientNo(1), "501-01", "LIS",
                 "肌钙蛋白I", "0.85 ng/mL", "0-0.04 ng/mL",
                 now.minusHours(5), now.minusHours(4).plusMinutes(30), "ACKED", 0,
                 "已立即复查心电图并请心内科会诊，准备抗凝治疗", DEMO_DOCTOR_ID, now.minusHours(4), now
         );
         upsertCriticalValue(
-                "CVA-DEMO-004", e3, "IP-DEMO-003", "502-02", "PACS",
+                4, "CVA-DEMO-004", e3, DemoSeedNumbers.inpatientNo(3), "502-02", "PACS",
                 "头颅CT", "未见颅内出血", "正常",
                 now.minusDays(2), now.minusDays(2).plusMinutes(30), "CLOSED", 0,
                 "已复核心电图及心肌酶，按 NSTEMI 处理", DEMO_DOCTOR_ID, now.minusDays(2).plusMinutes(20), now
@@ -915,7 +950,8 @@ public class DemoFullScenarioSeeder {
     }
 
     private void upsertCriticalValue(
-            String alertNo,
+            int seedIndex,
+            String legacyAlertNo,
             long encounterId,
             String inpatientNo,
             String bedNo,
@@ -933,7 +969,7 @@ public class DemoFullScenarioSeeder {
             LocalDateTime now
     ) {
         Map<String, Object> values = row(
-                "alert_no", alertNo,
+                "alert_no", DemoSeedNumbers.criticalAlertNo(seedIndex),
                 "encounter_id", encounterId,
                 "inpatient_no", inpatientNo,
                 "bed_no", bedNo,
@@ -949,11 +985,11 @@ public class DemoFullScenarioSeeder {
                 "handled_by", handledBy,
                 "handled_at", handledAt,
                 "linked_emr_record_id", null,
-                "created_at", now,
+                "created_at", reportedAt,
                 "updated_at", now,
                 "version", 0
         );
-        upsert("critical_value_alert", "alert_no = ?", new Object[]{alertNo}, values);
+        upsertBySeedNumber("critical_value_alert", "alert_no", "CVA", 1000 + seedIndex, legacyAlertNo, values);
     }
 
     // ---------------------------------------------------------------------
@@ -961,43 +997,58 @@ public class DemoFullScenarioSeeder {
     // ---------------------------------------------------------------------
 
     private void seedDischargeAndCharges(LocalDate today, LocalDateTime now) {
-        Long e1 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-001");
-        Long e3 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-003");
+        Long e1 = seedEncounterId(1, "IP-DEMO-001");
+        Long e2 = seedEncounterId(2, "IP-DEMO-002");
+        Long e3 = seedEncounterId(3, "IP-DEMO-003");
         if (e1 == null || e3 == null) {
             return;
         }
         upsertDischarge(e3, today.plusDays(1), now);
 
-        LocalDate twoDaysAgo = today.minusDays(2);
-        LocalDate yesterday = today.minusDays(1);
-        upsertCharge("BED:" + e1 + ":" + twoDaysAgo, e1, "BED_DAILY", null,
-                "BED-DAILY", "床位费", BigDecimal.ONE, "日", new BigDecimal("120.00"), twoDaysAgo,
-                "UNBILLED", null, null, null, null, null, null, now);
-        upsertCharge("CARE:" + e1 + ":" + twoDaysAgo, e1, "CARE_DAILY", null,
-                "CARE-DAILY", "护理费", BigDecimal.ONE, "日", new BigDecimal("80.00"), twoDaysAgo,
-                "UNBILLED", null, null, null, null, null, null, now);
-        upsertCharge("ORDER:" + e1 + ":SUBMITTED-LAB", e1, "ORDER_ITEM", null,
-                "LAB-CBC-CRP", "血常规+CRP", BigDecimal.ONE, "次", new BigDecimal("80.00"), yesterday,
-                "SUBMITTED", "EXT-DEMO-001-1", "SETTLE-DEMO-001-1", null,
-                now.minusHours(1), null, null, now);
-        upsertCharge("ORDER:" + e1 + ":SETTLED-LAB", e1, "ORDER_ITEM", null,
-                "LAB-MYO", "心肌酶谱", BigDecimal.ONE, "次", new BigDecimal("120.00"), yesterday,
-                "SETTLED", "EXT-DEMO-001-2", "SETTLE-DEMO-001-2", "PAY-DEMO-SETTLE-1",
-                now.minusDays(1), now.minusDays(1).plusHours(1), null, now);
-        upsertCharge("ORDER:" + e1 + ":VOID-EXAM", e1, "ORDER_ITEM", null,
-                "EXAM-CT-CHEST", "胸部CT平扫", BigDecimal.ONE, "次", new BigDecimal("280.00"), yesterday,
-                "VOID", null, null, null, null, null, "重复计费，作废重开", now);
+        // 床位/护理费逐日补齐入院日到今日，不再只停在入院日
+        seedDailyBedCareCharges(e1, today.minusDays(2), today, now);
+        if (e2 != null) {
+            seedDailyBedCareCharges(e2, today.minusDays(1), today, now);
+        }
+        seedDailyBedCareCharges(e3, today.minusDays(4), today, now);
 
-        upsertCharge("BED:" + e3 + ":" + yesterday, e3, "BED_DAILY", null,
-                "BED-DAILY", "床位费", BigDecimal.ONE, "日", new BigDecimal("120.00"), yesterday,
-                "UNBILLED", null, null, null, null, null, null, now);
-        upsertCharge("CARE:" + e3 + ":" + yesterday, e3, "CARE_DAILY", null,
-                "CARE-DAILY", "护理费", BigDecimal.ONE, "日", new BigDecimal("80.00"), yesterday,
-                "UNBILLED", null, null, null, null, null, null, now);
+        // 医嘱费用必须晚于医嘱校对：已提交费用挂已校对的头孢医嘱（now-2h 提交、now-1h 校对），
+        // 不再挂未校对的待校对检验医嘱先计费；charge_key 沿用旧键，旧库重种直接覆盖倒挂行。
+        upsertCharge("ORDER:" + e1 + ":SUBMITTED-LAB", e1, "ORDER_ITEM", null,
+                "DRUG-CRO2G", "注射用头孢曲松钠 2g", BigDecimal.ONE, "瓶", new BigDecimal("38.50"), today,
+                "SUBMITTED", DemoSeedNumbers.no("EXT", today, 1001), DemoSeedNumbers.no("SETTLE", today, 1001), null,
+                now.minusMinutes(30), null, null, now.minusMinutes(45), now);
+        // 已结算检验费用：医嘱 now-1d 提交、+30m 校对，费用 +1h 生成、+2h 提交、+3h 结算
+        upsertCharge("ORDER:" + e1 + ":SETTLED-LAB", e1, "ORDER_ITEM", null,
+                "LAB-MYO", "心肌酶谱", BigDecimal.ONE, "次", new BigDecimal("120.00"),
+                DemoSeedTimes.shanghaiDate(now.minusDays(1)),
+                "SETTLED", DemoSeedNumbers.no("EXT", today.minusDays(1), 1002),
+                DemoSeedNumbers.no("SETTLE", today.minusDays(1), 1002), DemoSeedNumbers.no("PAY", today.minusDays(1), 1001),
+                now.minusDays(1).plusHours(2), now.minusDays(1).plusHours(3), null,
+                now.minusDays(1).plusHours(1), now);
+        // 作废检查费用：医嘱 now-2d 提交、+30m 校对，费用 +2h 生成后作废
+        upsertCharge("ORDER:" + e1 + ":VOID-EXAM", e1, "ORDER_ITEM", null,
+                "EXAM-CT-CHEST", "胸部CT平扫", BigDecimal.ONE, "次", new BigDecimal("280.00"),
+                DemoSeedTimes.shanghaiDate(now.minusDays(2)),
+                "VOID", null, null, null, null, null, "重复计费，作废重开",
+                now.minusDays(2).plusHours(2), now);
+    }
+
+    /** 床位费/护理费按日生成：入院日到今日逐日一条，今日费用生成时刻封顶不晚于 now。 */
+    private void seedDailyBedCareCharges(long encounterId, LocalDate admissionDate, LocalDate today, LocalDateTime now) {
+        for (LocalDate day = admissionDate; !day.isAfter(today); day = day.plusDays(1)) {
+            LocalDateTime createdAt = DemoSeedTimes.earlier(shanghaiAt(day, 10, 0), now.minusMinutes(5));
+            upsertCharge("BED:" + encounterId + ":" + day, encounterId, "BED_DAILY", null,
+                    "BED-DAILY", "床位费", BigDecimal.ONE, "日", new BigDecimal("120.00"), day,
+                    "UNBILLED", null, null, null, null, null, null, createdAt, now);
+            upsertCharge("CARE:" + encounterId + ":" + day, encounterId, "CARE_DAILY", null,
+                    "CARE-DAILY", "护理费", BigDecimal.ONE, "日", new BigDecimal("80.00"), day,
+                    "UNBILLED", null, null, null, null, null, null, createdAt.plusMinutes(5), now);
+        }
     }
 
     private void upsertDischarge(long encounterId, LocalDate plannedDate, LocalDateTime now) {
-        String dischargeNo = "DC-DEMO-10004-1";
+        String dischargeNo = DemoSeedNumbers.no("DC", today(), 1001);
         Map<String, Object> values = row(
                 "discharge_no", dischargeNo,
                 "encounter_id", encounterId,
@@ -1023,12 +1074,12 @@ public class DemoFullScenarioSeeder {
                 "follow_up_phone", null,
                 "consent_doc_ref", null,
                 "created_by", DEMO_DOCTOR_ID,
-                "created_at", now,
+                "created_at", now.minusHours(1),
                 "updated_by", DEMO_DOCTOR_ID,
                 "updated_at", now,
                 "version", 0
         );
-        upsert("inpatient_discharge", "discharge_no = ?", new Object[]{dischargeNo}, values);
+        upsertBySeedNumber("inpatient_discharge", "discharge_no", "DC", 1001, "DC-DEMO-10004-1", values);
     }
 
     private void upsertCharge(
@@ -1049,8 +1100,13 @@ public class DemoFullScenarioSeeder {
             LocalDateTime submittedAt,
             LocalDateTime settledAt,
             String voidReason,
+            LocalDateTime createdAt,
             LocalDateTime now
     ) {
+        // createdAt 由调用方按业务顺序锚定（医嘱费用晚于校对、逐日费用不晚于 now），此处只兜底封顶
+        if (createdAt == null || createdAt.isAfter(now)) {
+            createdAt = now.minusMinutes(5);
+        }
         BigDecimal amount = money(quantity, unitPrice);
         Map<String, Object> values = row(
                 "charge_key", chargeKey,
@@ -1074,7 +1130,7 @@ public class DemoFullScenarioSeeder {
                 "self_pay_flag", 0,
                 "reimbursable_flag", 1,
                 "created_by", DEMO_DOCTOR_ID,
-                "created_at", now,
+                "created_at", createdAt,
                 "updated_by", DEMO_DOCTOR_ID,
                 "updated_at", now,
                 "version", 0
@@ -1083,20 +1139,20 @@ public class DemoFullScenarioSeeder {
     }
 
     // ---------------------------------------------------------------------
-    // 3.7 IP-DEMO-003 病历/冲突/归档样本
+    // 3.7 孙降级（住院号序号 3）病历/冲突/归档样本
     // ---------------------------------------------------------------------
 
     private void seedEmrSamples(LocalDate today, LocalDateTime now) {
-        Long e3 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-003");
+        Long e3 = seedEncounterId(3, "IP-DEMO-003");
         if (e3 == null) {
             return;
         }
         EmrRef admission = upsertEmrRecord(
-                e3, 10004L, "EMR-DEMO-INP-10004-ADM", "ADMISSION", "TPL_ADMISSION",
-                "入院记录（急性冠脉综合征）", today.minusDays(1), 1,
+                e3, 10004L, 1301, "EMR-DEMO-INP-10004-ADM", "ADMISSION", "TPL_ADMISSION",
+                "入院记录（急性冠脉综合征）", today.minusDays(4), 1,
                 "SIGNED", "SIGNED", "ON_TIME",
-                "入院24小时内完成", shanghaiAt(today.minusDays(1), 11, 0).plusHours(24),
-                null, now.minusDays(1).minusHours(1), DEMO_DOCTOR_ID, null,
+                "入院24小时内完成", shanghaiAt(today.minusDays(4), 11, 0).plusHours(24),
+                null, shanghaiAt(today.minusDays(4), 12, 0), DEMO_DOCTOR_ID, null,
                 "SIGNED", List.of(
                         new DemoSection("chiefComplaint", "主诉", "发作性胸痛 1 天。"),
                         new DemoSection("presentIllness", "现病史",
@@ -1111,10 +1167,10 @@ public class DemoFullScenarioSeeder {
                 ), now
         );
         upsertEmrRecord(
-                e3, 10004L, "EMR-DEMO-INP-10004-FIRST", "FIRST_COURSE", "TPL_FIRST_COURSE",
-                "首次病程记录（待主治签审）", today, 1,
+                e3, 10004L, 1302, "EMR-DEMO-INP-10004-FIRST", "FIRST_COURSE", "TPL_FIRST_COURSE",
+                "首次病程记录（待主治签审）", today.minusDays(4), 1,
                 "PENDING_SIGN", "ATTENDING_REVIEW", "ON_TIME",
-                "首次病程记录 8 小时内完成", now.plusHours(4),
+                "首次病程记录 8 小时内完成", shanghaiAt(today.minusDays(4), 19, 0),
                 null, null, null, null,
                 "PENDING_SIGN", List.of(
                         new DemoSection("chiefComplaint", "病例特点",
@@ -1125,10 +1181,10 @@ public class DemoFullScenarioSeeder {
                 ), now
         );
         EmrRef round = upsertEmrRecord(
-                e3, 10004L, "EMR-DEMO-INP-10004-ROUND", "DAILY_COURSE", "TPL_FIRST_COURSE",
-                "日常病程记录（超时缺陷样本）", today.minusDays(1), 1,
+                e3, 10004L, 1303, "EMR-DEMO-INP-10004-ROUND", "DAILY_COURSE", "TPL_FIRST_COURSE",
+                "日常病程记录", today.minusDays(2), 1,
                 "DRAFT", "RESIDENT_DRAFT", "OVERDUE",
-                "日常24小时内完成", now.minusHours(2),
+                "日常24小时内完成", shanghaiAt(today.minusDays(2), 15, 0).plusHours(24),
                 null, null, null, null,
                 "DRAFT", List.of(
                         new DemoSection("chiefComplaint", "病情变化",
@@ -1138,13 +1194,14 @@ public class DemoFullScenarioSeeder {
                                 "继续抗血小板及调脂治疗，监测心电图及心肌酶变化。")
                 ), now
         );
-        EmrRef archived = upsertEmrRecord(
-                e3, 10004L, "EMR-DEMO-INP-10004-ARCH", "DISCHARGE", "TPL_DISCHARGE",
-                "出院小结（已归档）", today.minusDays(2), 1,
-                "ARCHIVED", "ARCHIVED", "ON_TIME",
-                "出院小结 24 小时内完成", shanghaiAt(today.minusDays(2), 10, 0).plusHours(24),
-                null, now.minusDays(2).plusHours(2), DEMO_DOCTOR_ID, now.minusDays(2).plusHours(3),
-                "ARCHIVED", List.of(
+        // 仍在院（计划明日出院）：出院小结只能是草稿，不能已签署/已归档
+        upsertEmrRecord(
+                e3, 10004L, 1304, "EMR-DEMO-INP-10004-ARCH", "DISCHARGE", "TPL_DISCHARGE",
+                "出院小结（草稿·计划明日出院）", today.minusDays(1), 1,
+                "DRAFT", "RESIDENT_DRAFT", "ON_TIME",
+                "出院小结 24 小时内完成", shanghaiAt(today.plusDays(1), 10, 0).plusHours(24),
+                null, null, null, null,
+                "DRAFT", List.of(
                         new DemoSection("chiefComplaint", "入院情况",
                                 "患者因发作性胸痛 1 天入院，诊断为非ST段抬高型急性冠脉综合征。"),
                         new DemoSection("diagnosis", "出院诊断", "非ST段抬高型急性冠脉综合征"),
@@ -1153,8 +1210,8 @@ public class DemoFullScenarioSeeder {
                 ), now
         );
         upsertEmrRecord(
-                e3, 10004L, "EMR-DEMO-INP-10004-RET", "WARD_ROUND", "TPL_FIRST_COURSE",
-                "查房记录（质控退回样本）", today.minusDays(2), 1,
+                e3, 10004L, 1305, "EMR-DEMO-INP-10004-RET", "WARD_ROUND", "TPL_FIRST_COURSE",
+                "查房记录", today.minusDays(3), 1,
                 "DRAFT", "RETURNED_QC", "ON_TIME",
                 "查房记录 24 小时内完成", null,
                 "诊断依据不充分，请补充心电图与心肌酶结果",
@@ -1171,19 +1228,17 @@ public class DemoFullScenarioSeeder {
         upsertConflict(round.recordId(), round.versionId(), "diagnosis",
                 "急性心肌梗死", "检验/历史病历", "非ST段抬高型急性冠脉综合征",
                 "修正诊断为非ST段抬高型急性冠脉综合征", now);
-        upsertArchive(
-                "ARC-DEMO-10004-1", archived.recordId(), archived.versionId(),
-                archived.hash(), now.minusDays(2).plusHours(3), now
-        );
+        // 清理旧种子遗留的归档行（出院小结已改草稿，归档样本不再成立）
+        jdbc.update("DELETE FROM emr_archive WHERE archive_no = ?", "ARC-DEMO-10004-1");
     }
 
     private void seedCopdEmrSamples(LocalDate today, LocalDateTime now) {
-        Long e2 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-002");
+        Long e2 = seedEncounterId(2, "IP-DEMO-002");
         if (e2 == null) {
             return;
         }
         upsertEmrRecord(
-                e2, 10005L, "EMR-DEMO-INP-10005-ADM", "ADMISSION", "TPL_ADMISSION",
+                e2, 10005L, 1401, "EMR-DEMO-INP-10005-ADM", "ADMISSION", "TPL_ADMISSION",
                 "入院记录（COPD急性加重）", today.minusDays(1), 1,
                 "SIGNED", "SIGNED", "ON_TIME",
                 "入院24小时内完成", shanghaiAt(today.minusDays(1), 9, 0).plusHours(24),
@@ -1202,7 +1257,7 @@ public class DemoFullScenarioSeeder {
                 ), now
         );
         upsertEmrRecord(
-                e2, 10005L, "EMR-DEMO-INP-10005-ROUND", "DAILY_COURSE", "TPL_FIRST_COURSE",
+                e2, 10005L, 1402, "EMR-DEMO-INP-10005-ROUND", "DAILY_COURSE", "TPL_FIRST_COURSE",
                 "日常病程记录（入院第2天）", today, 1,
                 "SIGNED", "SIGNED", "ON_TIME",
                 "日常24小时内完成", now.plusHours(8),
@@ -1219,10 +1274,31 @@ public class DemoFullScenarioSeeder {
         );
     }
 
+    /**
+     * 种子病历创建时间按临床顺序错开：病历日期当天按类型时点
+     * （入院 09 时 → 首次 11 时 → 查房/日常 15 时 → 出院 16 时，上海时间转 UTC）；
+     * 若时点晚于当前时刻（当天病历），按权重回退分钟数封顶，保证同日顺序不乱。
+     */
+    private static LocalDateTime seedRecordCreatedAt(String recordType, LocalDate recordDate, LocalDateTime now) {
+        int hour = switch (recordType == null ? "" : recordType) {
+            case "ADMISSION" -> 9;
+            case "FIRST_COURSE" -> 11;
+            case "WARD_ROUND", "DAILY_COURSE" -> 15;
+            case "DISCHARGE", "SUMMARY" -> 16;
+            default -> 10;
+        };
+        LocalDateTime createdAt = shanghaiAt(recordDate, hour, 0);
+        if (createdAt.isAfter(now)) {
+            createdAt = now.minusMinutes(Math.max(0, 16 - hour) * 10L);
+        }
+        return createdAt;
+    }
+
     private EmrRef upsertEmrRecord(
             long encounterId,
             long patientId,
-            String recordNo,
+            int sequence,
+            String legacyRecordNo,
             String recordType,
             String templateCode,
             String title,
@@ -1266,8 +1342,9 @@ public class DemoFullScenarioSeeder {
         String plainText = plainBuilder.toString();
         String contentHash = sha256Hex(contentJson);
 
+        LocalDateTime seedCreatedAt = seedRecordCreatedAt(recordType, recordDate, now);
         Map<String, Object> recordValues = row(
-                "record_no", recordNo,
+                "record_no", DemoSeedNumbers.emrNo(recordDate, sequence),
                 "encounter_id", encounterId,
                 "patient_id", patientId,
                 "emr_category", "INPATIENT",
@@ -1292,12 +1369,12 @@ public class DemoFullScenarioSeeder {
                 "qc_status", qcStatus,
                 "qc_return_reason", qcReturnReason,
                 "created_by", 90003L,
-                "created_at", now,
+                "created_at", seedCreatedAt,
                 "updated_by", 90003L,
                 "updated_at", now,
                 "version", 0
         );
-        long recordId = upsert("emr_record", "record_no = ?", new Object[]{recordNo}, recordValues);
+        long recordId = upsertBySeedNumber("emr_record", "record_no", "EMR", sequence, legacyRecordNo, recordValues);
 
         Map<String, Object> versionValues = row(
                 "record_id", recordId,
@@ -1312,13 +1389,55 @@ public class DemoFullScenarioSeeder {
                 "version_status", versionStatus,
                 "diff_segments_json", null,
                 "created_by", 90003L,
-                "created_at", now
+                "created_at", seedCreatedAt
         );
         long versionId = upsert("emr_record_version",
                 "record_id = ? AND version_no = ?",
                 new Object[]{recordId, 1}, versionValues);
         jdbc.update("UPDATE emr_record SET current_version_id = ?, updated_at = ? WHERE id = ?", versionId, now, recordId);
+        seedSignatureIfSigned(recordId, versionId, contentHash, status, signedAt, signedBy, seedCreatedAt);
         return new EmrRef(recordId, versionId, contentHash);
+    }
+
+/**
+     * 已签名/已归档种子病历必须有与当前版本 contentHash 一致的 VALID 签名行，
+     * 否则归档确认会被 EmrArchiveService 以「缺少与当前版本一致的有效签名」409 拒绝。
+     * 签名人/时间与病历 signedBy/signedAt 自洽（签名时间不早于病历创建时间）；
+     * 病历降为草稿时清理旧签名行，避免残留有效签名。
+     */
+    private void seedSignatureIfSigned(
+            long recordId, long versionId, String contentHash,
+            String status, LocalDateTime signedAt, Long signedBy, LocalDateTime seedCreatedAt
+    ) {
+        boolean signed = ("SIGNED".equals(status) || "ARCHIVED".equals(status))
+                && signedAt != null && signedBy != null;
+        if (!signed) {
+            jdbc.update("DELETE FROM emr_signature WHERE record_id = ? AND version_id = ?", recordId, versionId);
+            return;
+        }
+        LocalDateTime effectiveSignedAt = signedAt.isBefore(seedCreatedAt)
+                ? seedCreatedAt.plusMinutes(30) : signedAt;
+        upsert("emr_signature",
+                "version_id = ? AND signer_id = ? AND signer_role = ?",
+                new Object[]{versionId, signedBy, "RESIDENT"},
+                row(
+                        "record_id", recordId,
+                        "version_id", versionId,
+                        "signer_id", signedBy,
+                        "signer_role", "RESIDENT",
+                        "signer_name", "王建军",
+                        "signed_at", effectiveSignedAt,
+                        "content_hash", contentHash,
+                        "signature_value", sha256Hex(contentHash + "\n" + signedBy + "\n" + effectiveSignedAt),
+                        "algorithm", "SHA-256",
+                        "certificate_ref", null,
+                        "ip", null,
+                        "user_agent", null,
+                        "attestation", "医生已确认病历内容并完成签名",
+                        "status", "VALID",
+                        "created_by", 90003L,
+                        "created_at", effectiveSignedAt
+                ));
     }
 
     private void upsertConflict(
@@ -1409,7 +1528,7 @@ public class DemoFullScenarioSeeder {
                         "zone_code", "Z01",
                         "zone_name", "一病区责任组",
                         "primary_nurse_id", DEMO_NURSE_ID,
-                        "primary_nurse_name", "护士长",
+                        "primary_nurse_name", "吴秀英",
                         "allow_solo_high_risk", 0,
                         "status", "ACTIVE",
                         "created_at", now,
@@ -1422,7 +1541,7 @@ public class DemoFullScenarioSeeder {
                         "zone_code", "Z02",
                         "zone_name", "二病区责任组",
                         "primary_nurse_id", 4011L,
-                        "primary_nurse_name", "护士",
+                        "primary_nurse_name", "周丽娟",
                         "allow_solo_high_risk", 1,
                         "status", "ACTIVE",
                         "created_at", now,
@@ -1435,38 +1554,38 @@ public class DemoFullScenarioSeeder {
         upsertZoneRoom(zone2, wardId, "505");
 
         upsertRagDoc(
-                "DEMO-GUIDE-CAP", "社区获得性肺炎抗感染诊疗指南（演示）", "GUIDELINE", "2026.1",
-                "社区获得性肺炎经验性抗感染治疗、疗效评估与抗菌药物合理使用要点（本地演示知识）。",
+                "GUIDE-CAP-2026", "社区获得性肺炎抗感染诊疗指南", "GUIDELINE", "2026.1",
+                "社区获得性肺炎经验性抗感染治疗、疗效评估与抗菌药物合理使用要点。",
                 "1001,1002", "[\"J18.9\"]", "[\"抗感染\",\"过敏\"]", new BigDecimal("0.95"),
-                "1001", "demo_cap", 12, "ACTIVE", now
+                "1001", "guide_cap", 12, "ACTIVE", now
         );
         upsertRagDoc(
-                "DEMO-DRUG-BETA", "β-内酰胺类抗菌药物皮试与过敏警示（演示）", "DRUG_KB", "2026.1",
-                "β-内酰胺类抗菌药物用药前过敏史核对、皮试与交叉过敏风险提示（本地演示知识）。",
+                "DRUG-KB-BETA-LACTAM", "β-内酰胺类抗菌药物皮试与过敏警示", "DRUG_KB", "2026.1",
+                "β-内酰胺类抗菌药物用药前过敏史核对、皮试与交叉过敏风险提示。",
                 "1001,1002", "[\"J18.9\"]", "[\"过敏\",\"皮试\",\"抗菌药物\"]", new BigDecimal("0.90"),
-                "1001", "demo_drug_beta", 8, "ACTIVE", now
+                "1001", "drug_kb_beta_lactam", 8, "ACTIVE", now
         );
         upsertRagDoc(
-                "DEMO-QC-TIMEOUT", "病历书写时效质控规则（演示草稿）", "QC_RULE", "1.0",
-                "入院记录、首次病程记录、日常病程记录书写与签审时限质控规则（演示草稿）。",
+                "QC-RULE-EMR-TIMEOUT", "病历书写时效质控规则（草稿）", "QC_RULE", "1.0",
+                "入院记录、首次病程记录、日常病程记录书写与签审时限质控规则（草稿）。",
                 "1001,1002", "[]", "[\"质控\",\"超时\"]", new BigDecimal("0.85"),
-                "1001", "demo_qc", 4, "DRAFT", now
+                "1001", "qc_rule_emr_timeout", 4, "DRAFT", now
         );
 
         upsertRagSkill(
-                "DEMO-SKILL-EMR", "病历生成知识路由", "按病历生成场景路由到指南类知识文档，辅助生成结构化病历草稿。",
+                "SKILL-EMR-ROUTING", "病历生成知识路由", "按病历生成场景路由到指南类知识文档，辅助生成结构化病历草稿。",
                 "[\"肺炎\",\"入院记录\",\"病程记录\"]",
                 "{\"scenes\":[\"EMR_GENERATION\"],\"sourceTypes\":[\"GUIDELINE\"]}",
                 5, new BigDecimal("0.65"), "ACTIVE", now
         );
         upsertRagSkill(
-                "DEMO-SKILL-ORDER", "医嘱预审知识路由", "按医嘱预审场景路由到药品知识库与指南，提示过敏及相互作用风险。",
+                "SKILL-ORDER-REVIEW", "医嘱预审知识路由", "按医嘱预审场景路由到药品知识库与指南，提示过敏及相互作用风险。",
                 "[\"医嘱\",\"用药\",\"过敏\"]",
                 "{\"scenes\":[\"ORDER_REVIEW\"],\"sourceTypes\":[\"DRUG_KB\",\"GUIDELINE\"]}",
                 5, new BigDecimal("0.60"), "ACTIVE", now
         );
         upsertRagSkill(
-                "DEMO-SKILL-LEGACY", "旧版路径推荐路由（演示停用）", "历史临床路径推荐路由配置，保留用于配置页停用状态展示。",
+                "SKILL-PATHWAY-LEGACY", "旧版路径推荐路由（已停用）", "历史临床路径推荐路由配置，保留用于配置页停用状态展示。",
                 "[\"路径\",\"推荐\"]",
                 "{\"scenes\":[\"PATHWAY_REVIEW\"],\"sourceTypes\":[\"GUIDELINE\"]}",
                 3, new BigDecimal("0.50"), "DISABLED", now
@@ -1523,8 +1642,8 @@ public class DemoFullScenarioSeeder {
                 "created_at", now,
                 "updated_at", now
         );
-        upsert("rag_knowledge_doc", "doc_code = ? AND version = ?",
-                new Object[]{docCode, version}, values);
+        upsert("rag_knowledge_doc", "(doc_code = ? OR doc_code = ?) AND version = ?",
+                new Object[]{docCode, legacyCodeOf(docCode), version}, values);
     }
 
     private void upsertRagSkill(
@@ -1551,7 +1670,8 @@ public class DemoFullScenarioSeeder {
                 "created_at", now,
                 "updated_at", now
         );
-        upsert("rag_skill", "skill_code = ?", new Object[]{skillCode}, values);
+        upsert("rag_skill", "skill_code = ? OR skill_code = ?",
+                new Object[]{skillCode, legacyCodeOf(skillCode)}, values);
     }
 
     // ---------------------------------------------------------------------
@@ -1560,23 +1680,28 @@ public class DemoFullScenarioSeeder {
 
     private void seedExtraNursingTasks(LocalDate today, LocalDateTime now) {
         Long wardId = queryId("SELECT id FROM ward WHERE ward_code = ?", "W01");
-        Long e2 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-002");
-        Long e3 = queryId("SELECT id FROM inpatient_encounter WHERE inpatient_no = ?", "IP-DEMO-003");
+        Long e2 = seedEncounterId(2, "IP-DEMO-002");
+        Long e3 = seedEncounterId(3, "IP-DEMO-003");
         if (wardId == null || e2 == null || e3 == null) {
             return;
         }
+        // 与 991xxxx 同锚：已完成封顶、待执行顺延到 now 之后今日剩余时段
         upsertNursingTask(9920001L, e2, wardId, "MONITORING", "慢阻肺患者血氧饱和度监测",
-                null, 4012L, "DAY", shanghaiAt(today, 9, 10), "ASSIGNED",
+                null, 4012L, "DAY", DemoSeedTimes.futureToday(shanghaiAt(today, 9, 10), now, 30, 55), "ASSIGNED",
                 null, null, null, null, 0, new BigDecimal("1.00"), now);
+        LocalDateTime educationPlanned = DemoSeedTimes.pastToday(shanghaiAt(today, 9, 30), now, 120, 8);
         upsertNursingTask(9920002L, e2, wardId, "EDUCATION", "吸入装置使用宣教",
-                "指导患者正确掌握吸入装置使用方法", 4012L, "DAY", shanghaiAt(today, 9, 30), "COMPLETED",
-                shanghaiAt(today, 9, 35), shanghaiAt(today, 9, 45),
+                "指导患者正确掌握吸入装置使用方法", 4012L, "DAY", educationPlanned, "COMPLETED",
+                DemoSeedTimes.earlier(educationPlanned.plusMinutes(5), now),
+                DemoSeedTimes.earlier(educationPlanned.plusMinutes(15), now),
                 "已演示并确认患者掌握吸入装置使用方法", null, 0, new BigDecimal("0.80"), now);
         upsertNursingTask(9920003L, e3, wardId, "MEDICATION", "抗血小板药物给药核对",
-                "高危药品双人核对后给药", 4012L, "DAY", shanghaiAt(today, 10, 30), "ASSIGNED",
+                "高危药品双人核对后给药", 4012L, "DAY",
+                DemoSeedTimes.futureToday(shanghaiAt(today, 10, 30), now, 60, 35), "ASSIGNED",
                 null, null, null, null, 1, new BigDecimal("1.50"), now);
         upsertNursingTask(9920004L, e3, wardId, "NURSING_CARE", "待分派：心电监护护理",
-                "待护士长派工示范", null, "DAY", shanghaiAt(today, 15, 30), "PENDING",
+                "待护士长派工", null, "DAY",
+                DemoSeedTimes.futureToday(shanghaiAt(today, 15, 30), now, 90, 25), "PENDING",
                 null, null, null, null, 0, new BigDecimal("1.20"), now);
     }
 
@@ -1620,7 +1745,7 @@ public class DemoFullScenarioSeeder {
                 "double_check_at", null,
                 "points", points,
                 "created_by", DEMO_NURSE_ID,
-                "created_at", now,
+                "created_at", DemoSeedTimes.earlier(plannedAt.minusHours(1), now.minusMinutes(5)),
                 "updated_by", DEMO_NURSE_ID,
                 "updated_at", now,
                 "version", 0
@@ -1634,17 +1759,19 @@ public class DemoFullScenarioSeeder {
 
     private void seedOutpatientExtras(LocalDate today, LocalDateTime now) {
         LocalDateTime visitDay = shanghaiAt(today.minusDays(3), 9, 0);
+        // 历史处方挂历史挂号 59004（3 天前已就诊，StubOutpatientPort 同步登记），
+        // 不再挂今日候诊的 60004，避免同一挂号号既 3 天前已发药又今天候诊。
         Map<String, Object> rxValues = row(
-                "prescription_no", "CF-DEMO-60004-1",
-                "registration_id", 60004L,
+                "prescription_no", DemoSeedNumbers.no("CF", today.minusDays(3), 1001),
+                "registration_id", 59004L,
                 "patient_id", 10005L,
                 "doctor_id", DEMO_DOCTOR_ID,
                 "department_id", DEMO_DEPT_ID,
-                "diagnosis", "急性支气管炎（演示历史处方）",
+                "diagnosis", "急性支气管炎",
                 "exam_order_id", null,
                 "previous_prescription_no", null,
                 "pharmacy_status", "DISPENSED",
-                "pay_order_no", "PAY-DEMO-60004-1",
+                "pay_order_no", DemoSeedNumbers.no("PAY", today.minusDays(3), 1002),
                 "pay_status", "PAID",
                 "payer_user_id", 10005L,
                 "refund_no", null,
@@ -1657,12 +1784,12 @@ public class DemoFullScenarioSeeder {
                 "return_reason", null,
                 "pharmacist_id", 3006L,
                 "dispensed_at", visitDay.plusMinutes(40),
-                "created_at", now,
+                "created_at", visitDay.plusMinutes(20),
                 "updated_at", now,
                 "version", 0
         );
-        long rxId = upsert("prescription", "prescription_no = ?",
-                new Object[]{"CF-DEMO-60004-1"}, rxValues);
+        long rxId = upsertBySeedNumber("prescription", "prescription_no", "CF", 1001,
+                "CF-DEMO-60004-1", rxValues);
         upsert("prescription_item", "prescription_id = ? AND drug_id = ?",
                 new Object[]{rxId, 5L},
                 row(
@@ -1676,7 +1803,7 @@ public class DemoFullScenarioSeeder {
                 ));
 
         Map<String, Object> consultValues = row(
-                "consultation_no", "WZ-DEMO-60004-1",
+                "consultation_no", DemoSeedNumbers.no("WZ", today, 1001),
                 "emr_category", "OUTPATIENT",
                 "encounter_id", null,
                 "registration_id", 60004L,
@@ -1693,18 +1820,68 @@ public class DemoFullScenarioSeeder {
                 "emr_record_id", null,
                 "ai_generation_id", null,
                 "created_by", DEMO_DOCTOR_ID,
-                "created_at", now,
+                "created_at", consultationDraftCreatedAt(today, now),
                 "updated_by", DEMO_DOCTOR_ID,
                 "updated_at", now,
                 "version", 0
         );
-        upsert("consultation_record", "consultation_no = ?",
-                new Object[]{"WZ-DEMO-60004-1"}, consultValues);
+        upsertBySeedNumber("consultation_record", "consultation_no", "WZ", 1001,
+                "WZ-DEMO-60004-1", consultValues);
+    }
+
+    /**
+     * 今日问诊预填草稿创建时间与当前时段自洽：开诊时段内为近 15 分钟预填，
+     * 晚间为今日上午就诊时保存，清晨/深夜为昨日傍晚预填今日草稿。
+     */
+    private static LocalDateTime consultationDraftCreatedAt(LocalDate today, LocalDateTime now) {
+        java.time.LocalTime shanghaiTime = now.atZone(ZoneOffset.UTC)
+                .withZoneSameInstant(SHANGHAI).toLocalTime();
+        if (DemoSeedTimes.clinicOpen(shanghaiTime)) {
+            return DemoSeedTimes.pastCapped(shanghaiAt(today, 9, 15), now, 15);
+        }
+        if (shanghaiTime.isAfter(java.time.LocalTime.of(17, 30))) {
+            return shanghaiAt(today, 9, 15);
+        }
+        return shanghaiAt(today.minusDays(1), 16, 30);
     }
 
     // ---------------------------------------------------------------------
     // 通用 JDBC upsert 与时间工具
     // ---------------------------------------------------------------------
+
+    /** 种子住院记录定位：按固定流水尾号（任意日期段）或旧 DEMO 编号匹配，跨日重种不丢行。 */
+    private Long seedEncounterId(int seedIndex, String legacyInpatientNo) {
+        return queryId(
+                "SELECT id FROM inpatient_encounter WHERE inpatient_no LIKE ? OR inpatient_no = ? ORDER BY id LIMIT 1",
+                DemoSeedNumbers.tailPattern("IP", DemoSeedNumbers.inpatientSequence(seedIndex)),
+                legacyInpatientNo);
+    }
+
+    /**
+     * 种子单号 upsert：按「前缀-任意日期-固定流水」或旧 DEMO 编号查重，
+     * 命中后由通用 upsert 把编号迁移为 values 中的当日新号（行 id 不变）。
+     */
+    private long upsertBySeedNumber(
+            String table, String column, String prefix, int sequence, String legacyNo,
+            Map<String, Object> values) {
+        return upsert(table,
+                "(" + column + " LIKE ? OR " + column + " = ?)",
+                new Object[]{DemoSeedNumbers.tailPattern(prefix, sequence), legacyNo},
+                values);
+    }
+
+    /** 配置编码改名前的旧编码（仅查重迁移用，不再写入/展示）；无旧编码时返回自身。 */
+    private static String legacyCodeOf(String code) {
+        return switch (code) {
+            case "GUIDE-CAP-2026" -> "DEMO-GUIDE-CAP";
+            case "DRUG-KB-BETA-LACTAM" -> "DEMO-DRUG-BETA";
+            case "QC-RULE-EMR-TIMEOUT" -> "DEMO-QC-TIMEOUT";
+            case "SKILL-EMR-ROUTING" -> "DEMO-SKILL-EMR";
+            case "SKILL-ORDER-REVIEW" -> "DEMO-SKILL-ORDER";
+            case "SKILL-PATHWAY-LEGACY" -> "DEMO-SKILL-LEGACY";
+            default -> code;
+        };
+    }
 
     private long upsert(String table, String keyCondition, Object[] keyArgs, Map<String, Object> values) {
         List<Long> ids = jdbc.query(
@@ -1719,9 +1896,6 @@ public class DemoFullScenarioSeeder {
             List<String> assignments = new ArrayList<>();
             List<Object> args = new ArrayList<>();
             for (String column : columns) {
-                if ("created_at".equals(column)) {
-                    continue;
-                }
                 if (optimisticVersioned && "version".equals(column)) {
                     continue;
                 }
@@ -1731,7 +1905,7 @@ public class DemoFullScenarioSeeder {
             if (optimisticVersioned) {
                 assignments.add("version = COALESCE(version, 0) + 1");
             }
-            // created_at 保留首次写入值避免审计漂移；乐观锁 version 在更新时递增
+            // 演示种子行 created_at 随业务时点派生一并更新，旧库重种可自愈；乐观锁 version 在更新时递增
             String setClause = assignments.isEmpty() ? "id = id" : String.join(", ", assignments);
             String sql = "UPDATE " + table + " SET " + setClause + " WHERE id = ?";
             args.add(id);
@@ -1751,6 +1925,22 @@ public class DemoFullScenarioSeeder {
         sql.append(") VALUES (").append(placeholders).append(")");
         jdbc.update(sql.toString(), args.toArray());
         return id;
+    }
+
+    private static LocalDateTime earliest(LocalDateTime... times) {
+        LocalDateTime result = null;
+        for (LocalDateTime time : times) {
+            if (time != null && (result == null || time.isBefore(result))) {
+                result = time;
+            }
+        }
+        return result;
+    }
+
+    private LocalDateTime queryTime(String sql, Object... args) {
+        List<java.sql.Timestamp> rows = jdbc.query(sql,
+                (rs, rowNum) -> rs.getTimestamp(1), args);
+        return rows.isEmpty() || rows.get(0) == null ? null : rows.get(0).toLocalDateTime();
     }
 
     private Long queryId(String sql, Object... args) {

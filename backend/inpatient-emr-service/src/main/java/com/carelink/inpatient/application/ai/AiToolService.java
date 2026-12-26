@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.ai;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.carelink.inpatient.application.ai.AiModels.ToolDescriptor;
 import com.carelink.inpatient.application.ai.RagRanking.GuidelineHit;
 import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
@@ -17,7 +18,9 @@ import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveResult;
 import com.carelink.inpatient.application.emr.EmrArchiveService;
 import com.carelink.inpatient.application.emr.EmrIds;
 import com.carelink.inpatient.application.emr.EmrModels.ValidationIssue;
+import com.carelink.inpatient.application.emr.EmrRecordOrdering;
 import com.carelink.inpatient.application.emr.EmrRedactor;
+import com.carelink.inpatient.application.safety.CriticalValueOrdering;
 import com.carelink.inpatient.application.emr.EmrValidation;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
@@ -356,6 +359,15 @@ public class AiToolService {
         }
         body.put("allergies", items);
         body.put("allergyDegraded", allergyDegraded);
+        // 过敏三态结论唯一来源：与 patient_info 渲染/既往史过敏事实共用同一判定，
+        // 状态码与明细不一致时以明细为准（降级强制未知待核实）。
+        var allergyConclusion = AllergyStatusText.conclude(
+                allergyDegraded ? "UNKNOWN" : allergies.allergyStatus(),
+                allergies.items().stream()
+                        .map(item -> new AllergyStatusText.Item(item.allergenName(), item.status()))
+                        .toList());
+        body.put("allergyConclusion", allergyConclusion.headline());
+        body.put("allergyConclusionState", allergyConclusion.state().name());
         body.put("departmentId", EmrIds.text(encounter.getAdmittingDepartmentId()));
         body.put("inpatientNo", redactOrNull(encounter.getInpatientNo(), secrets));
         body.put("status", encounter.getStatus());
@@ -520,15 +532,14 @@ public class AiToolService {
 
         List<EmrRecordEntity> records;
         try {
-            LambdaQueryWrapper<EmrRecordEntity> recordQuery = new LambdaQueryWrapper<EmrRecordEntity>()
-                    .eq(EmrRecordEntity::getEncounterId, encounter.getId())
-                    .ne(EmrRecordEntity::getStatus, "VOID")
-                    .orderByDesc(EmrRecordEntity::getRecordDate)
-                    .orderByDesc(EmrRecordEntity::getId)
-                    .last("LIMIT 5");
+            QueryWrapper<EmrRecordEntity> recordQuery = new QueryWrapper<EmrRecordEntity>()
+                    .eq("encounter_id", encounter.getId())
+                    .ne("status", "VOID");
             if (encounter.getPatientId() != null) {
-                recordQuery.eq(EmrRecordEntity::getPatientId, encounter.getPatientId());
+                recordQuery.eq("patient_id", encounter.getPatientId());
             }
+            // 最近病历/最新病历与病历书同序：同日出院小结在入院记录之前。
+            EmrRecordOrdering.applyOrder(recordQuery).last("LIMIT 5");
             records = recordMapper.selectList(recordQuery);
         } catch (RuntimeException ex) {
             records = List.of();
@@ -579,6 +590,7 @@ public class AiToolService {
             recent.put("recordType", record.getRecordType());
             recent.put("title", titleText);
             recent.put("recordDate", dateText);
+            recent.put("recordSeq", record.getRecordSeq());
             recent.put("status", record.getStatus());
             recent.put("summary", summary);
             recentRecords.add(recent);
@@ -721,12 +733,16 @@ public class AiToolService {
     private List<Map<String, Object>> queryCriticalValues(long encounterId, List<String> secrets) {
         List<Map<String, Object>> criticalValues = new ArrayList<>();
         try {
-            List<CriticalValueAlertEntity> alerts = criticalValueAlertMapper.selectList(
+            // 与危急值队列同序（升级/超时未签收优先、已签收沉底），先全量排序再截 5 条，
+            // 不能按上报倒序 LIMIT，否则超时告警会被新上报挤出。
+            List<CriticalValueAlertEntity> alerts = new ArrayList<>(criticalValueAlertMapper.selectList(
                     new LambdaQueryWrapper<CriticalValueAlertEntity>()
-                            .eq(CriticalValueAlertEntity::getEncounterId, encounterId)
-                            .orderByDesc(CriticalValueAlertEntity::getReportedAt)
-                            .orderByDesc(CriticalValueAlertEntity::getId)
-                            .last("LIMIT 5"));
+                            .eq(CriticalValueAlertEntity::getEncounterId, encounterId)));
+            CriticalValueOrdering.sortQueue(alerts,
+                    LocalDateTime.ofInstant(clock.instant(), java.time.ZoneOffset.UTC));
+            if (alerts.size() > 5) {
+                alerts = new ArrayList<>(alerts.subList(0, 5));
+            }
             for (CriticalValueAlertEntity alert : alerts) {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("alertNo", alert.getAlertNo());
@@ -738,6 +754,10 @@ public class AiToolService {
                 row.put("reportedAt", alert.getReportedAt() == null
                         ? null
                         : alert.getReportedAt().atOffset(java.time.ZoneOffset.UTC).toString());
+                row.put("deadlineAt", alert.getDeadlineAt() == null
+                        ? null
+                        : alert.getDeadlineAt().atOffset(java.time.ZoneOffset.UTC).toString());
+                row.put("escalated", alert.getEscalated() != null && alert.getEscalated() != 0);
                 criticalValues.add(row);
             }
         } catch (RuntimeException ignored) {
@@ -905,11 +925,10 @@ public class AiToolService {
             accessContext = readable.context();
             secrets.addAll(readable.secrets());
         }
-        List<EmrRecordEntity> records = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getPatientId, patientId)
-                .ne(EmrRecordEntity::getStatus, "VOID")
-                .orderByDesc(EmrRecordEntity::getRecordDate)
-                .orderByDesc(EmrRecordEntity::getId)
+        List<EmrRecordEntity> records = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+                        new QueryWrapper<EmrRecordEntity>()
+                                .eq("patient_id", patientId)
+                                .ne("status", "VOID"))
                 .last("LIMIT 5"));
         List<Map<String, Object>> items = new ArrayList<>();
         for (EmrRecordEntity record : records) {
@@ -927,6 +946,9 @@ public class AiToolService {
             item.put("recordId", EmrIds.text(record.getId()));
             item.put("recordType", record.getRecordType());
             item.put("recordDate", record.getRecordDate() == null ? null : record.getRecordDate().toString());
+            item.put("recordSeq", record.getRecordSeq());
+            item.put("createdAt", record.getCreatedAt() == null ? null
+                    : record.getCreatedAt().atOffset(java.time.ZoneOffset.UTC).toString());
             item.put("status", record.getStatus());
             item.put("summary", EmrRedactor.redact(excerpt, secrets));
             items.add(item);
@@ -946,11 +968,10 @@ public class AiToolService {
             List<String> secrets,
             Map<String, Object> body
     ) {
-        List<EmrRecordEntity> records = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getPatientId, patientId)
-                .in(EmrRecordEntity::getStatus, List.of("SIGNED", "ARCHIVED"))
-                .orderByDesc(EmrRecordEntity::getRecordDate)
-                .orderByDesc(EmrRecordEntity::getId)
+        List<EmrRecordEntity> records = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+                        new QueryWrapper<EmrRecordEntity>()
+                                .eq("patient_id", patientId)
+                                .in("status", List.of("SIGNED", "ARCHIVED")))
                 .last("LIMIT 5"));
         int total = records.size();
         List<Map<String, Object>> sources = new ArrayList<>();
@@ -970,6 +991,9 @@ public class AiToolService {
             source.put("recordId", EmrIds.text(record.getId()));
             source.put("recordType", record.getRecordType());
             source.put("recordDate", recordDate);
+            source.put("recordSeq", record.getRecordSeq());
+            source.put("createdAt", record.getCreatedAt() == null ? null
+                    : record.getCreatedAt().atOffset(java.time.ZoneOffset.UTC).toString());
             source.put("title", title);
             source.put("status", record.getStatus());
             source.put("excerpt", excerpt);
@@ -1119,37 +1143,48 @@ public class AiToolService {
             PatientPort.AllergyProfile profile = patientPort.getAllergies(
                     Long.toString(patientId), accessContext);
             String rawStatus = profile == null ? null : profile.allergyStatus();
-            status = rawStatus == null || rawStatus.isBlank()
-                    ? "UNKNOWN" : rawStatus.trim().toUpperCase(Locale.ROOT);
-            if ("HAS_ALLERGY".equals(status)) {
-                List<String> confirmed = new ArrayList<>();
-                for (PatientPort.AllergyItem item : profile.items()) {
-                    String allergen = EmrRedactor.redact(
-                            item.allergenName() == null ? "" : item.allergenName().trim(), secrets);
-                    if (AllergyStatusText.isConfirmed(item.status())) {
-                        if (!allergen.isBlank()) {
-                            String reaction = EmrRedactor.redact(
-                                    item.reaction() == null ? "" : item.reaction().trim(), secrets);
-                            confirmed.add(reaction.isBlank()
-                                    ? allergen + "（已确认）"
-                                    : allergen + "（" + reaction + "，已确认）");
-                        }
-                    } else if (AllergyStatusText.isPending(item.status()) && !allergen.isBlank()) {
-                        pendingAllergens.add(allergen);
-                        warnings.add("过敏项「" + allergen + "」为待核实状态，待医生现场核实");
+            List<PatientPort.AllergyItem> profileItems =
+                    profile == null || profile.items() == null ? List.of() : profile.items();
+            // 三态统一判定（与 patient_info 同源）：明细事实优先于档案状态码，
+            // NONE_KNOWN+待核明细不得写成已核实无过敏，UNKNOWN+已确认明细按有过敏处理。
+            var conclusion = AllergyStatusText.conclude(rawStatus, profileItems.stream()
+                    .map(item -> new AllergyStatusText.Item(item.allergenName(), item.status()))
+                    .toList());
+            status = conclusion.statusCode();
+            List<String> confirmed = new ArrayList<>();
+            for (PatientPort.AllergyItem item : profileItems) {
+                String allergen = EmrRedactor.redact(
+                        item.allergenName() == null ? "" : item.allergenName().trim(), secrets);
+                if (allergen.isBlank()) {
+                    continue;
+                }
+                if (AllergyStatusText.isConfirmed(item.status())) {
+                    String reaction = EmrRedactor.redact(
+                            item.reaction() == null ? "" : item.reaction().trim(), secrets);
+                    confirmed.add(reaction.isBlank()
+                            ? allergen + "（已确认）"
+                            : allergen + "（" + reaction + "，已确认）");
+                } else if (AllergyStatusText.isPending(item.status())) {
+                    pendingAllergens.add(allergen);
+                    warnings.add("过敏项「" + allergen + "」为待核实状态，待医生现场核实");
+                }
+            }
+            switch (conclusion.state()) {
+                case VERIFIED_HAS_ALLERGY -> {
+                    if (!confirmed.isEmpty()) {
+                        confirmedFacts.add(EmrRedactor.redact(
+                                "过敏史：" + String.join("、", confirmed), secrets));
+                    } else {
+                        warnings.add("过敏档案标记为有过敏史但缺少已确认明细，请现场核实");
                     }
                 }
-                if (!confirmed.isEmpty()) {
-                    confirmedFacts.add(EmrRedactor.redact(
-                            "过敏史：" + String.join("、", confirmed), secrets));
-                } else if (profile.items().isEmpty()) {
-                    warnings.add("过敏档案标记为有过敏史但缺少已确认明细，请现场核实");
+                case VERIFIED_NO_ALLERGY ->
+                        confirmedFacts.add("过敏史：无已知药物及食物过敏（已核实）");
+                case UNKNOWN_PENDING -> {
+                    if (pendingAllergens.isEmpty()) {
+                        warnings.add("过敏史尚未核实，请现场询问患者并完善过敏档案");
+                    }
                 }
-            } else if ("NONE_KNOWN".equals(status)) {
-                confirmedFacts.add("过敏史：无已知药物及食物过敏（已核实）");
-            } else {
-                status = "UNKNOWN";
-                warnings.add("过敏史尚未核实，请现场询问患者并完善过敏档案");
             }
         } catch (RuntimeException ex) {
             status = "UNKNOWN";

@@ -32,8 +32,15 @@ export interface AdmissionApplication {
   acceptedAt?: string | null
   acceptedBy?: string | null
   rejectReason?: string | null
+  rejectedAt?: string | null
   cancelReason?: string | null
+  cancelledAt?: string | null
   sourceRegistrationId?: string | null
+  patientName?: string | null
+  applicantDoctorName?: string | null
+  targetDepartmentName?: string | null
+  expectedCareLevelName?: string | null
+  preferredRoomTypeName?: string | null
 }
 
 export interface AdmissionQuery {
@@ -85,6 +92,7 @@ export interface BedCandidate {
   roomId: string
   roomNo: string
   wardId: string
+  wardName?: string | null
   roomType?: string | null
   score: number
   reasons: string[]

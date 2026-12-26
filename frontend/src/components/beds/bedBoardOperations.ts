@@ -77,7 +77,7 @@ export function resolveBedBoardOperations(
       canRelease: manage,
       canTransfer: manage && Boolean(bed.currentEncounterId),
       canRecommend: recommend,
-      hint: '床位占用中：可释放床位或转床',
+      hint: '床位已占用：可释放床位或转床',
     }
   }
   if (bed.status === 'RESERVED') {
@@ -87,7 +87,7 @@ export function resolveBedBoardOperations(
       canRelease: manage,
       canTransfer: manage && Boolean(bed.currentEncounterId),
       canRecommend: recommend,
-      hint: '床位已预留：可释放床位或转床',
+      hint: '床位已预约：可释放床位或转床',
     }
   }
   if (bed.status === 'AVAILABLE') {
@@ -108,7 +108,7 @@ export function resolveBedBoardOperations(
       canRelease: false,
       canTransfer: false,
       canRecommend: recommend,
-      hint: '空床可占用：请选择待分床患者后确认占床',
+      hint: '床位空闲：请选择待分床患者后确认占用',
     }
   }
   if (bed.status === 'CLEANING') {
@@ -128,7 +128,7 @@ export function resolveBedBoardOperations(
       canRelease: false,
       canTransfer: false,
       canRecommend: recommend,
-      hint: '床位维修中，暂不可操作',
+      hint: '床位维护中，暂不可操作',
     }
   }
   if (bed.status === 'DISABLED') {

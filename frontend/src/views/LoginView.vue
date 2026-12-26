@@ -78,7 +78,7 @@ async function loginAs(role: RoleCode) {
     })
     await goNext(issued.roles, 'INPATIENT')
   } catch (error) {
-    ElMessage.error(demo.errorMessage.value || '演示登录失败')
+    ElMessage.error(demo.errorMessage.value || '登录失败，请重试')
   }
 }
 

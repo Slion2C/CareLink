@@ -63,8 +63,8 @@ export function useWorkbench() {
     errorMessage.value = ''
     try {
       const [inHospital, preAdmission, pending, beds] = await Promise.all([
-        encounterApi.fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 20 }),
-        encounterApi.fetchEncounters({ status: 'PRE_ADMISSION', page: 1, size: 20 }),
+        encounterApi.fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: encounterApi.PATIENT_LIST_PAGE_SIZE }),
+        encounterApi.fetchEncounters({ status: 'PRE_ADMISSION', page: 1, size: encounterApi.PATIENT_LIST_PAGE_SIZE }),
         admissionApi.fetchApplications({ status: 'SUBMITTED', page: 1, size: 1 }),
         bedApi.fetchBedAvailability({ page: 1, size: 1 }),
       ])

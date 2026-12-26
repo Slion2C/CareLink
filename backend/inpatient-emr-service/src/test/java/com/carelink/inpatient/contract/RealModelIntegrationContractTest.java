@@ -1,5 +1,6 @@
 package com.carelink.inpatient.contract;
 
+import com.carelink.inpatient.infrastructure.config.DemoSeedNumbers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -127,8 +128,8 @@ class RealModelIntegrationContractTest {
     @DisplayName("真实模型结构化回复驱动 AI 助手 reply、医嘱预审与医生意图 modelName")
     void realModelStructuredOutputsDriveAssistantReviewAndIntentMetadata() throws Exception {
         String attending = login("ATTENDING");
-        String e1 = encounterId("IP-DEMO-001");
-        String e2 = encounterId("IP-DEMO-002");
+        String e1 = encounterId(DemoSeedNumbers.inpatientNo(1));
+        String e2 = encounterId(DemoSeedNumbers.inpatientNo(2));
 
         // 1. AI 助手：structured 返回 {"reply":"..."} 必须被消费为真实回复，提示词需声明 reply 字段
         mockMvc.perform(post("/api/inpatient/v1/ai/assistant/chat")

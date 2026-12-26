@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { createApplication, submitApplication } from '@/api/admissions'
 import { stableWriteKey, emptyWriteKey } from '@/utils/stableWriteKey'
+import { isDuplicateAdmissionMessage } from '@/utils/admissionFlow'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
@@ -24,6 +25,7 @@ import {
   visibleCurrentCall,
 } from '@/components/outpatient/outpatientPanelHelpers'
 import { safeMessage } from '@/composables/clinicalAsync'
+import { displayName } from '@/utils/labels'
 import type { OutpatientCallView } from '@/api/outpatientCall'
 
 type VisitStep = 'queue' | 'consultation' | 'exam' | 'prescription'
@@ -34,7 +36,25 @@ const { canAccessOutpatientStation } = useRolePermissions()
 
 const registrationId = ref(typeof route.query.registrationId === 'string' ? route.query.registrationId : '')
 const patientId = ref(typeof route.query.patientId === 'string' ? route.query.patientId : '')
-const activeStep = ref<VisitStep>((registrationId.value || patientId.value) ? 'consultation' : 'queue')
+const STEP_IDS: VisitStep[] = ['queue', 'consultation', 'exam', 'prescription']
+const queryStep = typeof route.query.step === 'string' ? route.query.step as VisitStep : null
+const activeStep = ref<VisitStep>(
+  queryStep && STEP_IDS.includes(queryStep)
+    ? queryStep
+    : ((registrationId.value || patientId.value) ? 'consultation' : 'queue'),
+)
+
+// 选中挂号/患者与当前步骤同步到 URL：刷新或重登后按挂号从后端恢复检查单等状态。
+function syncSelectionToRoute() {
+  const query: Record<string, string> = {}
+  if (registrationId.value.trim()) query.registrationId = registrationId.value.trim()
+  if (patientId.value.trim()) query.patientId = patientId.value.trim()
+  if (activeStep.value !== 'queue') query.step = activeStep.value
+  const current = route.query ?? {}
+  const same = Object.keys(query).length === Object.keys(current).length
+    && Object.entries(query).every(([key, value]) => current[key] === value)
+  if (!same) void router.replace?.({ query })?.catch?.(() => undefined)
+}
 const allergyDrawerOpen = ref(false)
 
 const callStation = useOutpatientCall()
@@ -74,10 +94,35 @@ const selectedCall = computed<OutpatientCallView | null>(() => {
   return null
 })
 
+// 接诊上下文选择器：今日队列（叫号中+候诊+过号）选挂号单，患者编号自动带入，不手输
+const queueContextOptions = computed(() => {
+  const rows = new Map<string, OutpatientCallView>()
+  if (currentCall.value) rows.set(currentCall.value.registrationId, currentCall.value)
+  for (const row of callStation.queue.value?.waiting ?? []) rows.set(row.registrationId, row)
+  for (const row of callStation.queue.value?.skipped ?? []) rows.set(row.registrationId, row)
+  return [...rows.values()].map((row) => ({
+    value: row.registrationId,
+    patientId: row.patientId,
+    label: `${row.patientName?.trim() || '患者'} · 排队号 #${row.queueNo ?? '—'} · 挂号单 ${row.registrationId}`,
+  }))
+})
+
+function onQueueContextChange(registration: string) {
+  const hit = queueContextOptions.value.find((item) => item.value === registration)
+  if (hit) patientId.value = hit.patientId
+}
+
 const selectedCallPhase = computed(() => callDisplayPhase(
   selectedCall.value,
   callStation.isCallArrived(selectedCall.value),
 ))
+
+const selectedPatientName = computed(() => {
+  const call = selectedCall.value
+  // 姓名只认与当前患者编号一致的叫号行，避免手动改编号后仍显示上一位患者姓名。
+  if (!call || call.patientId !== patientId.value.trim()) return ''
+  return call.patientName?.trim() ?? ''
+})
 
 const selectedHeaderStatusText = computed(() => {
   const row = selectedQueueRow.value
@@ -164,13 +209,17 @@ watch([registrationId, patientId], ([nextReg, nextPid]) => {
   } else if (activeStep.value === 'queue') {
     activeStep.value = 'consultation'
   }
+  syncSelectionToRoute()
+  if (cleanReg) {
+    // 选中患者即按挂号恢复检查单列表，不必等进入检查页才拉取。
+    void examStation.loadByRegistration(cleanReg).catch(() => undefined)
+  }
   if (cleanPid) {
     void nextTick(() => {
       if (registrationId.value.trim() !== cleanReg || patientId.value.trim() !== cleanPid) {
         return
       }
       if (cleanReg) {
-        activeStep.value = 'consultation'
         void consultationStation.load({ silentNotFound: true }).catch(() => undefined)
       }
       void allergyStation.loadProfile(cleanPid, {
@@ -183,6 +232,10 @@ watch([registrationId, patientId], ([nextReg, nextPid]) => {
 
 function selectStep(step: VisitStep) {
   activeStep.value = step
+  syncSelectionToRoute()
+  if (step === 'exam' && registrationId.value.trim()) {
+    void examStation.loadByRegistration(registrationId.value.trim()).catch(() => undefined)
+  }
 }
 
 async function recallSelected() {
@@ -314,7 +367,16 @@ async function submitAdmit() {
     ElMessage.success('入院申请已提交，等待护士长接收')
     admitOpen.value = false
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '入院申请提交失败')
+    const message = e instanceof Error ? e.message : '入院申请提交失败'
+    if (isDuplicateAdmissionMessage(message)) {
+      admitOpen.value = false
+      await ElMessageBox.alert(message, '不能重复收住院', {
+        type: 'error',
+        confirmButtonText: '知道了',
+      }).catch(() => undefined)
+    } else {
+      ElMessage.error(message)
+    }
   } finally { admitSaving.value = false }
 }
 function openEmr() {
@@ -358,18 +420,18 @@ onUnmounted(() => {
         <header class="patient-header">
           <div class="patient-heading">
             <div class="patient-avatar" aria-hidden="true">
-              {{ (patientId || registrationId || '患').slice(-1) }}
+              {{ selectedPatientName ? selectedPatientName.slice(0, 1) : '患' }}
             </div>
             <div class="patient-info">
               <div class="patient-title-line">
-                <h1>患者编号 {{ patientId || '未选择' }}</h1>
+                <h1>{{ patientId ? displayName(selectedPatientName) : '未选择患者' }}</h1>
                 <span class="status-tag" :class="selectedCallPhase.phase === 'CALLING' || selectedCallPhase.phase === 'ARRIVED' ? 'treating' : 'wait'">
-                  挂号 {{ registrationId || '未设置' }}
+                  挂号 {{ registrationId || '未设置' }} · 患者编号 {{ patientId || '未设置' }}
                 </span>
                 <span class="allergy-pill" :class="allergyRisk.tone">{{ allergyRisk.label }}</span>
               </div>
               <p v-if="selectedHeaderStatusText">{{ selectedHeaderStatusText }}</p>
-              <p v-else>从左侧候诊队列选择患者，或手动输入挂号单号与患者编号。</p>
+              <p v-else>从左侧候诊队列选择患者开始接诊。</p>
             </div>
           </div>
 
@@ -446,19 +508,25 @@ onUnmounted(() => {
           </div>
 
           <div class="context-manual">
-            <span class="context-manual-label">手动接诊上下文</span>
-            <el-input
+            <span class="context-manual-label">接诊患者</span>
+            <el-select
               v-model="registrationId"
               size="small"
-              placeholder="挂号单号"
-              style="width: 190px"
-            />
-            <el-input
-              v-model="patientId"
-              size="small"
-              placeholder="患者编号"
-              style="width: 160px"
-            />
+              filterable
+              allow-create
+              default-first-option
+              placeholder="从今日候诊队列选择患者"
+              style="width: 320px"
+              @change="onQueueContextChange"
+            >
+              <el-option
+                v-for="item in queueContextOptions"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </el-select>
+            <span v-if="patientId" class="context-manual-label">患者编号 {{ patientId }}</span>
           </div>
         </header>
         <el-dialog v-model="admitOpen" title="收住院 · 入院申请" width="560px" align-center>
@@ -536,7 +604,7 @@ onUnmounted(() => {
             <section class="queue-stage section-card">
               <div class="section-title">候诊叫号</div>
               <div class="section-body queue-stage-body">
-                <p>当前叫号：{{ currentCall ? `挂号 ${currentCall.registrationId}（患者 ${currentCall.patientId}）` : '暂无' }}</p>
+                <p>当前叫号：{{ currentCall ? `${displayName(currentCall.patientName)}（挂号 ${currentCall.registrationId} · 患者编号 ${currentCall.patientId}）` : '暂无' }}</p>
                 <p>请从左侧候诊队列选择患者、代签到或点击叫下一位，随后进入问病与病历。</p>
                 <div class="queue-stage-actions">
                   <el-button type="primary" size="small" @click="selectStep('consultation')">进入问病与病历</el-button>

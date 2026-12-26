@@ -9,7 +9,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
     patientId: '10001',
     patientName: '张心内',
     encounterId: 'enc-1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     wardId: 'W01',
     bedId: '501-01',
     admissionDiagnosisName: '社区获得性肺炎',
@@ -38,14 +38,14 @@ describe('EMR patient search behavior', () => {
         patientId: '10005',
         patientName: '周建国',
         encounterId: 'enc-2',
-        inpatientNo: 'IP-DEMO-005',
+        inpatientNo: 'IP-20261225-1005',
         admissionDiagnosisName: '支气管哮喘',
       }),
       boxOf({
         patientId: '10002',
         patientName: null,
         encounterId: 'enc-3',
-        inpatientNo: 'IP-DEMO-002',
+        inpatientNo: 'IP-20261224-1002',
         admissionDiagnosisName: '2型糖尿病',
       }),
     ]
@@ -60,8 +60,8 @@ describe('EMR patient search behavior', () => {
     expect(filterEmrPatientBoxes(boxes, '张').map((row) => row.patientId)).toEqual(['10001'])
     expect(filterEmrPatientBoxes(boxes, ' 建国 ').map((row) => row.patientId)).toEqual(['10005'])
     expect(filterEmrPatientBoxes(boxes, '10002').map((row) => row.patientId)).toEqual(['10002'])
-    expect(filterEmrPatientBoxes(boxes, 'ip-demo-005').map((row) => row.patientId)).toEqual(['10005'])
-    expect(filterEmrPatientBoxes(boxes, 'IP-DEMO-002').map((row) => row.patientId)).toEqual(['10002'])
+    expect(filterEmrPatientBoxes(boxes, 'ip-20261225-1005').map((row) => row.patientId)).toEqual(['10005'])
+    expect(filterEmrPatientBoxes(boxes, 'IP-20261224-1002').map((row) => row.patientId)).toEqual(['10002'])
     expect(filterEmrPatientBoxes(boxes, '哮喘').map((row) => row.patientId)).toEqual(['10005'])
     expect(filterEmrPatientBoxes(boxes, '糖尿病').map((row) => row.patientId)).toEqual(['10002'])
     expect(filterEmrPatientBoxes(boxes, '无症状匹配')).toEqual([])

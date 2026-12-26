@@ -93,8 +93,8 @@ class AssistantPatientListAndNameResolutionTest {
     @Test
     void modelCallsListMyPatientsAndReturnsOnlyAuthorizedPatientsFromMyPatients() throws Exception {
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10004", "孙降级", "E3", "IP-DEMO-003", "W02", "B-501", "社区获得性肺炎", "IN_HOSPITAL"),
-                boxOf("10005", "周过敏", "E2", "IP-DEMO-002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
+                boxOf("10004", "孙降级", "E3", "IP-20261221-1003", "W02", "B-501", "社区获得性肺炎", "IN_HOSPITAL"),
+                boxOf("10005", "周过敏", "E2", "IP-20261224-1002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
         selectTool("list_my_patients", "{}");
 
         AssistantChatService.ChatReply reply = service.chat(new AssistantChatService.ChatRequest("我有哪些患者", null, null, null));
@@ -102,8 +102,8 @@ class AssistantPatientListAndNameResolutionTest {
         assertThat(reply.toolUsed()).isEqualTo("list_my_patients");
         assertThat(reply.reply())
                 .contains("共 2 位可访问的在院患者")
-                .contains("孙降级").contains("10004").contains("IP-DEMO-003")
-                .contains("周过敏").contains("10005").contains("IP-DEMO-002")
+                .contains("孙降级").contains("10004").contains("IP-20261221-1003")
+                .contains("周过敏").contains("10005").contains("IP-20261224-1002")
                 .contains("慢性阻塞性肺疾病急性加重")
                 .contains("W01").contains("B-502")
                 .contains("在院状态：在院").doesNotContain("IN_HOSPITAL")
@@ -146,21 +146,21 @@ class AssistantPatientListAndNameResolutionTest {
     @Test
     void keywordFallbackRoutesPatientListPhrasesToMyPatientsWithoutModel() throws Exception {
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10005", "周过敏", "E2", "IP-DEMO-002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
+                boxOf("10005", "周过敏", "E2", "IP-20261224-1002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
         // AiPort.toolCall 默认返回 null -> 关键词降级路径
 
         for (String message : List.of("我的患者", "我有哪些患者", "患者列表", "管床患者", "我管的病人", "住院患者", "我的病人")) {
             AssistantChatService.ChatReply reply = service.chat(new AssistantChatService.ChatRequest(message, null, null, null));
             assertThat(reply.toolUsed()).as("message=%s", message).isEqualTo("list_my_patients");
-            assertThat(reply.reply()).as("message=%s", message).contains("周过敏").contains("IP-DEMO-002");
+            assertThat(reply.reply()).as("message=%s", message).contains("周过敏").contains("IP-20261224-1002");
         }
     }
 
     @Test
     void unselectedPatientResolvesByNameForPatientInfoAndOrdersWithoutNoPatientSelected() throws Exception {
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10001", "张心远", "E1", "IP-DEMO-001", "W01", "B-501", "社区获得性肺炎", "IN_HOSPITAL"),
-                boxOf("10005", "周过敏", "E2", "IP-DEMO-002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
+                boxOf("10001", "张心远", "E1", "IP-20261223-1001", "W01", "B-501", "社区获得性肺炎", "IN_HOSPITAL"),
+                boxOf("10005", "周过敏", "E2", "IP-20261224-1002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
         when(aiToolService.execute(eq("get_patient_context"), anyString(), any(ToolExecuteRequest.class)))
                 .thenReturn(new ToolExecutionResult("get_patient_context", "SUCCEEDED", Map.ofEntries(
                         Map.entry("encounterId", "E2"),
@@ -169,7 +169,7 @@ class AssistantPatientListAndNameResolutionTest {
                         Map.entry("gender", "M"),
                         Map.entry("age", 67),
                         Map.entry("allergyStatus", "HAS_ALLERGY"),
-                        Map.entry("inpatientNo", "IP-DEMO-002"),
+                        Map.entry("inpatientNo", "IP-20261224-1002"),
                         Map.entry("status", "IN_HOSPITAL"),
                         Map.entry("admissionDiagnosisName", "慢性阻塞性肺疾病急性加重"),
                         Map.entry("wardCode", "W01"),
@@ -186,7 +186,7 @@ class AssistantPatientListAndNameResolutionTest {
                 new AssistantChatService.ChatRequest("周过敏的患者信息", null, null, null));
 
         assertThat(infoReply.toolUsed()).isEqualTo("patient_info");
-        assertThat(infoReply.reply()).contains("10005").contains("IP-DEMO-002").contains("慢性阻塞性肺疾病急性加重")
+        assertThat(infoReply.reply()).contains("10005").contains("IP-20261224-1002").contains("慢性阻塞性肺疾病急性加重")
                 .doesNotContain(NO_PATIENT_SELECTED).doesNotContain("请先在 AI 助手顶部选择患者");
         assertThat(infoReply.encounterId()).isEqualTo("E2");
         verify(aiToolService).execute(eq("get_patient_context"), anyString(),
@@ -200,7 +200,7 @@ class AssistantPatientListAndNameResolutionTest {
                                 "items", List.of("异丙托溴铵"),
                                 "executionPlans", Map.of("total", 1, "byStatus", Map.of("PENDING", 1))))
                 ), false, null, null, null));
-        selectTool("patient_orders", "{\"patientName\":\"IP-DEMO-002\"}");
+        selectTool("patient_orders", "{\"patientName\":\"IP-20261224-1002\"}");
 
         AssistantChatService.ChatReply ordersReply = service.chat(
                 new AssistantChatService.ChatRequest("周过敏的有效医嘱", null, null, null));
@@ -214,7 +214,7 @@ class AssistantPatientListAndNameResolutionTest {
     @Test
     void unselectedInvalidOrUnauthorizedPatientNameReturnsNotFoundInsteadOfNoPatientSelectedAndNeverLeaks() throws Exception {
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10005", "周过敏", "E2", "IP-DEMO-002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
+                boxOf("10005", "周过敏", "E2", "IP-20261224-1002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
         selectTool("patient_info", "{\"patientName\":\"无权限患者\"}");
 
         AssistantChatService.ChatReply reply = service.chat(
@@ -231,7 +231,7 @@ class AssistantPatientListAndNameResolutionTest {
     @Test
     void selectedPatientWithMismatchedInvalidNameReturnsNotFoundAndDoesNotReadSelectedPatient() throws Exception {
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10001", "张心远", "E1", "IP-DEMO-001", "W01", "B-501", "社区获得性肺炎", "IN_HOSPITAL")));
+                boxOf("10001", "张心远", "E1", "IP-20261223-1001", "W01", "B-501", "社区获得性肺炎", "IN_HOSPITAL")));
         selectTool("patient_orders", "{\"patientName\":\"李不存在\"}");
 
         AssistantChatService.ChatReply reply = service.chat(
@@ -247,7 +247,7 @@ class AssistantPatientListAndNameResolutionTest {
     @Test
     void unselectedWithoutPatientNameStillReturnsNoPatientSelectedSafeFallback() throws Exception {
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10005", "周过敏", "E2", "IP-DEMO-002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
+                boxOf("10005", "周过敏", "E2", "IP-20261224-1002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
         selectTool("patient_info", "{}");
 
         AssistantChatService.ChatReply reply = service.chat(
@@ -261,7 +261,7 @@ class AssistantPatientListAndNameResolutionTest {
     @Test
     void keywordFallbackChargesSelfPayAnswersOnlySelfPayAmount() {
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10004", "孙降级", "E3", "IP-DEMO-003", "W02", "B-501", "社区获得性肺炎", "IN_HOSPITAL")));
+                boxOf("10004", "孙降级", "E3", "IP-20261221-1003", "W02", "B-501", "社区获得性肺炎", "IN_HOSPITAL")));
         when(chargeService.account("E3")).thenReturn(accountOf());
         // AiPort.toolCall 默认返回 null -> 关键词降级，姓名从消息解析
 
@@ -279,7 +279,7 @@ class AssistantPatientListAndNameResolutionTest {
     @Test
     void keywordFallbackChargesOverviewIncludesTotalsAndCategories() {
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10004", "孙降级", "E3", "IP-DEMO-003", "W02", "B-501", "社区获得性肺炎", "IN_HOSPITAL")));
+                boxOf("10004", "孙降级", "E3", "IP-20261221-1003", "W02", "B-501", "社区获得性肺炎", "IN_HOSPITAL")));
         when(chargeService.account("E3")).thenReturn(accountOf());
 
         AssistantChatService.ChatReply reply = service.chat(
@@ -297,7 +297,7 @@ class AssistantPatientListAndNameResolutionTest {
     @Test
     void modelAspectReimbursableAnswersOnlyReimbursableAmount() throws Exception {
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10004", "孙降级", "E3", "IP-DEMO-003", "W02", "B-501", "社区获得性肺炎", "IN_HOSPITAL")));
+                boxOf("10004", "孙降级", "E3", "IP-20261221-1003", "W02", "B-501", "社区获得性肺炎", "IN_HOSPITAL")));
         when(chargeService.account("E3")).thenReturn(accountOf());
         selectTool("patient_charges", "{\"patientName\":\"孙降级\",\"aspect\":\"reimbursable\"}");
 
@@ -313,7 +313,7 @@ class AssistantPatientListAndNameResolutionTest {
     void headNurseAspectCareLevelAnswersOnlyCareLevelStageEffectiveDateAndAssessor() throws Exception {
         setActor(RoleCode.HEAD_NURSE);
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10005", "周过敏", "E2", "IP-DEMO-002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
+                boxOf("10005", "周过敏", "E2", "IP-20261224-1002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
         when(aiToolService.execute(eq("get_patient_context"), anyString(), any(ToolExecuteRequest.class)))
                 .thenReturn(patientContextWithCareLevel(true));
         selectTool("patient_info", "{\"patientName\":\"周过敏\",\"aspect\":\"care_level\"}");
@@ -335,7 +335,7 @@ class AssistantPatientListAndNameResolutionTest {
     void keywordFallbackCareLevelAndStageResolvePatientByNameInMessage() {
         setActor(RoleCode.HEAD_NURSE);
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10005", "周过敏", "E2", "IP-DEMO-002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
+                boxOf("10005", "周过敏", "E2", "IP-20261224-1002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
         when(aiToolService.execute(eq("get_patient_context"), anyString(), any(ToolExecuteRequest.class)))
                 .thenReturn(patientContextWithCareLevel(true));
         // AiPort.toolCall 默认返回 null -> 关键词降级；未选患者按消息中姓名解析
@@ -354,7 +354,7 @@ class AssistantPatientListAndNameResolutionTest {
     @Test
     void patientInfoOverviewIncludesCareLevelAndUnassessedFallbackNotesNoStage() throws Exception {
         when(emrQueries.myPatients()).thenReturn(List.of(
-                boxOf("10005", "周过敏", "E2", "IP-DEMO-002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
+                boxOf("10005", "周过敏", "E2", "IP-20261224-1002", "W01", "B-502", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL")));
         when(aiToolService.execute(eq("get_patient_context"), anyString(), any(ToolExecuteRequest.class)))
                 .thenReturn(patientContextWithCareLevel(true));
         selectTool("patient_info", "{\"patientName\":\"周过敏\"}");
@@ -399,7 +399,7 @@ class AssistantPatientListAndNameResolutionTest {
                 Map.entry("gender", "F"),
                 Map.entry("age", 67),
                 Map.entry("allergyStatus", "HAS_ALLERGY"),
-                Map.entry("inpatientNo", "IP-DEMO-002"),
+                Map.entry("inpatientNo", "IP-20261224-1002"),
                 Map.entry("status", "IN_HOSPITAL"),
                 Map.entry("admissionDiagnosisName", "慢性阻塞性肺疾病急性加重"),
                 Map.entry("wardCode", "W01"),
@@ -416,7 +416,7 @@ class AssistantPatientListAndNameResolutionTest {
     @Test
     void chargesWithoutRecordsAndPermissionFailureReturnFriendlyReplies() {
         when(chargeService.account("E3")).thenReturn(new AccountSummary(
-                "E3", "IP-DEMO-003", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                "E3", "IP-20261221-1003", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                 "UNSETTLED", null, null, "LOCAL", OffsetDateTime.parse("2026-12-25T01:00:00Z"),
                 null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, List.of(), List.of()));
 
@@ -435,7 +435,7 @@ class AssistantPatientListAndNameResolutionTest {
 
     private static AccountSummary accountOf() {
         return new AccountSummary(
-                "E3", "IP-DEMO-003",
+                "E3", "IP-20261221-1003",
                 new BigDecimal("1000.00"), new BigDecimal("400.00"), new BigDecimal("600.00"),
                 "UNSETTLED", null, null, "LOCAL", OffsetDateTime.parse("2026-12-25T01:00:00Z"),
                 null, "EMPLOYEE_MI",

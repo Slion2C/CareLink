@@ -165,7 +165,7 @@ public class DemoMockSandboxController {
         }
         String examResult = command != null && notBlank(command.examResult())
                 ? command.examResult().trim()
-                : "模拟检查完成：结果已回写（演示数据）";
+                : "检查完成：结果已回写";
         String resultFileId = command != null && notBlank(command.resultFileId())
                 ? command.resultFileId().trim()
                 : "990001";
@@ -283,7 +283,7 @@ public class DemoMockSandboxController {
             if (notBlank(command.returnReason())) {
                 returnReason = command.returnReason().trim();
             } else {
-                returnReason = "RETURNED".equals(step) ? "演示模拟缺药退回" : "演示模拟药师驳回";
+                returnReason = "RETURNED".equals(step) ? "药品缺货退回" : "药师审方驳回";
             }
             if (command.shortages() != null && command.shortages().isArray()) {
                 shortages = command.shortages();
@@ -322,10 +322,10 @@ public class DemoMockSandboxController {
             row.put("required", current.items().get(0).drugNumber());
         } else {
             row.put("drugId", "5");
-            row.put("drugName", "演示药品");
+            row.put("drugName", "阿莫西林胶囊");
         }
         row.put("available", 0);
-        row.put("reason", "演示模拟缺药");
+        row.put("reason", "药品缺货");
         return array;
     }
 
@@ -357,8 +357,8 @@ public class DemoMockSandboxController {
         List<QuickDrug> drugs = List.of(
                 new QuickDrug("5", "阿莫西林胶囊"),
                 new QuickDrug("6", "布洛芬缓释胶囊"),
-                new QuickDrug("7", "头孢克肟胶囊"),
-                new QuickDrug("8", "左氧氟沙星片"),
+                new QuickDrug("7", "华法林钠片"),
+                new QuickDrug("8", "阿司匹林肠溶片"),
                 new QuickDrug("9", "奥司他韦胶囊")
         );
         return new MockScenarioView(queue, hints, exams, drugs);

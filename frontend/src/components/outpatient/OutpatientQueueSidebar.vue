@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { labelOf } from '@/utils/labels'
+import { displayName, labelOf } from '@/utils/labels'
 import { ElMessage } from 'element-plus'
 import type { OutpatientCallStation } from '@/composables/useOutpatientCall'
 import type { OutpatientCallView } from '@/api/outpatientCall'
@@ -73,7 +73,7 @@ const filteredWaiting = computed(() => {
     return waitingRows.value
   }
   return waitingRows.value.filter((row) =>
-    [row.registrationId, row.patientId, String(row.queueNo ?? '')]
+    [row.registrationId, row.patientId, row.patientName ?? '', String(row.queueNo ?? '')]
       .some((value) => value.toLowerCase().includes(text)))
 })
 
@@ -356,10 +356,10 @@ onMounted(async () => {
         <span class="live-dot" :class="currentPhase.tone" aria-label="实时叫号"></span>
         <span class="call-card-main">
           <span class="call-card-top">
-            <strong>挂号 {{ currentCall.registrationId }}</strong>
+            <strong>{{ displayName(currentCall.patientName) }}</strong>
             <span class="queue-no">#{{ currentCall.queueNo ?? '—' }}</span>
           </span>
-          <span class="call-card-meta">患者编号 {{ currentCall.patientId }} · {{ currentPhaseLabel }}</span>
+          <span class="call-card-meta">挂号 {{ currentCall.registrationId }} · 患者编号 {{ currentCall.patientId }} · {{ currentPhaseLabel }}</span>
         </span>
       </button>
       <div class="pinned-actions">
@@ -446,13 +446,13 @@ onMounted(async () => {
         :aria-selected="row.registrationId === registrationId"
         @click="selectRow(row)"
       >
-        <span class="queue-avatar" aria-hidden="true">{{ row.patientId.slice(-1) }}</span>
+        <span class="queue-avatar" aria-hidden="true">{{ displayName(row.patientName, '患').slice(0, 1) }}</span>
         <span class="queue-card-main">
           <span class="queue-card-top">
-            <strong>挂号 {{ row.registrationId }}</strong>
+            <strong>{{ displayName(row.patientName) }}</strong>
             <span class="queue-no">#{{ row.queueNo ?? '—' }}</span>
           </span>
-          <span class="queue-card-meta">患者编号 {{ row.patientId }}</span>
+          <span class="queue-card-meta">挂号 {{ row.registrationId }} · 患者编号 {{ row.patientId }}</span>
           <span class="queue-card-tags">
             <span class="status-tag" :class="statusClass(row.status)">{{ statusLabel(row.status) }}</span>
           </span>
@@ -480,13 +480,13 @@ onMounted(async () => {
         :class="{ active: row.registrationId === registrationId }"
         @click="selectRow(row)"
       >
-        <span class="queue-avatar" aria-hidden="true">{{ row.patientId.slice(-1) }}</span>
+        <span class="queue-avatar" aria-hidden="true">{{ displayName(row.patientName, '患').slice(0, 1) }}</span>
         <span class="queue-card-main">
           <span class="queue-card-top">
-            <strong>挂号 {{ row.registrationId }}</strong>
+            <strong>{{ displayName(row.patientName) }}</strong>
             <span class="queue-no">原 #{{ row.queueNo ?? '—' }}</span>
           </span>
-          <span class="queue-card-meta">患者编号 {{ row.patientId }}<template v-if="row.skipReason"> · {{ row.skipReason }}</template></span>
+          <span class="queue-card-meta">挂号 {{ row.registrationId }} · 患者编号 {{ row.patientId }}<template v-if="row.skipReason"> · {{ row.skipReason }}</template></span>
           <span class="queue-card-tags">
             <span class="status-tag wait">已过号</span>
           </span>

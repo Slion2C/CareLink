@@ -5,6 +5,8 @@ import type { BedAssignment } from './beds'
 export interface Encounter {
   encounterId: string
   inpatientNo: string
+  /** 患者姓名（后端补齐后返回；缺失时前端以住院号兜底，不显示内部编号）。 */
+  patientName?: string | null
   applicationId: string
   patientId: string
   status: string
@@ -15,6 +17,9 @@ export interface Encounter {
   attendingDoctorId?: string | null
   residentDoctorId?: string | null
   primaryNurseId?: string | null
+  attendingDoctorName?: string | null
+  residentDoctorName?: string | null
+  primaryNurseName?: string | null
   careLevelId?: string | null
   insuranceType?: string | null
   severity?: string | null
@@ -136,6 +141,10 @@ export interface DoctorAssignmentBody {
   recommendationId?: string
   workloadSnapshot?: number
 }
+
+/** 各页患者列表统一上限：工作台/床位/会诊/护理评估/出院/医嘱/病历/QC 均取同一上限，
+ * 配合后端床位序排序，保证各页可见集合一致、不因 20/50 截断不一致丢患者。 */
+export const PATIENT_LIST_PAGE_SIZE = 50
 
 export function fetchEncounters(query?: EncounterQuery): Promise<PageResult<Encounter>> {
   return apiGet<PageResult<Encounter>>('/encounters', { params: query })

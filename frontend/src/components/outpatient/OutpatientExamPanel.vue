@@ -30,15 +30,31 @@ function onPayerInput(value: string) {
   payerState.manuallyEdited = true
 }
 
+// 选中患者/挂号变化（含刷新、重登后带挂号进入）时从后端恢复本挂号检查单列表，
+let restoreSeq = 0
+async function restoreOrders() {
+  const regId = props.registrationId.trim()
+  const seq = ++restoreSeq
+  if (!regId) return
+  try {
+    await props.station.loadByRegistration(regId)
+    if (seq !== restoreSeq || props.registrationId.trim() !== regId) return
+    loadOrderId.value = props.station.currentOrder.value?.examOrderId ?? ''
+  } catch {
+    if (seq === restoreSeq) {
+      ElMessage.error(props.station.errorMessage.value || '检查单列表恢复失败')
+    }
+  }
+}
+
 watch(() => props.registrationId, () => {
   props.station.resetContext()
   loadOrderId.value = ''
   cancelReason.value = ''
+  void restoreOrders()
 }, { flush: 'sync' })
 
 watch(() => props.patientId, (next, prev) => {
-  props.station.resetContext()
-  loadOrderId.value = ''
   const nextPayer = payerUserIdForPatientChange(prev ?? '', next ?? '', payerState)
   payerState.payerUserId = nextPayer.payerUserId
   payerState.manuallyEdited = nextPayer.manuallyEdited
@@ -80,6 +96,7 @@ const hasUnavailableDetails = computed(() =>
 
 onMounted(() => {
   void props.station.loadCatalog({ enabled: true, page: 1, size: 50 })
+  void restoreOrders()
 })
 
 function unavailableLabel(reason: string | null | undefined) {
@@ -118,6 +135,12 @@ function toggleCatalogItem(item: ExamCatalogItem) {
     requestInfo: item.techType === 'CHECK' ? '常规检查' : '常规检验',
     quantity: 1,
   })
+}
+
+function onCatalogItemChange(item: ExamItemCreate) {
+  const catalog = props.station.catalogItems.value
+    .find((row) => row.medicalTechnologyId === item.medicalTechnologyId)
+  if (catalog) item.examType = catalog.techType
 }
 
 function catalogItemName(id: string) {
@@ -300,8 +323,26 @@ async function doCheckIn(examRequestId: string) {
       :title="station.errorMessage.value"
     />
     <div class="panel-toolbar">
-      <el-input v-model="loadOrderId" placeholder="检查申请单号" style="width: 200px" />
+      <el-select
+        v-model="loadOrderId"
+        filterable
+        allow-create
+        default-first-option
+        placeholder="选择本挂号检查单"
+        style="width: 260px"
+        @change="(value: string) => value && doLoadOrder(value)"
+      >
+        <el-option
+          v-for="row in station.ordersHistory.value"
+          :key="row.examOrderId"
+          :label="`${row.examOrderNo} · ${row.payStatus ? labelOf(row.payStatus) : '未提交缴费'}`"
+          :value="row.examOrderId"
+        />
+      </el-select>
       <el-button :loading="station.loading.value" @click="doLoadOrder()">加载检查单</el-button>
+      <el-button :loading="station.loading.value" :disabled="!registrationId.trim()" @click="restoreOrders">
+        刷新本挂号检查单
+      </el-button>
       <span v-if="currentOrder" class="muted">
         当前：{{ currentOrder.examOrderNo }} · {{ currentOrder.payStatus ? labelOf(currentOrder.payStatus) : '未提交缴费' }}
       </span>
@@ -370,9 +411,21 @@ async function doCheckIn(examRequestId: string) {
               <span>项目</span><span>类型</span><span>检查目的</span><span>数量</span><span />
             </div>
             <div v-for="(item, index) in createForm.items" :key="index" class="item-row">
-              <span class="item-name">{{ catalogItemName(item.medicalTechnologyId) }}
-                <el-input v-model="item.medicalTechnologyId" placeholder="项目编号" style="width: 76px" />
-              </span>
+              <el-select
+                v-model="item.medicalTechnologyId"
+                filterable
+                placeholder="选择检查/检验项目"
+                style="width: 220px"
+                @change="onCatalogItemChange(item)"
+              >
+                <el-option
+                  v-for="catalog in station.catalogItems.value"
+                  :key="catalog.medicalTechnologyId"
+                  :label="`${catalog.techName} · ¥${catalog.techPrice}`"
+                  :value="catalog.medicalTechnologyId"
+                  :disabled="!catalog.orderable"
+                />
+              </el-select>
               <el-select v-model="item.examType" style="width: 130px">
                 <el-option label="检查" value="CHECK" />
                 <el-option label="检验" value="INSPECTION" />
@@ -460,6 +513,7 @@ async function doCheckIn(examRequestId: string) {
         <el-descriptions-item label="撤销状态">{{ labelOf(currentOrder.cancelState) }}</el-descriptions-item>
         <el-descriptions-item label="全部完成">{{ currentOrder.allDone ? '是' : '否' }}</el-descriptions-item>
         <el-descriptions-item label="AI 建议">{{ labelOf(currentOrder.adviceStatus) }}</el-descriptions-item>
+        <el-descriptions-item label="申请时间">{{ fmtDateTime(currentOrder.createdAt) }}</el-descriptions-item>
       </el-descriptions>
       <el-table :data="currentOrder.items" border size="small" style="margin-top: 10px">
         <el-table-column prop="itemName" label="项目名称" width="150" />
@@ -486,9 +540,13 @@ async function doCheckIn(examRequestId: string) {
       </el-table>
     </el-card>
 
-    <el-card v-if="station.ordersHistory.value.length > 0" shadow="never" header="本次会话检查单">
-      <el-table :data="station.ordersHistory.value" border size="small">
+    <el-card shadow="never" header="本挂号检查单">
+      <p v-if="station.ordersHistory.value.length === 0" class="muted">
+        {{ registrationId.trim() ? '本挂号暂无检查单，确认开单后在此恢复展示' : '请先选择患者/挂号' }}
+      </p>
+      <el-table v-else :data="station.ordersHistory.value" border size="small">
         <el-table-column prop="examOrderNo" label="申请号" />
+        <el-table-column label="申请时间" width="160"><template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template></el-table-column>
         <el-table-column label="支付状态" width="130"><template #default="{ row }">{{ row.payStatus ? labelOf(row.payStatus) : '未提交缴费' }}</template></el-table-column>
         <el-table-column label="撤销状态" width="110"><template #default="{ row }">{{ labelOf(row.cancelState) }}</template></el-table-column>
         <el-table-column label="操作" width="100">

@@ -28,7 +28,7 @@ function patientOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
     patientId: '10001',
     patientName: '张心远',
     encounterId: 'E1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     wardId: 'W01',
     bedId: '1',
     admissionDiagnosisName: '社区获得性肺炎',
@@ -250,7 +250,7 @@ describe('Unified AI Assistant patient context behavior', () => {
   it('updates selected encounter from done reply before building navigate query', async () => {
     vi.spyOn(emrApi, 'fetchEmrPatients').mockResolvedValue([
       patientOf(),
-      patientOf({ patientId: '10005', patientName: '周过敏', encounterId: 'E2', inpatientNo: 'IP-DEMO-002' }),
+      patientOf({ patientId: '10005', patientName: '周过敏', encounterId: 'E2', inpatientNo: 'IP-20261224-1002' }),
     ])
     vi.spyOn(clientApi, 'apiStream').mockImplementation(async (_url, _body, onEvent) => {
       onEvent('done', {

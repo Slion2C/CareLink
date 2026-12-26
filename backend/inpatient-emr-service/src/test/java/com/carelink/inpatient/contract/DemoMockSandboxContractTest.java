@@ -13,6 +13,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalTime;
+import java.time.ZoneId;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
@@ -73,16 +76,20 @@ class DemoMockSandboxContractTest {
                 .andExpect(jsonPath("$.data.quickExams.length()", greaterThanOrEqualTo(3)))
                 .andExpect(jsonPath("$.data.quickDrugs.length()", greaterThanOrEqualTo(3)));
 
-        // 3. 主治医师(3001)与主任医师(3004)登录即可看到已签到候诊队列
+        // 3. 候诊队列与当前时段自洽：开诊时段（08:00–17:30）已签到候诊；
+        //    晚间今日上午已就诊、清晨/深夜今日预约未签到，均无候诊堆积
+        int expectedWaiting = clinicOpen() ? 3 : 0;
         mockMvc.perform(get("/api/inpatient/v1/outpatient-visits/call-queue")
                         .header("Authorization", attendingOp))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.waiting.length()", greaterThanOrEqualTo(3)));
+                .andExpect(jsonPath("$.data.waiting.length()",
+                        clinicOpen() ? greaterThanOrEqualTo(expectedWaiting) : is(0)));
 
         mockMvc.perform(get("/api/inpatient/v1/outpatient-visits/call-queue")
                         .header("Authorization", chiefOp))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.waiting.length()", greaterThanOrEqualTo(1)));
+                .andExpect(jsonPath("$.data.waiting.length()",
+                        clinicOpen() ? greaterThanOrEqualTo(1) : is(0)));
 
         // 4. 模拟余组患者到院新挂号并自动签到
         MvcResult arrivalRes = mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/outpatient-visits/simulate-arrival")
@@ -234,9 +241,18 @@ class DemoMockSandboxContractTest {
         String attendingOp = loginOutpatient("ATTENDING");
         String chiefOp = loginOutpatient("CHIEF");
 
-        // 重置当日演示队列，确保 60001/60002 处于 CHECKED_IN
+        // 重置当日演示队列：开诊时段 60001/60002 处于 CHECKED_IN；
+        // 非开诊时段队列自洽为空候诊（晚间已就诊/清晨预约未签到），叫号无候诊可呼
         mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
                 .andExpect(status().isOk());
+
+        if (!clinicOpen()) {
+            mockMvc.perform(get("/api/inpatient/v1/outpatient-visits/call-queue")
+                            .header("Authorization", attendingOp))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.waiting.length()", is(0)));
+            return;
+        }
 
         try {
             // 1. 呼叫下一位 -> 60001 进入 IN_PROGRESS 占诊位
@@ -290,5 +306,11 @@ class DemoMockSandboxContractTest {
             mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
                     .andExpect(status().isOk());
         }
+    }
+
+    /** 门诊开诊时段（上海 08:00–17:30），与种子队列锚定口径一致。 */
+    private static boolean clinicOpen() {
+        LocalTime now = LocalTime.now(ZoneId.of("Asia/Shanghai"));
+        return !now.isBefore(LocalTime.of(8, 0)) && !now.isAfter(LocalTime.of(17, 30));
     }
 }

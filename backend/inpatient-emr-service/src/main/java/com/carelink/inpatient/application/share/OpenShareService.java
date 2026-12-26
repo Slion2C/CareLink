@@ -1,8 +1,11 @@
 package com.carelink.inpatient.application.share;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.carelink.inpatient.application.common.NaturalOrder;
 import com.carelink.inpatient.application.config.ConfigModels.BedView;
 import com.carelink.inpatient.application.emr.EmrModels.EmrRecord;
+import com.carelink.inpatient.application.emr.EmrRecordOrdering;
 import com.carelink.inpatient.application.encounter.EncounterModels.Encounter;
 import com.carelink.inpatient.application.encounter.EncounterModels.InpatientSummary;
 import com.carelink.inpatient.application.encounter.EncounterModels.TimelineEvent;
@@ -236,6 +239,9 @@ public class OpenShareService {
                     null
             ));
         }
+        // 床号自然序（2 床在 10 床前）：数据库字符串序不可靠，内存复排。
+        result.sort(java.util.Comparator.comparing(BedView::bedCode, NaturalOrder.comparator())
+                .thenComparing(BedView::bedId, java.util.Comparator.nullsLast(String::compareTo)));
         return List.copyOf(result);
     }
 
@@ -314,11 +320,10 @@ public class OpenShareService {
     }
 
     private List<EmrRecord> visibleEmrRecords(long encounterId, String recordType, String status) {
-        List<EmrRecordEntity> records = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getEncounterId, encounterId)
-                .eq(EmrRecordEntity::getEmrCategory, INPATIENT)
-                .orderByDesc(EmrRecordEntity::getCreatedAt)
-                .orderByDesc(EmrRecordEntity::getId));
+        List<EmrRecordEntity> records = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+                new QueryWrapper<EmrRecordEntity>()
+                        .eq("encounter_id", encounterId)
+                        .eq("emr_category", INPATIENT)));
         if (records.isEmpty()) {
             return List.of();
         }

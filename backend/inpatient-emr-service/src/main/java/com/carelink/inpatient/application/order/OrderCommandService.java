@@ -151,7 +151,7 @@ public class OrderCommandService {
             InpatientEncounterEntity encounter = requireOrderable(encounterKey, OrderRules.on(prepared.debtBypassFlag()));
             StaffPort.DoctorBrief doctor = doctorOf(actor, encounter.getAdmittingDepartmentId());
             if (prepared.dryRun()) {
-                return OrderViews.preview(OrderRules.text(encounter.getId()), doctor.doctorId(), prepared, items);
+                return OrderViews.preview(OrderRules.text(encounter.getId()), doctor.doctorId(), doctor.doctorName(), prepared, items);
             }
             return write(() -> insertOrder(actor, doctor, encounter, prepared, items));
         });

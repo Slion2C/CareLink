@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import type { PrescriptionView } from '@/api/outpatientPrescription'
 import type { OutpatientPrescriptionStation } from '@/composables/useOutpatientPrescription'
 import { useRolePermissions } from '@/composables/useRolePermissions'
+import { DRUG_OPTIONS } from '@/utils/clinicalDictionaries'
 
 const props = defineProps<{
   station: OutpatientPrescriptionStation
@@ -73,11 +74,16 @@ const createForm = reactive({
   ],
 })
 
-const QUICK_DRUGS: Array<{ id: string; name: string; usage: string }> = [
-  { id: '5', name: '阿莫西林胶囊', usage: '每次1粒，每日3次' },
-  { id: '6', name: '布洛芬缓释胶囊', usage: '每次1粒，每日2次' },
-  { id: '9', name: '奥司他韦胶囊', usage: '每次1粒，每日2次' },
-]
+const QUICK_DRUGS = DRUG_OPTIONS.map((drug) => ({
+  id: drug.value,
+  name: drug.label,
+  usage: drug.usage,
+}))
+
+function onDrugChange(item: { drugId: string; drugUsage: string }) {
+  const drug = DRUG_OPTIONS.find((option) => option.value === item.drugId)
+  if (drug && !item.drugUsage.trim()) item.drugUsage = drug.usage
+}
 
 function addQuickDrug(drug: { id: string; name: string; usage: string }) {
   createForm.items.push({
@@ -241,7 +247,21 @@ watch([() => props.registrationId, () => props.patientId], () => {
       <el-button type="primary" :loading="station.loading.value" @click="loadByRegistration">
         按挂号加载处方
       </el-button>
-      <el-input v-model="detailId" placeholder="处方编号" style="width: 160px" />
+      <el-select
+        v-model="detailId"
+        filterable
+        allow-create
+        default-first-option
+        placeholder="选择本挂号处方"
+        style="width: 240px"
+      >
+        <el-option
+          v-for="row in station.prescriptions.value"
+          :key="row.prescriptionId"
+          :label="`${row.prescriptionNo} · ${statusLabel(row.pharmacyStatus)}`"
+          :value="row.prescriptionId"
+        />
+      </el-select>
       <el-button @click="loadDetail(detailId)">查看处方详情</el-button>
     </div>
 
@@ -266,10 +286,25 @@ watch([() => props.registrationId, () => props.patientId], () => {
           <el-input v-model="createForm.diagnosis" placeholder="如：急性支气管炎" />
         </el-form-item>
         <el-form-item label="关联检查单">
-          <el-input v-model="createForm.examOrderId" placeholder="可选，同挂号检查申请单号" style="width: 240px" />
+          <el-input v-model="createForm.examOrderId" placeholder="可选：从检查面板复制同挂号申请单号" style="width: 300px" />
         </el-form-item>
         <el-form-item label="原处方号">
-          <el-input v-model="createForm.previousPrescriptionNo" placeholder="驳回/缺药重开必填" style="width: 260px" />
+          <el-select
+            v-model="createForm.previousPrescriptionNo"
+            filterable
+            allow-create
+            default-first-option
+            clearable
+            placeholder="驳回/缺药重开时选择原处方"
+            style="width: 300px"
+          >
+            <el-option
+              v-for="row in station.prescriptions.value"
+              :key="row.prescriptionId"
+              :label="`${row.prescriptionNo} · ${statusLabel(row.pharmacyStatus)}`"
+              :value="row.prescriptionNo"
+            />
+          </el-select>
           <span v-if="reopenHint" class="muted" style="margin-left: 8px">{{ reopenHint }}</span>
         </el-form-item>
         <el-form-item label="常用药">
@@ -286,7 +321,15 @@ watch([() => props.registrationId, () => props.patientId], () => {
         <el-form-item label="药品明细">
           <div class="item-list">
             <div v-for="(item, index) in createForm.items" :key="index" class="item-row">
-              <el-input v-model="item.drugId" placeholder="药品编号" style="width: 100px" />
+              <el-select
+                v-model="item.drugId"
+                filterable
+                placeholder="选择药品"
+                style="width: 220px"
+                @change="onDrugChange(item)"
+              >
+                <el-option v-for="drug in DRUG_OPTIONS" :key="drug.value" :label="drug.label" :value="drug.value" />
+              </el-select>
               <el-input v-model="item.drugUsage" placeholder="用法用量" style="flex: 1; min-width: 200px" />
               <el-input-number v-model="item.drugNumber" :min="0.001" :step="1" style="width: 120px" />
               <el-button link type="danger" @click="removeDrug(index)">移除</el-button>
@@ -317,6 +360,7 @@ watch([() => props.registrationId, () => props.patientId], () => {
             <el-tag :type="statusTone(row.pharmacyStatus)">{{ statusLabel(row.pharmacyStatus) }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="开立时间" width="160"><template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template></el-table-column>
         <el-table-column prop="diagnosis" label="诊断" />
         <el-table-column prop="totalAmount" label="金额" width="90" />
         <el-table-column label="回退信息">

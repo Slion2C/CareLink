@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { labelOf } from '@/utils/labels'
+import { labelOf, todayInShanghai } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import PhysicalExamEditor from '@/components/consultation/PhysicalExamEditor.vue'
 import EmrFullRecordDrawer from '@/components/emr/EmrFullRecordDrawer.vue'
@@ -22,7 +22,7 @@ const props = defineProps<{
 const router = useRouter()
 const fullViewer = useEmrFullViewer()
 const templateCode = ref('')
-const recordDate = ref(new Date().toISOString().slice(0, 10))
+const recordDate = ref(todayInShanghai())
 
 const readonly = computed(() => isConsultationReadonly(props.station.current.value?.status))
 const missing = computed(() => validateConsultationForAi(props.station.form))

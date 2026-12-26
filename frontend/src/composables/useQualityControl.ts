@@ -10,6 +10,7 @@ import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '
 export interface QcRow {
   encounterId: string
   inpatientNo: string
+  patientName?: string | null
   patientId: string
   wardId: string
   recordId: string
@@ -99,7 +100,14 @@ export function qcGateLabel(status: QcGateStatus): string {
   }
 }
 
+export function qcIsTerminal(row: QcRow): boolean {
+  return row.status === 'ARCHIVED' || row.status === 'VOID'
+}
+
 export function qcDueState(row: QcRow, now?: Date | number | null): QcDueState {
+  if (qcIsTerminal(row)) {
+    return 'ON_TIME'
+  }
   if (row.qcStatus === 'OVERDUE') {
     return 'OVERDUE'
   }
@@ -118,6 +126,12 @@ export function qcDueState(row: QcRow, now?: Date | number | null): QcDueState {
 }
 
 export function qcDueLabel(row: QcRow, now?: Date | number | null): string {
+  if (row.status === 'ARCHIVED') {
+    return '已归档'
+  }
+  if (row.status === 'VOID') {
+    return '已作废'
+  }
   const due = dueTimestamp(row)
   if (row.qcStatus === 'OVERDUE') {
     if (due !== null) {
@@ -232,9 +246,34 @@ export function qcGatingSummary(rows: readonly QcRow[], now?: Date | number | nu
   }
 }
 
+function qcStatusWeight(row: QcRow, now?: Date | number | null): number {
+  if (qcIsTerminal(row)) return 9
+  if (row.status === 'RETURNED_QC' || row.reviewStage === 'RETURNED_QC') return 0
+  if (row.status === 'SIGNED') return 6
+  if (qcDueState(row, now) === 'OVERDUE') return 1
+  if (row.unresolvedConflicts > 0) return 2
+  if (row.status === 'PENDING_SIGN') return 3
+  if (row.status === 'DRAFT') return 4
+  return 5
+}
+
+/** 质控列表排序：状态权重（退回/超时在前、终态沉底）→ 截止时间升序（最逾期在前）。 */
+export function sortQcRows(rows: readonly QcRow[], now?: Date | number | null): QcRow[] {
+  return [...rows].sort((a, b) => {
+    const weight = qcStatusWeight(a, now) - qcStatusWeight(b, now)
+    if (weight !== 0) return weight
+    const dueA = dueTimestamp(a)
+    const dueB = dueTimestamp(b)
+    if (dueA !== null && dueB !== null && dueA !== dueB) return dueA - dueB
+    if (dueA !== null && dueB === null) return -1
+    if (dueA === null && dueB !== null) return 1
+    return (a.recordDate ?? '').localeCompare(b.recordDate ?? '')
+  })
+}
+
 export function filterQcRows(rows: readonly QcRow[], query: QcFilter): QcRow[] {
   const keyword = query.keyword.trim().toLowerCase()
-  return rows.filter((row) => {
+  return sortQcRows(rows.filter((row) => {
     if (query.status && row.status !== query.status) {
       return false
     }
@@ -247,9 +286,9 @@ export function filterQcRows(rows: readonly QcRow[], query: QcFilter): QcRow[] {
     if (!keyword) {
       return true
     }
-    return [row.inpatientNo, row.patientId, row.recordNo, row.title, row.recordType]
+    return [row.patientName ?? '', row.inpatientNo, row.patientId, row.recordNo, row.title, row.recordType]
       .some((value) => value.toLowerCase().includes(keyword))
-  })
+  }), query.now)
 }
 
 export function qcReturnBlockedReason(reason: string): string {
@@ -296,6 +335,7 @@ export function useQualityControl() {
             collected.push({
               encounterId: encounter.encounterId,
               inpatientNo: encounter.inpatientNo,
+              patientName: encounter.patientName ?? null,
               patientId: encounter.patientId,
               wardId: encounter.wardId ?? ward.wardId,
               recordId: record.recordId,

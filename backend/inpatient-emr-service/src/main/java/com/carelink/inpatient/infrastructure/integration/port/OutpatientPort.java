@@ -99,8 +99,17 @@ public interface OutpatientPort {
             LocalDate visitDate,
             Integer queueNo,
             String status,
-            OffsetDateTime checkedInAt
+            OffsetDateTime checkedInAt,
+            // 展示姓名（沈组本地增量字段，由应用层解析，查不到为 null）
+            String patientName
     ) {
+        /** 兼容旧构造：无展示姓名。 */
+        public OutpatientCheckInView(
+                String registrationId, String patientId, String doctorId, String departmentId,
+                LocalDate visitDate, Integer queueNo, String status, OffsetDateTime checkedInAt) {
+            this(registrationId, patientId, doctorId, departmentId, visitDate, queueNo, status,
+                    checkedInAt, null);
+        }
     }
 
     record OutpatientCallView(
@@ -116,15 +125,32 @@ public interface OutpatientPort {
             int callCount,
             String skipReason,
             /** 确认到诊时刻（N-08 落库）；未到诊为 null，重登录经队列恢复。 */
-            OffsetDateTime arrivedAt
+            OffsetDateTime arrivedAt,
+            // 展示姓名（沈组本地增量字段，由应用层解析，查不到为 null）
+            String patientName
     ) {
-        /** 兼容旧构造：未确认到诊。 */
+        /** 兼容旧构造：未确认到诊、无展示姓名。 */
         public OutpatientCallView(
                 String registrationId, String patientId, String doctorId, String departmentId,
                 LocalDate visitDate, Integer queueNo, String status, OffsetDateTime calledAt,
                 String calledBy, int callCount, String skipReason) {
             this(registrationId, patientId, doctorId, departmentId, visitDate, queueNo, status,
-                    calledAt, calledBy, callCount, skipReason, null);
+                    calledAt, calledBy, callCount, skipReason, null, null);
+        }
+
+        /** 兼容旧构造：带到诊时刻、无展示姓名。 */
+        public OutpatientCallView(
+                String registrationId, String patientId, String doctorId, String departmentId,
+                LocalDate visitDate, Integer queueNo, String status, OffsetDateTime calledAt,
+                String calledBy, int callCount, String skipReason, OffsetDateTime arrivedAt) {
+            this(registrationId, patientId, doctorId, departmentId, visitDate, queueNo, status,
+                    calledAt, calledBy, callCount, skipReason, arrivedAt, null);
+        }
+
+        public OutpatientCallView withPatientName(String name) {
+            return new OutpatientCallView(registrationId, patientId, doctorId, departmentId,
+                    visitDate, queueNo, status, calledAt, calledBy, callCount, skipReason,
+                    arrivedAt, name);
         }
     }
 

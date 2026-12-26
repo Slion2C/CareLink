@@ -175,6 +175,12 @@ function openRecommendation() {
           @change="onPatientChange"
         >
           <el-option
+            v-if="care.selectedEncounterId.value && !selectedPatient"
+            label="请选择在院患者"
+            :value="care.selectedEncounterId.value"
+            disabled
+          />
+          <el-option
             v-for="patient in care.patients.value"
             :key="patient.encounterId"
             :label="patientLabel(patient)"
@@ -199,6 +205,12 @@ function openRecommendation() {
         <el-form label-width="96px">
           <el-form-item label="护理级别" required>
             <el-select v-model="form.careLevelId" placeholder="选择护理级别" style="width: 280px">
+              <el-option
+                v-if="form.careLevelId && !levelOptions.some((level) => level.careLevelId === form.careLevelId)"
+                :label="care.careLevels.value.find((level) => level.careLevelId === form.careLevelId)?.levelName || '当前护理级别'"
+                :value="form.careLevelId"
+                disabled
+              />
               <el-option
                 v-for="level in levelOptions"
                 :key="level.careLevelId"

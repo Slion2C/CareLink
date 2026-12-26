@@ -12,7 +12,7 @@ import type {
   EmrHistoryToolRequestBody,
   GenerationTask,
 } from '../api/ai'
-import { fetchEncounters } from '../api/encounters'
+import { fetchEncounters, PATIENT_LIST_PAGE_SIZE } from '../api/encounters'
 import { fetchEmrTemplates, type EmrTemplate } from '../api/emr'
 import {
   asyncScopeAllows,
@@ -228,7 +228,7 @@ export function useConsultations() {
       let encounterOptions: ConsultationEncounterOption[] = []
       const needEncounters = !auth.isOutpatientWorkspace && (lockedTrack.value ?? category.value) === 'INPATIENT'
       if (needEncounters) {
-        const pageResult = await fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 50 })
+        const pageResult = await fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: PATIENT_LIST_PAGE_SIZE })
         if (!asyncScopeAllows(lookups, token, true)) {
           return
         }

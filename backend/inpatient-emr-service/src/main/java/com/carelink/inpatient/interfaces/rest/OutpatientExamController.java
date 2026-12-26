@@ -19,6 +19,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 /**
  * 门诊检查检验全闭环 Web 接口 SH-EXAM-01～04、SH-EXAM-06 与 SH-CHK-01。
  */
@@ -74,6 +76,12 @@ public class OutpatientExamController {
     @GetMapping("/exam-orders/{examOrderId}")
     public ApiResponse<ExamOrderView> get(@PathVariable String examOrderId) {
         return ok(exams.getExamOrder(examOrderId));
+    }
+
+    /** 按挂号恢复检查单列表：刷新/重登后前端据此恢复展示与缴费核验/签到入口。 */
+    @GetMapping("/outpatient-visits/{registrationId}/exam-orders")
+    public ApiResponse<List<ExamOrderView>> listByRegistration(@PathVariable String registrationId) {
+        return ok(exams.listByRegistration(registrationId));
     }
 
     @PostMapping("/exam-orders/{examOrderId}/cancel")

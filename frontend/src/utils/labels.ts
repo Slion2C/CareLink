@@ -12,10 +12,13 @@ const LABELS: Record<string, string> = {
   PENDING: '待处理', UNACKED: '未签收', ACKED: '已签收', CLOSED: '已关闭',
   IN_HOSPITAL: '在院', PRE_ADMISSION: '预住院', DISCHARGED: '已出院',
   DAILY_COURSE: '日常病程记录', FIRST_COURSE: '首次病程记录', ADMISSION: '入院记录', WARD_ROUND: '查房记录',
+  DISCHARGE: '出院小结', SUMMARY: '阶段小结', RESCUE: '抢救记录', OPERATION: '手术记录',
+  OUTPATIENT_INITIAL: '门诊初诊病历', OUTPATIENT_FOLLOWUP: '门诊复诊病历',
   OUTPATIENT: '门诊病历', INPATIENT: '住院病历', PROFILE: '患者档案',
   DRUG: '药品费', ORDER_ITEM: '医嘱项目费', BED: '床位费', NURSING: '护理费', EXAM: '检查费', LAB: '检验费',
+  LIS: '检验', PACS: '影像检查',
   IMPROVED: '好转出院', CURED: '治愈出院', TRANSFERRED: '转院', DECEASED: '死亡', AGAINST_ADVICE: '自动出院',
-  DAY: '白班', NIGHT: '夜班', EVENING: '晚班',
+  DAY: '白班', NIGHT: '大夜班', EVENING: '小夜班',
   // 病历状态
   PENDING_SIGN: '待签名', RETURNED_QC: '质控退回', VOID: '已作废',
   // 床位/医生分配
@@ -83,7 +86,53 @@ const LABELS: Record<string, string> = {
   ALLERGY_UNKNOWN: '过敏史未知', ALLERGY_UNAVAILABLE: '过敏史未获取',
   HIGH_RISK: '高危', OVERDUE: '已逾期',
   RECORD_SIGNED: '病历已签名', RECORD_GENERATED: '病历已生成',
+  // 高级配置（RAG 文档/技能/分区）与配置管理下拉
+  GUIDELINE: '临床指南', DRUG_KB: '药品知识库', QC_RULE: '质控规则',
+  DEPRECATED: '已废弃', MIXED: '不限性别', TEMPORARY: '临时床',
+  ICU: '重症监护床（ICU）', ORDER: '医嘱', DISCHARGE_CRITERIA: '出院标准',
 }
+/** 过敏审计动作中文名；未知英文码兜底中文，英文码不上 UI。 */
+export const ALLERGY_ACTION_LABELS: Record<string, string> = {
+  CREATE: '新增过敏记录',
+  UPDATE: '更正过敏明细',
+  REVIEW_CONFIRMED: '复核确认过敏',
+  REVIEW_EXCLUDED: '复核排除过敏',
+  REVIEW_PENDING: '撤回复核（待确认）',
+  REVIEW_NONE_KNOWN: '复核为无已知过敏',
+  DEMO_SEED: '系统初始化',
+  SEED_INIT: '系统初始化',
+}
+export function allergyActionLabel(value?: string | null): string {
+  if (!value) return '—'
+  return ALLERGY_ACTION_LABELS[value] ?? '过敏档案变更'
+}
+
+/** 病历章节码中文名（冲突/差异/证据页签共用）；未知英文码兜底中文。 */
+export const EMR_SECTION_LABELS: Record<string, string> = {
+  HPI: '现病史',
+  chiefComplaint: '主诉',
+  presentIllness: '现病史',
+  pastHistory: '既往史',
+  personalHistory: '个人史',
+  familyHistory: '家族史',
+  allergyHistory: '过敏史',
+  physicalExam: '体格检查',
+  auxiliaryExam: '辅助检查',
+  diagnosis: '初步诊断',
+  initialDiagnosis: '初步诊断',
+  admissionDiagnosis: '入院诊断',
+  dischargeDiagnosis: '出院诊断',
+  treatmentPlan: '处理计划',
+  criticalValueDisposition: '危急值处置',
+  note: '病程记录',
+}
+export function emrSectionLabel(value?: string | null): string {
+  if (!value) return '病历章节'
+  if (EMR_SECTION_LABELS[value]) return EMR_SECTION_LABELS[value]
+  // 已是中文标题原样返回；未知英文码不裸露
+  return /[\u4e00-\u9fff]/.test(value) ? value : '病历章节'
+}
+
 export function labelOf(value?: string | null): string {
   if (!value) return '—'
   const label = LABELS[value]
@@ -256,6 +305,39 @@ export function recommendationEngineLabel(value?: string | null): string {
   return RECOMMENDATION_ENGINE_LABELS[value] ?? '规则排序'
 }
 
+/**
+ * 床位状态统一文案（全站唯一口径，与后端 AssistantClinicalFormatter.bedStatusLabel 一致）：
+ * 空闲 / 已预约 / 已占用 / 清洁中 / 维护中 / 停用（与通用 labelOf 同口径，
+ * 旧叫法空床/已预留/占用中/消毒中/维修中不再用作状态名）。
+ */
+export const BED_STATUS_LABELS: Record<string, string> = {
+  AVAILABLE: '空闲', FREE: '空闲', RESERVED: '已预约', OCCUPIED: '已占用',
+  CLEANING: '清洁中', MAINTENANCE: '维护中', DISABLED: '停用', LOCKED: '已锁定',
+}
+export function bedStatusLabel(value?: string | null): string {
+  if (!value) return '—'
+  return BED_STATUS_LABELS[value] ?? '未知状态'
+}
+
+/** 班次统一文案（全站唯一口径）：白班 / 小夜班 / 大夜班。 */
+export const SHIFT_LABELS: Record<string, string> = {
+  DAY: '白班', EVENING: '小夜班', NIGHT: '大夜班',
+}
+export function shiftLabel(value?: string | null): string {
+  if (!value) return '—'
+  return SHIFT_LABELS[value] ?? '未知班次'
+}
+
+/** 临床路径项目分类中文名（EXAM/NURSING 通用表是费用语境，必须覆盖）。 */
+export const PATHWAY_ITEM_CATEGORY_LABELS: Record<string, string> = {
+  ORDER: '医嘱', LAB: '检验', EXAM: '检查', NURSING: '护理',
+  MONITORING: '监测', EDUCATION: '宣教', DISCHARGE_CRITERIA: '出院标准',
+}
+export function pathwayItemCategoryLabel(value?: string | null): string {
+  if (!value) return '—'
+  return PATHWAY_ITEM_CATEGORY_LABELS[value] ?? '其他分类'
+}
+
 const SHANGHAI_FORMAT = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
   year: 'numeric', month: '2-digit', day: '2-digit',
@@ -272,4 +354,54 @@ export function fmtDateTime(value?: string | null): string {
   )
   const hour = parts.hour === '24' ? '00' : parts.hour
   return `${parts.year}-${parts.month}-${parts.day} ${hour}:${parts.minute}`
+}
+
+const SHANGHAI_DATE_FORMAT = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+})
+
+/** 按 Asia/Shanghai 取日期（YYYY-MM-DD），不做 UTC 切片（凌晨 0–8 点不再差一天）。 */
+export function fmtDateShanghai(value?: string | Date | null): string {
+  if (!value) return '—'
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) {
+    return typeof value === 'string' ? value.slice(0, 10) : '—'
+  }
+  const parts = Object.fromEntries(
+    SHANGHAI_DATE_FORMAT.formatToParts(d).map((part) => [part.type, part.value]),
+  )
+  return `${parts.year}-${parts.month}-${parts.day}`
+}
+
+/** Asia/Shanghai 的今天（新建病历默认日期等），不依赖浏览器时区与 UTC 日期。 */
+export function todayInShanghai(now: Date = new Date()): string {
+  return fmtDateShanghai(now)
+}
+
+/** 日期字符串加减天数（按日历日运算，不经本地时区/UTC 转换，避免差一天）。 */
+export function addDaysToDateString(date: string, days: number): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const d = new Date(Date.UTC(year, month - 1, day + days))
+  const y = d.getUTCFullYear()
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(d.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${dd}`
+}
+
+/** 展示姓名：后端补的 name 为主；查不到姓名时显示兜底文案，绝不把编号当姓名。 */
+export function displayName(name?: string | null, fallback = '姓名未记录'): string {
+  const trimmed = name?.trim()
+  return trimmed ? trimmed : fallback
+}
+
+/** 姓名为主、编号作副信息：如「王建军（编号 3001）」；无姓名时「姓名未记录（编号 3001）」。 */
+export function nameWithId(
+  name?: string | null,
+  id?: string | null,
+  fallback = '姓名未记录',
+): string {
+  const main = displayName(name, fallback)
+  const code = id?.trim()
+  return code ? `${main}（编号 ${code}）` : main
 }

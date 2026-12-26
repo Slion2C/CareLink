@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.Set;
@@ -88,7 +89,10 @@ class DemoNursingSeedContractTest {
         for (JsonNode item : nurseItems) {
             assertThat(item.path("assignedNurseId").asText()).isEqualTo("4011");
             assertThat(item.path("assignedNurseName").asText()).isNotBlank();
-            assertThat(item.path("plannedAt").asText()).startsWith(today);
+            // plannedAt 为 UTC ISO 串：按上海业务日期判定今日（深夜任务 UTC 日期为前一日）
+            assertThat(OffsetDateTime.parse(item.path("plannedAt").asText())
+                    .atZoneSameInstant(ZoneId.of("Asia/Shanghai")).toLocalDate().toString())
+                    .isEqualTo(today);
             statuses.add(item.path("status").asText());
             titles.add(item.path("title").asText());
             if (item.path("highRisk").asBoolean(false)) {

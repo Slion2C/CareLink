@@ -71,7 +71,7 @@ export function useCareAssessment() {
         status: 'IN_HOSPITAL',
         wardId: wardId || undefined,
         page: 1,
-        size: 50,
+        size: encounterApi.PATIENT_LIST_PAGE_SIZE,
       })
       if (seq !== requestSeq) return patients.value
       patients.value = page.items

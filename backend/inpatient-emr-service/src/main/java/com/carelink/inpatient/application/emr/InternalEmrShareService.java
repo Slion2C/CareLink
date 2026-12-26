@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.emr;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.carelink.inpatient.application.emr.EmrDocuments.Section;
 import com.carelink.inpatient.application.emr.InternalEmrShareModels.OutpatientEmrSummaryView;
 import com.carelink.inpatient.application.emr.InternalEmrShareModels.PatientEmrHistoryItem;
@@ -153,12 +154,10 @@ public class InternalEmrShareService {
         parsePositiveId(registrationId, "挂号单编号");
         int safeLimit = parseLimit(limit);
         flush();
-        List<EmrRecordEntity> records = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getPatientId, pid)
-                .in(EmrRecordEntity::getStatus, List.of("SIGNED", "ARCHIVED"))
-                .orderByDesc(EmrRecordEntity::getRecordDate)
-                .orderByDesc(EmrRecordEntity::getCreatedAt)
-                .orderByDesc(EmrRecordEntity::getId)
+        List<EmrRecordEntity> records = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+                        new QueryWrapper<EmrRecordEntity>()
+                                .eq("patient_id", pid)
+                                .in("status", List.of("SIGNED", "ARCHIVED")))
                 .last("LIMIT " + safeLimit));
         if (records.isEmpty()) {
             return List.of();

@@ -51,7 +51,7 @@ describe('UI-Wave 1 pages Quiet Clinic refinement contract', () => {
     // 严守既有本人范围契约与全部操作
     for (const token of [
       'isSelfOnlyNursingScope',
-      'placeholder="责任护士编号"',
+      'placeholder="责任护士"',
       '仅显示本人任务与工作量',
       'class="nursing__scope-hint"',
       'NurseWorkloadChart',

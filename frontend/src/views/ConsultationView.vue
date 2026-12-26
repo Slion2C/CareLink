@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { labelOf } from '@/utils/labels'
+import { labelOf, todayInShanghai } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
 import PhysicalExamEditor from '@/components/consultation/PhysicalExamEditor.vue'
@@ -25,7 +25,7 @@ const pageTitle = computed(() => {
   return '医生问病'
 })
 const templateCode = ref('')
-const recordDate = ref(new Date().toISOString().slice(0, 10))
+const recordDate = ref(todayInShanghai())
 const missing = computed(() => validateConsultationForAi(page.form, page.category.value))
 const readonly = computed(() => isConsultationReadonly(page.current.value?.status))
 const visibleTemplates = computed(() => templatesForConsultationTrack(page.templates.value, page.category.value))

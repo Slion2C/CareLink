@@ -1,7 +1,10 @@
 package com.carelink.inpatient.application.safety;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
+import com.carelink.inpatient.application.common.NaturalOrder;
+import com.carelink.inpatient.application.emr.EmrRecordOrdering;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.HandoverItem;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.HandoverReport;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
@@ -145,6 +148,9 @@ public class HandoverService {
                     returnedByEncounter.getOrDefault(encounter.getId(), List.of())
             ));
         }
+        // 交接排序：风险优先（未闭环危急值/危重 > 较重/高风险标记 > 其余），
+        // 组内按床号自然序便于按床巡房交接，无床位沉底；AI 润色保持该序。
+        drafts.sort(HandoverService::compareHandoverDrafts);
         List<HandoverItem> items = polishWithAi(shift, day, wardKey, drafts);
         int criticalCount = 0;
         for (HandoverItem item : items) {
@@ -160,6 +166,45 @@ public class HandoverService {
                 criticalCount,
                 items
         );
+    }
+
+    /** 交接班患者排序权重：0 未闭环危急值或危重，1 较重或带高风险标记，2 其余。 */
+    static int handoverRiskRank(ItemDraft draft) {
+        if (!draft.item().alerts().isEmpty() || "CRITICAL".equals(draft.severity())) {
+            return 0;
+        }
+        if ("SERIOUS".equals(draft.severity()) || !draft.item().highRiskFlags().isEmpty()) {
+            return 1;
+        }
+        return 2;
+    }
+
+    static int compareHandoverDrafts(ItemDraft left, ItemDraft right) {
+        int byRisk = Integer.compare(handoverRiskRank(left), handoverRiskRank(right));
+        if (byRisk != 0) {
+            return byRisk;
+        }
+        String bedLeft = left.item().bedCode();
+        String bedRight = right.item().bedCode();
+        boolean hasLeft = bedLeft != null && !bedLeft.isBlank();
+        boolean hasRight = bedRight != null && !bedRight.isBlank();
+        if (hasLeft != hasRight) {
+            return hasLeft ? -1 : 1;
+        }
+        if (hasLeft) {
+            int byBed = NaturalOrder.compare(bedLeft.trim(), bedRight.trim());
+            if (byBed != 0) {
+                return byBed;
+            }
+        }
+        String noLeft = left.item().inpatientNo() == null ? "" : left.item().inpatientNo();
+        String noRight = right.item().inpatientNo() == null ? "" : right.item().inpatientNo();
+        int byNo = NaturalOrder.compare(noLeft, noRight);
+        if (byNo != 0) {
+            return byNo;
+        }
+        return String.valueOf(left.item().encounterId())
+                .compareTo(String.valueOf(right.item().encounterId()));
     }
 
     private ItemDraft buildDraft(
@@ -459,11 +504,12 @@ public class HandoverService {
     }
 
     private Map<Long, List<CriticalValueAlertEntity>> openAlerts(List<Long> encounterIds) {
-        List<CriticalValueAlertEntity> rows = alertMapper.selectList(new LambdaQueryWrapper<CriticalValueAlertEntity>()
-                .in(CriticalValueAlertEntity::getEncounterId, encounterIds)
-                .in(CriticalValueAlertEntity::getStatus, "UNACKED", "ACKED")
-                .orderByDesc(CriticalValueAlertEntity::getReportedAt)
-                .orderByDesc(CriticalValueAlertEntity::getId));
+        // 交接班告警与危急值队列同序：升级/超时未签收在前，已签收沉底（分组内保持该序）。
+        List<CriticalValueAlertEntity> rows = new ArrayList<>(alertMapper.selectList(
+                new LambdaQueryWrapper<CriticalValueAlertEntity>()
+                        .in(CriticalValueAlertEntity::getEncounterId, encounterIds)
+                        .in(CriticalValueAlertEntity::getStatus, "UNACKED", "ACKED")));
+        CriticalValueOrdering.sortQueue(rows, LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC));
         Map<Long, List<CriticalValueAlertEntity>> grouped = new LinkedHashMap<>();
         for (CriticalValueAlertEntity row : rows) {
             if (row.getEncounterId() != null) {
@@ -474,11 +520,10 @@ public class HandoverService {
     }
 
     private Map<Long, List<EmrRecordEntity>> returnedRecords(List<Long> encounterIds) {
-        List<EmrRecordEntity> rows = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
-                .in(EmrRecordEntity::getEncounterId, encounterIds)
-                .eq(EmrRecordEntity::getReviewStage, "RETURNED_QC")
-                .orderByDesc(EmrRecordEntity::getCreatedAt)
-                .orderByDesc(EmrRecordEntity::getId));
+        List<EmrRecordEntity> rows = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+                new QueryWrapper<EmrRecordEntity>()
+                        .in("encounter_id", encounterIds)
+                        .eq("review_stage", "RETURNED_QC")));
         Map<Long, List<EmrRecordEntity>> grouped = new LinkedHashMap<>();
         for (EmrRecordEntity row : rows) {
             if (row.getEncounterId() != null) {
@@ -657,6 +702,6 @@ public class HandoverService {
         sqlSession.clearCache();
     }
 
-    private record ItemDraft(HandoverItem item, String severity, String allergyStatus) {
+    record ItemDraft(HandoverItem item, String severity, String allergyStatus) {
     }
 }

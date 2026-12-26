@@ -145,7 +145,7 @@ describe('Bed board operation state machine behavior', () => {
     const empty = resolveBedBoardOperations(bedOf(), manager)
     expect(empty.phase).toBe('EMPTY')
     expect([empty.canOccupy, empty.canRelease, empty.canTransfer]).toEqual([true, false, false])
-    expect(empty.hint).toContain('空床')
+    expect(empty.hint).toContain('空闲')
     expect(empty.hint).toContain('占用')
 
     const emptyDoctor = resolveBedBoardOperations(bedOf(), doctor)
@@ -185,7 +185,7 @@ describe('Bed board operation state machine behavior', () => {
     )
     expect(reserved.phase).toBe('RESERVED')
     expect([reserved.canOccupy, reserved.canRelease, reserved.canTransfer]).toEqual([false, true, true])
-    expect(reserved.hint).toContain('预留')
+    expect(reserved.hint).toContain('已预约')
 
     const reservedDoctor = resolveBedBoardOperations(
       bedOf({ status: 'RESERVED', currentEncounterId: 'E2' }),
@@ -212,7 +212,7 @@ describe('Bed board operation state machine behavior', () => {
     expect(maintenance.phase).toBe('MAINTENANCE')
     expect([maintenance.canOccupy, maintenance.canRelease, maintenance.canTransfer])
       .toEqual([false, false, false])
-    expect(maintenance.hint).toContain('维修')
+    expect(maintenance.hint).toContain('维护')
 
     const disabled = resolveBedBoardOperations(bedOf({ status: 'DISABLED' }), manager)
     expect(disabled.phase).toBe('UNAVAILABLE')

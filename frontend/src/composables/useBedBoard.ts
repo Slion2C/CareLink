@@ -171,8 +171,8 @@ export function useBedBoard() {
   async function pullEncounters() {
     const wardId = selectedWardId.value || undefined
     const [pre, inside] = await Promise.all([
-      encounterApi.fetchEncounters({ status: 'PRE_ADMISSION', page: 1, size: 20 }),
-      encounterApi.fetchEncounters({ status: 'IN_HOSPITAL', wardId, page: 1, size: 20 }),
+      encounterApi.fetchEncounters({ status: 'PRE_ADMISSION', page: 1, size: encounterApi.PATIENT_LIST_PAGE_SIZE }),
+      encounterApi.fetchEncounters({ status: 'IN_HOSPITAL', wardId, page: 1, size: encounterApi.PATIENT_LIST_PAGE_SIZE }),
     ])
     encounters.value = [...pre.items, ...inside.items]
   }

@@ -124,6 +124,25 @@ async function applyFilter() {
   }
 }
 
+// 护士选择器：工作量行 + 任务责任护士 + 派工推荐候选并集，显示姓名、提交编号
+const nurseOptions = computed(() => {
+  const map = new Map<string, string>()
+  for (const row of nursing.workloads.value) {
+    if (row.nurseId) map.set(String(row.nurseId), row.nurseName || '护士')
+  }
+  for (const task of nursing.tasks.value) {
+    if (task.assignedNurseId) {
+      map.set(String(task.assignedNurseId), task.assignedNurseName || map.get(String(task.assignedNurseId)) || '护士')
+    }
+  }
+  for (const candidate of recommendCandidates.value) {
+    map.set(String(candidate.nurseId), candidate.nurseName || map.get(String(candidate.nurseId)) || '护士')
+  }
+  for (const current of [nursing.filters.nurseId, nurseId.value, doubleCheckBy.value]) {
+    if (current && !map.has(String(current))) map.set(String(current), '护士')
+  }
+  return [...map.entries()].map(([value, label]) => ({ value, label }))
+})
 const recommendLoading = ref(false)
 const recommendCandidates = ref<Array<{ nurseId: string; nurseName?: string | null; taskPending: number; taskCompleted: number; workloadPoints: number; reasons: string[] }>>([])
 
@@ -286,9 +305,10 @@ async function confirmSkip() {
         @change="applyFilter"
       />
       <el-select v-model="nursing.filters.shiftCode" clearable placeholder="班次" class="nursing__shift-select" @change="applyFilter">
+        <el-option v-if="nursing.filters.shiftCode && !['DAY', 'EVENING', 'NIGHT'].includes(nursing.filters.shiftCode)" label="自定义班次" :value="nursing.filters.shiftCode" disabled />
         <el-option label="白班" value="DAY" />
-        <el-option label="小夜" value="EVENING" />
-        <el-option label="大夜" value="NIGHT" />
+        <el-option label="小夜班" value="EVENING" />
+        <el-option label="大夜班" value="NIGHT" />
       </el-select>
       <el-select v-model="nursing.filters.status" clearable placeholder="状态" class="nursing__status-select" @change="applyFilter">
         <el-option label="待分派" value="PENDING" />
@@ -301,13 +321,17 @@ async function confirmSkip() {
         <el-option label="已跳过" value="SKIPPED" />
         <el-option label="已取消" value="CANCELLED" />
       </el-select>
-      <el-input
+      <el-select
         v-if="!selfOnly"
         v-model="nursing.filters.nurseId"
-        placeholder="责任护士编号"
+        clearable
+        filterable
+        placeholder="责任护士"
         class="nursing__nurse-input"
         @change="applyFilter"
-      />
+      >
+        <el-option v-for="item in nurseOptions" :key="item.value" :label="item.label" :value="item.value" />
+      </el-select>
       <span v-if="selfOnly" class="nursing__scope-hint">仅显示本人任务与工作量</span>
     </div>
       </div>
@@ -367,7 +391,7 @@ async function confirmSkip() {
       <el-form label-width="96px">
         <el-form-item label="AI 推荐">
           <div v-loading="recommendLoading" class="assign-recommend">
-            <p v-if="!recommendLoading && recommendCandidates.length === 0" class="assign-recommend__empty">暂无工作量数据，可手动填写护士编号</p>
+            <p v-if="!recommendLoading && recommendCandidates.length === 0" class="assign-recommend__empty">暂无工作量数据，可从下方选择责任护士</p>
             <button
               v-for="(candidate, index) in recommendCandidates"
               :key="candidate.nurseId"
@@ -382,14 +406,17 @@ async function confirmSkip() {
             </button>
           </div>
         </el-form-item>
-        <el-form-item label="护士编号">
-          <el-input v-model="nurseId" />
+        <el-form-item label="责任护士">
+          <el-select v-model="nurseId" filterable placeholder="选择责任护士" style="width: 100%">
+            <el-option v-for="item in nurseOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
         </el-form-item>
         <el-form-item label="班次">
           <el-select v-model="shiftCode">
+            <el-option v-if="shiftCode && !['DAY', 'EVENING', 'NIGHT'].includes(shiftCode)" label="自定义班次" :value="shiftCode" disabled />
             <el-option label="白班" value="DAY" />
-            <el-option label="小夜" value="EVENING" />
-            <el-option label="大夜" value="NIGHT" />
+            <el-option label="小夜班" value="EVENING" />
+            <el-option label="大夜班" value="NIGHT" />
           </el-select>
         </el-form-item>
         <el-form-item label="备注">
@@ -416,7 +443,9 @@ async function confirmSkip() {
           <el-checkbox v-model="pdaChecked">已在床旁核对</el-checkbox>
         </el-form-item>
         <el-form-item v-if="activeTask?.highRisk && (outcome === 'COMPLETED' || outcome === 'PARTIAL')" label="第二核对护士">
-          <el-input v-model="doubleCheckBy" placeholder="高危任务填写另一名护士编号" />
+          <el-select v-model="doubleCheckBy" filterable placeholder="选择另一名护士双人核对" style="width: 100%">
+            <el-option v-for="item in nurseOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
         </el-form-item>
         <el-form-item label="说明">
           <el-input v-model="note" type="textarea" maxlength="1000" />

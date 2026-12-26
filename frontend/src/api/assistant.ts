@@ -10,6 +10,7 @@ export interface AssistantStep {
 export interface AssistantTurn {
   role: string
   text: string
+  createdAt?: string | null
   steps?: AssistantStep[]
   cotOpen?: boolean
   modelName?: string | null
@@ -42,6 +43,7 @@ export interface AssistantSessionInfo {
   title: string
   turnCount: number
   encounterId?: string | null
+  updatedAt?: string | null
 }
 
 export interface AssistantAuditEntry {

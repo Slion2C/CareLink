@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { allergySeverityLabel, allergyTypeLabel, fmtDateTime, labelOf } from '@/utils/labels'
+import { allergyActionLabel, allergySeverityLabel, allergyTypeLabel, fmtDateTime, labelOf } from '@/utils/labels'
 import { ElMessage } from 'element-plus'
 import type { AllergyItemView } from '@/api/allergy'
 import type { AllergyStation } from '@/composables/useAllergy'
@@ -90,7 +90,7 @@ const statusLabel = computed(() => {
 async function loadAll() {
   const pid = currentPatientId.value.trim()
   if (!pid) {
-    ElMessage.warning('请填写患者ID')
+    ElMessage.warning('请先从候诊队列选择患者')
     return
   }
   const contextRegistrationId = props.registrationId
@@ -132,7 +132,7 @@ async function submitCreate() {
   }
   const pid = currentPatientId.value.trim()
   if (!pid) {
-    ElMessage.warning('请填写患者ID')
+    ElMessage.warning('请先从候诊队列选择患者')
     return
   }
   if (!createForm.allergenName.trim()) {
@@ -286,7 +286,7 @@ async function loadHistoryPage(page: number) {
       :title="station.errorMessage.value"
     />
     <div class="panel-toolbar">
-      <el-input v-model="currentPatientId" placeholder="患者ID" style="width: 180px" />
+      <span class="context-chip">当前患者：{{ currentPatientId || '未选择（从候诊队列选择）' }}</span>
       <el-button
         type="primary"
         :loading="station.loading.value"
@@ -330,6 +330,7 @@ async function loadHistoryPage(page: number) {
           <el-table-column label="类型" width="90"><template #default="{ row }">{{ allergyTypeLabel(row.allergyType) }}</template></el-table-column>
           <el-table-column prop="reaction" label="反应" />
           <el-table-column label="严重度" width="100"><template #default="{ row }">{{ allergySeverityLabel(row.severity) }}</template></el-table-column>
+          <el-table-column label="记录时间" width="150"><template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template></el-table-column>
           <el-table-column label="操作" width="170">
             <template #default="{ row }">
               <el-button size="small" :loading="reviewLoadingId === row.allergyId" :disabled="!canReviewAllergy || reviewLoading" @click="inlineReview(row, 'PENDING')">撤回</el-button>
@@ -344,6 +345,7 @@ async function loadHistoryPage(page: number) {
           <el-table-column label="类型" width="90"><template #default="{ row }">{{ allergyTypeLabel(row.allergyType) }}</template></el-table-column>
           <el-table-column prop="reaction" label="反应" />
           <el-table-column label="严重度" width="90"><template #default="{ row }">{{ allergySeverityLabel(row.severity) }}</template></el-table-column>
+          <el-table-column label="记录时间" width="150"><template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template></el-table-column>
           <el-table-column label="操作" width="180">
             <template #default="{ row }">
               <el-button size="small" type="success" :loading="reviewLoadingId === row.allergyId" :disabled="!canReviewAllergy || reviewLoading" @click="inlineReview(row, 'CONFIRMED')">确认</el-button>
@@ -355,6 +357,7 @@ async function loadHistoryPage(page: number) {
         <el-table :data="excludedItems" border size="small" style="margin-top: 8px">
           <el-table-column prop="allergenName" label="已排除过敏原" />
           <el-table-column prop="reaction" label="反应" />
+          <el-table-column label="记录时间" width="150"><template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template></el-table-column>
         </el-table>
       </el-card>
     </div>
@@ -421,8 +424,12 @@ async function loadHistoryPage(page: number) {
     <el-card shadow="never" header="过敏审计历史">
       <el-table :data="station.history.value" border size="small">
         <el-table-column prop="profileVersion" label="档案版本" width="100" />
-        <el-table-column prop="action" label="动作" width="160" />
-        <el-table-column prop="actorUserId" label="操作人" width="120" />
+        <el-table-column label="动作" width="160">
+          <template #default="{ row }">{{ allergyActionLabel(row.action) }}</template>
+        </el-table-column>
+        <el-table-column label="操作人" width="120">
+          <template #default="{ row }">{{ row.actorName || (row.actorUserId ? '医护人员' : '系统') }}</template>
+        </el-table-column>
         <el-table-column prop="reason" label="原因" />
         <el-table-column label="时间" width="160"><template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template></el-table-column>
       </el-table>
@@ -471,7 +478,7 @@ async function loadHistoryPage(page: number) {
 <style scoped>
 .outpatient-panel { display: flex; flex-direction: column; gap: 16px; }
 .panel-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); gap: 14px; }
 .calm-panel :deep(.el-card) {
   border-color: var(--border);
   border-radius: var(--radius-lg);

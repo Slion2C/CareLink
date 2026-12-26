@@ -198,7 +198,7 @@ class OpenShareRegressionTest {
         assertThat(data.size()).isEqualTo(1);
         assertThat(data.get(0).path("wardId").asText()).isEqualTo(Long.toString(wardId));
         assertThat(data.get(0).path("nurseId").asText()).isEqualTo("4011");
-        assertThat(data.get(0).path("nurseName").asText()).isEqualTo("护士");
+        assertThat(data.get(0).path("nurseName").asText()).isEqualTo("周丽娟");
         assertThat(data.get(0).path("taskTotal").asInt()).isEqualTo(5);
         assertThat(data.get(0).path("taskCompleted").asInt()).isEqualTo(3);
         assertThat(data.get(0).path("taskPending").asInt()).isEqualTo(1);

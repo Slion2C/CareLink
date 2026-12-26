@@ -17,7 +17,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
     patientId: '10001',
     patientName: '张建国',
     encounterId: 'enc-1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     wardId: 'W01',
     bedId: '501-01',
     admissionDiagnosisName: '社区获得性肺炎',
@@ -36,7 +36,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
 function recordOf(overrides: Partial<EmrRecord> = {}): EmrRecord {
   return {
     recordId: 'r-1',
-    recordNo: 'EMR-DEMO-1',
+    recordNo: 'EMR-20261223-1201',
     emrCategory: 'INPATIENT',
     encounterId: 'enc-1',
     registrationId: null,
@@ -242,7 +242,7 @@ describe('EMR record book behavior', () => {
       canOpenRecord: () => false,
     })
     expect(profileUnknown).toContain('张建国')
-    expect(profileUnknown).toContain('IP-DEMO-001')
+    expect(profileUnknown).toContain('IP-20261223-1001')
     expect(profileUnknown).toContain('患者档案与过敏史')
     expect(profileUnknown).toContain('过敏史未核实')
     expect(profileUnknown).toContain('过敏史未核实，禁止默认视为无过敏')

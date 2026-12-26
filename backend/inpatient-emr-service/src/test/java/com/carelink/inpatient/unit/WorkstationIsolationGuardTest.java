@@ -83,13 +83,13 @@ class WorkstationIsolationGuardTest {
     @Test
     void stubStaffPortMapsDemoIdentities90001To90007() {
         StubStaffPort port = new StubStaffPort();
-        assertThat(port.getUser("90001").realName()).isEqualTo("演示管理员");
-        assertThat(port.getUser("90002").realName()).isEqualTo("演示住院医师");
-        assertThat(port.getUser("90003").realName()).isEqualTo("演示主治医师");
-        assertThat(port.getUser("90004").realName()).isEqualTo("演示主任医师");
-        assertThat(port.getUser("90005").realName()).isEqualTo("演示护士");
-        assertThat(port.getUser("90006").realName()).isEqualTo("演示护士长");
-        assertThat(port.getUser("90007").realName()).isEqualTo("演示质控员");
+        assertThat(port.getUser("90001").realName()).isEqualTo("陈国强");
+        assertThat(port.getUser("90002").realName()).isEqualTo("王建军");
+        assertThat(port.getUser("90003").realName()).isEqualTo("张志强");
+        assertThat(port.getUser("90004").realName()).isEqualTo("刘国栋");
+        assertThat(port.getUser("90005").realName()).isEqualTo("周丽娟");
+        assertThat(port.getUser("90006").realName()).isEqualTo("吴秀英");
+        assertThat(port.getUser("90007").realName()).isEqualTo("郑海峰");
 
         assertThat(port.getDoctorByUser("90002").doctorId()).isEqualTo("3001");
         assertThat(port.getDoctorByUser("90003").doctorId()).isEqualTo("3001");

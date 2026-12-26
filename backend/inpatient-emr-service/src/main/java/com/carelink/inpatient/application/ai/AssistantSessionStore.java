@@ -35,6 +35,8 @@ public class AssistantSessionStore {
         /** 会话级串行锁：同一 sessionId 的并发提问按序写回，不同会话完全并发互不阻塞。 */
         public final ReentrantLock chatLock = new ReentrantLock();
         public volatile long lastAccessAt = System.currentTimeMillis();
+        /** 最近一轮对话/落库时间（毫秒），历史会话列表按其降序；与 LRU 的 lastAccessAt 分开。 */
+        public volatile long updatedAtMillis = System.currentTimeMillis();
 
         public Session(String id, String encounterId) {
             this.id = id;
@@ -123,11 +125,23 @@ public class AssistantSessionStore {
         if (mine == null || mine.isEmpty()) {
             return List.of();
         }
+        // 历史会话按更新时间降序（最近对话在前），不再是 ConcurrentHashMap 任意序；
+        // 同毫秒以 sessionId 稳定排序。
+        List<Session> ordered = new ArrayList<>(mine.values());
+        ordered.sort(Comparator.comparingLong((Session session) -> session.updatedAtMillis).reversed()
+                .thenComparing(session -> session.id));
         List<AssistantChatService.SessionInfo> result = new ArrayList<>();
-        mine.values().forEach(session -> {
+        ordered.forEach(session -> {
             synchronized (session.turns) {
+                // 展示标题按首条用户问题提炼主题，存量编号/原文标题不直接展示
+                String firstUser = session.turns.stream()
+                        .filter(turn -> "user".equals(turn.role()))
+                        .map(AssistantChatService.Turn::text)
+                        .findFirst().orElse(null);
                 result.add(new AssistantChatService.SessionInfo(
-                        session.id, session.title, session.turns.size() / 2, session.encounterId));
+                        session.id, AssistantSessionTitles.displayTitle(session.title, firstUser),
+                        session.turns.size() / 2, session.encounterId,
+                        java.time.Instant.ofEpochMilli(session.updatedAtMillis).toString()));
             }
         });
         return result;
@@ -137,7 +151,7 @@ public class AssistantSessionStore {
         synchronized (session.turns) {
             List<AssistantChatService.Turn> result = new ArrayList<>();
             if (!session.summary.isBlank()) {
-                result.add(new AssistantChatService.Turn("assistant", "【早期对话摘要】" + session.summary));
+                result.add(new AssistantChatService.Turn("assistant", "【早期对话摘要】" + session.summary, null));
             }
             result.addAll(session.turns);
             return result;
@@ -200,6 +214,7 @@ public class AssistantSessionStore {
     }
 
     public void persistSession(AuthenticatedActor actor, Session session) {
+        session.updatedAtMillis = System.currentTimeMillis();
         try {
             String turnsJson;
             synchronized (session.turns) {
@@ -218,7 +233,7 @@ public class AssistantSessionStore {
     private Session loadSession(String userId, String sessionId) {
         try {
             var rows = jdbc.queryForList(
-                    "SELECT title,summary,turns_json FROM assistant_session WHERE id=? AND user_id=?", sessionId, userId);
+                    "SELECT title,summary,turns_json,updated_at FROM assistant_session WHERE id=? AND user_id=?", sessionId, userId);
             if (rows.isEmpty()) return null;
             Session session = new Session(sessionId, encounterIdFromSessionId(sessionId));
             session.title = String.valueOf(rows.get(0).get("title"));
@@ -228,12 +243,45 @@ public class AssistantSessionStore {
             if (turnsJson != null) {
                 var node = objectMapper.readTree(String.valueOf(turnsJson));
                 node.forEach(item -> session.turns.addLast(
-                        new AssistantChatService.Turn(item.path("role").asText("user"), item.path("text").asText(""))));
+                        new AssistantChatService.Turn(item.path("role").asText("user"), item.path("text").asText(""),
+                                item.path("createdAt").isTextual() ? item.path("createdAt").asText() : null)));
             }
+            session.updatedAtMillis = updatedAtMillisOf(rows.get(0).get("updated_at"), session);
             return session;
         } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException ex) {
             return null;
         }
+    }
+
+    /** 冷加载恢复更新时间：优先库内 updated_at，缺失时取最后一轮 createdAt，再缺失保持创建时间。 */
+    private static long updatedAtMillisOf(Object updatedAt, Session session) {
+        if (updatedAt instanceof java.sql.Timestamp timestamp) {
+            return timestamp.getTime();
+        }
+        if (updatedAt instanceof java.time.LocalDateTime local) {
+            return local.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
+        }
+        if (updatedAt instanceof java.util.Date date) {
+            return date.getTime();
+        }
+        if (updatedAt != null) {
+            try {
+                return java.time.Instant.parse(String.valueOf(updatedAt).trim()).toEpochMilli();
+            } catch (RuntimeException ignored) {
+                // 落到最后一轮时间兜底
+            }
+        }
+        synchronized (session.turns) {
+            var last = session.turns.peekLast();
+            if (last != null && last.createdAt() != null) {
+                try {
+                    return java.time.Instant.parse(last.createdAt()).toEpochMilli();
+                } catch (RuntimeException ignored) {
+                    // 保持默认
+                }
+            }
+        }
+        return session.updatedAtMillis;
     }
 
     public static String blankToNull(String value) {

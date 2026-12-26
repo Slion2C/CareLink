@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { labelOf } from '@/utils/labels'
+import { computed, onMounted, ref, watch } from 'vue'
+import { labelOf, todayInShanghai } from '@/utils/labels'
 import { useAiAssistant, modelDisplayLabel, templatesForConsultationTrack, type Order } from '@/composables/useAiAssistant'
 import { safeMessage } from '@/composables/clinicalAsync'
 import { useEmrEditorStore } from '@/stores/emrEditor'
@@ -12,7 +12,7 @@ const assistant = useAiAssistant(async () => {
 })
 const recordType = ref('ADMISSION')
 const templateCode = ref('')
-const recordDate = ref(new Date().toISOString().slice(0, 10))
+const recordDate = ref(todayInShanghai())
 const instruction = ref('')
 const utterance = ref('')
 const rejectReason = ref('')
@@ -20,10 +20,32 @@ const orders = ref<Order[]>([])
 const orderId = ref('')
 const focus = ref('用药风险')
 
+// 文书类型/模板只从已加载模板中下拉选择（显示中文名，编码仅作内部 value），
+// 不再裸填 ADMISSION / 模板编码；模板未加载时禁用生成，避免提交无效编码。
+const inpatientTemplates = computed(() => templatesForConsultationTrack(assistant.templates.value, 'INPATIENT'))
+const recordTypeOptions = computed(() => [...new Set(inpatientTemplates.value.map((item) => item.recordType))])
+const templateOptions = computed(() => inpatientTemplates.value.filter((item) => item.recordType === recordType.value))
+
+function templateOptionLabel(item: (typeof inpatientTemplates.value)[number]): string {
+  return item.name?.trim() || labelOf(item.recordType)
+}
+
+function onRecordTypeChange(nextType: string) {
+  recordType.value = nextType
+  // 切换文书类型后模板自动落到该类型第一个可用模板，不保留跨类型旧编码
+  templateCode.value = inpatientTemplates.value.find((item) => item.recordType === nextType)?.code ?? ''
+}
+
+function orderOptionLabel(item: Order): string {
+  const names = (item.items ?? []).map((entry) => entry.itemName).filter(Boolean).join('、')
+  const base = names || '住院医嘱'
+  return item.orderNo ? `${base} · ${item.orderNo}` : base
+}
+
 onMounted(async () => {
   try {
     await assistant.loadTemplates()
-    const list = templatesForConsultationTrack(assistant.templates.value, 'INPATIENT')
+    const list = inpatientTemplates.value
     templateCode.value = list[0]?.code ?? ''
     recordType.value = list[0]?.recordType ?? 'ADMISSION'
   } catch (error) {
@@ -69,12 +91,23 @@ async function rejectIntent() {
   }
 }
 
+// 切患者后旧医嘱选择失效：清空，避免下拉显示旧 orderId 且预审按钮仍可用
+watch(() => emr.encounterId, () => {
+  orders.value = []
+  orderId.value = ''
+})
+const selectedOrder = computed(() => orders.value.find((item) => item.orderId === orderId.value) ?? null)
+
 async function openReview() {
   assistant.assistant.tab = 'review'
   try {
     orders.value = await assistant.loadOrders()
+    if (!orders.value.some((item) => item.orderId === orderId.value)) {
+      orderId.value = ''
+    }
   } catch (error) {
     orders.value = []
+    orderId.value = ''
     safeMessage('error', error instanceof Error ? error.message : '医嘱加载失败')
   }
 }
@@ -105,12 +138,35 @@ async function cancel() {
     <el-tabs v-model="assistant.assistant.tab">
       <el-tab-pane label="病历生成" name="generate">
         <el-form label-width="88px">
-          <el-form-item label="文书类型"><el-input v-model="recordType" /></el-form-item>
-          <el-form-item label="模板编码"><el-input v-model="templateCode" /></el-form-item>
-          <el-form-item label="日期"><el-input v-model="recordDate" /></el-form-item>
+          <el-form-item label="文书类型">
+            <el-select
+              :model-value="recordType"
+              placeholder="选择文书类型"
+              no-data-text="暂无可用模板"
+              @update:model-value="onRecordTypeChange"
+            >
+              <el-option v-if="recordType && !recordTypeOptions.includes(recordType)" :label="labelOf(recordType)" :value="recordType" disabled />
+              <el-option v-for="type in recordTypeOptions" :key="type" :label="labelOf(type)" :value="type" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="病历模板">
+            <el-select v-model="templateCode" placeholder="选择病历模板" no-data-text="该文书类型暂无可用模板">
+              <el-option v-if="templateCode && !templateOptions.some((item) => item.code === templateCode)" label="请选择病历模板" :value="templateCode" disabled />
+              <el-option
+                v-for="item in templateOptions"
+                :key="item.code"
+                :label="templateOptionLabel(item)"
+                :value="item.code"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="日期">
+            <el-date-picker v-model="recordDate" type="date" value-format="YYYY-MM-DD" placeholder="选择日期" />
+          </el-form-item>
           <el-form-item label="说明"><el-input v-model="instruction" type="textarea" /></el-form-item>
         </el-form>
-        <el-button type="primary" @click="generate">开始生成</el-button>
+        <p v-if="templateOptions.length === 0">暂无可用病历模板，请稍后重试或联系管理员维护模板。</p>
+        <el-button type="primary" :disabled="!templateCode || !recordDate" @click="generate">开始生成</el-button>
         <el-button v-if="assistant.assistant.generation" @click="cancel">取消</el-button>
         <p v-if="assistant.assistant.generation">{{ labelOf(assistant.assistant.generation.status) }} {{ assistant.assistant.generation.progressPercent ?? 0 }}% · 模型 {{ modelDisplayLabel(assistant.assistant.generation.modelName) }}</p>
       </el-tab-pane>
@@ -131,10 +187,11 @@ async function cancel() {
       <el-tab-pane label="医嘱预审" name="review">
         <el-button @click="openReview">读取当前住院医嘱</el-button>
         <el-select v-model="orderId" placeholder="选择医嘱">
-          <el-option v-for="item in orders" :key="item.orderId" :label="item.orderNo || item.orderId" :value="item.orderId" />
+          <el-option v-if="orderId && !selectedOrder" label="请选择医嘱" :value="orderId" disabled />
+          <el-option v-for="item in orders" :key="item.orderId" :label="orderOptionLabel(item)" :value="item.orderId" />
         </el-select>
         <el-input v-model="focus" placeholder="关注点" />
-        <el-button type="primary" :disabled="!orderId" @click="review">预审</el-button>
+        <el-button type="primary" :disabled="!selectedOrder" @click="review">预审</el-button>
         <el-alert v-if="assistant.assistant.recommendation" type="info" show-icon :title="assistant.assistant.recommendation.explanation || '暂无解释'">
           <p>状态 {{ labelOf(assistant.assistant.recommendation.status) }}，置信度 {{ assistant.assistant.recommendation.confidence ?? '未知' }}，模型 {{ modelDisplayLabel(assistant.assistant.recommendation.modelName) }}</p>
         </el-alert>

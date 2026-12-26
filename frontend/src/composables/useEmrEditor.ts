@@ -21,6 +21,7 @@ import { useAuthStore } from '../stores/auth'
 import { useEmrEditorStore } from '../stores/emrEditor'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
 import type { WorkstationMode } from '../types/api'
+import { sortEmrRecords } from '../components/emr/emrPatientTimeline'
 
 export { templatesForConsultationTrack } from './clinicalAsync'
 
@@ -263,12 +264,12 @@ export function useEmrEditor() {
     try {
       const page = await fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: 50 })
       const items = page?.items ?? []
-      const chosen = items.find((item) => item.inpatientNo === 'IP-DEMO-001') ?? items[0]
+      const chosen = items.find((item) => /-1001$/.test(item.inpatientNo ?? '')) ?? items[0]
       if (chosen && needsEncounterContext()) {
         store.encounterId = chosen.encounterId
       }
     } catch {
-      // 自动选中演示患者失败不阻断病历页加载，保持原有上下文不变
+      // 自动选中在院患者失败不阻断病历页加载，保持原有上下文不变
     }
   }
 
@@ -291,7 +292,7 @@ export function useEmrEditor() {
       if (!requestAlive()) {
         return false
       }
-      store.records = page.items
+      store.records = sortEmrRecords(page.items)
       const wanted = typeof route.query.recordId === 'string' ? route.query.recordId : store.current?.recordId
       const match = store.records.find((item) => item.recordId === wanted) ?? store.records[0]
       if (match) {

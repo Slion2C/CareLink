@@ -402,7 +402,7 @@ describe('Bed board CAD layout behavior', () => {
     ]
     const encounter: Encounter = {
       encounterId: '9001',
-      inpatientNo: 'IP-DEMO-001',
+      inpatientNo: 'IP-20261223-1001',
       applicationId: '101',
       patientId: '10001',
       status: 'IN_HOSPITAL',
@@ -512,13 +512,13 @@ describe('Bed board CAD layout behavior', () => {
     ]
     const encounters: Encounter[] = [
       {
-        encounterId: '9001', inpatientNo: 'IP-DEMO-001', applicationId: '101', patientId: '10001',
+        encounterId: '9001', inpatientNo: 'IP-20261223-1001', applicationId: '101', patientId: '10001',
         status: 'IN_HOSPITAL', admittingDepartmentId: '1001', wardId: '2001', bedId: 'bed-501-01',
         admissionType: 'ELECTIVE', admissionDiagnosisName: '社区获得性肺炎', version: 1,
         createdAt: '2026-12-22T00:00:00Z',
       },
       {
-        encounterId: '9002', inpatientNo: 'IP-DEMO-002', applicationId: '102', patientId: '10005',
+        encounterId: '9002', inpatientNo: 'IP-20261224-1002', applicationId: '102', patientId: '10005',
         status: 'IN_HOSPITAL', admittingDepartmentId: '1001', wardId: '2001', bedId: 'bed-502-01',
         admissionType: 'ELECTIVE', admissionDiagnosisName: '慢阻肺急性加重', version: 1,
         createdAt: '2026-12-22T00:00:00Z',

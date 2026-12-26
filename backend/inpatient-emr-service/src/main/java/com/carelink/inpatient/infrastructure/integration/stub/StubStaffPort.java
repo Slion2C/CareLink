@@ -39,8 +39,8 @@ public class StubStaffPort implements StaffPort {
             nurse("N-INP", "U-NURSE-INP", "INPATIENT"),
             nurse("N-BOTH", "U-NURSE-BOTH", "BOTH"),
             nurse("N-OUT", "U-NURSE-OUT", "OUTPATIENT"),
-            numericNurse("4010", "90006", "护士长", "HEAD_NURSE", "INPATIENT"),
-            numericNurse("4011", "90005", "护士", "NURSE", "INPATIENT"),
+            numericNurse("4010", "90006", "吴秀英", "HEAD_NURSE", "INPATIENT"),
+            numericNurse("4011", "90005", "周丽娟", "NURSE", "INPATIENT"),
             numericNurse("4012", "2012", "住院护士", "NURSE", "BOTH"),
             numericNurse("4013", "2013", "门诊护士", "NURSE", "OUTPATIENT")
     );
@@ -61,17 +61,17 @@ public class StubStaffPort implements StaffPort {
             case "2004" -> new UserBrief(userId, "刘国栋", "ACTIVE");
             case "2005" -> new UserBrief(userId, "陈慧", "ACTIVE");
             case "2006" -> new UserBrief(userId, "赵敏", "ACTIVE");
-            case "2010" -> new UserBrief(userId, "护士长", "ACTIVE");
-            case "2011" -> new UserBrief(userId, "护士", "ACTIVE");
+            case "2010" -> new UserBrief(userId, "吴秀英", "ACTIVE");
+            case "2011" -> new UserBrief(userId, "周丽娟", "ACTIVE");
             case "2012" -> new UserBrief(userId, "住院护士", "ACTIVE");
             case "2013" -> new UserBrief(userId, "门诊护士", "ACTIVE");
-            case "90001" -> new UserBrief(userId, "演示管理员", "ACTIVE");
-            case "90002" -> new UserBrief(userId, "演示住院医师", "ACTIVE");
-            case "90003" -> new UserBrief(userId, "演示主治医师", "ACTIVE");
-            case "90004" -> new UserBrief(userId, "演示主任医师", "ACTIVE");
-            case "90005" -> new UserBrief(userId, "演示护士", "ACTIVE");
-            case "90006" -> new UserBrief(userId, "演示护士长", "ACTIVE");
-            case "90007" -> new UserBrief(userId, "演示质控员", "ACTIVE");
+            case "90001" -> new UserBrief(userId, "陈国强", "ACTIVE");
+            case "90002" -> new UserBrief(userId, "王建军", "ACTIVE");
+            case "90003" -> new UserBrief(userId, "张志强", "ACTIVE");
+            case "90004" -> new UserBrief(userId, "刘国栋", "ACTIVE");
+            case "90005" -> new UserBrief(userId, "周丽娟", "ACTIVE");
+            case "90006" -> new UserBrief(userId, "吴秀英", "ACTIVE");
+            case "90007" -> new UserBrief(userId, "郑海峰", "ACTIVE");
             default -> throw new DomainExceptions.ResourceNotFoundException("用户不存在: " + userId);
         };
     }

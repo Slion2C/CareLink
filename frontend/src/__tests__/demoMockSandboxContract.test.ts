@@ -16,7 +16,7 @@ import {
 /**
  * AGY 测试阶段虚拟联调沙箱前端红灯契约测试（严禁编码实现方删改断言）：
  * 1. demoMock.ts 全部 6 个虚拟接口使用相对路径（尊重自定义 VITE_API_BASE_URL），0 storageUri；
- * 2. AppShell.vue 仅在 DEV 模式（showDemoSwitch）下暴露“测试沙箱”入口与 DemoMockSandboxDrawer。
+ * 2. AppShell.vue 仅在 DEV 模式（showDemoSwitch）下暴露“联调工具”入口与 DemoMockSandboxDrawer。
  */
 function okEnvelope(config: InternalAxiosRequestConfig, data: unknown) {
   return {
@@ -77,7 +77,7 @@ describe('Testing Stage Mock Sandbox Frontend Contract', () => {
   it('mounts DemoMockSandboxDrawer behind DEV guard in AppShell without storageUri or baseURL bypass', () => {
     const shell = readFileSync(resolve(srcRoot, 'components/AppShell.vue'), 'utf8')
     expect(shell).toContain('DemoMockSandboxDrawer')
-    expect(shell).toContain('测试沙箱')
+    expect(shell).toContain('联调工具')
     expect(shell).toContain('showDemoSwitch')
 
     for (const rel of ['api/demoMock.ts', 'components/DemoMockSandboxDrawer.vue']) {

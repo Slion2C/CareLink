@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { fmtDateTime, labelOf, recommendationEngineLabel } from '@/utils/labels'
+import { displayName, fmtDateTime, labelOf, nameWithId, recommendationEngineLabel } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
 import { useAdmissions } from '@/composables/useAdmissions'
 import { canCancelAdmissionStatus, useRolePermissions } from '@/composables/useRolePermissions'
 import { useAuthStore } from '@/stores/auth'
-import { findTodayRegistrationByPatient } from '@/api/outpatientCall'
+import { findTodayRegistrationByPatient, getOutpatientCallQueue } from '@/api/outpatientCall'
+import { fetchWards, type Ward } from '@/api/config'
 import { ApiError } from '@/api/client'
 import type {
   AcceptApplicationBody,
@@ -19,6 +20,7 @@ import type {
   PlacementRecommendationRequest,
 } from '@/api/admissions'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '@/utils/stableWriteKey'
+import { admissionFlow, isDuplicateAdmissionMessage } from '@/utils/admissionFlow'
 
 const STATUS_OPTIONS = ['', 'DRAFT', 'SUBMITTED', 'ACCEPTED', 'WAIT_BED', 'ADMITTED', 'REJECTED', 'CANCELLED']
 const STATUS_LABELS: Record<string, string> = {
@@ -28,10 +30,8 @@ const STATUS_LABELS: Record<string, string> = {
 const SOURCE_LABELS: Record<string, string> = {
   OUTPATIENT: '门诊', EMERGENCY: '急诊', INTERNAL: '院内转入', TRANSFER: '转院',
 }
-const FLOW_STEPS = ['DRAFT', 'SUBMITTED', 'ACCEPTED', 'WAIT_BED', 'ADMITTED']
-function flowStep(status: string) {
-  const idx = FLOW_STEPS.indexOf(status)
-  return idx >= 0 ? idx : FLOW_STEPS.length
+function flowOf(row: AdmissionApplication) {
+  return admissionFlow(row)
 }
 function fmtTime(v?: string | null) {
   return fmtDateTime(v)
@@ -42,6 +42,8 @@ const auth = useAuthStore()
 const { canCreateAdmission, canAcceptAdmission, canCancelAdmission } = useRolePermissions()
 const keyword = ref('')
 const status = ref('')
+const page = ref(1)
+const pageSize = ref(20)
 const drawerOpen = ref(false)
 const acceptOpen = ref(false)
 const resultOpen = ref(false)
@@ -103,8 +105,12 @@ function selectAttendingDoctor(doctorId: string) {
 const temporaryBedOptions = computed(() => recommendation.value?.temporaryBedOptions ?? null)
 const bedFull = computed(() => Boolean(recommendation.value)
   && (Boolean(recommendation.value?.bedFull) || bedCandidates.value.length === 0))
+const duplicateAdmissionError = computed(() => (
+  isDuplicateAdmissionMessage(recommendationError.value) ? recommendationError.value : ''
+))
 const canConfirmAccept = computed(() => {
-  if (!activeApplication.value || admissions.saving.value || recommendationLoading.value) {
+  if (!activeApplication.value || admissions.saving.value || recommendationLoading.value
+    || duplicateAdmissionError.value) {
     return false
   }
   if (selectedBed.value) {
@@ -122,6 +128,9 @@ const canConfirmAccept = computed(() => {
   return isHeadNurse.value
 })
 const acceptDisabledHint = computed(() => {
+  if (duplicateAdmissionError.value) {
+    return duplicateAdmissionError.value
+  }
   if (recommendationLoading.value) {
     return '正在生成安置推荐，请稍候…'
   }
@@ -149,9 +158,16 @@ function priorityText(value?: string | null) {
   if (!value) return '—'
   return PRIORITY_LABELS[value] || value
 }
+const DEPARTMENT_LABELS: Record<string, string> = { '1001': '心内科', '1002': '呼吸科', '1003': '检验科' }
+function departmentLabel(departmentId?: string | null) {
+  if (!departmentId) return '本科室'
+  return DEPARTMENT_LABELS[departmentId] || '本科室'
+}
 function isolationText(row: AdmissionApplication) {
   if (!row.isolationRequired) return '不需要'
-  return row.isolationType || '需要'
+  // CONTACT/DROPLET/AIRBORNE 等英文码统一中文化，未知码兜底「需要隔离」
+  const label = row.isolationType ? labelOf(row.isolationType) : ''
+  return label && label !== '未知状态' && label !== '—' && label !== '无' ? label : '需要隔离'
 }
 
 const draft = reactive({
@@ -169,6 +185,34 @@ const draft = reactive({
   missingInfoFlag: false,
 })
 
+// 患者选择器：今日候诊队列（姓名+排队号）；急诊/转院无挂号时可录入患者编号
+const queuePatientOptions = ref<Array<{ value: string; label: string; registrationId: string }>>([])
+async function loadQueuePatients() {
+  try {
+    const queue = await getOutpatientCallQueue()
+    const rows = [queue.currentCall, ...(queue.waiting ?? []), ...(queue.skipped ?? [])]
+      .filter((row): row is NonNullable<typeof row> => Boolean(row))
+    const map = new Map<string, { value: string; label: string; registrationId: string }>()
+    for (const row of rows) {
+      map.set(row.patientId, {
+        value: row.patientId,
+        label: `${row.patientName?.trim() || '患者'} · 排队号 #${row.queueNo ?? '—'}`,
+        registrationId: row.registrationId,
+      })
+    }
+    queuePatientOptions.value = [...map.values()]
+  } catch { queuePatientOptions.value = [] }
+}
+function onPatientSelect(patientId: string) {
+  const hit = queuePatientOptions.value.find((item) => item.value === patientId)
+  if (hit && draft.sourceType === 'OUTPATIENT') draft.sourceRegistrationId = hit.registrationId
+  void autoFillRegistration()
+}
+const wardOptions = ref<Ward[]>([])
+async function loadWardOptions() {
+  try { wardOptions.value = await fetchWards({ status: 'ACTIVE' }) } catch { wardOptions.value = [] }
+}
+
 async function autoFillRegistration() {
   // 门诊转入：按患者编号从今日门诊队列自动带入挂号单号
   if (draft.sourceType !== 'OUTPATIENT' || !draft.patientId.trim()) return
@@ -185,6 +229,7 @@ function openCreate() {
   // 申请科室 = 当前医生所在科室，自动带入不可改
   draft.applicantDepartmentId = auth.departmentId || draft.applicantDepartmentId || '1001'
   if (!draft.targetDepartmentId) draft.targetDepartmentId = draft.applicantDepartmentId
+  void loadQueuePatients()
   drawerOpen.value = true
 }
 
@@ -211,17 +256,24 @@ function consumeAiPrefill() {
   } catch { /* 预填解析失败忽略 */ }
 }
 
-async function reload() {
+async function reload(resetPage = false) {
+  if (resetPage) page.value = 1
   try {
+    // 后端已按紧急度→提交时间排序分页，翻页可达全部申请，紧急申请恒在前列不被截断。
     await admissions.loadApplications({
       status: status.value || undefined,
       keyword: keyword.value || undefined,
-      page: 1,
-      size: 20,
+      page: page.value,
+      size: pageSize.value,
     })
   } catch {
     ElMessage.error(admissions.errorMessage.value || '申请列表加载失败')
   }
+}
+
+function onPageChange(nextPage: number) {
+  page.value = nextPage
+  void reload()
 }
 
 function resetDraft() {
@@ -252,8 +304,20 @@ function requireField(value: string, label: string, max = 500): string | null {
   return text
 }
 
+function showAdmissionError(fallback: string) {
+  const message = admissions.errorMessage.value || fallback
+  if (isDuplicateAdmissionMessage(message)) {
+    void ElMessageBox.alert(message, '不能重复收住院', {
+      type: 'error',
+      confirmButtonText: '知道了',
+    }).catch(() => undefined)
+    return
+  }
+  ElMessage.error(message)
+}
+
 async function createDraft(submitAfter = false) {
-  const patientId = requireField(draft.patientId, '患者编号', 32)
+  const patientId = requireField(draft.patientId, '患者', 32)
   const targetDepartmentId = requireField(draft.targetDepartmentId, '拟收治科室', 32)
   const applicantDepartmentId = requireField(draft.applicantDepartmentId, '申请科室', 32)
   const admissionReason = requireField(draft.admissionReason, '入院理由')
@@ -291,7 +355,7 @@ async function createDraft(submitAfter = false) {
       ElMessage.success('草稿已保存，可在列表点“提交申请”')
     }
   } catch {
-    ElMessage.error(admissions.errorMessage.value || '保存失败')
+    showAdmissionError('保存失败')
   }
 }
 
@@ -302,7 +366,7 @@ async function submit(row: AdmissionApplication) {
     resetWriteKey(submitKey)
     ElMessage.success('申请已提交，等待护士长接收')
   } catch {
-    ElMessage.error(admissions.errorMessage.value || '提交失败')
+    showAdmissionError('提交失败')
   }
 }
 
@@ -352,6 +416,7 @@ function openAccept(row: AdmissionApplication) {
   resetWriteKey(recommendationKey)
   admissions.resetRecommendation()
   acceptOpen.value = true
+  void loadWardOptions()
   void requestRecommendations(row)
 }
 
@@ -469,7 +534,7 @@ async function confirmAccept(forceOldOnly = false) {
     resultOpen.value = true
     admissions.resetRecommendation()
   } catch (error) {
-    ElMessage.error(admissions.errorMessage.value || '接收失败')
+    showAdmissionError('接收失败')
     const code = error instanceof ApiError ? error.code : null
     if (code === 50005 || code === 50006 || code === 50007) {
       // 409/推荐过期/床位并发冲突：保留当前申请上下文并刷新推荐，旧请求由 composable 序号丢弃
@@ -567,11 +632,11 @@ async function cancel(row: AdmissionApplication) {
                 : '主任医师：可按安置推荐确认接收（含超限临时加床二次审批）；拒收由护士长操作。')
               : '医生：新建并提交入院申请；接收与分床由护士长完成。' }}
           </p>
-          <span class="admission__count calm-mono">共 {{ admissions.applications.value.length }} 条申请</span>
+          <span class="admission__count calm-mono">共 {{ admissions.total.value }} 条申请</span>
         </div>
         <div class="toolbar">
-          <el-input v-model="keyword" placeholder="申请号 / 诊断 / 理由" clearable @keyup.enter="reload" />
-          <el-button @click="reload">搜索</el-button>
+          <el-input v-model="keyword" placeholder="申请号 / 诊断 / 理由" clearable @keyup.enter="reload(true)" />
+          <el-button @click="reload(true)">搜索</el-button>
           <el-button v-if="canCreateAdmission" type="primary" @click="openCreate">新建申请</el-button>
         </div>
       </div>
@@ -580,18 +645,20 @@ async function cancel(row: AdmissionApplication) {
     <section class="section-card admission__queue">
       <div class="section-title">
         <span>入院申请队列</span>
-        <span class="calm-mono admission__badge">{{ admissions.applications.value.length }}</span>
+        <span class="calm-mono admission__badge">{{ admissions.total.value }}</span>
       </div>
     <el-table v-loading="admissions.loading.value" :data="admissions.applications.value" row-key="applicationId">
       <el-table-column type="expand">
         <template #default="{ row }">
           <div class="detail">
-            <el-steps :active="flowStep(row.status)" finish-status="success" align-center>
-              <el-step title="草稿" :description="fmtTime(row.createdAt)" />
-              <el-step title="已提交" :description="fmtTime(row.submittedAt)" />
-              <el-step title="护士长接收" :description="fmtTime(row.acceptedAt)" />
-              <el-step title="待床位" />
-              <el-step title="已入院" />
+            <el-steps :active="flowOf(row).active" finish-status="success" align-center>
+              <el-step
+                v-for="step in flowOf(row).steps"
+                :key="step.title"
+                :title="step.title"
+                :description="fmtTime(step.time)"
+                :status="step.status"
+              />
             </el-steps>
             <el-alert
               v-if="row.status === 'REJECTED'"
@@ -606,16 +673,23 @@ async function cancel(row: AdmissionApplication) {
             <el-descriptions :column="3" border size="small">
               <el-descriptions-item label="申请号">{{ row.applyNo }}</el-descriptions-item>
               <el-descriptions-item label="初步诊断">{{ row.preliminaryDiagnosisName || '—' }}</el-descriptions-item>
-              <el-descriptions-item label="申请医生">{{ row.applicantDoctorId }}</el-descriptions-item>
+              <el-descriptions-item label="申请医生">{{ nameWithId(row.applicantDoctorName, row.applicantDoctorId) }}</el-descriptions-item>
               <el-descriptions-item label="入院理由" :span="3">{{ row.admissionReason }}</el-descriptions-item>
-              <el-descriptions-item label="隔离">{{ row.isolationRequired ? (row.isolationType || '需要') : '不需要' }}</el-descriptions-item>
+              <el-descriptions-item label="隔离">{{ isolationText(row) }}</el-descriptions-item>
               <el-descriptions-item label="绿色通道">{{ row.greenChannel ? '是' : '否' }}</el-descriptions-item>
               <el-descriptions-item label="更新时间">{{ fmtTime(row.updatedAt) }}</el-descriptions-item>
             </el-descriptions>
           </div>
         </template>
       </el-table-column>
-      <el-table-column prop="patientId" label="患者" width="110" />
+      <el-table-column label="患者" min-width="150">
+        <template #default="{ row }">
+          <div class="cell-stack">
+            <span>{{ displayName(row.patientName) }}</span>
+            <span class="hint">患者编号 {{ row.patientId }}</span>
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column prop="applyNo" label="申请号" min-width="160" />
       <el-table-column label="来源" width="120">
         <template #default="{ row }">{{ SOURCE_LABELS[row.sourceType] || labelOf(row.sourceType) }}</template>
@@ -661,11 +735,32 @@ async function cancel(row: AdmissionApplication) {
         </template>
       </el-table-column>
     </el-table>
+    <el-pagination
+      v-if="admissions.total.value > pageSize"
+      class="admission__pagination"
+      layout="total, prev, pager, next"
+      :total="admissions.total.value"
+      :page-size="pageSize"
+      :current-page="page"
+      @current-change="onPageChange"
+    />
     </section>
 
     <el-dialog v-model="drawerOpen" title="新建入院申请" width="720px" align-center>
       <el-form label-position="top" class="create-form">
-        <el-form-item label="患者编号" required><el-input v-model="draft.patientId" placeholder="如 10002" @change="autoFillRegistration" /></el-form-item>
+        <el-form-item label="患者" required>
+          <el-select
+            v-model="draft.patientId"
+            filterable
+            allow-create
+            default-first-option
+            placeholder="从今日候诊队列选择患者（急诊可录入编号）"
+            style="width: 100%"
+            @change="onPatientSelect"
+          >
+            <el-option v-for="item in queuePatientOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="来源">
           <el-select v-model="draft.sourceType">
             <el-option label="门诊" value="OUTPATIENT" />
@@ -675,7 +770,7 @@ async function cancel(row: AdmissionApplication) {
           </el-select>
         </el-form-item>
         <el-form-item v-if="draft.sourceType === 'OUTPATIENT'" label="门诊挂号单号（自动带入）">
-          <el-input v-model="draft.sourceRegistrationId" placeholder="门诊挂号单号" />
+          <el-input v-model="draft.sourceRegistrationId" placeholder="选择患者后自动带入" disabled />
         </el-form-item>
         <template v-else>
           <el-form-item label="绿通"><el-switch v-model="draft.greenChannel" /></el-form-item>
@@ -683,12 +778,18 @@ async function cancel(row: AdmissionApplication) {
         </template>
         <el-form-item label="拟收治科室" required>
           <el-select v-model="draft.targetDepartmentId">
+            <el-option
+              v-if="draft.targetDepartmentId && !['1001', '1002', '1003'].includes(draft.targetDepartmentId)"
+              :label="draft.targetDepartmentId === draft.applicantDepartmentId ? '本科室' : '拟收治科室'"
+              :value="draft.targetDepartmentId"
+              disabled
+            />
             <el-option label="心内科" value="1001" />
             <el-option label="呼吸科" value="1002" />
             <el-option label="检验科" value="1003" />
           </el-select>
         </el-form-item>
-        <el-form-item label="申请科室（自动）"><el-input v-model="draft.applicantDepartmentId" disabled /></el-form-item>
+        <el-form-item label="申请科室（自动）"><el-input :model-value="departmentLabel(draft.applicantDepartmentId)" disabled /></el-form-item>
         <el-form-item label="入院理由" required class="full"><el-input v-model="draft.admissionReason" type="textarea" :rows="3" placeholder="症状、病程、为什么需要住院治疗" /></el-form-item>
         <el-form-item label="初步诊断"><el-input v-model="draft.preliminaryDiagnosisName" placeholder="如 社区获得性肺炎" /></el-form-item>
         <el-form-item label="医保类型">
@@ -720,16 +821,16 @@ async function cancel(row: AdmissionApplication) {
     <el-dialog v-model="acceptOpen" title="接收入院申请" width="780px" @closed="onAcceptDialogClosed">
       <div v-if="activeApplication" class="accept-body">
         <el-descriptions title="申请摘要" :column="2" border size="small">
-          <el-descriptions-item label="患者编号">{{ activeApplication.patientId }}</el-descriptions-item>
+          <el-descriptions-item label="患者">{{ nameWithId(activeApplication.patientName, activeApplication.patientId) }}</el-descriptions-item>
           <el-descriptions-item label="申请号">{{ activeApplication.applyNo }}</el-descriptions-item>
           <el-descriptions-item label="初步诊断">{{ activeApplication.preliminaryDiagnosisName || '—' }}</el-descriptions-item>
           <el-descriptions-item label="严重度">{{ severityText(activeApplication.severity) }}</el-descriptions-item>
           <el-descriptions-item label="医保类型">{{ insuranceText(activeApplication.insuranceType) }}</el-descriptions-item>
           <el-descriptions-item label="优先级">{{ priorityText(activeApplication.priority) }}</el-descriptions-item>
-          <el-descriptions-item label="护理级别">{{ activeApplication.expectedCareLevelId || '未指定' }}</el-descriptions-item>
+          <el-descriptions-item label="护理级别">{{ activeApplication.expectedCareLevelId ? nameWithId(activeApplication.expectedCareLevelName, activeApplication.expectedCareLevelId, '名称未记录') : '未指定' }}</el-descriptions-item>
           <el-descriptions-item label="隔离要求">{{ isolationText(activeApplication) }}</el-descriptions-item>
-          <el-descriptions-item label="房型偏好">{{ activeApplication.preferredRoomTypeId || '未指定' }}</el-descriptions-item>
-          <el-descriptions-item label="拟收治科室">{{ activeApplication.targetDepartmentId }}</el-descriptions-item>
+          <el-descriptions-item label="房型偏好">{{ activeApplication.preferredRoomTypeId ? nameWithId(activeApplication.preferredRoomTypeName, activeApplication.preferredRoomTypeId, '名称未记录') : '未指定' }}</el-descriptions-item>
+          <el-descriptions-item label="拟收治科室">{{ nameWithId(activeApplication.targetDepartmentName, activeApplication.targetDepartmentId, '名称未记录') }}</el-descriptions-item>
           <el-descriptions-item label="入院理由" :span="2">{{ activeApplication.admissionReason || '—' }}</el-descriptions-item>
         </el-descriptions>
 
@@ -749,11 +850,11 @@ async function cancel(row: AdmissionApplication) {
             type="error"
             show-icon
             :closable="false"
-            :title="`推荐加载失败：${recommendationError}`"
+            :title="duplicateAdmissionError || `推荐加载失败：${recommendationError}`"
           >
             <template #default>
               <el-button size="small" :loading="recommendationLoading" @click="refreshRecommendations">重试</el-button>
-              <span v-if="isHeadNurse" class="hint"> 也可使用下方“仅接收，稍后分床”继续。</span>
+              <span v-if="isHeadNurse && !duplicateAdmissionError" class="hint"> 也可使用下方“仅接收，稍后分床”继续。</span>
             </template>
           </el-alert>
         </div>
@@ -774,7 +875,7 @@ async function cancel(row: AdmissionApplication) {
             >
               <span class="candidate-rank">#{{ bed.rank }}</span>
               <span class="candidate-main">
-                <strong>病区 {{ bed.wardId }} · {{ bed.roomNo }} 房 · {{ bed.bedCode }} 床</strong>
+                <strong>{{ bed.wardName || '病区名称未记录' }} · {{ bed.roomNo }} 房 · {{ bed.bedCode }} 床</strong>
                 <span class="candidate-meta">
                   {{ bed.roomType ? labelOf(bed.roomType) : '标准房型' }} · 预估日费 {{ bed.estimatedDailyFee != null ? `¥${Number(bed.estimatedDailyFee).toFixed(2)}` : '—' }} · 评分 {{ bed.score }}
                 </span>
@@ -851,8 +952,15 @@ async function cancel(row: AdmissionApplication) {
 
         <div class="accept-manual">
           <div>
-            <label class="hint">拟收治病区（可选，数字编号）</label>
-            <el-input v-model="targetWardId" placeholder="无床位时可稍后分床" />
+            <label class="hint">拟收治病区（可选）</label>
+            <el-select v-model="targetWardId" clearable filterable placeholder="无床位时可稍后分床" style="width: 100%">
+              <el-option
+                v-for="ward in wardOptions"
+                :key="ward.wardId"
+                :label="`${ward.wardName}（${ward.wardCode}）`"
+                :value="String(ward.wardId)"
+              />
+            </el-select>
           </div>
           <div>
             <label class="hint">接收备注</label>
@@ -866,7 +974,7 @@ async function cancel(row: AdmissionApplication) {
         <el-button
           v-if="isHeadNurse"
           :loading="admissions.saving.value"
-          :disabled="admissions.saving.value || recommendationLoading || !activeApplication"
+          :disabled="admissions.saving.value || recommendationLoading || !activeApplication || Boolean(duplicateAdmissionError)"
           @click="confirmAccept(true)"
         >仅接收，稍后分床</el-button>
         <el-button
@@ -885,7 +993,7 @@ async function cancel(row: AdmissionApplication) {
           <span class="result-summary__value calm-mono">{{ accepted?.inpatientNo }}</span>
         </div>
         <div v-if="accepted?.bedLabel" class="result-summary__row">
-          <span class="result-summary__label">已预留床位</span>
+          <span class="result-summary__label">已预约床位</span>
           <span class="result-summary__value">{{ accepted.bedLabel }}</span>
         </div>
         <div v-if="accepted?.doctorLabel" class="result-summary__row">
@@ -944,6 +1052,11 @@ async function cancel(row: AdmissionApplication) {
 
 .admission__queue :deep(.el-table) {
   border-radius: 0;
+}
+
+.admission__pagination {
+  justify-content: flex-end;
+  padding: 12px 4px 4px;
 }
 
 .toolbar {
@@ -1014,6 +1127,11 @@ async function cancel(row: AdmissionApplication) {
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--surface);
+}
+
+.cell-stack {
+  display: grid;
+  gap: 2px;
 }
 
 .scope-hint {

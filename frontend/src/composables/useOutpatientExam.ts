@@ -47,6 +47,7 @@ export function useOutpatientExam() {
   const cancelBag: WriteKeyBag = emptyWriteKey()
   const checkInBag: WriteKeyBag = emptyWriteKey()
   let activeOrderId = ''
+  let activeRegistrationId = ''
   let writeSeq = 0
 
   if (getCurrentInstance()) {
@@ -67,6 +68,7 @@ export function useOutpatientExam() {
     nextAsyncToken(scope)
     nextAsyncToken(refreshScope)
     activeOrderId = ''
+    activeRegistrationId = ''
     currentOrder.value = null
     ordersHistory.value = []
     lastCheckIn.value = null
@@ -86,6 +88,13 @@ export function useOutpatientExam() {
   }
 
   function rememberOrder(view: ExamOrderView) {
+    // 手工按单号加载了其他挂号的检查单时，列表切换到该挂号，避免跨患者混列。
+    if (view.registrationId && activeRegistrationId && view.registrationId !== activeRegistrationId) {
+      activeRegistrationId = view.registrationId
+      ordersHistory.value = [view]
+      return
+    }
+    if (view.registrationId) activeRegistrationId = view.registrationId
     const index = ordersHistory.value.findIndex((item) => item.examOrderId === view.examOrderId)
     if (index >= 0) {
       ordersHistory.value = ordersHistory.value.map((item, idx) => idx === index ? view : item)
@@ -137,6 +146,7 @@ export function useOutpatientExam() {
     body: ExamOrderCreateRequest,
   ): Promise<ExamOrderView> {
     const regId = registrationId.trim()
+    activeRegistrationId = regId
     const writeId = ++writeSeq
     const token = nextAsyncToken(scope)
     const key = stableWriteKey(createBag, { action: 'createOrder', registrationId: regId, body })
@@ -215,6 +225,56 @@ export function useOutpatientExam() {
     } finally {
       if (writeId === writeSeq) {
         submitting.value = false
+      }
+    }
+  }
+
+  /**
+   * 按挂号从后端恢复检查单列表（刷新/重登/切换患者后）：列表与当前单都以服务端为准，
+   * 自动选中最新一张未撤销单，使缴费核验/分项签到入口立即可用。
+   */
+  async function loadByRegistration(registrationId: string): Promise<ExamOrderView[] | null> {
+    const regId = registrationId.trim()
+    if (!regId) {
+      ordersHistory.value = []
+      currentOrder.value = null
+      activeOrderId = ''
+      activeRegistrationId = ''
+      return []
+    }
+    if (activeRegistrationId && activeRegistrationId !== regId) {
+      resetContext()
+    }
+    activeRegistrationId = regId
+    const token = nextAsyncToken(scope)
+    loading.value = true
+    errorMessage.value = ''
+    try {
+      const rows = await examApi.listExamOrdersByRegistration(regId)
+      if (!asyncScopeAllows(scope, token, activeRegistrationId === regId)) {
+        return null
+      }
+      const list = (Array.isArray(rows) ? rows : [])
+        .filter((row) => !row.registrationId || row.registrationId === regId)
+      ordersHistory.value = list
+      const keep = currentOrder.value
+        ? list.find((row) => row.examOrderId === currentOrder.value?.examOrderId)
+        : undefined
+      const selected = keep ?? list.find((row) => row.cancelState !== 'CANCELLED') ?? list[0] ?? null
+      currentOrder.value = selected
+      activeOrderId = selected?.examOrderId ?? ''
+      return list
+    } catch (error) {
+      if (asyncScopeAllows(scope, token, activeRegistrationId === regId)) {
+        ordersHistory.value = []
+        currentOrder.value = null
+        activeOrderId = ''
+        errorMessage.value = toErrorMessage(error, '检查单列表加载失败')
+      }
+      throw error
+    } finally {
+      if (asyncScopeAllows(scope, token, activeRegistrationId === regId)) {
+        loading.value = false
       }
     }
   }
@@ -356,6 +416,7 @@ export function useOutpatientExam() {
     submitOrder,
     syncPayment,
     loadOrder,
+    loadByRegistration,
     cancelOrder,
     checkInRequest,
     loadCatalog,

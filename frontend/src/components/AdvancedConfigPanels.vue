@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { fmtDateTime, labelOf } from '@/utils/labels'
 import { safeMessage } from '@/composables/clinicalAsync'
+import { DEPARTMENT_OPTIONS, NURSE_OPTIONS } from '@/utils/clinicalDictionaries'
 import {
   parseJsonObjectText,
   parseJsonScopeText,
@@ -15,6 +16,7 @@ import type {
 } from '@/api/advancedConfig'
 
 const props = defineProps<{ mode: 'floor' | 'zone' | 'rag' }>()
+
 
 const adv = useAdvancedConfig()
 
@@ -60,6 +62,11 @@ const docForm = reactive({
   fileId: '',
   chromaCollection: '',
   status: 'DRAFT',
+})
+// 适用科室多选 <-> 后端逗号分隔字符串
+const departmentScopeList = computed<string[]>({
+  get: () => docForm.departmentScope.split(',').map((item) => item.trim()).filter(Boolean),
+  set: (value) => { docForm.departmentScope = value.join(',') },
 })
 
 const skillDialogOpen = ref(false)
@@ -546,7 +553,7 @@ function prettyJson(value: unknown): string {
             <el-tag v-else type="info" size="small">需搭班</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="100" />
+        <el-table-column label="状态" width="100"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
         <el-table-column label="所辖病房" min-width="200">
           <template #default="{ row }">
             <el-tag
@@ -555,7 +562,7 @@ function prettyJson(value: unknown): string {
               size="small"
               style="margin: 2px 4px 2px 0"
             >
-              {{ room.roomNo }}（{{ room.roomId }}）
+              {{ room.roomNo ? `${room.roomNo} 房` : '病房' }}
             </el-tag>
             <span v-if="row.rooms.length === 0" class="adv-muted">未绑定病房</span>
           </template>
@@ -573,10 +580,10 @@ function prettyJson(value: unknown): string {
       <h3 class="adv-heading">RAG 知识文档</h3>
       <div class="adv-toolbar">
         <el-select v-model="docSourceTypeFilter" clearable placeholder="来源类型" style="width: 160px" @change="reloadRagDocs">
-          <el-option v-for="item in DOC_SOURCE_TYPES" :key="item" :label="item" :value="item" />
+          <el-option v-for="item in DOC_SOURCE_TYPES" :key="item" :label="labelOf(item)" :value="item" />
         </el-select>
         <el-select v-model="docStatusFilter" clearable placeholder="状态" style="width: 150px" @change="reloadRagDocs">
-          <el-option v-for="item in DOC_STATUSES" :key="item" :label="item" :value="item" />
+          <el-option v-for="item in DOC_STATUSES" :key="item" :label="labelOf(item)" :value="item" />
         </el-select>
         <el-button @click="reloadRagDocs">刷新</el-button>
         <el-button type="primary" @click="openDocCreate">新建文档</el-button>
@@ -594,7 +601,7 @@ function prettyJson(value: unknown): string {
             <span>{{ row.fileId ? '已关联文件' : '未关联' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="110" />
+        <el-table-column label="状态" width="110"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
         <el-table-column label="操作" width="90">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDocEdit(row)">编辑</el-button>
@@ -629,7 +636,7 @@ function prettyJson(value: unknown): string {
             <span>{{ row.minScore == null ? '—' : row.minScore }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="100" />
+        <el-table-column label="状态" width="100"><template #default="{ row }">{{ labelOf(row.status) }}</template></el-table-column>
         <el-table-column label="操作" width="90">
           <template #default="{ row }">
             <el-button link type="primary" @click="openSkillEdit(row)">编辑</el-button>
@@ -677,15 +684,17 @@ function prettyJson(value: unknown): string {
         <el-form-item label="分区名称" required>
           <el-input v-model="zoneForm.zoneName" placeholder="如 A 区" />
         </el-form-item>
-        <el-form-item label="责任护士 ID">
-          <el-input v-model="zoneForm.primaryNurseId" placeholder="可空；须为在岗住院护士" />
+        <el-form-item label="责任护士">
+          <el-select v-model="zoneForm.primaryNurseId" filterable allow-create default-first-option clearable placeholder="可空；选择在岗住院护士" style="width: 100%">
+            <el-option v-for="item in NURSE_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
         </el-form-item>
         <el-form-item label="允许高危患者独立主核">
           <el-switch v-model="zoneForm.allowSoloHighRisk" />
         </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="zoneForm.status">
-            <el-option v-for="item in ZONE_STATUSES" :key="item" :label="item" :value="item" />
+            <el-option v-for="item in ZONE_STATUSES" :key="item" :label="labelOf(item)" :value="item" />
           </el-select>
         </el-form-item>
         <el-form-item label="所辖病房 ID（英文逗号分隔）">
@@ -708,23 +717,31 @@ function prettyJson(value: unknown): string {
           <el-form-item label="标题" required><el-input v-model="docForm.docTitle" /></el-form-item>
           <el-form-item label="来源类型" required>
             <el-select v-model="docForm.sourceType">
-              <el-option v-for="item in DOC_SOURCE_TYPES" :key="item" :label="item" :value="item" />
+              <el-option v-for="item in DOC_SOURCE_TYPES" :key="item" :label="labelOf(item)" :value="item" />
             </el-select>
           </el-form-item>
           <el-form-item label="版本" required><el-input v-model="docForm.version" /></el-form-item>
           <el-form-item label="权威分值（0～1）" required>
             <el-input-number v-model="docForm.authorityScore" :min="0" :max="1" :step="0.05" :precision="3" />
           </el-form-item>
-          <el-form-item label="维护科室" required><el-input v-model="docForm.ownerDept" /></el-form-item>
+          <el-form-item label="维护科室" required>
+            <el-select v-model="docForm.ownerDept" filterable allow-create default-first-option placeholder="选择维护科室" style="width: 100%">
+              <el-option v-for="item in DEPARTMENT_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+          </el-form-item>
           <el-form-item label="受控文件 ID（仅填 fileId）">
             <el-input v-model="docForm.fileId" placeholder="正整数，可空" />
           </el-form-item>
           <el-form-item label="状态" required>
             <el-select v-model="docForm.status">
-              <el-option v-for="item in DOC_STATUSES" :key="item" :label="item" :value="item" />
+              <el-option v-for="item in DOC_STATUSES" :key="item" :label="labelOf(item)" :value="item" />
             </el-select>
           </el-form-item>
-          <el-form-item label="适用科室"><el-input v-model="docForm.departmentScope" /></el-form-item>
+          <el-form-item label="适用科室">
+            <el-select v-model="departmentScopeList" multiple filterable allow-create default-first-option placeholder="选择适用科室（可多选）" style="width: 100%">
+              <el-option v-for="item in DEPARTMENT_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+          </el-form-item>
           <el-form-item label="Chroma 集合"><el-input v-model="docForm.chromaCollection" /></el-form-item>
         </div>
         <el-form-item label="摘要" required>
@@ -759,7 +776,7 @@ function prettyJson(value: unknown): string {
           </el-form-item>
           <el-form-item label="状态" required>
             <el-select v-model="skillForm.status">
-              <el-option v-for="item in SKILL_STATUSES" :key="item" :label="item" :value="item" />
+              <el-option v-for="item in SKILL_STATUSES" :key="item" :label="labelOf(item)" :value="item" />
             </el-select>
           </el-form-item>
         </div>

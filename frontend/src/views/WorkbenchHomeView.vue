@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { fmtDateTime, labelOf } from '@/utils/labels'
+import { displayName, fmtDateTime, labelOf, nameWithId } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import { listCriticalValues } from '@/api/clinicalSafety'
 import type { CriticalValueAlert } from '@/api/clinicalSafety'
@@ -28,6 +28,8 @@ import {
   type EncounterFilterCriteria,
 } from '@/components/workbench/workbenchHelpers'
 import { emptyWriteKey, resetWriteKey, stableWriteKey } from '@/utils/stableWriteKey'
+import { DOCTOR_OPTIONS, SPECIALTY_OPTIONS } from '@/utils/clinicalDictionaries'
+import { fetchCareLevels, type CareLevel } from '@/api/config'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -90,6 +92,7 @@ const careLevelId = ref('')
 const transferBedId = ref('')
 const transferReason = ref('')
 const reissueReason = ref('')
+const careLevels = ref<CareLevel[]>([])
 const assignDoctorId = ref('')
 const assignRole = ref('ATTENDING')
 const specialtyCode = ref('')
@@ -136,6 +139,24 @@ const wardMap = computed(() => new Map<string, Ward>(
   (workbench.wards.value ?? []).map((ward) => [String(ward.wardId), ward]),
 ))
 
+// 医生选择器：推荐候选 + 已分派医生 + 医生字典并集，显示姓名职称、提交编号
+const doctorOptions = computed(() => {
+  const map = new Map<string, string>()
+  for (const item of DOCTOR_OPTIONS) map.set(item.value, item.label)
+  for (const item of workbench.doctorAssignments.value) {
+    if (item.doctorId) map.set(String(item.doctorId), item.doctorName || map.get(String(item.doctorId)) || '医生')
+  }
+  for (const item of workbench.recommendation.value?.candidates ?? []) {
+    map.set(String(item.doctorId), item.doctorName || map.get(String(item.doctorId)) || '医生')
+  }
+  return [...map.entries()].map(([value, label]) => ({ value, label }))
+})
+const availableBedOptions = computed(() => (workbench.wardBeds.value ?? [])
+  .filter((bed) => String(bed.status ?? '').toUpperCase() === 'AVAILABLE')
+  .map((bed) => ({
+    value: String(bed.bedId),
+    label: `${wardMap.value.get(String(bed.wardId))?.wardName ?? '病区'} · ${bed.roomNo || ''}房 ${bed.bedCode}床`,
+  })))
 const visibleWardBadges = computed(() => {
   const wards = workbench.wards.value ?? []
   if (!auth.wardIds || auth.wardIds.length === 0) {
@@ -391,6 +412,7 @@ async function refreshAll() {
 onMounted(() => { if (needsQcSignData.value) void ensureQcSignLoaded() })
 onMounted(() => {
   void refreshAll()
+  void fetchCareLevels().then((rows) => { careLevels.value = rows }).catch(() => { careLevels.value = [] })
 })
 onBeforeUnmount(() => {
   unmounted = true
@@ -516,7 +538,7 @@ async function assignDoctor() {
   if (!row) {
     return
   }
-  const doctorId = requireText(assignDoctorId.value, '医生编号', 32)
+  const doctorId = requireText(assignDoctorId.value, '医生', 32)
   const role = assignRole.value.trim()
   if (!doctorId) {
     return
@@ -762,7 +784,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                         class="admission-type-badge"
                       >{{ formatAdmissionType(row.admissionType) }}</span>
                     </span>
-                    <span class="cell-sub">患者编号 {{ row.patientId }}</span>
+                    <span class="cell-sub">{{ displayName(row.patientName) }} · 患者编号 {{ row.patientId }}</span>
                   </div>
                 </template>
               </el-table-column>
@@ -798,11 +820,11 @@ async function acceptDoctor(assignmentId: string, version?: number) {
                 </template>
               </el-table-column>
 
-              <el-table-column label="诊疗团队" width="150">
+              <el-table-column label="诊疗团队" min-width="190">
                 <template #default="{ row }">
-                  <div class="cell-stack">
-                    <span class="cell-sub">责任医生 {{ row.attendingDoctorId || '未分配' }}</span>
-                    <span class="cell-sub">住院医师 {{ row.residentDoctorId || '未分配' }}</span>
+                  <div class="cell-stack team-stack">
+                    <span class="cell-sub team-line">责任医生 {{ row.attendingDoctorId ? nameWithId(row.attendingDoctorName, row.attendingDoctorId) : '未分配' }}</span>
+                    <span class="cell-sub team-line">住院医师 {{ row.residentDoctorId ? nameWithId(row.residentDoctorName, row.residentDoctorId) : '未分配' }}</span>
                   </div>
                 </template>
               </el-table-column>
@@ -896,7 +918,7 @@ async function acceptDoctor(assignmentId: string, version?: number) {
             >{{ formatEncounterStatus(workbench.detail.value.status).label }}</el-tag>
           </div>
           <p class="detail-line">
-            患者编号 {{ workbench.detail.value.patientId }} ·
+            {{ displayName(workbench.detail.value.patientName) }} · 患者编号 {{ workbench.detail.value.patientId }} ·
             {{ detailBed?.bedLabel || '未分床' }}
             <template v-if="detailBed?.wardLabel"> · {{ detailBed.wardLabel }}</template>
             <template v-if="formatAdmissionType(workbench.detail.value.admissionType)">
@@ -997,9 +1019,15 @@ async function acceptDoctor(assignmentId: string, version?: number) {
             <div class="actions">
               <template v-if="canAdmit">
                 <h4>正式入院</h4>
-                <el-input v-model="attendingDoctorId" placeholder="责任医生" />
-                <el-input v-model="residentDoctorId" placeholder="住院医生" />
-                <el-input v-model="careLevelId" placeholder="护理级别" />
+                <el-select v-model="attendingDoctorId" filterable clearable placeholder="选择责任医生">
+                  <el-option v-for="item in doctorOptions" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
+                <el-select v-model="residentDoctorId" filterable clearable placeholder="选择住院医生">
+                  <el-option v-for="item in doctorOptions" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
+                <el-select v-model="careLevelId" filterable clearable placeholder="选择护理级别">
+                  <el-option v-for="item in careLevels" :key="item.careLevelId" :label="item.levelName" :value="String(item.careLevelId)" />
+                </el-select>
                 <el-button
                   type="primary"
                   :loading="workbench.saving.value"
@@ -1009,7 +1037,10 @@ async function acceptDoctor(assignmentId: string, version?: number) {
               </template>
               <template v-if="canTransferOrReissue">
                 <h4>转床与重发</h4>
-                <el-input v-model="transferBedId" placeholder="目标床位" />
+                <el-select v-model="transferBedId" filterable placeholder="选择目标空床">
+                  <el-option v-for="item in availableBedOptions" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
+                <p v-if="availableBedOptions.length === 0" class="hint">当前可见病区暂无空床</p>
                 <el-input v-model="transferReason" placeholder="转床原因" />
                 <el-button
                   :loading="workbench.saving.value"
@@ -1025,14 +1056,18 @@ async function acceptDoctor(assignmentId: string, version?: number) {
               </template>
               <template v-if="canRecommendDoctor || canAssignDoctor">
                 <h4>医生团队</h4>
-                <el-input v-model="assignDoctorId" placeholder="医生编号" />
+                <el-select v-model="assignDoctorId" filterable placeholder="选择医生（可先推荐）">
+                  <el-option v-for="item in doctorOptions" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
                 <el-select v-model="assignRole">
                   <el-option label="责任医生" value="ATTENDING" />
                   <el-option label="住院医生" value="RESIDENT" />
                 </el-select>
               </template>
               <template v-if="canRecommendDoctor">
-                <el-input v-model="specialtyCode" placeholder="专科编码，可空" />
+                <el-select v-model="specialtyCode" filterable clearable placeholder="专科（可空）">
+                  <el-option v-for="item in SPECIALTY_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
                 <el-switch v-model="includeWorkload" active-text="纳入在管负荷" />
                 <el-button
                   :loading="workbench.saving.value"
@@ -1324,6 +1359,14 @@ async function acceptDoctor(assignmentId: string, version?: number) {
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 10px;
+}
+
+.team-line {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 
 .cell-sub {

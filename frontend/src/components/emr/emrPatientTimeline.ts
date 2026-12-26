@@ -1,4 +1,4 @@
-import type { EmrPatientBox, EmrTimelineItem } from '../../api/emr'
+import type { EmrPatientBox, EmrRecord, EmrTimelineItem } from '../../api/emr'
 
 export type EmrBookPageKind = 'PROFILE' | 'RECORD'
 
@@ -9,6 +9,7 @@ export interface EmrBookPage {
   title: string
   recordId: string | null
   item: EmrTimelineItem | null
+  dateLabel: string
 }
 
 export function allergyStatusLabel(status: string | null | undefined): string {
@@ -50,23 +51,86 @@ function timestamp(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed
 }
 
-export function sortEmrTimelineItems(items: EmrTimelineItem[]): EmrTimelineItem[] {
-  return [...items].sort((left, right) => {
-    const leftDate = (left.record.recordDate ?? '').trim()
-    const rightDate = (right.record.recordDate ?? '').trim()
-    if (leftDate !== rightDate) {
-      if (!leftDate) return 1
-      if (!rightDate) return -1
-      const diff = timestamp(rightDate) - timestamp(leftDate)
-      if (diff !== 0 && !Number.isNaN(diff)) return diff
-      return rightDate.localeCompare(leftDate)
-    }
-    const leftCreated = left.record.createdAt ?? ''
-    const rightCreated = right.record.createdAt ?? ''
-    const diff = timestamp(rightCreated) - timestamp(leftCreated)
+/** 同日临床发生顺序权重：越大发生越晚，病历书中越靠左（与后端 clinicalOrderWeight 一致）。 */
+export function clinicalOrderWeight(recordType: string | null | undefined): number {
+  switch ((recordType ?? '').trim().toUpperCase()) {
+    case 'DISCHARGE':
+    case 'SUMMARY':
+      return 70
+    case 'RESCUE':
+      return 60
+    case 'DAILY_COURSE':
+    case 'WARD_ROUND':
+      return 50
+    case 'FIRST_COURSE':
+      return 40
+    case 'ADMISSION':
+      return 30
+    case 'OUTPATIENT_FOLLOWUP':
+      return 20
+    case 'OUTPATIENT_INITIAL':
+      return 10
+    default:
+      return 0
+  }
+}
+
+/** 病历统一排序键（病历书/病历列表/问诊历史共用，与后端 EmrRecordOrdering 同序）。 */
+export interface EmrRecordOrderKey {
+  recordId?: string | null
+  recordType?: string | null
+  recordDate?: string | null
+  recordSeq?: number | null
+  createdAt?: string | null
+}
+
+/**
+ * 病历统一比较器：recordDate 降序（无日期沉底）→ 同日临床权重降序
+ * （出院最晚靠前、入院最早靠后）→ recordSeq 降序 → createdAt 降序 → 编号降序。
+ * 补记旧病历创建时间新也不得跳到最前。
+ */
+export function compareEmrRecordOrder(left: EmrRecordOrderKey, right: EmrRecordOrderKey): number {
+  const leftDate = (left.recordDate ?? '').trim()
+  const rightDate = (right.recordDate ?? '').trim()
+  if (leftDate !== rightDate) {
+    if (!leftDate) return 1
+    if (!rightDate) return -1
+    const diff = timestamp(rightDate) - timestamp(leftDate)
     if (diff !== 0 && !Number.isNaN(diff)) return diff
-    return rightCreated.localeCompare(leftCreated)
-  })
+    return rightDate.localeCompare(leftDate)
+  }
+  const weightDiff = clinicalOrderWeight(right.recordType) - clinicalOrderWeight(left.recordType)
+  if (weightDiff !== 0) return weightDiff
+  const seqDiff = (right.recordSeq ?? 0) - (left.recordSeq ?? 0)
+  if (seqDiff !== 0) return seqDiff
+  const leftCreated = left.createdAt ?? ''
+  const rightCreated = right.createdAt ?? ''
+  const diff = timestamp(rightCreated) - timestamp(leftCreated)
+  if (diff !== 0 && !Number.isNaN(diff)) return diff
+  const createdDiff = rightCreated.localeCompare(leftCreated)
+  if (createdDiff !== 0) return createdDiff
+  const leftId = Number(left.recordId)
+  const rightId = Number(right.recordId)
+  if (Number.isFinite(leftId) && Number.isFinite(rightId) && leftId !== rightId) {
+    return rightId - leftId
+  }
+  return String(right.recordId ?? '').localeCompare(String(left.recordId ?? ''))
+}
+
+export function sortEmrTimelineItems(items: EmrTimelineItem[]): EmrTimelineItem[] {
+  return [...items].sort((left, right) => compareEmrRecordOrder(left.record, right.record))
+}
+
+/** 病历列表（编辑器等）与病历书同序；后端已排序，前端再排一次防接口顺序漂移。 */
+export function sortEmrRecords(records: readonly EmrRecord[]): EmrRecord[] {
+  return [...records].sort(compareEmrRecordOrder)
+}
+
+/** 目录页签日期前缀 MM-DD；无日期返回空串。 */
+export function emrRecordDateLabel(recordDate: string | null | undefined): string {
+  const value = (recordDate ?? '').trim()
+  const match = /^\d{4}-(\d{2})-(\d{2})/.exec(value)
+  return match ? `${match[1]}-${match[2]}` : ''
 }
 
 export function buildEmrBookPages(
@@ -84,6 +148,7 @@ export function buildEmrBookPages(
     title: '患者档案与过敏史',
     recordId: null,
     item: null,
+    dateLabel: '',
   }]
   sorted.forEach((item, position) => {
     pages.push({
@@ -93,6 +158,7 @@ export function buildEmrBookPages(
       title: item.record.title || '未命名病历',
       recordId: item.record.recordId,
       item,
+      dateLabel: emrRecordDateLabel(item.record.recordDate),
     })
   })
   return pages

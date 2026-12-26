@@ -1,5 +1,6 @@
 package com.carelink.inpatient.contract;
 
+import com.carelink.inpatient.infrastructure.config.DemoSeedNumbers;
 import com.carelink.inpatient.application.ai.AiToolService;
 import com.carelink.inpatient.application.ai.AssistantChatService;
 import com.carelink.inpatient.application.ai.RagKnowledgeService;
@@ -108,7 +109,7 @@ class AssistantHardeningContractTest {
                         .header("Authorization", token)
                         .header(TraceContext.HEADER_REQUEST_ID, traceId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"message\":\"请问患者张心远在501-01床住院号IP-DEMO-001电话13812345678的过敏交叉注意事项\"}"))
+                        .content("{\"message\":\"请问患者张心远在501-01床住院号" + DemoSeedNumbers.inpatientNo(1) + "电话13812345678的过敏交叉注意事项\"}"))
                 .andExpect(status().isOk());
 
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
@@ -120,8 +121,8 @@ class AssistantHardeningContractTest {
                     ? row.get("REQUEST_ARGS_JSON") : row.get("request_args_json"));
             String respJson = String.valueOf(row.get("RESPONSE_SUMMARY_JSON") != null
                     ? row.get("RESPONSE_SUMMARY_JSON") : row.get("response_summary_json"));
-            assertThat(reqJson).doesNotContain("张心远", "501-01", "IP-DEMO-001", "13812345678");
-            assertThat(respJson).doesNotContain("张心远", "501-01", "IP-DEMO-001", "13812345678");
+            assertThat(reqJson).doesNotContain("张心远", "501-01", DemoSeedNumbers.inpatientNo(1), "13812345678");
+            assertThat(respJson).doesNotContain("张心远", "501-01", DemoSeedNumbers.inpatientNo(1), "13812345678");
         }
     }
 

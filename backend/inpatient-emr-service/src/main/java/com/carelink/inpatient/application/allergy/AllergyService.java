@@ -558,6 +558,20 @@ public class AllergyService {
         );
     }
 
+    /** 审计操作人姓名：按 userId 查账号真实姓名，查不到返回 null 由前端兜底，绝不回显编号。 */
+    private String actorName(Long actorUserId) {
+        if (actorUserId == null) {
+            return null;
+        }
+        try {
+            StaffPort.UserBrief user = staffPort.getUser(Long.toString(actorUserId));
+            String name = user == null ? null : user.realName();
+            return name == null || name.isBlank() ? null : name.trim();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     private AllergyEventView toEventView(AllergyEventEntity row) {
         JsonNode snapshot = ConfigJson.read(objectMapper, row.getSnapshot());
         return new AllergyEventView(
@@ -567,6 +581,7 @@ public class AllergyService {
                 row.getProfileVersion() == null ? 0 : row.getProfileVersion(),
                 row.getAction(),
                 idText(row.getActorUserId()),
+                actorName(row.getActorUserId()),
                 row.getReason(),
                 snapshot,
                 toOffset(row.getCreatedAt())

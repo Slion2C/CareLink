@@ -28,11 +28,11 @@ const NOW = Date.parse('2026-12-23T08:00:00Z')
 function rowOf(overrides: Partial<QcRow> = {}): QcRow {
   return {
     encounterId: 'E1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     patientId: '10001',
     wardId: 'W001',
     recordId: 'R1',
-    recordNo: 'EMR-DEMO-001',
+    recordNo: 'EMR-20261223-1201',
     recordType: 'ADMISSION',
     title: '入院记录',
     status: 'SIGNED',
@@ -97,7 +97,7 @@ describe('QC gating workbench contract', () => {
 
     expect(qcGateStatus(archivedRow)).toBe('READY_FOR_REVIEW')
     expect(qcDueState(archivedRow, NOW)).toBe('ON_TIME')
-    expect(qcDueLabel(archivedRow, NOW)).toBe('剩余 12h')
+    expect(qcDueLabel(archivedRow, NOW)).toBe('已归档')
     expect(qcDefects(archivedRow, NOW)).toEqual([])
     expect(qcLevelOf(archivedRow, NOW)).toBe('OK')
 
@@ -180,7 +180,7 @@ describe('QC gating workbench contract', () => {
       onlyConflicts: false,
       level: 'OK',
       now: NOW,
-    }).map((row) => row.recordId)).toEqual(['R-ARCH', 'R-NODUE'])
+    }).map((row) => row.recordId)).toEqual(['R-NODUE', 'R-ARCH'])
 
     // 既有筛选（状态/关键词/仅未解冲突）不变
     expect(filterQcRows(rows, {
@@ -192,7 +192,7 @@ describe('QC gating workbench contract', () => {
       status: '',
       keyword: '入院',
       onlyConflicts: false,
-    }).map((row) => row.recordId)).toEqual(['R-RET', 'R-DRAFT', 'R-ARCH', 'R-NODUE'])
+    }).map((row) => row.recordId)).toEqual(['R-RET', 'R-DRAFT', 'R-NODUE', 'R-ARCH'])
     expect(filterQcRows(rows, {
       status: '',
       keyword: '',

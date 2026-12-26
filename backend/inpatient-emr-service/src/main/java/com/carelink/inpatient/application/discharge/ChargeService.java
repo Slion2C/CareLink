@@ -156,10 +156,12 @@ public class ChargeService {
         }
         int safePage = Math.max(page, 1);
         int safeSize = size < 1 ? 50 : Math.min(size, 200);
+        // 费用按计费日期降序（最新在前）：分页第一页即最新费用，
+        // 不再升序截断把 >200 条时的最新费用挡在第一页之外。
         LambdaQueryWrapper<InpatientChargeItemEntity> query = new LambdaQueryWrapper<InpatientChargeItemEntity>()
                 .eq(InpatientChargeItemEntity::getEncounterId, encounter.getId())
-                .orderByAsc(InpatientChargeItemEntity::getChargeDate)
-                .orderByAsc(InpatientChargeItemEntity::getId);
+                .orderByDesc(InpatientChargeItemEntity::getChargeDate)
+                .orderByDesc(InpatientChargeItemEntity::getId);
         if (status != null && !status.isBlank()) {
             query.eq(InpatientChargeItemEntity::getStatus, status.trim());
         }

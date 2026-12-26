@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { fmtDateTime, labelOf, sanitizeDisplayText } from '@/utils/labels'
-import dayjs from 'dayjs'
+import { fmtDateTime, labelOf, sanitizeDisplayText, shiftLabel, todayInShanghai } from '@/utils/labels'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
 import {
@@ -25,7 +24,7 @@ const activeTab = ref('critical')
 const selectedWardId = ref('')
 const criticalFilter = ref({ status: '', sourceType: '' })
 const shiftCode = ref('DAY')
-const handoverDate = ref(dayjs().format('YYYY-MM-DD'))
+const handoverDate = ref(todayInShanghai())
 const ackDialogOpen = ref(false)
 const ackTarget = ref<CriticalValueAlert | null>(null)
 const actionNote = ref('')
@@ -237,12 +236,7 @@ function statusTagType(status: string): 'danger' | 'warning' | 'success' | 'info
   return 'info'
 }
 
-function shiftLabel(code: string): string {
-  if (code === 'DAY') return '白班'
-  if (code === 'EVENING') return '小夜班'
-  if (code === 'NIGHT') return '大夜班'
-  return labelOf(code)
-}
+// 班次文案全站统一走 shiftLabel（白班/小夜班/大夜班）
 </script>
 
 <template>

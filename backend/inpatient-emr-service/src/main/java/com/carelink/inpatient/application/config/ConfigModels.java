@@ -177,8 +177,18 @@ public final class ConfigModels {
             String location,
             String genderPolicy,
             boolean isolationSupported,
-            String status
+            String status,
+            // 展示名称（沈组本地增量字段，查不到为 null，前端以编号副行兜底）
+            String departmentName
     ) {
+        /** 兼容旧构造：无科室名称。 */
+        public WardView(
+                String wardId, String wardCode, String wardName, String departmentId,
+                String location, String genderPolicy, boolean isolationSupported, String status
+        ) {
+            this(wardId, wardCode, wardName, departmentId, location, genderPolicy,
+                    isolationSupported, status, null);
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

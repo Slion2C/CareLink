@@ -148,7 +148,7 @@ class AdmissionWriteAtomicityTest {
                 .andExpect(jsonPath("$.data.status", is("CANCELLED")))
                 .andExpect(jsonPath("$.data.rejectedAt").doesNotExist())
                 .andExpect(jsonPath("$.data.rejectReason").doesNotExist())
-                .andExpect(jsonPath("$.data.cancelledAt").doesNotExist())
+                .andExpect(jsonPath("$.data.cancelledAt").isNotEmpty())
                 .andExpect(jsonPath("$.data.cancelReason", is("患者临时放弃住院")));
         assertThat(statusOf(cancelledId)).isEqualTo("CANCELLED");
         assertThat(jdbcTemplate.queryForObject(
@@ -182,7 +182,8 @@ class AdmissionWriteAtomicityTest {
         String nurse = token("2010", RoleCode.HEAD_NURSE);
         long firstId = createAndSubmit(doctor, "idem-t2a2-own-a-draft", "idem-t2a2-own-a-sub");
         long firstEncounter = accept(nurse, firstId, "idem-t2a2-own-a-acc");
-        long secondId = createAndSubmit(doctor, "idem-t2a2-own-b-draft", "idem-t2a2-own-b-sub");
+        // 两条预住院记录须属不同患者（同患者重复收住院已被拦截）
+        long secondId = createAndSubmit(doctor, "idem-t2a2-own-b-draft", "idem-t2a2-own-b-sub", "10005");
         long secondEncounter = accept(nurse, secondId, "idem-t2a2-own-b-acc");
         jdbcTemplate.update(
                 "UPDATE inpatient_application SET current_encounter_id = ? WHERE id = ?",
@@ -260,16 +261,20 @@ class AdmissionWriteAtomicityTest {
     }
 
     private long createAndSubmit(String doctor, String createKey, String submitKey) throws Exception {
+        return createAndSubmit(doctor, createKey, submitKey, "10002");
+    }
+
+    private long createAndSubmit(String doctor, String createKey, String submitKey, String patientId) throws Exception {
         String body = """
                 {
-                  "patientId": "10002",
+                  "patientId": "%s",
                   "sourceType": "EMERGENCY",
                   "targetDepartmentId": "1001",
                   "applicantDepartmentId": "1001",
                   "admissionReason": "T2A-ATOMIC 急诊收治原子性",
                   "severity": "SERIOUS"
                 }
-                """;
+                """.formatted(patientId);
         MvcResult created = mockMvc.perform(post("/api/inpatient/v1/admission-applications")
                         .header("Authorization", doctor)
                         .header("Idempotency-Key", createKey)

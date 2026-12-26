@@ -57,6 +57,8 @@ export interface ExamOrderView {
   adviceStatus: string
   cancelState: string
   version: number
+  createdAt?: string | null
+  updatedAt?: string | null
   items: ExamRequestView[]
 }
 
@@ -131,6 +133,11 @@ export function syncExamPayment(
 
 export function getExamOrder(examOrderId: string): Promise<ExamOrderView> {
   return apiGet<ExamOrderView>(`/exam-orders/${examOrderId}`)
+}
+
+/** 按挂号恢复检查单列表（刷新/重登后恢复展示，含缴费状态）。 */
+export function listExamOrdersByRegistration(registrationId: string): Promise<ExamOrderView[]> {
+  return apiGet<ExamOrderView[]>(`/outpatient-visits/${registrationId}/exam-orders`)
 }
 
 export function cancelExamOrder(

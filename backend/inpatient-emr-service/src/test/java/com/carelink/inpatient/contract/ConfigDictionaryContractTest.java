@@ -308,10 +308,22 @@ class ConfigDictionaryContractTest {
                 .andExpect(jsonPath("$.data.items", hasSize(1)))
                 .andExpect(jsonPath("$.data.items[0].title", is("氧饱和度监测")));
 
-        mockMvc.perform(get("/api/inpatient/v1/config/clinical-pathways")
+        MvcResult listed = mockMvc.perform(get("/api/inpatient/v1/config/clinical-pathways")
                         .param("diagnosisCode", "J18.9")
                         .header("Authorization", tokenFor("U-DOC", RoleCode.RESIDENT)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].items", hasSize(1)));
+                .andReturn();
+        // 同诊断的种子路径 CP_CAP（2 项）按 code 排序在 CP_CAP_T1B 之前，
+        // 不能用 data[0] 指代本测试更新后的路径，须按 code 定位。
+        JsonNode updated = null;
+        for (JsonNode pathway : objectMapper.readTree(listed.getResponse().getContentAsString()).path("data")) {
+            if ("CP_CAP_T1B".equals(pathway.path("code").asText())) {
+                updated = pathway;
+                break;
+            }
+        }
+        assertThat(updated).isNotNull();
+        assertThat(updated.path("items").size()).isEqualTo(1);
+        assertThat(updated.path("items").get(0).path("title").asText()).isEqualTo("氧饱和度监测");
     }
 }

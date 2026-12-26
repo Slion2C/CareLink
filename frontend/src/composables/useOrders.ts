@@ -9,6 +9,12 @@ import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '
 
 const CANCELLABLE = ['DRAFT', 'PENDING_VERIFY', 'RETURNED']
 
+// 后端单页上限 100；逐页拉全，避免超 50 条时最早的长期医嘱被静默截断。
+// 安全上限 20 页（2000 条）：后端已按待处理优先排序，即使触顶被截的也只是
+// 已完成/已停止/已取消等沉底医嘱，待校对不会被截；触顶时 ordersTruncated 置真供页面提示。
+export const ORDER_PAGE_SIZE = 100
+export const ORDER_MAX_PAGES = 20
+
 export type { Order, OrderCreateRequest, OrderExecutionPlan, Encounter }
 
 export type VerifyFailureKind = 'dependency' | 'conflict' | 'other'
@@ -45,6 +51,8 @@ export function useOrders() {
   const encounters = ref<Encounter[]>([])
   const selectedEncounterId = ref('')
   const orders = ref<Order[]>([])
+  const ordersTotal = ref(0)
+  const ordersTruncated = ref(false)
   const detail = ref<Order | null>(null)
   const previewPlans = ref<OrderExecutionPlan[]>([])
   const statusFilter = ref('')
@@ -85,21 +93,36 @@ export function useOrders() {
     const encounterId = selectedEncounterId.value
     if (!encounterId) {
       orders.value = []
+      ordersTotal.value = 0
+      ordersTruncated.value = false
       return
     }
     loading.value = true
     errorMessage.value = ''
     lastErrorCode.value = null
     try {
-      const page = await orderApi.fetchOrders(encounterId, {
-        status: statusFilter.value || undefined,
-        orderType: typeFilter.value || undefined,
-        page: 1,
-        size: 50,
-      })
-      orders.value = page.items
+      const collected: Order[] = []
+      let total = 0
+      for (let pageNo = 1; pageNo <= ORDER_MAX_PAGES; pageNo += 1) {
+        const page = await orderApi.fetchOrders(encounterId, {
+          status: statusFilter.value || undefined,
+          orderType: typeFilter.value || undefined,
+          page: pageNo,
+          size: ORDER_PAGE_SIZE,
+        })
+        total = page.total ?? collected.length + (page.items?.length ?? 0)
+        collected.push(...(page.items ?? []))
+        if (collected.length >= total || !(page.items?.length)) {
+          break
+        }
+      }
+      orders.value = collected
+      ordersTotal.value = total
+      ordersTruncated.value = collected.length < total
     } catch (error) {
       orders.value = []
+      ordersTotal.value = 0
+      ordersTruncated.value = false
       remember(error)
       throw error
     } finally {
@@ -226,6 +249,8 @@ export function useOrders() {
     encounters,
     selectedEncounterId,
     orders,
+    ordersTotal,
+    ordersTruncated,
     detail,
     previewPlans,
     statusFilter,

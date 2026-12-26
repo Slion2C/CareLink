@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { labelOf } from '@/utils/labels'
+import { emrSectionLabel, fmtDateTime, labelOf, todayInShanghai } from '@/utils/labels'
 import AppShell from '@/components/AppShell.vue'
 import AiAssistantDrawer from '@/components/AiAssistantDrawer.vue'
 import EmrRecordBook from '@/components/emr/EmrRecordBook.vue'
@@ -25,6 +25,7 @@ import { useAllergy } from '@/composables/useAllergy'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useAiAssistantStore } from '@/stores/aiAssistant'
 import { useAuthStore } from '@/stores/auth'
+import { loadQueuePatientOptions, type QueuePatientOption } from '@/composables/useOutpatientCall'
 
 const { canEditEmr, canUseAiAssistant } = useRolePermissions()
 const { canSignInpatientEmr, canReviewAllergy } = useRolePermissions()
@@ -67,7 +68,7 @@ const bookRef = ref<InstanceType<typeof EmrRecordBook> | null>(null)
 const assistant = useAiAssistantStore()
 const templateId = ref('')
 const title = ref('')
-const recordDate = ref(new Date().toISOString().slice(0, 10))
+const recordDate = ref(todayInShanghai())
 const patientId = ref('')
 const archiveOpen = ref(false)
 const createDialogOpen = ref(false)
@@ -266,6 +267,16 @@ function createPatientLabel(box: EmrPatientBox): string {
   return `${name} · ${box.inpatientNo} · ${diagnosis}`
 }
 
+// 门诊新建病历患者选择器：今日候诊队列（姓名+排队号），选中同步挂号单
+const queuePatientOptions = ref<QueuePatientOption[]>([])
+async function loadQueuePatients() {
+  queuePatientOptions.value = await loadQueuePatientOptions()
+}
+function onQueuePatientSelect(patient: string) {
+  const hit = queuePatientOptions.value.find((item) => item.value === patient)
+  if (hit) editor.store.registrationId = hit.registrationId
+}
+
 function openCreateDialog() {
   if (editor.store.category === 'INPATIENT') {
     // 患者选择范围与盒子一致：本人管辖 ∪ 本科室在院（后端新建时再做权限校验）
@@ -283,13 +294,14 @@ function openCreateDialog() {
     safeMessage('warning', '请先填写挂号单号')
     return
   }
-  if (!templateId.value) {
+  if (!visibleTemplates.value.some((item) => item.templateId === templateId.value)) {
     templateId.value = visibleTemplates.value[0]?.templateId ?? ''
   }
   title.value = ''
-  recordDate.value = new Date().toISOString().slice(0, 10)
+  recordDate.value = todayInShanghai()
   if (editor.store.category === 'OUTPATIENT') {
     patientId.value = timelineStation.selectedPatient.value?.patientId ?? patientId.value
+    void loadQueuePatients()
   }
   createDialogOpen.value = true
 }
@@ -301,7 +313,7 @@ async function createRecord() {
     return
   }
   if (editor.store.category === 'OUTPATIENT' && !patientId.value.trim()) {
-    safeMessage('warning', '门诊病历需要患者编号')
+    safeMessage('warning', '门诊病历需要选择患者')
     return
   }
   const previousRecordId = editor.store.current?.recordId ?? ''
@@ -687,7 +699,7 @@ async function createAllergyInline(payload: InlineAllergyDraft) {
             <div class="record-meta">
               <div>
                 <strong>{{ editor.store.current.title }}</strong>
-                <small>{{ editor.store.current.recordNo }} · {{ editor.store.current.emrCategory }}</small>
+                <small>{{ editor.store.current.recordNo }} · {{ emrCategoryLabel(editor.store.current.emrCategory) }}</small>
               </div>
               <el-tag :type="editor.store.current.status === 'SIGNED' ? 'success' : 'warning'">
                 {{ recordStatusLabel(editor.store.current.status) }}
@@ -730,7 +742,7 @@ async function createAllergyInline(payload: InlineAllergyDraft) {
             <el-tabs>
               <el-tab-pane label="版本与差异">
                 <el-timeline>
-                  <el-timeline-item v-for="item in editor.store.versions" :key="item.versionId" :timestamp="item.createdAt">
+                  <el-timeline-item v-for="item in editor.store.versions" :key="item.versionId" :timestamp="fmtDateTime(item.createdAt)">
                     v{{ item.versionNo }} {{ labelOf(item.versionStatus) }} {{ labelOf(item.source) }}
                   </el-timeline-item>
                 </el-timeline>
@@ -740,7 +752,7 @@ async function createAllergyInline(payload: InlineAllergyDraft) {
                   <el-button @click="editor.loadDiff(fromVersion, toVersion)">对比</el-button>
                 </div>
                 <el-table v-if="editor.store.diff" :data="editor.store.diff.changes">
-                  <el-table-column label="章节"><template #default="{ row }">{{ labelOf(row.sectionCode) }}</template></el-table-column>
+                  <el-table-column label="章节"><template #default="{ row }">{{ emrSectionLabel(row.sectionCode) }}</template></el-table-column>
                   <el-table-column label="字段"><template #default="{ row }">{{ labelOf(row.fieldCode) }}</template></el-table-column>
                   <el-table-column label="变更"><template #default="{ row }">{{ labelOf(row.changeType) }}</template></el-table-column>
                 </el-table>
@@ -748,7 +760,7 @@ async function createAllergyInline(payload: InlineAllergyDraft) {
               <el-tab-pane label="证据">
                 <el-alert v-if="degraded" type="warning" show-icon title="证据不足或已降级：缺少锁定的 ragDocVersion，或 支持状态为未命中/冲突。不能把缺失当成无异常。" />
                 <el-table :data="editor.store.evidence">
-                  <el-table-column label="章节"><template #default="{ row }">{{ labelOf(row.sectionCode) }}</template></el-table-column>
+                  <el-table-column label="章节"><template #default="{ row }">{{ emrSectionLabel(row.sectionCode) }}</template></el-table-column>
                   <el-table-column label="支持状态"><template #default="{ row }">{{ labelOf(row.supportStatus) }}</template></el-table-column>
                   <el-table-column label="锁定版本">
                     <template #default="{ row }">
@@ -761,7 +773,7 @@ async function createAllergyInline(payload: InlineAllergyDraft) {
               <el-tab-pane label="冲突">
                 <el-empty v-if="!editor.store.conflicts.length" description="暂无冲突" :image-size="56" />
                 <div v-for="item in editor.store.conflicts" :key="item.conflictId" class="conflict">
-                  <p>{{ item.sectionCode }}：{{ item.wrongText }}</p>
+                  <p>{{ emrSectionLabel(item.sectionCode) }}：{{ item.wrongText }}</p>
                   <p>依据 {{ item.actualFact }}，建议 {{ item.suggestedFix }}</p>
                   <el-button v-if="!item.resolved" @click="editor.resolveConflict(item.conflictId, true)">采纳建议并解决</el-button>
                   <el-tag v-else>已解决</el-tag>
@@ -782,6 +794,12 @@ async function createAllergyInline(payload: InlineAllergyDraft) {
             style="width: 100%"
           >
             <el-option
+              v-if="createEncounterId && !timelineStation.patients.value.some((box) => box.encounterId === createEncounterId)"
+              label="请选择患者"
+              :value="createEncounterId"
+              disabled
+            />
+            <el-option
               v-for="box in timelineStation.patients.value"
               :key="box.encounterId"
               :label="createPatientLabel(box)"
@@ -791,13 +809,24 @@ async function createAllergyInline(payload: InlineAllergyDraft) {
         </el-form-item>
         <el-form-item label="模板">
           <el-select v-model="templateId" placeholder="请选择模板">
+            <el-option v-if="templateId && !visibleTemplates.some((item) => item.templateId === templateId)" label="请选择模板" :value="templateId" disabled />
             <el-option v-for="item in visibleTemplates" :key="item.templateId" :label="item.name" :value="item.templateId" />
           </el-select>
         </el-form-item>
         <el-form-item label="标题"><el-input v-model="title" placeholder="病历标题" /></el-form-item>
         <el-form-item label="日期"><el-input v-model="recordDate" /></el-form-item>
         <el-form-item v-if="editor.store.category === 'OUTPATIENT'" label="患者">
-          <el-input v-model="patientId" placeholder="患者编号" />
+          <el-select
+            v-model="patientId"
+            filterable
+            allow-create
+            default-first-option
+            placeholder="从今日候诊队列选择患者"
+            style="width: 100%"
+            @change="onQueuePatientSelect"
+          >
+            <el-option v-for="item in queuePatientOptions" :key="item.registrationId" :label="item.label" :value="item.value" />
+          </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -807,8 +836,7 @@ async function createAllergyInline(payload: InlineAllergyDraft) {
     </el-dialog>
 
     <el-dialog v-model="archiveOpen" title="确认归档">
-      <p>确认令牌 {{ editor.confirmationId.value || '尚未获取' }}</p>
-      <p>工具调用 {{ editor.toolCallId.value || '尚未获取' }}</p>
+      <p>归档后病历将锁定为只读版本，请确认内容无误后选择归档格式。</p>
       <el-radio-group :model-value="editor.archiveType.value" @change="onArchiveType">
         <el-radio value="PDF">PDF</el-radio>
         <el-radio value="JSON">JSON</el-radio>

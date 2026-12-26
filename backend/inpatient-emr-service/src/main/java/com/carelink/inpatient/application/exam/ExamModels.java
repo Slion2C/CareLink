@@ -66,6 +66,8 @@ public final class ExamModels {
             String adviceStatus,
             String cancelState,
             Integer version,
+            OffsetDateTime createdAt,
+            OffsetDateTime updatedAt,
             List<ExamRequestView> items
     ) {
         public ExamOrderView {

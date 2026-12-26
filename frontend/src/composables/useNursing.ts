@@ -7,12 +7,15 @@ import type { Ward } from '../api/config'
 import type { ExecutionTask, NurseWorkload, TaskAssignRequest } from '../api/nursing'
 import type { RolePermissionFlags } from './useRolePermissions'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
+import { sortNursingTasks } from '../utils/listOrdering'
+import { SHIFT_LABELS } from '../utils/labels'
 
 const ASSIGNABLE = ['PENDING', 'ASSIGNED', 'DELAYED']
 const STARTABLE = ['PENDING', 'ASSIGNED', 'DELAYED']
 const OPENABLE = ['PENDING', 'ASSIGNED', 'IN_PROGRESS', 'DELAYED']
 
 export type { ExecutionTask, NurseWorkload, Ward }
+export { compareNursingTasks, nursingTaskOrderWeight, sortNursingTasks } from '../utils/listOrdering'
 
 export interface CompleteInput {
   status: string
@@ -61,10 +64,10 @@ export function nursingActionVisibility(flags: RolePermissionFlags, status: stri
 }
 
 export function nursingShiftLabel(shiftCode: string | null | undefined): string {
-  if (shiftCode === 'DAY') return '白班'
-  if (shiftCode === 'EVENING') return '小夜班'
-  if (shiftCode === 'NIGHT') return '大夜班'
-  return shiftCode && shiftCode.trim() ? shiftCode : '未分班'
+  if (!shiftCode || !shiftCode.trim()) return '未分班'
+  const code = shiftCode.trim()
+  // 标准班次统一文案；自定义班次编码原样保留（排班配置可自定义）
+  return SHIFT_LABELS[code] ?? code
 }
 
 export function workloadChartOption(rows: NurseWorkload[]) {
@@ -131,15 +134,28 @@ export function useNursing() {
     errorMessage.value = messageOf(error)
   }
 
-  function taskQuery() {
+  function taskQuery(page = 1) {
     return {
       date: filters.date || undefined,
       shiftCode: filters.shiftCode || undefined,
       status: filters.status || undefined,
       nurseId: filters.nurseId || undefined,
-      page: 1,
+      page,
       size: 50,
     }
+  }
+
+  // 分页拉全当日任务：后端已按状态权重（逾期→待执行→执行中→已完成沉底）排序，
+  // 前端再同步复排；不再只取第一页 50 条让已完成占满、待执行/逾期被挤出。
+  async function fetchAllTasks(wardId: string): Promise<ExecutionTask[]> {
+    const first = await nursingApi.fetchNursingTasks(wardId, taskQuery(1))
+    const items = [...(first.items ?? [])]
+    const pages = Math.max(1, Number(first.pages) || 1)
+    for (let page = 2; page <= pages; page++) {
+      const next = await nursingApi.fetchNursingTasks(wardId, taskQuery(page))
+      items.push(...(next.items ?? []))
+    }
+    return sortNursingTasks(items)
   }
 
   async function loadWards() {
@@ -169,13 +185,13 @@ export function useNursing() {
     lastErrorCode.value = null
     try {
       const [queue, stats] = await Promise.all([
-        nursingApi.fetchNursingTasks(wardId, taskQuery()),
+        fetchAllTasks(wardId),
         nursingApi.fetchWorkload(wardId, {
           date: filters.date || undefined,
           shiftCode: filters.shiftCode || undefined,
         }),
       ])
-      tasks.value = queue.items
+      tasks.value = queue
       workloads.value = stats
     } catch (error) {
       tasks.value = []

@@ -1,7 +1,6 @@
 package com.carelink.inpatient.application.nursing;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
 import com.carelink.inpatient.application.nursing.NursingModels.NurseWorkload;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
@@ -22,6 +21,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -82,14 +83,21 @@ public class NursingQueryService {
         assertWard(actor, ward);
         Long selfNurse = selfOnlyNurseId(actor);
         Long nurse = selfNurse != null ? selfNurse : NursingRules.optionalNurseFilter(nurseId);
-        Page<ExecutionTaskEntity> result = taskMapper.selectPage(new Page<>(pageNo, pageSize), taskQuery(
-                wardKey, day, shift, taskStatus, nurse));
+        // 后端排序为准：状态权重（逾期→待执行→执行中→已完成沉底）+ 计划时间升序，
+        // 再分页截取，保证第一页先看到待执行/逾期，已完成不占满首页。
+        List<ExecutionTaskEntity> matched = new ArrayList<>(
+                taskMapper.selectList(taskQuery(wardKey, day, shift, taskStatus, nurse)));
+        matched.sort(NursingRules.taskOrder(LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC)));
+        int from = (pageNo - 1) * pageSize;
+        List<ExecutionTaskEntity> pageRows = from >= matched.size()
+                ? List.of()
+                : matched.subList(from, Math.min(from + pageSize, matched.size()));
         Map<Long, String> names = new HashMap<>();
         List<ExecutionTask> items = new ArrayList<>();
-        for (ExecutionTaskEntity entity : result.getRecords()) {
+        for (ExecutionTaskEntity entity : pageRows) {
             items.add(NursingViews.task(entity, nurseName(entity.getAssignedNurseId(), names), objectMapper));
         }
-        return PageResult.of(items, pageNo, pageSize, result.getTotal());
+        return PageResult.of(items, pageNo, pageSize, matched.size());
     }
 
     public List<NurseWorkload> workload(String wardId, String date, String shiftCode) {

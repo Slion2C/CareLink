@@ -72,7 +72,7 @@ const SAMPLE_BEDS: BedResource[] = [
 const SAMPLE_ENCOUNTERS: Encounter[] = [
   {
     encounterId: '9001',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     applicationId: '101',
     patientId: '10001',
     status: 'IN_HOSPITAL',
@@ -90,7 +90,7 @@ const SAMPLE_ENCOUNTERS: Encounter[] = [
   },
   {
     encounterId: '9002',
-    inpatientNo: 'IP-DEMO-002',
+    inpatientNo: 'IP-20261224-1002',
     applicationId: '102',
     patientId: '10002',
     status: 'PRE_ADMISSION',
@@ -106,7 +106,7 @@ const SAMPLE_ENCOUNTERS: Encounter[] = [
   },
   {
     encounterId: '9003',
-    inpatientNo: 'IP-DEMO-003',
+    inpatientNo: 'IP-20261221-1003',
     applicationId: '103',
     patientId: '10003',
     status: 'IN_HOSPITAL',
@@ -169,10 +169,10 @@ describe('inpatient workbench redesign contract', () => {
     expect(filterEncounters(SAMPLE_ENCOUNTERS, { status: 'PRE_ADMISSION', keyword: '' }, bedMap, wardMap))
       .toHaveLength(1)
     expect(filterEncounters(SAMPLE_ENCOUNTERS, { status: 'ALL', keyword: '501-01' }, bedMap, wardMap)
-      .map((item) => item.inpatientNo)).toEqual(['IP-DEMO-001'])
+      .map((item) => item.inpatientNo)).toEqual(['IP-20261223-1001'])
     expect(filterEncounters(SAMPLE_ENCOUNTERS, { status: 'ALL', keyword: '冠状动脉' }, bedMap, wardMap)
       .map((item) => item.patientId)).toEqual(['10002'])
-    expect(filterEncounters(SAMPLE_ENCOUNTERS, { status: 'IN_HOSPITAL', keyword: 'ip-demo-003' }, bedMap, wardMap)
+    expect(filterEncounters(SAMPLE_ENCOUNTERS, { status: 'IN_HOSPITAL', keyword: 'ip-20261221-1003' }, bedMap, wardMap)
       .map((item) => item.encounterId)).toEqual(['9003'])
   })
 

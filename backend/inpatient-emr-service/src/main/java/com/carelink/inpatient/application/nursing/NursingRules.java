@@ -12,6 +12,8 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
+import java.util.Comparator;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -27,6 +29,8 @@ final class NursingRules {
     static final Set<String> SUBMITTABLE = Set.of("PENDING", "ASSIGNED", "IN_PROGRESS", "DELAYED");
     static final Set<String> COMPLETE_STATUSES = Set.of("COMPLETED", "PARTIAL", "PATIENT_REFUSED", "DELAYED");
     static final Set<String> TERMINAL_PLANS = Set.of("EXECUTED", "SKIPPED", "CANCELLED");
+    /** 仍可执行的护理任务状态（逾期判定范围，与前端紧急播报一致并含暂缓 DELAYED）。 */
+    static final Set<String> OPEN_TASK_STATUSES = Set.of("PENDING", "ASSIGNED", "DELAYED", "IN_PROGRESS");
     /** Phase 5：仅未提交费用可作废退费，已提交/已结算不自动退（ChargeVoidPolicy）。 */
     static final Set<String> REFUNDABLE = Set.of("UNBILLED");
 
@@ -113,6 +117,34 @@ final class NursingRules {
         if (task.getStatus() == null || !allowed.contains(task.getStatus())) {
             throw new DomainExceptions.StateConflictException(message);
         }
+    }
+
+    /**
+     * 护理任务列表状态权重：逾期（未完成且计划时间已过）→ 待执行 → 执行中 → 已完成/终态沉底。
+     * 已完成任务不得靠计划时间靠前占满第一页、把待执行/逾期挤出可见范围。
+     */
+    static int taskOrderWeight(String status, LocalDateTime plannedAt, LocalDateTime nowUtc) {
+        String normalized = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+        if (OPEN_TASK_STATUSES.contains(normalized)
+                && plannedAt != null && nowUtc != null && plannedAt.isBefore(nowUtc)) {
+            return 0;
+        }
+        return switch (normalized) {
+            case "PENDING", "ASSIGNED", "DELAYED" -> 1;
+            case "IN_PROGRESS" -> 2;
+            default -> 3;
+        };
+    }
+
+    /** 护理任务列表统一排序：状态权重升序 → 计划时间升序 → 编号升序。 */
+    static Comparator<ExecutionTaskEntity> taskOrder(LocalDateTime nowUtc) {
+        return Comparator
+                .comparingInt((ExecutionTaskEntity task) ->
+                        taskOrderWeight(task.getStatus(), task.getPlannedAt(), nowUtc))
+                .thenComparing(ExecutionTaskEntity::getPlannedAt,
+                        Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(ExecutionTaskEntity::getId,
+                        Comparator.nullsLast(Comparator.naturalOrder()));
     }
 
     static int page(int page) {

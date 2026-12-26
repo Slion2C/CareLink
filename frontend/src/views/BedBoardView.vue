@@ -28,7 +28,8 @@ import {
   transferEngineLabel,
   transferScopeLabel,
 } from '@/components/beds/transferRecommendation'
-import { fmtDateTime, labelOf } from '@/utils/labels'
+import { bedStatusLabel, displayName, fmtDateTime, labelOf, nameWithId } from '@/utils/labels'
+import { naturalCompare } from '@/utils/listOrdering'
 import { emptyWriteKey, resetWriteKey, stableWriteKey } from '@/utils/stableWriteKey'
 
 const route = useRoute()
@@ -71,13 +72,11 @@ const addBedCreateKey = reactive(emptyWriteKey())
 const addBedTransferKey = reactive(emptyWriteKey())
 
 const statusOptions = ['', 'AVAILABLE', 'RESERVED', 'OCCUPIED', 'CLEANING', 'MAINTENANCE']
-const STATUS_LABELS: Record<string, string> = {
-  AVAILABLE: '空床', RESERVED: '已预留', OCCUPIED: '占用中', CLEANING: '清洁中', MAINTENANCE: '维修中',
-}
+// 床位状态文案全站统一走 bedStatusLabel（空闲/已预约/已占用/清洁中/维护中）
 function bedPatient(bed: { currentEncounterId?: string | null }) {
   if (!bed.currentEncounterId) return ''
   const enc = board.encounters.value.find((e) => e.encounterId === bed.currentEncounterId)
-  return enc ? `患者 ${enc.patientId} · ${enc.admissionDiagnosisName || ''}` : ''
+  return enc ? `${displayName(enc.patientName)} · ${enc.admissionDiagnosisName || ''}` : ''
 }
 
 const filteredBeds = computed(() => {
@@ -91,6 +90,14 @@ const selectedWard = computed(
   () => board.wards.value.find((ward) => ward.wardId === board.selectedWardId.value) ?? null,
 )
 
+// 病房选择器：当前病区床位去重病房，显示房号、提交病房编号
+const roomOptions = computed(() => {
+  const map = new Map<string, string>()
+  for (const bed of board.beds.value) {
+    if (bed.roomId) map.set(String(bed.roomId), `${bed.roomNo || bed.roomId} 房`)
+  }
+  return [...map.entries()].map(([value, label]) => ({ value, label }))
+})
 const rooms = computed(() => {
   const groups = new Map<string, BedResource[]>()
   for (const bed of filteredBeds.value) {
@@ -99,7 +106,10 @@ const rooms = computed(() => {
     list.push(bed)
     groups.set(key, list)
   }
+  // 房号/床号自然序（2 房在 10 房前、2 床在 10 床前），不依赖后端返回序
   return [...groups.entries()]
+    .map(([roomNo, beds]) => [roomNo, [...beds].sort((a, b) => naturalCompare(a.bedCode, b.bedCode))] as const)
+    .sort((a, b) => naturalCompare(a[0], b[0]))
 })
 
 const cadBeds = computed<BedInfo[]>(() =>
@@ -117,7 +127,7 @@ const cadBeds = computed<BedInfo[]>(() =>
       dailyFee: bed.dailyFee ?? 0,
       status: (bed.status as BedInfo['status']) || 'AVAILABLE',
       lockVersion: 1,
-      patientName: enc ? `患者 ${enc.patientId}` : undefined,
+      patientName: enc ? displayName(enc.patientName) : undefined,
       admissionNo: enc?.inpatientNo,
     }
   }),
@@ -255,6 +265,10 @@ watch(() => route.query.encounterId, (value) => {
 })
 
 async function changeWard(wardId: string) {
+  // 切病区先清旧病区患者/床位选择，避免下拉选中态显示旧 encounterId
+  selectedEncounterId.value = ''
+  selectedBed.value = null
+  targetBedId.value = ''
   try {
     await board.selectWard(wardId)
     await board.loadEncounters()
@@ -405,7 +419,7 @@ async function transfer() {
 }
 
 async function createTemp() {
-  const roomId = requireText(tempRoomId.value, '病房编号', 32)
+  const roomId = requireText(tempRoomId.value, '病房', 32)
   const bedCode = requireText(tempBedCode.value, '床位号', 32)
   const reason = requireText(tempReason.value, '加床原因')
   if (!roomId || !bedCode || !reason) {
@@ -612,7 +626,7 @@ async function executeAddBedTransfer() {
             <el-option v-for="ward in board.wards.value" :key="ward.wardId" :label="ward.wardName" :value="ward.wardId" />
           </el-select>
           <el-radio-group v-model="statusFilter">
-            <el-radio-button v-for="item in statusOptions" :key="item || 'all'" :value="item">{{ item ? STATUS_LABELS[item] : '全部' }}</el-radio-button>
+            <el-radio-button v-for="item in statusOptions" :key="item || 'all'" :value="item">{{ item ? bedStatusLabel(item) : '全部' }}</el-radio-button>
           </el-radio-group>
           <el-button v-if="canManageBed" :disabled="board.saving.value" @click="tempOpen = true">临时加床</el-button>
         </div>
@@ -641,18 +655,18 @@ async function executeAddBedTransfer() {
         <template v-if="selectedBed">
           <h3>{{ selectedBed.bedCode }} 床</h3>
           <el-descriptions :column="1" border size="small" class="bed-detail">
-            <el-descriptions-item label="状态">{{ STATUS_LABELS[selectedBed.status] || labelOf(selectedBed.status) }}</el-descriptions-item>
+            <el-descriptions-item label="状态">{{ bedStatusLabel(selectedBed.status) }}</el-descriptions-item>
             <el-descriptions-item label="病房">{{ selectedBed.roomNo || selectedBed.roomId }}</el-descriptions-item>
             <el-descriptions-item label="床型">{{ selectedBed.isAddedBed ? '临时加床' : '正式床' }}</el-descriptions-item>
             <el-descriptions-item v-if="selectedBed.dailyFee != null" :label="selectedBed.isAddedBed ? '临时床日费' : '日费用'">¥{{ selectedBed.dailyFee }}/日</el-descriptions-item>
             <el-descriptions-item v-if="selectedBed.isLocked" label="锁床">{{ selectedBed.lockReason || '已锁定' }}</el-descriptions-item>
             <template v-if="selectedBedEncounter">
-              <el-descriptions-item label="患者编号">{{ selectedBedEncounter.patientId }}</el-descriptions-item>
+              <el-descriptions-item label="患者">{{ nameWithId(selectedBedEncounter.patientName, selectedBedEncounter.patientId) }}</el-descriptions-item>
               <el-descriptions-item label="住院号">{{ selectedBedEncounter.inpatientNo }}</el-descriptions-item>
               <el-descriptions-item label="诊断">{{ selectedBedEncounter.admissionDiagnosisName || '—' }}</el-descriptions-item>
-              <el-descriptions-item label="责任医生">{{ selectedBedEncounter.attendingDoctorId || '未分配' }}</el-descriptions-item>
-              <el-descriptions-item label="住院医师">{{ selectedBedEncounter.residentDoctorId || '未分配' }}</el-descriptions-item>
-              <el-descriptions-item label="责任护士">{{ selectedBedEncounter.primaryNurseId || '未分配' }}</el-descriptions-item>
+              <el-descriptions-item label="责任医生">{{ selectedBedEncounter.attendingDoctorId ? nameWithId(selectedBedEncounter.attendingDoctorName, selectedBedEncounter.attendingDoctorId) : '未分配' }}</el-descriptions-item>
+              <el-descriptions-item label="住院医师">{{ selectedBedEncounter.residentDoctorId ? nameWithId(selectedBedEncounter.residentDoctorName, selectedBedEncounter.residentDoctorId) : '未分配' }}</el-descriptions-item>
+              <el-descriptions-item label="责任护士">{{ selectedBedEncounter.primaryNurseId ? nameWithId(selectedBedEncounter.primaryNurseName, selectedBedEncounter.primaryNurseId) : '未分配' }}</el-descriptions-item>
               <el-descriptions-item label="入院时间">{{ fmtDateTime(selectedBedEncounter.admissionTime) }}</el-descriptions-item>
               <el-descriptions-item label="预计出院">{{ selectedBedEncounter.expectedDischargeDate || '—' }}</el-descriptions-item>
             </template>
@@ -681,10 +695,11 @@ async function executeAddBedTransfer() {
         </template>
         <template v-if="!selectedBed || selectedBed.status === 'AVAILABLE'">
           <el-select v-model="selectedEncounterId" placeholder="待分床 / 在院患者" filterable>
+            <el-option v-if="selectedEncounterId && !board.encounters.value.some((item) => item.encounterId === selectedEncounterId)" label="请选择患者" :value="selectedEncounterId" disabled />
             <el-option
               v-for="item in board.encounters.value"
               :key="item.encounterId"
-              :label="`${item.inpatientNo} · 患者 ${item.patientId}`"
+              :label="`${item.inpatientNo} · ${displayName(item.patientName)}（患者编号 ${item.patientId}）`"
               :value="item.encounterId"
             />
           </el-select>
@@ -712,7 +727,7 @@ async function executeAddBedTransfer() {
         <template v-if="bedOperations.canTransfer">
           <el-select v-model="targetBedId" filterable placeholder="目标空床（仅空床可转入）">
             <el-option v-if="targetBedId && !transferTargetOptions.some((bed) => bed.bedId === targetBedId)" :label="'请选择目标空床'" :value="targetBedId" disabled />
-            <el-option v-for="bed in transferTargetOptions" :key="bed.bedId" :label="`${bed.bedCode} · ${STATUS_LABELS[bed.status] || labelOf(bed.status)}`" :value="bed.bedId" />
+            <el-option v-for="bed in transferTargetOptions" :key="bed.bedId" :label="`${bed.bedCode} · ${bedStatusLabel(bed.status)}`" :value="bed.bedId" />
           </el-select>
           <p v-if="transferTargetOptions.length === 0" class="hint">当前病区暂无可转入的空床</p>
           <el-input v-model="transferReason" placeholder="转床原因" />
@@ -724,7 +739,9 @@ async function executeAddBedTransfer() {
     <el-dialog v-model="tempOpen" title="临时加床" width="420px">
       <p class="hint">超过病区临时加床上限时，只有主任医师可以二次审批。</p>
       <p v-if="!canApproveOverflowBed" class="hint">当前角色不能审批超上限加床。</p>
-      <el-input v-model="tempRoomId" placeholder="病房编号" />
+      <el-select v-model="tempRoomId" filterable placeholder="选择病房" style="width: 100%">
+        <el-option v-for="item in roomOptions" :key="item.value" :label="item.label" :value="item.value" />
+      </el-select>
       <el-input v-model="tempBedCode" placeholder="床位号" />
       <el-input v-model="tempReason" placeholder="加床原因" />
       <el-input-number

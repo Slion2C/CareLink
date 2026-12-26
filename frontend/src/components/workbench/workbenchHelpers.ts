@@ -1,6 +1,7 @@
 import type { BedResource, Ward } from '@/api/config'
 import type { Encounter } from '@/api/encounters'
 import type { RoleCode } from '@/types/api'
+import { sortPatientsByBed } from '@/utils/listOrdering'
 
 export interface BedDisplayInfo {
   bedLabel: string
@@ -122,7 +123,7 @@ export function filterEncounters(
   wardMap: Map<string, Ward>,
 ): Encounter[] {
   const keyword = (criteria.keyword ?? '').trim().toLowerCase()
-  return encounters.filter((encounter) => {
+  const filtered = encounters.filter((encounter) => {
     if (criteria.status !== 'ALL' && encounter.status !== criteria.status) {
       return false
     }
@@ -138,6 +139,9 @@ export function filterEncounters(
       bed.wardLabel,
     ].some((field) => String(field ?? '').toLowerCase().includes(keyword))
   })
+  // 与后端一致的床位序（床号自然序、无床沉底）；床位目录不完整时保持后端顺序。
+  return sortPatientsByBed(filtered, (encounter) =>
+    encounter.bedId ? bedMap.get(String(encounter.bedId))?.bedCode : null)
 }
 
 export function computeBedSummary(

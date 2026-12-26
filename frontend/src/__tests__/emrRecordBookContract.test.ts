@@ -23,7 +23,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
     patientId: '10001',
     patientName: '张建国',
     encounterId: 'enc-1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     wardId: 'W01',
     bedId: '501-01',
     admissionDiagnosisName: '社区获得性肺炎',
@@ -42,7 +42,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
 function recordOf(overrides: Partial<EmrRecord> = {}): EmrRecord {
   return {
     recordId: 'r-1',
-    recordNo: 'EMR-DEMO-1',
+    recordNo: 'EMR-20261223-1201',
     emrCategory: 'INPATIENT',
     encounterId: 'enc-1',
     registrationId: null,

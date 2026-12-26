@@ -28,6 +28,19 @@ final class OrderViews {
             Map<Long, Long> taskIds,
             ObjectMapper objectMapper
     ) {
+        return order(entity, items, plans, taskIds, objectMapper, null, null, null);
+    }
+
+    static Order order(
+            InpatientOrderEntity entity,
+            List<OrderItemEntity> items,
+            List<OrderExecutionPlanEntity> plans,
+            Map<Long, Long> taskIds,
+            ObjectMapper objectMapper,
+            String doctorName,
+            String verifiedByName,
+            String rejectedByName
+    ) {
         List<OrderItem> itemViews = new ArrayList<>();
         if (items != null) {
             for (OrderItemEntity item : items) {
@@ -57,6 +70,7 @@ final class OrderViews {
                 OrderRules.on(entity.getDebtBypassFlag()),
                 OrderRules.on(entity.getIsVerbal()),
                 OrderRules.offset(entity.getStartTime()),
+                OrderRules.offset(entity.getCreatedAt()),
                 OrderRules.offset(entity.getStopTime()),
                 entity.getStopReason(),
                 OrderRules.text(entity.getVerifiedBy()),
@@ -68,13 +82,26 @@ final class OrderViews {
                 List.copyOf(planViews),
                 planViews.size(),
                 tasks,
-                entity.getVersion() == null ? 0 : entity.getVersion()
+                entity.getVersion() == null ? 0 : entity.getVersion(),
+                doctorName,
+                verifiedByName,
+                rejectedByName
         );
     }
 
     static Order preview(
             String encounterId,
             String doctorId,
+            PreparedOrder prepared,
+            List<PreparedItem> items
+    ) {
+        return preview(encounterId, doctorId, null, prepared, items);
+    }
+
+    static Order preview(
+            String encounterId,
+            String doctorId,
+            String doctorName,
             PreparedOrder prepared,
             List<PreparedItem> items
     ) {
@@ -135,11 +162,15 @@ final class OrderViews {
                 null,
                 null,
                 null,
+                null,
                 List.copyOf(itemViews),
                 List.copyOf(plans),
                 plans.size(),
                 0,
-                0
+                0,
+                doctorName,
+                null,
+                null
         );
     }
 

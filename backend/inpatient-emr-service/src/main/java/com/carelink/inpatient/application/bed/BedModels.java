@@ -33,8 +33,19 @@ public final class BedModels {
             int score,
             List<String> reasons,
             List<String> hardConstraints,
-            BigDecimal estimatedDailyFee
+            BigDecimal estimatedDailyFee,
+            // 展示名称（沈组本地增量字段，查不到为 null）
+            String wardName
     ) {
+        /** 兼容旧构造：无病区名称。 */
+        public BedCandidate(
+                int rank, String bedId, String bedCode, String roomId, String roomNo,
+                String wardId, String roomType, int score, List<String> reasons,
+                List<String> hardConstraints, BigDecimal estimatedDailyFee
+        ) {
+            this(rank, bedId, bedCode, roomId, roomNo, wardId, roomType, score, reasons,
+                    hardConstraints, estimatedDailyFee, null);
+        }
     }
 
     public record BedRecommendation(

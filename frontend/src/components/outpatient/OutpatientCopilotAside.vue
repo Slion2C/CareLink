@@ -168,8 +168,7 @@ function openEmr() {
         AI 必填缺项：{{ missing.join('、') }}
       </div>
       <div v-if="consultationStation.generation.value" class="generation-meta">
-        生成任务 {{ consultationStation.generation.value.generationId }} ·
-        {{ labelOf(consultationStation.generation.value.status) }}
+        病历生成{{ labelOf(consultationStation.generation.value.status) }}
         {{ consultationStation.generation.value.progressPercent ?? '' }}%
       </div>
       <div v-if="consultationStation.errorMessage.value" class="aside-error">

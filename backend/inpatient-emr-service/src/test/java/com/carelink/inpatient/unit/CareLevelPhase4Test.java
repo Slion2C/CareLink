@@ -175,7 +175,7 @@ class CareLevelPhase4Test {
         assertThat(data.path("stage").asText()).isEqualTo("PROGRESSIVE");
         assertThat(data.path("effectiveDate").asText()).isEqualTo(today.toString());
         assertThat(data.path("assessorId").asText()).isEqualTo("2011");
-        assertThat(data.path("assessorName").asText()).isEqualTo("护士");
+        assertThat(data.path("assessorName").asText()).isEqualTo("周丽娟");
         assertThat(data.path("assessedAt").asText()).isNotBlank();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT care_level_id FROM inpatient_encounter WHERE id = ?", Long.class, f.encounterId()))
@@ -228,7 +228,7 @@ class CareLevelPhase4Test {
         assertThat(data.path("history").get(0).path("effectiveDate").asText()).isEqualTo(today.toString());
         assertThat(data.path("history").get(1).path("effectiveDate").asText())
                 .isEqualTo(today.minusDays(5).toString());
-        assertThat(data.path("history").get(0).path("assessorName").asText()).isEqualTo("护士长");
+        assertThat(data.path("history").get(0).path("assessorName").asText()).isEqualTo("吴秀英");
 
         // 入院改到昨天 -> 第 2 天 EARLY；改到 15 天前 -> 第 16 天 LATE
         setAdmissionDaysAgo(f, 1);

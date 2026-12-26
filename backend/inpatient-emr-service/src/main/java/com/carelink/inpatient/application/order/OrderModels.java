@@ -109,6 +109,7 @@ public final class OrderModels {
             Boolean debtBypassFlag,
             Boolean isVerbal,
             OffsetDateTime startTime,
+            OffsetDateTime createdAt,
             OffsetDateTime stopTime,
             String stopReason,
             String verifiedBy,
@@ -120,7 +121,28 @@ public final class OrderModels {
             List<OrderExecutionPlan> executionPlans,
             Integer executionPlanCount,
             Integer taskCount,
-            Integer version
+            Integer version,
+            // 展示姓名（沈组本地增量字段，查不到为 null，前端以编号副行兜底）
+            String doctorName,
+            String verifiedByName,
+            String rejectedByName
     ) {
+        /** 兼容旧构造：无展示姓名。 */
+        public Order(
+                String orderId, String orderNo, String encounterId, String doctorId,
+                String orderType, String status, String source, String relatedIntentId,
+                Boolean debtBypassFlag, Boolean isVerbal, OffsetDateTime startTime,
+                OffsetDateTime createdAt, OffsetDateTime stopTime, String stopReason,
+                String verifiedBy, OffsetDateTime verifiedAt, String rejectedBy,
+                OffsetDateTime rejectedAt, String rejectReason, List<OrderItem> items,
+                List<OrderExecutionPlan> executionPlans, Integer executionPlanCount,
+                Integer taskCount, Integer version
+        ) {
+            this(orderId, orderNo, encounterId, doctorId, orderType, status, source,
+                    relatedIntentId, debtBypassFlag, isVerbal, startTime, createdAt, stopTime,
+                    stopReason, verifiedBy, verifiedAt, rejectedBy, rejectedAt, rejectReason,
+                    items, executionPlans, executionPlanCount, taskCount, version,
+                    null, null, null);
+        }
     }
 }

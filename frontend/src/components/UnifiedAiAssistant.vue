@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { labelOf, sanitizeDisplayText } from '@/utils/labels'
+import { fmtDateTime, labelOf, sanitizeDisplayText } from '@/utils/labels'
 import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 import { formatDurationSeconds, modelDisplayLabel, usePersonalAssistant } from '@/composables/usePersonalAssistant'
 
@@ -28,6 +28,8 @@ const {
   isOutpatient,
   selectedPatient,
   filteredSessions,
+  sessionOptionLabel,
+  sessionOptionSubLabel,
   lastAssistantIndex,
   hasUserTurn,
   patientHint,
@@ -106,10 +108,16 @@ void patientOptionLabel
           placeholder="历史会话"
           size="small"
           class="ai-history-select"
+          popper-class="ai-history-popper"
           :no-data-text="selectedEncounterId ? '当前患者暂无历史会话' : '请先选择患者查看对应历史会话'"
           @update:model-value="switchSession"
         >
-          <el-option v-for="item in filteredSessions" :key="item.sessionId" :label="item.title" :value="item.sessionId" />
+          <el-option v-for="item in filteredSessions" :key="item.sessionId" :label="sessionOptionLabel(item)" :value="item.sessionId">
+            <span class="ai-session-option">
+              <span class="ai-session-option__title">{{ sessionOptionLabel(item) }}</span>
+              <span class="ai-session-option__sub">{{ sessionOptionSubLabel(item) }}</span>
+            </span>
+          </el-option>
         </el-select>
         <button class="ai-head-btn ai-head-btn--new" type="button" title="新会话" aria-label="新会话" @click="newSession">
           <span class="ai-head-btn__icon" aria-hidden="true">＋</span>
@@ -145,6 +153,12 @@ void patientOptionLabel
         @change="onPatientChange"
         @visible-change="onPatientDropdownVisible"
       >
+        <el-option
+          v-if="selectedEncounterId && !selectedPatient"
+          label="已选患者（加载中）"
+          :value="selectedEncounterId"
+          disabled
+        />
         <el-option
           v-for="item in patients"
           :key="item.encounterId"
@@ -220,7 +234,7 @@ void patientOptionLabel
         <div class="ai-bubble">
           <div v-if="turn.steps?.length" class="ai-cot">
             <button type="button" class="ai-cot__toggle" @click="toggleCot(turn)">
-              <span>已思考 {{ turn.steps.length }} 步 · {{ cotSeconds(turn) }}s</span>
+              <span>工具调用 {{ turn.steps.length }} 步 · {{ cotSeconds(turn) }}s</span>
               <span class="ai-cot__chevron" :class="{ open: turn.cotOpen }">›</span>
             </button>
             <div v-if="turn.cotOpen" class="ai-cot__body">
@@ -236,9 +250,10 @@ void patientOptionLabel
           <template v-if="turn.role === 'assistant'">
             <div v-if="turn.text" class="ai-md" v-html="renderSafeMarkdown(sanitizeDisplayText(turn.text))"></div>
             <div v-if="turn.stopped" class="ai-stopped-tag">已停止生成</div>
-            <span v-if="!turn.text && loading && index === turns.length - 1" class="ai-thinking">正在思考<span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>
+            <span v-if="!turn.text && loading && index === turns.length - 1" class="ai-thinking">正在处理<span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span></span>
           </template>
           <span v-else-if="turn.text">{{ turn.text }}</span>
+          <div v-if="turn.createdAt" class="ai-msg-time">{{ fmtDateTime(turn.createdAt) }}</div>
           <div
             v-if="turn.role === 'assistant' && (turn.text || turn.stopped) && !(loading && index === turns.length - 1)"
             class="ai-bubble-actions"
@@ -265,7 +280,7 @@ void patientOptionLabel
       <div v-if="loading && !turns.length" class="ai-msg-row assistant">
         <span class="ai-avatar" aria-hidden="true">✦</span>
         <div class="ai-bubble ai-bubble--loading">
-          <span>正在思考</span>
+          <span>正在处理</span>
           <span class="ai-dots" aria-hidden="true"><i></i><i></i><i></i></span>
         </div>
       </div>
@@ -496,7 +511,20 @@ void patientOptionLabel
 }
 .ai-history-select {
   flex-shrink: 0;
-  width: 128px;
+  width: 168px;
+}
+.ai-session-option {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+  padding: 2px 0;
+}
+.ai-session-option__title {
+  font-size: 13px;
+}
+.ai-session-option__sub {
+  font-size: 11px;
+  opacity: 0.62;
 }
 .ai-head-btn {
   display: inline-flex;
@@ -850,6 +878,7 @@ void patientOptionLabel
   outline-offset: 2px;
   box-shadow: var(--focus-ring);
 }
+.ai-msg-time { margin-top: 4px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ai-cot { margin-bottom: 8px; }
 .ai-model-badge { margin-bottom: 4px; font-size: 11px; color: var(--muted); }
 .ai-cot__toggle {
@@ -1257,5 +1286,14 @@ void patientOptionLabel
   .ai-dots i {
     animation: none;
   }
+}
+</style>
+
+<style>
+.ai-history-popper .el-select-dropdown__item {
+  height: auto;
+  min-height: 40px;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 </style>

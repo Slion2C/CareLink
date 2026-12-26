@@ -1,5 +1,6 @@
 package com.carelink.inpatient.contract;
 
+import com.carelink.inpatient.infrastructure.config.DemoSeedNumbers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -56,7 +57,7 @@ class AssistantEmrDraftConfirmContractTest {
 
     private String demoEncounterId() {
         Long id = jdbcTemplate.queryForObject(
-                "SELECT id FROM inpatient_encounter WHERE inpatient_no = 'IP-DEMO-001' LIMIT 1",
+                "SELECT id FROM inpatient_encounter WHERE inpatient_no = '" + DemoSeedNumbers.inpatientNo(1) + "' LIMIT 1",
                 Long.class);
         assertThat(id).isNotNull();
         return Long.toString(id);

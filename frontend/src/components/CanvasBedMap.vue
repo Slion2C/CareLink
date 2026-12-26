@@ -55,7 +55,8 @@
 <script setup lang="ts">
 // @ts-nocheck 原型 CAD 病床图移植，类型以 BedInfo 适配层为准
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { labelOf } from '@/utils/labels'
+import { bedStatusLabel, labelOf } from '@/utils/labels'
+import { naturalCompare } from '@/utils/listOrdering'
 import {
   computeCadLayoutMetrics,
   computeFitTransform,
@@ -203,7 +204,7 @@ function statusColors(s: BedStatus) {
 }
 
 function statusShort(s: BedStatus) {
-  return { AVAILABLE: '空床', RESERVED: '已预留', OCCUPIED: '占用中', CLEANING: '消毒中', MAINTENANCE: '维护' }[s]
+  return bedStatusLabel(s)
 }
 
 function hasCritical(bed: BedInfo) {
@@ -257,7 +258,10 @@ function groupRooms(beds: BedInfo[]): RoomGroup[] {
     g.beds.push(b)
     g.capacity = roomCapacity(g.roomNo, g.roomType, g.beds.length)
   }
-  return Array.from(map.values()).sort((a, b) => a.roomNo.localeCompare(b.roomNo))
+  for (const group of map.values()) {
+    group.beds.sort((a, b) => naturalCompare(a.bedCode, b.bedCode))
+  }
+  return Array.from(map.values()).sort((a, b) => naturalCompare(a.roomNo, b.roomNo))
 }
 
 // ------------------------------------------------------------------

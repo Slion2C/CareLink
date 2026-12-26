@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { createRenderer, defineComponent, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import {
+  PROACTIVE_NOTICE_EVENT,
   buildProactiveUrgentBriefing,
   clearActiveProactiveBriefing,
   collectAndEmitProactiveBriefing,
@@ -12,6 +13,8 @@ import {
   markProactiveNoticeSeen,
   resetProactiveNoticeSeen,
   resolveProactiveRoleKind,
+  sortAdmissionApplications,
+  sortCriticalAlerts,
   setActiveProactiveBriefing,
   useActiveProactiveBriefing,
 } from '../composables/proactiveUrgentBriefing'
@@ -96,7 +99,7 @@ function makeCritical(overrides: Partial<CriticalValueAlert> = {}): CriticalValu
     alertId: 'c1',
     alertNo: 'CV-001',
     encounterId: 'enc-1',
-    inpatientNo: 'IP-DEMO-003',
+    inpatientNo: 'IP-20261221-1003',
     bedCode: '502-02',
     sourceType: 'LAB',
     itemName: '血钾',
@@ -182,7 +185,7 @@ function makeOrder(overrides: Partial<Order> = {}): Order {
 function makeQcRow(overrides: Partial<QcRow> = {}): QcRow {
   return {
     encounterId: 'enc-1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     patientId: 'p-1',
     wardId: 'w-1',
     recordId: 'rec-1',
@@ -1296,5 +1299,109 @@ describe('usePersonalAssistant 主动紧急播报弹出与入口跳转', () => {
     expect(api.turns.value).toHaveLength(0)
 
     app.unmount()
+  })
+})
+
+describe('危急值/入院队列统一排序（第二批）', () => {
+  beforeEach(() => {
+    resetProactiveNoticeSeen()
+    clearActiveProactiveBriefing()
+    vi.stubGlobal('window', new EventTarget())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('危急值：已升级/超时未签收优先 → 截止升序 → 上报升序，与后端队列一致', () => {
+    const sorted = sortCriticalAlerts([
+      makeCritical({ alertId: '1', escalated: false, reportedAt: '2026-12-25T09:50:00Z', deadlineAt: '2026-12-25T12:00:00Z' }),
+      makeCritical({ alertId: '5', escalated: false, reportedAt: '2026-12-25T09:55:00Z', deadlineAt: '2026-12-25T11:00:00Z' }),
+      makeCritical({ alertId: '3', escalated: false, reportedAt: '2026-12-25T09:00:00Z', deadlineAt: '2026-12-25T09:50:00Z' }),
+      makeCritical({ alertId: '6', escalated: false, reportedAt: '2026-12-25T09:40:00Z', deadlineAt: '2026-12-25T11:00:00Z' }),
+      makeCritical({ alertId: '2', escalated: true, reportedAt: '2026-12-25T08:00:00Z', deadlineAt: '2026-12-25T09:30:00Z' }),
+      makeCritical({ alertId: '9', status: 'ACKED', escalated: true, deadlineAt: '2026-12-25T07:00:00Z' }),
+    ], NOW)
+    // 2 已升级 → 3 超时未升级 → 6/5 同截止按上报升序 → 1；已签收不进播报
+    expect(sorted.map((item) => item.alertId)).toEqual(['2', '3', '6', '5', '1'])
+  })
+
+  it('入院申请：绿通 → 急诊 → 加急 → 普通，同级提交升序', () => {
+    const base = { status: 'SUBMITTED', greenChannel: false }
+    const sorted = sortAdmissionApplications([
+      makeApplication({ ...base, applicationId: 'normal-early', sourceType: 'OUTPATIENT', priority: 'NORMAL', submittedAt: '2026-12-25T08:00:00Z', createdAt: '2026-12-25T08:00:00Z' }),
+      makeApplication({ ...base, applicationId: 'green', sourceType: 'EMERGENCY', priority: 'NORMAL', greenChannel: true, submittedAt: '2026-12-25T09:00:00Z', createdAt: '2026-12-25T09:00:00Z' }),
+      makeApplication({ ...base, applicationId: 'urgent', sourceType: 'OUTPATIENT', priority: 'URGENT', submittedAt: '2026-12-25T07:00:00Z', createdAt: '2026-12-25T07:00:00Z' }),
+      makeApplication({ ...base, applicationId: 'src-emergency', sourceType: 'EMERGENCY', priority: 'NORMAL', submittedAt: '2026-12-25T08:30:00Z', createdAt: '2026-12-25T08:30:00Z' }),
+      makeApplication({ ...base, applicationId: 'pri-emergency', sourceType: 'INTERNAL', priority: 'EMERGENCY', submittedAt: '2026-12-25T08:45:00Z', createdAt: '2026-12-25T08:45:00Z' }),
+    ])
+    expect(sorted.map((item) => item.applicationId)).toEqual([
+      'green', 'src-emergency', 'pri-emergency', 'urgent', 'normal-early',
+    ])
+  })
+
+  it('播报采集逐页拉全量待接收申请，第二页绿通不被截断且排序后置顶', async () => {
+    const urgentPage = Array.from({ length: 100 }, (_, i) => makeApplication({
+      applicationId: `urgent-${i}`,
+      applyNo: `ADM-U${i}`,
+      sourceType: 'OUTPATIENT',
+      priority: 'URGENT',
+      greenChannel: false,
+      submittedAt: '2026-12-25T08:00:00Z',
+      createdAt: '2026-12-25T08:00:00Z',
+    }))
+    const green = makeApplication({
+      applicationId: 'green-late',
+      applyNo: 'ADM-GREEN',
+      sourceType: 'EMERGENCY',
+      priority: 'NORMAL',
+      greenChannel: true,
+      submittedAt: '2026-12-25T09:30:00Z',
+      createdAt: '2026-12-25T09:30:00Z',
+    })
+    const fetchSpy = vi.spyOn(admissionApi, 'fetchApplications').mockImplementation(async (query) => {
+      const page = query?.page ?? 1
+      return {
+        items: page === 1 ? urgentPage : [green],
+        total: 101,
+        page,
+        size: query?.size ?? 100,
+        pages: 2,
+      }
+    })
+    let capturedMarkdown = ''
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent).detail
+      detail.accepted = true
+      capturedMarkdown = detail.payload.markdown
+    }
+    window.addEventListener(PROACTIVE_NOTICE_EVENT, listener)
+    try {
+      const emitted = await collectAndEmitProactiveBriefing({
+        userId: 'chief-queue-order',
+        roles: ['CHIEF'],
+        workspace: 'INPATIENT',
+        wardIds: ['101'],
+        encounterIds: [],
+        emptyBedCount: 3,
+        criticalAlerts: [],
+        getQcRows: () => [],
+      })
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+      expect(fetchSpy).toHaveBeenCalledWith({ status: 'SUBMITTED', page: 1, size: 100 })
+      expect(fetchSpy).toHaveBeenCalledWith({ status: 'SUBMITTED', page: 2, size: 100 })
+      expect(emitted).toBe(true)
+      const markdown = capturedMarkdown
+      expect(markdown).toContain('待裁决入院申请（101 份）')
+      // 先全量排序再截取前 5：第二页的绿通必须排在第一行
+      expect(markdown).toContain('1. **ADM-GREEN**')
+      expect(markdown).toContain('另有 **96 份**')
+    } finally {
+      window.removeEventListener(PROACTIVE_NOTICE_EVENT, listener)
+      fetchSpy.mockRestore()
+      clearActiveProactiveBriefing()
+      resetProactiveNoticeSeen()
+    }
   })
 })

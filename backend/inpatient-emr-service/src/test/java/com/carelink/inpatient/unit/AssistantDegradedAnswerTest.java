@@ -87,7 +87,7 @@ class AssistantDegradedAnswerTest {
                 "3001", "attending_w1", Set.of(RoleCode.ATTENDING), Set.of("W01"), "D01", "JWT");
         SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(attendant));
         when(emrQueries.myPatients()).thenReturn(List.of(new EmrPatientBox(
-                "10005", "周过敏", LONG_ENCOUNTER_ID, "IP-DEMO-002", "W01", "502-01",
+                "10005", "周过敏", LONG_ENCOUNTER_ID, "IP-20261224-1002", "W01", "502-01",
                 "慢性阻塞性肺疾病急性加重", OffsetDateTime.parse("2026-12-22T01:00:00Z"),
                 "IN_HOSPITAL", "HAS_ALLERGY", 0, null, null, null, null)));
     }
@@ -227,7 +227,7 @@ class AssistantDegradedAnswerTest {
     @Test
     void degradedChargeCategoriesMapEnglishCategoryCodeToChinese() {
         when(chargeService.account(LONG_ENCOUNTER_ID)).thenReturn(new AccountSummary(
-                LONG_ENCOUNTER_ID, "IP-DEMO-002",
+                LONG_ENCOUNTER_ID, "IP-20261224-1002",
                 new BigDecimal("1000.00"), new BigDecimal("400.00"), new BigDecimal("600.00"),
                 "UNSETTLED", null, null, "LOCAL", OffsetDateTime.parse("2026-12-25T01:00:00Z"),
                 null, "EMPLOYEE_MI",
@@ -315,7 +315,7 @@ class AssistantDegradedAnswerTest {
         data.put("gender", "F");
         data.put("age", 67);
         data.put("allergyStatus", "HAS_ALLERGY");
-        data.put("inpatientNo", "IP-DEMO-002");
+        data.put("inpatientNo", "IP-20261224-1002");
         data.put("status", "IN_HOSPITAL");
         data.put("admissionDiagnosisName", "慢性阻塞性肺疾病急性加重");
         data.put("admissionDiagnosisCode", "J44.1");

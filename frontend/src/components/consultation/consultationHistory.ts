@@ -1,7 +1,11 @@
+import { compareEmrRecordOrder } from '../emr/emrPatientTimeline'
+
 export interface ConsultationHistoryRecord {
   recordId: string
   recordDate: string | null
   recordType: string | null
+  recordSeq?: number | null
+  createdAt?: string | null
   title: string | null
   status: string | null
   summary: string
@@ -74,6 +78,8 @@ export function normalizeConsultationHistory(payload: unknown): ConsultationHist
         recordId,
         recordDate,
         recordType,
+        recordSeq: numberOrNull(item.recordSeq),
+        createdAt: stringOrNull(item.createdAt),
         title,
         status,
         summary: summaryOf(item),
@@ -83,23 +89,24 @@ export function normalizeConsultationHistory(payload: unknown): ConsultationHist
     })
   })
 
+  // 问诊历史与病历书同序：日期→同日临床权重→序号→创建时间→编号；
+  // 旧载荷缺 recordSeq/createdAt 时以 recencyRank、原始顺序兜底。
   collected.sort((left, right) => {
-    const dateLeft = left.record.recordDate
-    const dateRight = right.record.recordDate
-    if (dateLeft && dateRight && dateLeft !== dateRight) {
-      return dateRight.localeCompare(dateLeft)
-    }
-    if (dateLeft && !dateRight) {
-      return -1
-    }
-    if (!dateLeft && dateRight) {
-      return 1
+    // 先比临床键（不含编号）：旧载荷缺 recordSeq/createdAt 时同日同类型应由
+    // 后端 recencyRank 决定，而不是编号字符串序。
+    const diff = compareEmrRecordOrder(
+      { ...left.record, recordId: null },
+      { ...right.record, recordId: null },
+    )
+    if (diff !== 0) {
+      return diff
     }
     const rankLeft = left.record.recencyRank
     const rankRight = right.record.recencyRank
     if (rankLeft != null && rankRight != null && rankLeft !== rankRight) {
       return rankLeft - rankRight
     }
+    // rank 相同/缺失时保持后端原始顺序（后端已按临床序返回），不再用编号重排。
     return left.index - right.index
   })
 

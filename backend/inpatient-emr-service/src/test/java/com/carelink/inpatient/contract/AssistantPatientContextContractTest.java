@@ -1,5 +1,6 @@
 package com.carelink.inpatient.contract;
 
+import com.carelink.inpatient.infrastructure.config.DemoSeedNumbers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -86,8 +87,8 @@ class AssistantPatientContextContractTest {
     @DisplayName("选中患者后 AI 助手可读取患者信息、病历摘要、有效医嘱与检验检查结果")
     void assistantReadsSelectedPatientInfoEmrOrdersAndDiagnostics() throws Exception {
         String attending = loginAttending();
-        String e1 = encounterId("IP-DEMO-001");
-        String e2 = encounterId("IP-DEMO-002");
+        String e1 = encounterId(DemoSeedNumbers.inpatientNo(1));
+        String e2 = encounterId(DemoSeedNumbers.inpatientNo(2));
 
         // 1. 患者信息：10001 无已知过敏
         String infoRes = chat(attending, "查看患者信息", e1);
@@ -109,7 +110,7 @@ class AssistantPatientContextContractTest {
         String bedRes = chat(attending, "患者10005住在哪个床位", e2);
         assertThat(objectMapper.readTree(bedRes).path("data").path("toolUsed").asText()).isEqualTo("patient_info");
         String bedReply = objectMapper.readTree(bedRes).path("data").path("reply").asText();
-        assertThat(bedReply).contains("IP-DEMO-002")
+        assertThat(bedReply).contains(DemoSeedNumbers.inpatientNo(2))
                 .contains("在院")
                 .contains("W01")
                 .contains("心内科一病区")
@@ -141,7 +142,7 @@ class AssistantPatientContextContractTest {
                 .doesNotContain("PROTOTYPE_SAMPLE").doesNotContain("UNACKED");
 
         // 6. UNKNOWN 过敏不得显示为“过敏项：无”
-        String pre = encounterId("IP-DEMO-PRE-001");
+        String pre = encounterId(DemoSeedNumbers.inpatientNo(4));
         String unknownRes = chat(attending, "查看患者信息", pre);
         String unknownReply = objectMapper.readTree(unknownRes).path("data").path("reply").asText();
         assertThat(unknownReply).contains("10002").contains("待核实").doesNotContain("UNKNOWN");
@@ -152,7 +153,7 @@ class AssistantPatientContextContractTest {
     @DisplayName("关键词降级保持既有导航/预填优先级，同时患者工具仍可路由")
     void keywordFallbackKeepsNavigationAndPrefillPriority() throws Exception {
         String attending = loginAttending();
-        String e1 = encounterId("IP-DEMO-001");
+        String e1 = encounterId(DemoSeedNumbers.inpatientNo(1));
 
         String navEmr = chat(attending, "打开病历", null);
         assertThat(objectMapper.readTree(navEmr).path("data").path("toolUsed").asText()).isEqualTo("navigate");
@@ -215,8 +216,8 @@ class AssistantPatientContextContractTest {
     @DisplayName("会话绑定患者：跨患者复用旧 sessionId 必须开启新会话并返回 encounterId 供前端隔离")
     void sessionsAreBoundToSelectedPatient() throws Exception {
         String attending = loginAttending();
-        String e1 = encounterId("IP-DEMO-001");
-        String e2 = encounterId("IP-DEMO-002");
+        String e1 = encounterId(DemoSeedNumbers.inpatientNo(1));
+        String e2 = encounterId(DemoSeedNumbers.inpatientNo(2));
 
         String first = chat(attending, "你好", e1);
         String firstSessionId = objectMapper.readTree(first).path("data").path("sessionId").asText();
@@ -263,7 +264,7 @@ class AssistantPatientContextContractTest {
     @DisplayName("patient_info 提供临床概览：生命体征、病情变化、用药、检验检查与危急值，与工具描述一致")
     void patientInfoIncludesClinicalOverviewForSeverityQuestion() throws Exception {
         String attending = loginAttending();
-        String e2 = encounterId("IP-DEMO-002");
+        String e2 = encounterId(DemoSeedNumbers.inpatientNo(2));
 
         // 1. 受控工具描述必须如实说明可读取临床概览（生命体征/病情变化/用药/检验检查/危急值）
         MvcResult toolsRes = mockMvc.perform(get("/internal/inpatient/v1/ai/tools")

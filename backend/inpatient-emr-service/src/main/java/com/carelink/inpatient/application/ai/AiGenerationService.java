@@ -391,7 +391,13 @@ public class AiGenerationService {
         input.put("recordType", job.recordType());
         input.put("diagnosis", diagnosis);
         input.put("instruction", instruction);
-        input.put("allergyStatus", allergies.allergyStatus());
+        // 过敏三态统一判定：喂模型与 manifest 都用结论口径，不用原始状态码
+        var allergyConclusion = AllergyStatusText.conclude(allergies.allergyStatus(),
+                allergies.items().stream()
+                        .map(item -> new AllergyStatusText.Item(item.allergenName(), item.status()))
+                        .toList());
+        input.put("allergyStatus", allergyConclusion.statusCode());
+        input.put("allergyConclusion", allergyConclusion.headline());
         input.put("ragDegraded", retrieval.degraded());
         input.put("ragStatus", retrieval.status().name());
         input.put("hasHistory", retrieval.hasHistory());
@@ -455,7 +461,8 @@ public class AiGenerationService {
         if (retrieval.degradeReason() != null) {
             manifest.put("degradeReason", retrieval.degradeReason());
         }
-        manifest.put("allergyStatus", allergies.allergyStatus() == null ? "" : allergies.allergyStatus());
+        manifest.put("allergyStatus", allergyConclusion.statusCode());
+        manifest.put("allergyConclusion", allergyConclusion.headline());
         manifest.put("diagnosis", diagnosis);
         var guidelines = manifest.putArray("guidelineHits");
         for (GuidelineHit hit : retrieval.guidelines()) {
@@ -714,8 +721,12 @@ public class AiGenerationService {
         } catch (RuntimeException ex) {
             allergies = new PatientPort.AllergyProfile("UNKNOWN", List.of());
         }
-        String allergyStatus = allergies.allergyStatus() == null || allergies.allergyStatus().isBlank()
-                ? "UNKNOWN" : allergies.allergyStatus().trim().toUpperCase(Locale.ROOT);
+        // 过敏三态统一判定：状态码与明细不一致时以明细为准（如 NONE_KNOWN+待核明细按未知处理）
+        var allergyConclusion = AllergyStatusText.conclude(allergies.allergyStatus(),
+                allergies.items().stream()
+                        .map(item -> new AllergyStatusText.Item(item.allergenName(), item.status()))
+                        .toList());
+        String allergyStatus = allergyConclusion.statusCode();
         List<String> secrets = new ArrayList<>();
         if (patient.patientName() != null) {
             secrets.add(patient.patientName());
@@ -750,6 +761,7 @@ public class AiGenerationService {
         input.put("note", note);
         input.put("instruction", instruction);
         input.put("allergyStatus", allergyStatus);
+        input.put("allergyConclusion", allergyConclusion.headline());
         input.put("ragDegraded", retrieval.degraded());
         input.put("ragStatus", retrieval.status().name());
         input.put("hasHistory", retrieval.hasHistory());
@@ -820,6 +832,7 @@ public class AiGenerationService {
             manifest.put("degradeReason", retrieval.degradeReason());
         }
         manifest.put("allergyStatus", allergyStatus);
+        manifest.put("allergyConclusion", allergyConclusion.headline());
         manifest.put("chiefComplaint", chief);
         manifest.put("presentIllness", present);
         manifest.put("pastHistory", past);
@@ -1387,7 +1400,8 @@ public class AiGenerationService {
             return cleaned;
         }
         for (HistoryHit hit : history) {
-            cleaned.add(new HistoryHit(hit.kind(), hit.ref(), EmrRedactor.redact(hit.excerpt(), secrets), hit.score()));
+            cleaned.add(new HistoryHit(hit.kind(), hit.ref(), EmrRedactor.redact(hit.excerpt(), secrets), hit.score(),
+                    hit.recordDate(), hit.recordType(), hit.recordSeq()));
         }
         return cleaned;
     }

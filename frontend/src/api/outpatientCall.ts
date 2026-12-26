@@ -9,6 +9,7 @@ export interface OutpatientCheckInView {
   queueNo: number | null
   status: string
   checkedInAt: string | null
+  patientName?: string | null
 }
 
 export interface OutpatientCallView {
@@ -25,6 +26,7 @@ export interface OutpatientCallView {
   skipReason: string | null
   /** 确认到诊时刻（服务端落库）；重登录经队列恢复，未到诊为 null */
   arrivedAt?: string | null
+  patientName?: string | null
 }
 
 export interface OutpatientCallQueueView {

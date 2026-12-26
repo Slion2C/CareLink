@@ -44,23 +44,46 @@ public final class AssistantEmrDraftSupport {
         String safeMessage = message == null ? "" : message.trim();
         String targetEncounter = encounterId == null ? "" : encounterId.trim();
         String patientLabel = patientName == null ? "" : patientName.trim();
-        var patientBox = findAccessiblePatient(emrQueries, targetEncounter, patientLabel, safeMessage);
-        if (targetEncounter.isBlank() && patientBox == null) {
-            return new AssistantChatService.ToolResult("请先在 AI 助手顶部选择患者后再整理病历草稿。", null, null);
+        // 临床安全：病历草稿只能写进会话已选患者。无已选患者时即使模型/原话提到了
+        // 某位患者也不自动解析落笔，必须先由医生在顶部明确选择患者。
+        if (targetEncounter.isBlank()) {
+            return new AssistantChatService.ToolResult(
+                    "请先在 AI 助手顶部选择患者后再整理病历草稿"
+                            + (patientLabel.isBlank() ? "。" : "（你提到的是「" + patientLabel
+                                    + "」，请先选中该患者再重试）。"),
+                    null, null);
         }
-        if (!targetEncounter.isBlank() && patientBox == null) {
+        List<com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox> boxes = accessiblePatients(emrQueries);
+        var patientBox = boxes.stream()
+                .filter(box -> targetEncounter.equals(box.encounterId()))
+                .findFirst().orElse(null);
+        if (patientBox == null) {
             return new AssistantChatService.ToolResult(
                     "无法读取该患者数据，请确认已选择当前有权限的患者后再整理病历草稿。", null, null);
         }
-        if (patientBox != null) {
-            targetEncounter = patientBox.encounterId() == null ? targetEncounter : patientBox.encounterId();
-            if (patientLabel.isBlank()) {
-                patientLabel = patientBox.patientName() == null ? "" : patientBox.patientName();
-            }
+        // 模型传参的患者姓名/编号/住院号必须与已选患者一致；不一致绝不把草稿
+        // 写进已选患者的病历，拒绝并要求重新选患者。
+        if (!patientLabel.isBlank() && !matchesPatient(patientBox, patientLabel)) {
+            return new AssistantChatService.ToolResult(
+                    "草稿目标患者与已选患者不一致：已选患者为「" + displayName(patientBox)
+                            + "」（住院号 " + displayInpatientNo(patientBox) + "），你指定的是「"
+                            + patientLabel + "」。未生成草稿，请在 AI 助手顶部重新选择患者后再重试。",
+                    null, null);
         }
-        if (targetEncounter.isBlank()) {
-            return new AssistantChatService.ToolResult("请先在 AI 助手顶部选择患者后再整理病历草稿。", null, null);
+        // 医生原话中出现其他患者的姓名/编号/住院号同样视为目标不一致（防串患者），
+        // 即使模型没有把患者填进参数也不能落笔到已选患者。
+        var mentionedOther = mentionedOtherPatient(boxes, patientBox,
+                safeMessage + "\n" + (rawContent == null ? "" : rawContent));
+        if (mentionedOther != null) {
+            return new AssistantChatService.ToolResult(
+                    "草稿目标患者与已选患者不一致：已选患者为「" + displayName(patientBox)
+                            + "」（住院号 " + displayInpatientNo(patientBox) + "），原话提到的是「"
+                            + displayName(mentionedOther) + "」（住院号 "
+                            + displayInpatientNo(mentionedOther)
+                            + "）。未生成草稿，请在 AI 助手顶部重新选择患者后再重试。",
+                    null, null);
         }
+        patientLabel = displayName(patientBox);
         String recordType = resolveRecordType(requestedRecordType, safeMessage);
         String draftContent = resolveDraftContent(rawContent, safeMessage);
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
@@ -80,8 +103,9 @@ public final class AssistantEmrDraftSupport {
         payload.put("recordType", recordType);
         payload.put("title", title);
         payload.put("draftContent", draftContent);
-        String reply = "已为你整理病历草稿：\n【" + title + "】\n" + draftContent
-                + "\n\n" + summary + "。不会直接写入或自动签名，请核对/编辑下方草稿后点击『确认写入病历草稿』。";
+        String reply = "已为已选患者「" + patientLabel + "」（住院号 " + displayInpatientNo(patientBox)
+                + "）整理病历草稿：\n【" + title + "】\n" + draftContent
+                + "\n\n" + summary + "。不会直接写入或自动签名，请核对患者与草稿内容/编辑下方草稿后点击『确认写入病历草稿』。";
         return new AssistantChatService.ToolResult(
                 reply,
                 new AssistantChatService.Action("prefill", "/emr", "前往电子病历页", payload, confirmToken, summary),
@@ -162,52 +186,74 @@ public final class AssistantEmrDraftSupport {
         }
     }
 
-    private static com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox findAccessiblePatient(
-            EmrQueryService emrQueries, String encounterId, String patientName, String message) {
+    private static List<com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox> accessiblePatients(
+            EmrQueryService emrQueries) {
         if (emrQueries == null) {
-            return null;
+            return List.of();
         }
         try {
             var boxes = emrQueries.myPatients();
-            if (boxes == null || boxes.isEmpty()) {
-                return null;
-            }
-            if (!encounterId.isBlank()) {
-                for (var box : boxes) {
-                    if (encounterId.equals(box.encounterId())) {
-                        return box;
-                    }
-                }
-                return null;
-            }
-            String target = patientName;
-            if (target == null || target.isBlank()) {
-                String best = null;
-                int bestLength = 0;
-                for (var box : boxes) {
-                    for (String token : new String[]{box.patientName(), box.patientId(), box.inpatientNo()}) {
-                        if (token != null && token.length() >= 2 && message.contains(token)
-                                && token.length() > bestLength) {
-                            best = token;
-                            bestLength = token.length();
-                        }
-                    }
-                }
-                target = best;
-            }
-            if (target == null || target.isBlank()) {
-                return null;
-            }
-            for (var box : boxes) {
-                if (target.equals(box.patientName()) || target.equals(box.patientId())
-                        || target.equals(box.inpatientNo())) {
-                    return box;
-                }
-            }
+            return boxes == null ? List.of() : boxes;
         } catch (RuntimeException ignored) {
+            return List.of();
+        }
+    }
+
+    /** 指定标识是否指向该患者：姓名/患者编号/住院号精确相等，或姓名的非空子串（如只写了名字）。 */
+    private static boolean matchesPatient(
+            com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox box, String label) {
+        if (label == null || label.isBlank()) {
+            return false;
+        }
+        String target = label.trim();
+        if (target.equals(box.patientName()) || target.equals(box.patientId())
+                || target.equals(box.inpatientNo())) {
+            return true;
+        }
+        return box.patientName() != null && target.length() >= 2 && box.patientName().contains(target);
+    }
+
+    /**
+     * 原话中是否提到了已选患者之外的另一位可访问患者（姓名/编号/住院号命中）。
+     * 命中已选患者本身不算；同时提到两人也按不一致处理，防串患者落笔。
+     */
+    private static com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox mentionedOtherPatient(
+            List<com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox> boxes,
+            com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox selected,
+            String message) {
+        if (message == null || message.isBlank()) {
             return null;
         }
-        return null;
+        com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox best = null;
+        int bestLength = 0;
+        for (var box : boxes) {
+            if (box.encounterId() != null && box.encounterId().equals(selected.encounterId())) {
+                continue;
+            }
+            for (String token : new String[]{box.patientName(), box.patientId(), box.inpatientNo()}) {
+                if (token != null && token.length() >= 2 && message.contains(token)
+                        && token.length() > bestLength) {
+                    // 已选患者姓名包含该 token 时（如同名子串）不误判为他人
+                    if (selected.patientName() != null && selected.patientName().contains(token)
+                            && token.equals(box.patientName())) {
+                        continue;
+                    }
+                    best = box;
+                    bestLength = token.length();
+                }
+            }
+        }
+        return best;
+    }
+
+    private static String displayName(
+            com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox box) {
+        return box.patientName() == null || box.patientName().isBlank() ? "已选患者" : box.patientName();
+    }
+
+    private static String displayInpatientNo(
+            com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox box) {
+        return box.inpatientNo() == null || box.inpatientNo().isBlank() ? "未记录" : box.inpatientNo();
     }
 
     private static String resolveRecordType(String requestedRecordType, String message) {

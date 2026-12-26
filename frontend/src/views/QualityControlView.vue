@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import AppShell from '@/components/AppShell.vue'
-import { labelOf } from '@/utils/labels'
+import { fmtDateTime, labelOf } from '@/utils/labels'
 import {
   filterQcRows,
   qcDefects,
@@ -136,6 +136,7 @@ async function submitReturn() {
 }
 
 function dueClass(row: QcRow): string {
+  if (row.status === 'ARCHIVED' || row.status === 'VOID') return 'is-muted'
   const state = qcDueState(row, nowMs.value)
   return state === 'OVERDUE' ? 'is-danger' : state === 'WARNING' ? 'is-warning' : 'is-success'
 }
@@ -259,11 +260,11 @@ function rowLevel(row: QcRow): QcLevel {
       <el-alert v-if="qc.errorMessage.value" type="error" :title="qc.errorMessage.value" :closable="false" />
 
       <el-table v-loading="qc.loading.value" :data="visible" class="qc-table">
-        <el-table-column label="住院号" min-width="130">
+        <el-table-column label="患者" min-width="175">
           <template #default="{ row }">
             <div class="cell-stack">
-              <strong class="calm-mono">{{ row.inpatientNo }}</strong>
-              <span class="cell-sub">患者编号 {{ row.patientId }}</span>
+              <strong>{{ row.patientName || '姓名待同步' }}</strong>
+              <span class="cell-sub calm-mono">住院号 {{ row.inpatientNo }}</span>
             </div>
           </template>
         </el-table-column>
@@ -273,6 +274,14 @@ function rowLevel(row: QcRow): QcLevel {
               <strong>{{ row.title }}</strong>
               <span class="cell-sub">{{ row.recordNo }} · {{ labelOf(row.recordType) }} · v{{ row.version }}</span>
               <span v-if="row.diagnosis" class="cell-sub">{{ row.diagnosis }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="病历日期 / 截止" min-width="150">
+          <template #default="{ row }">
+            <div class="cell-stack">
+              <span class="calm-mono">{{ row.recordDate || '—' }}</span>
+              <span class="cell-sub">截止 {{ row.dueAt ? fmtDateTime(row.dueAt) : '未设时限' }}</span>
             </div>
           </template>
         </el-table-column>
@@ -428,6 +437,7 @@ function rowLevel(row: QcRow): QcLevel {
 .gate-badge.is-success { background: var(--success-soft); color: var(--success); }
 .gate-badge.is-warning { background: var(--warning-soft); color: var(--warning); }
 .gate-badge.is-danger { background: var(--danger-soft); color: var(--danger); }
+.gate-badge.is-muted { background: var(--fg-soft); color: var(--muted); }
 .defect-tags { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .defect-tag { display: inline-flex; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; }
 .defect-tag.is-danger { background: var(--danger-soft); color: var(--danger); }

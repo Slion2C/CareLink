@@ -165,7 +165,8 @@ class AdmissionGuardTest {
 
         verify(staffPort, times(1)).getDoctorByUser("2001");
         verify(staffPort, times(1)).getDoctor("3001", "1001");
-        verify(staffPort, times(1)).getDepartment("1001");
+        // 首次创建含校验 1 次 + 响应补科室展示名 1 次；同键重放不再新增（总计仍为 2）
+        verify(staffPort, times(2)).getDepartment("1001");
         verify(patientPort, times(1)).getPatientBasic(eq("10001"), any(PatientPort.PatientAccessContext.class));
         verify(outpatientPort, times(1)).getRegistrationSummary("50001", "10001");
     }

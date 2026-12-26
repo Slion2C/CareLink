@@ -47,7 +47,7 @@ describe('Bed Board Operation State Machine Contract', () => {
     expect(empty.canRelease).toBe(false)
     expect(empty.canTransfer).toBe(false)
     expect(empty.canRecommend).toBe(true)
-    expect(empty.hint).toContain('空床')
+    expect(empty.hint).toContain('空闲')
     expect(empty.hint).toContain('占用')
 
     const emptyDoctor = resolveBedBoardOperations(bedOf({ status: 'AVAILABLE' }), doctor)
@@ -92,7 +92,7 @@ describe('Bed Board Operation State Machine Contract', () => {
     expect(reserved.canOccupy).toBe(false)
     expect(reserved.canRelease).toBe(true)
     expect(reserved.canTransfer).toBe(true)
-    expect(reserved.hint).toContain('预留')
+    expect(reserved.hint).toContain('已预约')
     expect(reserved.hint).toContain('释放')
   })
 
@@ -105,7 +105,7 @@ describe('Bed Board Operation State Machine Contract', () => {
     const maintenance = resolveBedBoardOperations(bedOf({ status: 'MAINTENANCE' }), manager)
     expect(maintenance.phase).toBe('MAINTENANCE')
     expect([maintenance.canOccupy, maintenance.canRelease, maintenance.canTransfer]).toEqual([false, false, false])
-    expect(maintenance.hint).toContain('维修')
+    expect(maintenance.hint).toContain('维护')
 
     const locked = resolveBedBoardOperations(
       bedOf({ status: 'AVAILABLE', isLocked: true, lockReason: '终末消毒' }),

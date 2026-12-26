@@ -23,7 +23,7 @@ import {
   filterOrderPatientCards,
   resolveOrderEncounterId,
 } from '@/components/orders/orderPatientCards'
-import type { Encounter } from '@/api/encounters'
+import { fetchEncounter, type Encounter } from '@/api/encounters'
 import { classifyVerifyFailure, useOrders, type Order, type OrderCreateRequest } from '@/composables/useOrders'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { orderActionVisibility } from '@/composables/useOrders'
@@ -31,7 +31,8 @@ import { parseIntent, confirmIntent, type IntentResult } from '@/api/ai'
 import { stableWriteKey, emptyWriteKey } from '@/utils/stableWriteKey'
 import { useWardNames } from '@/composables/useWardNames'
 import ServiceRecommendationDrawer from '@/components/nursing/ServiceRecommendationDrawer.vue'
-import { fmtDateTime, frequencyLabel as sharedFrequencyLabel, labelOf } from '@/utils/labels'
+import { displayName, fmtDateShanghai, fmtDateTime, frequencyLabel as sharedFrequencyLabel, labelOf, nameWithId } from '@/utils/labels'
+import { groupOrdersByType } from '@/components/orders/orderQueue'
 import {
   batchDraftSummary,
   buildBatchConfirmOverrides,
@@ -355,15 +356,8 @@ onBeforeUnmount(() => {
   }
 })
 
-const groupedOrders = computed(() =>
-  ['LONG', 'STAT', 'PRN']
-    .map((type) => ({
-      type,
-      label: { LONG: '长期医嘱', STAT: '临时医嘱', PRN: '备用医嘱' }[type],
-      items: orders.orders.value.filter((o) => o.orderType === type),
-    }))
-    .filter((g) => g.items.length),
-)
+// 组间顺序由组内最高优先级决定、组内待校对优先：待校对 STAT 不会被长期组（含已取消/草稿）压到底部。
+const groupedOrders = computed(() => groupOrdersByType(orders.orders.value))
 const orderSummary = computed(() => ({
   active: orders.orders.value.filter((o) => o.status === 'ACTIVE').length,
   pending: orders.orders.value.filter((o) => o.status === 'PENDING_VERIFY').length,
@@ -386,9 +380,41 @@ const wardOptions = computed(() => {
 const selectedEncounter = computed(
   () => orders.encounters.value.find((item) => item.encounterId === orders.selectedEncounterId.value) ?? null,
 )
+// 预选患者不在已加载列表时单查住院详情，标题显示姓名+住院号，绝不显示 encounterId
+const presetEncounter = ref<Encounter | null>(null)
+let presetSeq = 0
+watch(
+  () => [orders.selectedEncounterId.value, selectedEncounter.value?.encounterId ?? ''] as const,
+  async ([encounterId, listedId]) => {
+    const seq = ++presetSeq
+    if (!encounterId || listedId) {
+      presetEncounter.value = null
+      return
+    }
+    if (presetEncounter.value?.encounterId !== encounterId) {
+      presetEncounter.value = null
+    }
+    try {
+      const detail = await fetchEncounter(encounterId)
+      if (seq === presetSeq && orders.selectedEncounterId.value === encounterId) {
+        presetEncounter.value = detail
+      }
+    } catch {
+      // 查询失败保留占位标题，不回退显示内部编号
+      if (seq === presetSeq) presetEncounter.value = null
+    }
+  },
+  { immediate: true },
+)
+const presetPatientTitle = computed(() => {
+  const detail = presetEncounter.value
+  if (!detail) return '当前指定患者'
+  const name = detail.patientName?.trim()
+  return name ? `${name} · 住院号 ${detail.inpatientNo}` : `住院号 ${detail.inpatientNo}`
+})
 const createDialogTitle = computed(() => (
   selectedEncounter.value
-    ? `开立医嘱 · ${selectedEncounter.value.inpatientNo} ${selectedEncounter.value.patientId}`
+    ? `开立医嘱 · ${selectedEncounter.value.inpatientNo} ${displayName(selectedEncounter.value.patientName)}`
     : '开立医嘱'
 ))
 
@@ -712,7 +738,7 @@ async function confirmReject() {
             class="patient-card-item patient-card-item--preset is-selected"
           >
             <div class="patient-card-top">
-              <strong class="patient-card-no">当前指定住院 {{ orders.selectedEncounterId.value }}</strong>
+              <strong class="patient-card-no">{{ presetPatientTitle }}</strong>
               <el-tag type="warning" size="small">未在当前患者列表</el-tag>
             </div>
             <div class="patient-card-meta">
@@ -753,9 +779,9 @@ async function confirmReject() {
                 >在院</el-tag>
               </div>
               <div class="patient-card-meta">
-                患者编号 {{ encounter.patientId }}
+                {{ displayName(encounter.patientName) }} · 患者编号 {{ encounter.patientId }}
                 <span v-if="encounter.admissionTime">
-                  · 入院 {{ encounter.admissionTime.slice(0, 10) }}
+                  · 入院 {{ fmtDateShanghai(encounter.admissionTime) }}
                 </span>
               </div>
               <div class="patient-card-diagnosis">
@@ -802,9 +828,15 @@ async function confirmReject() {
           >按病情服务推荐</el-button>
         </div>
         <el-alert v-if="orders.errorMessage.value" :title="orders.errorMessage.value" type="error" show-icon />
+        <el-alert
+          v-if="orders.ordersTruncated.value"
+          :title="`医嘱共 ${orders.ordersTotal.value} 条，当前仅加载前 ${orders.orders.value.length} 条（待校对等未处理医嘱已优先加载），可用状态/类型筛选查看其余医嘱`"
+          type="warning"
+          show-icon
+        />
         <div v-if="selectedEncounter" class="patient-banner">
           <strong>{{ selectedEncounter.inpatientNo }}</strong>
-          <span>患者编号 {{ selectedEncounter.patientId }}</span>
+          <span>{{ displayName(selectedEncounter.patientName) }} · 患者编号 {{ selectedEncounter.patientId }}</span>
           <span>{{ selectedEncounter.admissionDiagnosisName || '未填写诊断' }}</span>
           <el-tag type="success" size="small">执行中 {{ orderSummary.active }}</el-tag>
           <el-tag type="warning" size="small">待校对 {{ orderSummary.pending }}</el-tag>
@@ -826,9 +858,10 @@ async function confirmReject() {
                 <el-tag v-if="hasItemFlag(row, 'skinTestRequired')" type="warning" size="small">皮试</el-tag>
                 <el-tag v-if="row.isVerbal" size="small">口头</el-tag>
                 <div class="muted">
-                  {{ row.orderNo }} · 开立医生编号 {{ row.doctorId || '—' }} ·
-                  {{ row.startTime ? fmtDateTime(row.startTime) : '' }}
-                  <span v-if="row.verifiedBy"> · 校对 {{ row.verifiedBy }}</span>
+                  {{ row.orderNo }} · 开立医生 {{ row.doctorId ? nameWithId(row.doctorName, row.doctorId) : '—' }} ·
+                  开立 {{ row.createdAt ? fmtDateTime(row.createdAt) : '—' }} ·
+                  生效 {{ row.startTime ? fmtDateTime(row.startTime) : '—' }}
+                  <span v-if="row.verifiedBy"> · 校对 {{ nameWithId(row.verifiedByName, row.verifiedBy) }}</span>
                 </div>
                 <div v-if="row.status === 'RETURNED' && row.rejectReason" class="reject">驳回原因：{{ row.rejectReason }}</div>
                 <div v-if="row.status === 'STOPPED' && row.stopReason" class="muted">停嘱原因：{{ row.stopReason }}</div>

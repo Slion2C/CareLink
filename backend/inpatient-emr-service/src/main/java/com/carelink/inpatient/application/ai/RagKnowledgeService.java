@@ -1,11 +1,13 @@
 package com.carelink.inpatient.application.ai;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.carelink.inpatient.application.ai.RagRanking.Doc;
 import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
 import com.carelink.inpatient.application.ai.RagRanking.Retrieval;
 import com.carelink.inpatient.application.ai.RagRanking.Skill;
 import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.emr.EmrRecordOrdering;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RagKnowledgeDocEntity;
@@ -107,10 +109,11 @@ public class RagKnowledgeService {
         if (patientId == null) {
             return List.of();
         }
-        List<EmrRecordEntity> records = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getPatientId, patientId)
-                .ne(EmrRecordEntity::getStatus, "VOID")
-                .orderByDesc(EmrRecordEntity::getRecordDate)
+        // RAG 病史候选先按临床序取最近 5 份；相关性排序在 RagRanking，同分仍按临床序兜底。
+        List<EmrRecordEntity> records = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+                        new QueryWrapper<EmrRecordEntity>()
+                                .eq("patient_id", patientId)
+                                .ne("status", "VOID"))
                 .last("LIMIT 5"));
         List<HistoryHit> hits = new ArrayList<>();
         for (EmrRecordEntity record : records) {
@@ -127,7 +130,8 @@ public class RagKnowledgeService {
             if (excerpt.length() > 180) {
                 excerpt = excerpt.substring(0, 180);
             }
-            hits.add(new HistoryHit("EMR_RECORD", Long.toString(record.getId()), excerpt, 1d));
+            hits.add(new HistoryHit("EMR_RECORD", Long.toString(record.getId()), excerpt, 1d,
+                    record.getRecordDate(), record.getRecordType(), record.getRecordSeq()));
         }
         return hits;
     }

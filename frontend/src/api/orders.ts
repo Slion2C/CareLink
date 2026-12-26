@@ -71,6 +71,7 @@ export interface Order {
   debtBypassFlag?: boolean | null
   isVerbal?: boolean | null
   startTime?: string | null
+  createdAt?: string | null
   stopTime?: string | null
   stopReason?: string | null
   verifiedBy?: string | null
@@ -80,6 +81,9 @@ export interface Order {
   rejectReason?: string | null
   items: OrderItem[]
   executionPlans: OrderExecutionPlan[]
+  doctorName?: string | null
+  verifiedByName?: string | null
+  rejectedByName?: string | null
   executionPlanCount?: number | null
   taskCount?: number | null
   version: number

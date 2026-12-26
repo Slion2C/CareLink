@@ -15,7 +15,7 @@ vi.mock('vue-router', () => ({
 function encounterOf(overrides: Partial<Encounter> = {}): Encounter {
   return {
     encounterId: 'enc-demo-1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     applicationId: 'app-1',
     patientId: '10001',
     status: 'IN_HOSPITAL',
@@ -58,11 +58,11 @@ describe('EMR demo mock context behavior', () => {
     vi.restoreAllMocks()
   })
 
-  it('loads in-hospital encounters and prefers IP-DEMO-001, falling back to the first encounter', async () => {
+  it('loads in-hospital encounters and prefers the -1001 inpatient number, falling back to the first encounter', async () => {
     const spy = vi.spyOn(encounterApi, 'fetchEncounters')
       .mockResolvedValueOnce(pageOf([
         encounterOf({ encounterId: 'enc-other', inpatientNo: 'IP-OTHER', patientId: '10009' }),
-        encounterOf({ encounterId: 'enc-demo-1', inpatientNo: 'IP-DEMO-001', patientId: '10001' }),
+        encounterOf({ encounterId: 'enc-demo-1', inpatientNo: 'IP-20261223-1001', patientId: '10001' }),
       ]))
       .mockResolvedValueOnce(pageOf([
         encounterOf({ encounterId: 'enc-first', inpatientNo: 'IP-FIRST', patientId: '10008' }),
@@ -141,6 +141,6 @@ describe('EMR demo mock context behavior', () => {
     expect(composable).toContain("import { fetchEncounters } from '../api/encounters'")
     expect(composable).toContain('ensureEncounterContext')
     expect(composable).toContain("status: 'IN_HOSPITAL'")
-    expect(composable).toContain('IP-DEMO-001')
+    expect(composable).toContain('/-1001$/')
   })
 })

@@ -167,7 +167,7 @@ class AssistantNurseWardScopeCareLevelTest {
         assertThat(reply.toolUsed()).isEqualTo("patient_info");
         assertThat(reply.reply())
                 .contains("一级护理").contains("分期：进展期")
-                .contains("生效日期：2026-12-24").contains("评估人：护士长")
+                .contains("生效日期：2026-12-24").contains("评估人：吴秀英")
                 .doesNotContain("入院诊断").doesNotContain("过敏状态")
                 .doesNotContain("请先在 AI 助手顶部选择患者");
         assertThat(reply.encounterId()).isEqualTo(Long.toString(f.sameWardEncounterId()));

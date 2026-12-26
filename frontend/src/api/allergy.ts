@@ -84,6 +84,8 @@ export interface AllergyEventView {
   profileVersion: number
   action: string
   actorUserId: string | null
+  /** 后端按 actorUserId 解析的操作人姓名；解析不到为 null，前端兜底显示。 */
+  actorName?: string | null
   reason: string | null
   snapshot: unknown
   createdAt: string | null

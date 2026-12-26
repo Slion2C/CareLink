@@ -80,7 +80,7 @@ const SAMPLE_BEDS: BedResource[] = [
 
 const SAMPLE_ENCOUNTER: Encounter = {
   encounterId: '9001',
-  inpatientNo: 'IP-DEMO-001',
+  inpatientNo: 'IP-20261223-1001',
   applicationId: '101',
   patientId: '10001',
   status: 'IN_HOSPITAL',
@@ -101,7 +101,7 @@ const SAMPLE_ALERT: CriticalValueAlert = {
   alertId: 'alert-1',
   alertNo: 'CV-20261222-001',
   encounterId: '9001',
-  inpatientNo: 'IP-DEMO-001',
+  inpatientNo: 'IP-20261223-1001',
   bedCode: '501-01',
   sourceType: 'LAB',
   itemName: '血钾',
@@ -532,7 +532,7 @@ describe('Inpatient workbench redesign behavior', () => {
     expect(html).toContain('内科一病区')
     expect(html).toContain('医生')
     expect(html).toContain('住院医师')
-    expect(html).toContain('IP-DEMO-001')
+    expect(html).toContain('IP-20261223-1001')
     expect(html).not.toContain(SNOWFLAKE_BED_ID)
     expect(html).not.toContain('DOCTOR、RESIDENT')
     expect(html).not.toContain('DOCTOR')
@@ -598,7 +598,7 @@ describe('Inpatient workbench redesign behavior', () => {
     expect(inpatientContext.current).toEqual({
       encounterId: '9001',
       patientId: '10001',
-      inpatientNo: 'IP-DEMO-001',
+      inpatientNo: 'IP-20261223-1001',
       wardId: '2001',
       bedCode: '501-01',
     })

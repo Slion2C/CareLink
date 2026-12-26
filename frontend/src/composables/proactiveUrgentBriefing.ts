@@ -21,7 +21,7 @@ import {
   type ProactiveRoleKind,
 } from './proactiveNoticeState'
 import { rolePermissions } from './useRolePermissions'
-import { qcDueState, qcGateStatus, type QcRow } from './useQualityControl'
+import { qcDueState, qcGateStatus, sortQcRows, type QcRow } from './useQualityControl'
 
 export const PROACTIVE_NOTICE_EVENT = 'carelink:ai-proactive-notice'
 const MAX_ITEMS_PER_SECTION = 5
@@ -102,20 +102,67 @@ function isOverdueTask(task: ExecutionTask, nowMs: number): boolean {
   return Number.isFinite(planned) && planned < nowMs
 }
 
-function sortCriticalAlerts(alerts: readonly CriticalValueAlert[]): CriticalValueAlert[] {
+/**
+ * 危急值统一排序，与后端 CriticalValueService.queueComparator 同一规则（后端为准）：
+ * 已升级/超时未签收优先 → 签收截止升序（无截止沉底）→ 上报时间升序 → 编号。
+ * 队列页直接使用后端顺序；播报在此先全量排序再截取展示条数。
+ */
+export function sortCriticalAlerts(
+  alerts: readonly CriticalValueAlert[],
+  nowMs: number = Date.now(),
+): CriticalValueAlert[] {
+  const tierOf = (item: CriticalValueAlert): number => {
+    const deadline = Date.parse(item.deadlineAt || '')
+    const overdue = Number.isFinite(deadline) && deadline < nowMs
+    return item.escalated || overdue ? 0 : 1
+  }
+  const timeOf = (value?: string | null): number => {
+    const parsed = Date.parse(value || '')
+    return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY
+  }
   return [...alerts]
     .filter((item) => item.status === 'UNACKED')
     .sort((a, b) => {
-      if (Boolean(a.escalated) !== Boolean(b.escalated)) {
-        return a.escalated ? -1 : 1
-      }
-      const da = Date.parse(a.deadlineAt || a.reportedAt || '')
-      const db = Date.parse(b.deadlineAt || b.reportedAt || '')
-      if (Number.isFinite(da) && Number.isFinite(db) && da !== db) {
-        return da - db
-      }
-      return String(a.alertId).localeCompare(String(b.alertId))
+      const tierDiff = tierOf(a) - tierOf(b)
+      if (tierDiff !== 0) return tierDiff
+      const deadlineDiff = timeOf(a.deadlineAt) - timeOf(b.deadlineAt)
+      if (Number.isFinite(deadlineDiff) && deadlineDiff !== 0) return deadlineDiff
+      const reportedDiff = timeOf(a.reportedAt) - timeOf(b.reportedAt)
+      if (Number.isFinite(reportedDiff) && reportedDiff !== 0) return reportedDiff
+      return String(a.alertId).localeCompare(String(b.alertId), undefined, { numeric: true })
     })
+}
+
+/** 入院申请紧急度分级，与后端 AdmissionApplicationService.list 的 SQL 排序同一规则。 */
+function admissionUrgencyTier(app: AdmissionApplication): number {
+  const priority = String(app.priority ?? '').toUpperCase()
+  const source = String(app.sourceType ?? '').toUpperCase()
+  if (app.greenChannel) return 0
+  if (priority === 'EMERGENCY' || source === 'EMERGENCY') return 1
+  if (priority === 'URGENT') return 2
+  return 3
+}
+
+/**
+ * 入院申请统一排序：紧急度（绿色通道 → 急诊 → 加急 → 普通）→ 提交时间升序
+ * （未提交以创建时间兜底）→ 创建时间升序 → 编号。播报先全量排序再截取。
+ */
+export function sortAdmissionApplications(
+  apps: readonly AdmissionApplication[],
+): AdmissionApplication[] {
+  const timeOf = (value?: string | null): number => {
+    const parsed = Date.parse(value || '')
+    return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY
+  }
+  return [...apps].sort((a, b) => {
+    const tierDiff = admissionUrgencyTier(a) - admissionUrgencyTier(b)
+    if (tierDiff !== 0) return tierDiff
+    const submittedDiff = timeOf(a.submittedAt || a.createdAt) - timeOf(b.submittedAt || b.createdAt)
+    if (Number.isFinite(submittedDiff) && submittedDiff !== 0) return submittedDiff
+    const createdDiff = timeOf(a.createdAt) - timeOf(b.createdAt)
+    if (Number.isFinite(createdDiff) && createdDiff !== 0) return createdDiff
+    return String(a.applicationId).localeCompare(String(b.applicationId), undefined, { numeric: true })
+  })
 }
 
 function formatCriticalLines(alerts: readonly CriticalValueAlert[]): string[] {
@@ -138,12 +185,7 @@ function formatCriticalLines(alerts: readonly CriticalValueAlert[]): string[] {
 
 function formatAdmissionLines(apps: readonly AdmissionApplication[], fullWard: boolean): string[] {
   const lines: string[] = []
-  const sorted = [...apps].sort((a, b) => {
-    const ua = isUrgentAdmission(a) ? 0 : 1
-    const ub = isUrgentAdmission(b) ? 0 : 1
-    if (ua !== ub) return ua - ub
-    return String(a.applicationId).localeCompare(String(b.applicationId))
-  })
+  const sorted = sortAdmissionApplications(apps)
   const shown = sorted.slice(0, MAX_ITEMS_PER_SECTION)
   shown.forEach((app, index) => {
     const badges: string[] = []
@@ -197,7 +239,7 @@ function formatStatOrderLines(orders: readonly Order[]): string[] {
 
 function formatQcRowLines(rows: readonly QcRow[], mode: 'RETURNED' | 'PENDING_SIGN' | 'QC_BLOCKED', nowMs: number): string[] {
   const lines: string[] = []
-  rows.slice(0, MAX_ITEMS_PER_SECTION).forEach((row, index) => {
+  sortQcRows(rows, nowMs).slice(0, MAX_ITEMS_PER_SECTION).forEach((row, index) => {
     const title = row.title || labelOf(row.recordType) || '住院病历'
     if (mode === 'RETURNED') {
       const reason = row.qcReturnReason ? ` · 退回原因：${row.qcReturnReason}` : ''
@@ -252,7 +294,7 @@ export function buildProactiveUrgentBriefing(input: ProactiveUrgentInput): Proac
 
   const perms = rolePermissions(input.roles, input.workspace)
   const nowMs = resolveNowMs(input.now)
-  const unackedCritical = sortCriticalAlerts(input.criticalAlerts ?? [])
+  const unackedCritical = sortCriticalAlerts(input.criticalAlerts ?? [], nowMs)
   const submittedApps = (input.submittedApplications ?? []).filter((app) => app.status === 'SUBMITTED')
   const urgentApps = submittedApps.filter(isUrgentAdmission)
   const isWardFull = typeof input.emptyBedCount === 'number' && input.emptyBedCount <= 0
@@ -519,6 +561,30 @@ export interface CollectProactiveParams {
   isStale?: () => boolean
 }
 
+const SUBMITTED_APPLICATION_PAGE_SIZE = 100
+
+/** 逐页拉取全部 SUBMITTED 入院申请（后端紧急度排序，页数由 total 决定并防死循环）。 */
+export async function fetchAllSubmittedApplications(): Promise<AdmissionApplication[]> {
+  const items: AdmissionApplication[] = []
+  let page = 1
+  let total = Number.POSITIVE_INFINITY
+  while (items.length < total) {
+    const result = await fetchApplications({
+      status: 'SUBMITTED',
+      page,
+      size: SUBMITTED_APPLICATION_PAGE_SIZE,
+    })
+    const pageItems = Array.isArray(result?.items) ? result.items : []
+    items.push(...pageItems)
+    total = typeof result?.total === 'number' && Number.isFinite(result.total)
+      ? result.total
+      : items.length
+    if (pageItems.length === 0) break
+    page += 1
+  }
+  return items
+}
+
 export async function collectAndEmitProactiveBriefing(params: CollectProactiveParams): Promise<boolean> {
   if (!params.userId || params.isStale?.()) return false
   const roleKind = resolveProactiveRoleKind(params.roles, params.workspace)
@@ -533,9 +599,11 @@ export async function collectAndEmitProactiveBriefing(params: CollectProactivePa
 
   if (roleKind === 'HEAD_NURSE' || roleKind === 'CHIEF') {
     jobs.push(
-      fetchApplications({ status: 'SUBMITTED', page: 1, size: 20 })
-        .then((page) => {
-          submittedApplications = Array.isArray(page?.items) ? page.items : []
+      // 取全量待接收申请再排序截取：只取第一页会把排在后面的紧急申请截断漏报。
+      // 后端已按紧急度排序，逐页拉完（每页上限 100）保证计数与前列展示都完整。
+      fetchAllSubmittedApplications()
+        .then((items) => {
+          submittedApplications = items
         })
         .catch(() => {
           submittedApplications = []

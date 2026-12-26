@@ -27,6 +27,7 @@ export interface Ward {
   wardCode: string
   wardName: string
   departmentId: string
+  departmentName?: string | null
   location?: string | null
   genderPolicy: string
   isolationSupported: boolean
@@ -119,7 +120,7 @@ export interface BedResource {
 
 export type RoomTypeWrite = Omit<RoomType, 'roomTypeId'>
 export type CareLevelWrite = Omit<CareLevel, 'careLevelId'>
-export type WardWrite = Omit<Ward, 'wardId'>
+export type WardWrite = Omit<Ward, 'wardId' | 'departmentName'>
 export type EmrTemplateWrite = Omit<EmrTemplate, 'templateId'>
 export type ClinicalPathwayWrite = Omit<ClinicalPathway, 'pathwayId'>
 

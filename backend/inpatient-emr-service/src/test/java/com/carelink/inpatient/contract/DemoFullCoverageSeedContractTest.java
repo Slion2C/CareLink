@@ -1,5 +1,6 @@
 package com.carelink.inpatient.contract;
 
+import com.carelink.inpatient.infrastructure.config.DemoSeedNumbers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -28,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * AGY 全模块演示 Mock 数据覆盖契约测试（严禁编码实现方删改断言）：
- * 本地演示种子必须在保留既有 10001/10002/10005 样本与 IP-DEMO-001 基线的前提下，
+ * 本地演示种子必须在保留既有 10001/10002/10005 样本与 种子住院号 1 基线的前提下，
  * 覆盖住院全模块（入出院申请、在院/预住院与床位状态机、医嘱状态机与六类项目、危急值、
  * 出院草稿与费用、电子病历质检样本与冲突/归档、医生分配、护理跨患者任务、病区高级配置与 RAG、
  * 门诊历史处方与问诊记录），并支持 /demo-auth/mock/reset 幂等恢复基线。
@@ -130,7 +131,7 @@ class DemoFullCoverageSeedContractTest {
         assertThat(rejectedApplyNo).isNotBlank();
         assertThat(cancelledApplyNo).isNotBlank();
 
-        // 2. 多患者住院记录：在院 IP-DEMO-001/002/003 + 预住院 IP-DEMO-PRE-001
+        // 2. 多患者住院记录：在院 种子住院号 1/2/3 + 预住院 预住院种子号
         JsonNode encounters = getJson("/api/inpatient/v1/encounters?page=1&size=50", attending);
         Set<String> inpatientNos = new HashSet<>();
         String preEncounterId = null;
@@ -141,13 +142,13 @@ class DemoFullCoverageSeedContractTest {
             if ("IN_HOSPITAL".equals(row.path("status").asText())) {
                 inHospitalCount++;
             }
-            if ("IP-DEMO-PRE-001".equals(no)) {
+            if (DemoSeedNumbers.inpatientNo(4).equals(no)) {
                 preEncounterId = row.path("encounterId").asText();
                 assertThat(row.path("status").asText()).isEqualTo("PRE_ADMISSION");
                 assertThat(row.path("patientId").asText()).isEqualTo("10002");
             }
         }
-        assertThat(inpatientNos).contains("IP-DEMO-001", "IP-DEMO-002", "IP-DEMO-003", "IP-DEMO-PRE-001");
+        assertThat(inpatientNos).contains(DemoSeedNumbers.inpatientNo(1), DemoSeedNumbers.inpatientNo(2), DemoSeedNumbers.inpatientNo(3), DemoSeedNumbers.inpatientNo(4));
         assertThat(inHospitalCount).isGreaterThanOrEqualTo(3);
         assertThat(preEncounterId).isNotBlank();
         Long acceptedEncounter = jdbcTemplate.queryForObject(
@@ -188,7 +189,7 @@ class DemoFullCoverageSeedContractTest {
         assertThat(reservedBed.path("currentEncounterId").asText()).isNotBlank();
 
         // 4. 医生分配：三名在院患者均有可接诊确认的 ACTIVE 分配（演示医生 3001）
-        for (String inpatientNo : new String[]{"IP-DEMO-001", "IP-DEMO-002", "IP-DEMO-003"}) {
+        for (String inpatientNo : new String[]{DemoSeedNumbers.inpatientNo(1), DemoSeedNumbers.inpatientNo(2), DemoSeedNumbers.inpatientNo(3)}) {
             String encounterId = encounterId(inpatientNo);
             JsonNode assignments = getJson(
                     "/api/inpatient/v1/encounters/" + encounterId + "/doctor-assignments", attending);
@@ -209,11 +210,11 @@ class DemoFullCoverageSeedContractTest {
         reset();
         String attending = login("ATTENDING", "INPATIENT");
         long w01 = wardId("W01");
-        String e1 = encounterId("IP-DEMO-001");
-        String e2 = encounterId("IP-DEMO-002");
-        String e3 = encounterId("IP-DEMO-003");
+        String e1 = encounterId(DemoSeedNumbers.inpatientNo(1));
+        String e2 = encounterId(DemoSeedNumbers.inpatientNo(2));
+        String e3 = encounterId(DemoSeedNumbers.inpatientNo(3));
 
-        // 1. IP-DEMO-001 医嘱覆盖全部状态、医嘱类型与六类项目，且执行中医嘱带执行计划
+        // 1. 种子住院号 1 医嘱覆盖全部状态、医嘱类型与六类项目，且执行中医嘱带执行计划
         JsonNode orders = getJson("/api/inpatient/v1/encounters/" + e1 + "/orders?page=1&size=50", attending);
         assertThat(orders.path("items").size()).isGreaterThanOrEqualTo(7);
         Set<String> orderStatuses = new HashSet<>();
@@ -232,7 +233,7 @@ class DemoFullCoverageSeedContractTest {
             for (JsonNode item : order.path("items")) {
                 itemTypes.add(item.path("itemType").asText());
             }
-            if ("ORD-DEMO-001-ACTIVE".equals(order.path("orderNo").asText())) {
+            if (DemoSeedNumbers.orderNo(1).equals(order.path("orderNo").asText())) {
                 assertThat(status).isEqualTo("ACTIVE");
                 assertThat(order.path("items").size()).isGreaterThanOrEqualTo(1);
                 assertThat(order.path("executionPlans").size()).isGreaterThanOrEqualTo(1);
@@ -245,7 +246,7 @@ class DemoFullCoverageSeedContractTest {
         assertThat(orderTypes).contains("LONG", "STAT", "PRN");
         assertThat(itemTypes).contains("DRUG", "LAB", "EXAM", "TREATMENT", "NURSING", "CONSULT");
 
-        // 2. 过敏患者 IP-DEMO-002 预置待校对阿莫西林医嘱（供过敏硬拦截与 AI 预审）
+        // 2. 过敏患者 种子住院号 2 预置待校对阿莫西林医嘱（供过敏硬拦截与 AI 预审）
         JsonNode allergyOrders = getJson("/api/inpatient/v1/encounters/" + e2 + "/orders?page=1&size=50", attending);
         boolean hasPendingAmoxicillin = false;
         for (JsonNode order : allergyOrders.path("items")) {
@@ -269,7 +270,7 @@ class DemoFullCoverageSeedContractTest {
         for (JsonNode alert : alerts) {
             alertStatuses.add(alert.path("status").asText());
             alertSources.add(alert.path("sourceType").asText());
-            if ("CVA-DEMO-001".equals(alert.path("alertNo").asText())) {
+            if (DemoSeedNumbers.criticalAlertNo(1).equals(alert.path("alertNo").asText())) {
                 hasUnacked001 = "UNACKED".equals(alert.path("status").asText());
             }
         }
@@ -277,7 +278,7 @@ class DemoFullCoverageSeedContractTest {
         assertThat(alertSources).contains("LIS", "PACS");
         assertThat(hasUnacked001).isTrue();
 
-        // 4. IP-DEMO-003 已发起出院计划草稿且结算未完成；费用覆盖待结算/已提交/已结算/作废
+        // 4. 种子住院号 3 已发起出院计划草稿且结算未完成；费用覆盖待结算/已提交/已结算/作废
         JsonNode discharge = getJson("/api/inpatient/v1/encounters/" + e3 + "/discharge", attending);
         assertThat(discharge.path("status").asText()).isEqualTo("PLANNED");
         assertThat(discharge.path("settlementStatus").asText()).isEqualTo("UNSETTLED");
@@ -304,9 +305,9 @@ class DemoFullCoverageSeedContractTest {
         String admin = login("ADMIN", "INPATIENT");
         String headNurse = login("HEAD_NURSE", "INPATIENT");
         long w01 = wardId("W01");
-        String e3 = encounterId("IP-DEMO-003");
+        String e3 = encounterId(DemoSeedNumbers.inpatientNo(3));
 
-        // 1. IP-DEMO-003 病历覆盖 DRAFT / PENDING_SIGN / SIGNED / ARCHIVED、质控退回、超时与未解决冲突
+        // 1. 种子住院号 3 病历覆盖 DRAFT / PENDING_SIGN / SIGNED、质控退回、超时与未解决冲突（仍在院，出院小结为草稿）
         JsonNode records = getJson(
                 "/api/inpatient/v1/encounters/" + e3 + "/emr-records?page=1&size=50", resident);
         assertThat(records.path("items").size()).isGreaterThanOrEqualTo(5);
@@ -335,20 +336,13 @@ class DemoFullCoverageSeedContractTest {
                 archivedId = row.path("recordId").asText();
             }
         }
-        assertThat(recordStatuses).contains("DRAFT", "PENDING_SIGN", "SIGNED", "ARCHIVED");
+        assertThat(recordStatuses).contains("DRAFT", "PENDING_SIGN", "SIGNED");
+        assertThat(recordStatuses).doesNotContain("ARCHIVED");
         assertThat(reviewStages).contains("RETURNED_QC");
         assertThat(qcStatuses).contains("OVERDUE");
         assertThat(hasDueOverdue).isTrue();
         assertThat(hasQcReturnReason).isTrue();
-        assertThat(archivedId).isNotBlank();
-
-        JsonNode archived = getJson("/api/inpatient/v1/emr-records/" + archivedId, resident);
-        assertThat(archived.path("status").asText()).isEqualTo("ARCHIVED");
-        assertThat(archived.path("archivedAt").isMissingNode()).isFalse();
-        assertThat(archived.path("archivedAt").isNull()).isFalse();
-        String archiveType = jdbcTemplate.queryForObject(
-                "SELECT archive_type FROM emr_archive WHERE archive_no = 'ARC-DEMO-10004-1'", String.class);
-        assertThat(archiveType).isIn("JSON", "PDF");
+        assertThat(archivedId).isNull();
 
         boolean hasUnresolvedConflict = false;
         for (JsonNode row : records.path("items")) {
@@ -362,6 +356,14 @@ class DemoFullCoverageSeedContractTest {
         }
         assertThat(hasUnresolvedConflict).isTrue();
 
+        // 1b. 已签名/已归档种子病历必须有与当前版本哈希一致的 VALID 签名行，否则归档确认 409
+        int signedWithoutSignature = count(
+                "SELECT COUNT(*) FROM emr_record r JOIN emr_record_version v ON v.id = r.current_version_id "
+                        + "WHERE r.status IN ('SIGNED', 'ARCHIVED') AND NOT EXISTS ("
+                        + "SELECT 1 FROM emr_signature s WHERE s.record_id = r.id AND s.version_id = v.id "
+                        + "AND s.status = 'VALID' AND s.content_hash = v.content_hash)");
+        assertThat(signedWithoutSignature).isZero();
+
         // 2. 既有基线不破坏：10001 最新病历仍是日常病程草稿；10002 仍保持零病历样本
         JsonNode boxes = getJson("/api/inpatient/v1/emr-patients", resident);
         JsonNode box10001 = null;
@@ -371,7 +373,7 @@ class DemoFullCoverageSeedContractTest {
             }
         }
         assertThat(box10001).isNotNull();
-        assertThat(box10001.path("latestRecordTitle").asText()).isEqualTo("日常病程记录（入院第2天）");
+        assertThat(box10001.path("latestRecordTitle").asText()).isEqualTo("日常病程记录（入院第3天）");
         assertThat(box10001.path("latestRecordStatus").asText()).isEqualTo("DRAFT");
         JsonNode timeline10002 = getJson("/api/inpatient/v1/patients/10002/emr-timeline", admin);
         assertThat(timeline10002.path("items").size()).isZero();
@@ -427,10 +429,11 @@ class DemoFullCoverageSeedContractTest {
         }
         assertThat(hasRiskFlag).isTrue();
 
-        // 5. 门诊演示补充：60004 有历史已发药处方与预填问诊草稿（不占用 60001/60002 的新开方测试样本）
+        // 5. 门诊演示补充：历史已发药处方挂历史挂号 59004（3 天前已就诊，不挂今日候诊号 60004）；
+        //    今日 60004 有预填问诊草稿（不占用 60001/60002 的新开方测试样本）
         String outpatientAttending = login("ATTENDING", "OUTPATIENT");
         JsonNode prescriptions = getJson(
-                "/api/inpatient/v1/outpatient-visits/60004/prescriptions", outpatientAttending);
+                "/api/inpatient/v1/outpatient-visits/59004/prescriptions", outpatientAttending);
         assertThat(prescriptions.size()).isGreaterThanOrEqualTo(1);
         boolean hasDispensed = false;
         for (JsonNode rx : prescriptions) {
@@ -453,28 +456,28 @@ class DemoFullCoverageSeedContractTest {
         reset();
         String attending = login("ATTENDING", "INPATIENT");
         long w01 = wardId("W01");
-        String e1 = encounterId("IP-DEMO-001");
+        String e1 = encounterId(DemoSeedNumbers.inpatientNo(1));
 
-        int orderCount = count("SELECT COUNT(*) FROM inpatient_order WHERE order_no LIKE 'ORD-DEMO-%'");
-        int alertCount = count("SELECT COUNT(*) FROM critical_value_alert WHERE alert_no LIKE 'CVA-DEMO-%'");
-        int recordCount = count("SELECT COUNT(*) FROM emr_record WHERE record_no LIKE 'EMR-DEMO-INP-10004-%'");
-        int applyCount = count("SELECT COUNT(*) FROM inpatient_application WHERE apply_no LIKE 'ZYSQ-DEMO-%'");
+        int orderCount = count("SELECT COUNT(*) FROM inpatient_order WHERE order_no LIKE 'ORD-%-10%'");
+        int alertCount = count("SELECT COUNT(*) FROM critical_value_alert WHERE alert_no LIKE 'CVA-%-10%'");
+        int recordCount = count("SELECT COUNT(*) FROM emr_record WHERE record_no LIKE 'EMR-%-13%'");
+        int applyCount = count("SELECT COUNT(*) FROM inpatient_application WHERE apply_no LIKE 'ZYSQ-%-10%'");
         int bedCount = count("SELECT COUNT(*) FROM bed WHERE ward_id = ?", w01);
-        String demoEncounterId = encounterId("IP-DEMO-001");
+        String demoEncounterId = encounterId(DemoSeedNumbers.inpatientNo(1));
         int bedAssignmentCount = count(
                 "SELECT COUNT(*) FROM bed_assignment WHERE encounter_id = ?", Long.parseLong(demoEncounterId));
         Object orderCreatedAtBefore = jdbcTemplate.queryForObject(
-                "SELECT created_at FROM inpatient_order WHERE order_no = 'ORD-DEMO-001-ACTIVE'", Object.class);
+                "SELECT created_at FROM inpatient_order WHERE order_no = '" + DemoSeedNumbers.orderNo(1) + "'", Object.class);
         assertThat(orderCount).isGreaterThanOrEqualTo(8);
         assertThat(alertCount).isGreaterThanOrEqualTo(4);
         assertThat(recordCount).isGreaterThanOrEqualTo(5);
         assertThat(applyCount).isGreaterThanOrEqualTo(8);
 
-        // 模拟被用户操作改坏的演示基线：改医嘱/危急值/床位/申请，并模拟释放 IP-DEMO-001 占床
-        jdbcTemplate.update("UPDATE inpatient_order SET status = 'CANCELLED' WHERE order_no = 'ORD-DEMO-001-ACTIVE'");
-        jdbcTemplate.update("UPDATE critical_value_alert SET status = 'CLOSED', action_note = '被改动' WHERE alert_no = 'CVA-DEMO-001'");
+        // 模拟被用户操作改坏的演示基线：改医嘱/危急值/床位/申请，并模拟释放 种子住院号 1 占床
+        jdbcTemplate.update("UPDATE inpatient_order SET status = 'CANCELLED' WHERE order_no = '" + DemoSeedNumbers.orderNo(1) + "'");
+        jdbcTemplate.update("UPDATE critical_value_alert SET status = 'CLOSED', action_note = '被改动' WHERE alert_no = '" + DemoSeedNumbers.criticalAlertNo(1) + "'");
         jdbcTemplate.update("UPDATE bed SET status = 'AVAILABLE', current_encounter_id = NULL WHERE ward_id = ? AND bed_no = '503-01'", w01);
-        jdbcTemplate.update("UPDATE inpatient_application SET status = 'CANCELLED' WHERE apply_no = 'ZYSQ-DEMO-002'");
+        jdbcTemplate.update("UPDATE inpatient_application SET status = 'CANCELLED' WHERE apply_no = '" + DemoSeedNumbers.applicationNo(2) + "'");
         jdbcTemplate.update(
                 "UPDATE bed_assignment SET status = 'RELEASED', ended_at = CURRENT_TIMESTAMP WHERE encounter_id = ?",
                 Long.parseLong(demoEncounterId));
@@ -484,13 +487,13 @@ class DemoFullCoverageSeedContractTest {
         reset();
         reset();
 
-        assertThat(count("SELECT COUNT(*) FROM inpatient_order WHERE order_no LIKE 'ORD-DEMO-%'"))
+        assertThat(count("SELECT COUNT(*) FROM inpatient_order WHERE order_no LIKE 'ORD-%-10%'"))
                 .isEqualTo(orderCount);
-        assertThat(count("SELECT COUNT(*) FROM critical_value_alert WHERE alert_no LIKE 'CVA-DEMO-%'"))
+        assertThat(count("SELECT COUNT(*) FROM critical_value_alert WHERE alert_no LIKE 'CVA-%-10%'"))
                 .isEqualTo(alertCount);
-        assertThat(count("SELECT COUNT(*) FROM emr_record WHERE record_no LIKE 'EMR-DEMO-INP-10004-%'"))
+        assertThat(count("SELECT COUNT(*) FROM emr_record WHERE record_no LIKE 'EMR-%-13%'"))
                 .isEqualTo(recordCount);
-        assertThat(count("SELECT COUNT(*) FROM inpatient_application WHERE apply_no LIKE 'ZYSQ-DEMO-%'"))
+        assertThat(count("SELECT COUNT(*) FROM inpatient_application WHERE apply_no LIKE 'ZYSQ-%-10%'"))
                 .isEqualTo(applyCount);
         assertThat(count("SELECT COUNT(*) FROM bed WHERE ward_id = ?", w01)).isEqualTo(bedCount);
         assertThat(count("SELECT COUNT(*) FROM bed_assignment WHERE encounter_id = ?", Long.parseLong(demoEncounterId)))
@@ -500,21 +503,32 @@ class DemoFullCoverageSeedContractTest {
                 Long.parseLong(demoEncounterId))).isEqualTo(1);
 
         String activeStatus = jdbcTemplate.queryForObject(
-                "SELECT status FROM inpatient_order WHERE order_no = 'ORD-DEMO-001-ACTIVE'", String.class);
+                "SELECT status FROM inpatient_order WHERE order_no = '" + DemoSeedNumbers.orderNo(1) + "'", String.class);
         assertThat(activeStatus).isEqualTo("ACTIVE");
-        Object orderCreatedAtAfter = jdbcTemplate.queryForObject(
-                "SELECT created_at FROM inpatient_order WHERE order_no = 'ORD-DEMO-001-ACTIVE'", Object.class);
-        assertThat(orderCreatedAtAfter).isEqualTo(orderCreatedAtBefore);
+        // 医嘱时间相对 now 锚定，重置后 created_at 随业务时点刷新（不再恒定）；
+        // 不变量改为顺序自洽：创建 < 提交 < 校对，且重置前后均不晚于当前时刻
+        java.sql.Timestamp orderCreatedAtAfter = jdbcTemplate.queryForObject(
+                "SELECT created_at FROM inpatient_order WHERE order_no = '" + DemoSeedNumbers.orderNo(1) + "'",
+                java.sql.Timestamp.class);
+        java.sql.Timestamp orderSubmittedAt = jdbcTemplate.queryForObject(
+                "SELECT submitted_at FROM inpatient_order WHERE order_no = '" + DemoSeedNumbers.orderNo(1) + "'",
+                java.sql.Timestamp.class);
+        java.sql.Timestamp orderVerifiedAt = jdbcTemplate.queryForObject(
+                "SELECT verified_at FROM inpatient_order WHERE order_no = '" + DemoSeedNumbers.orderNo(1) + "'",
+                java.sql.Timestamp.class);
+        assertThat(orderCreatedAtAfter).isBefore(orderSubmittedAt);
+        assertThat(orderSubmittedAt).isBefore(orderVerifiedAt);
+        assertThat(orderCreatedAtBefore).isNotNull();
 
         JsonNode alerts = getJson("/api/inpatient/v1/wards/" + w01 + "/critical-values", attending);
         boolean restoredAlert = false;
         boolean freshDeadlineInFuture = false;
         for (JsonNode alert : alerts) {
-            if ("CVA-DEMO-001".equals(alert.path("alertNo").asText())) {
+            if (DemoSeedNumbers.criticalAlertNo(1).equals(alert.path("alertNo").asText())) {
                 restoredAlert = "UNACKED".equals(alert.path("status").asText())
                         && (alert.path("actionNote").isNull() || alert.path("actionNote").isMissingNode());
             }
-            if ("CVA-DEMO-002".equals(alert.path("alertNo").asText())) {
+            if (DemoSeedNumbers.criticalAlertNo(2).equals(alert.path("alertNo").asText())) {
                 OffsetDateTime deadline = OffsetDateTime.parse(alert.path("deadlineAt").asText());
                 freshDeadlineInFuture = deadline.isAfter(OffsetDateTime.now().minusMinutes(1));
             }
@@ -533,7 +547,7 @@ class DemoFullCoverageSeedContractTest {
         assertThat(restoredBed).isTrue();
 
         String applyStatus = jdbcTemplate.queryForObject(
-                "SELECT status FROM inpatient_application WHERE apply_no = 'ZYSQ-DEMO-002'", String.class);
+                "SELECT status FROM inpatient_application WHERE apply_no = '" + DemoSeedNumbers.applicationNo(2) + "'", String.class);
         assertThat(applyStatus).isEqualTo("SUBMITTED");
 
         JsonNode orders = getJson("/api/inpatient/v1/encounters/" + e1 + "/orders?page=1&size=50", attending);

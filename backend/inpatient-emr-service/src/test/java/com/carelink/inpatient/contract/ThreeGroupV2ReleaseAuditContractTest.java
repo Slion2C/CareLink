@@ -54,8 +54,8 @@ class ThreeGroupV2ReleaseAuditContractTest {
 
         // 165（既有基线）+ N-06 完成接诊 (1) + Phase1 申请级床位/医生推荐 (1)
         // + Phase2 跨病区调配推荐 (1) + Phase4 护理级别分期评估 (2) + 按病情服务推荐/确认 (2)
-        // + Phase5 住院检查/检验回写 (1) + N-07 过号恢复 (1) + N-08 确认到诊 (1) = 精确共 175 个业务端点
-        assertThat(businessRoutes).hasSize(175);
+        // + Phase5 住院检查/检验回写 (1) + N-07 过号恢复 (1) + N-08 确认到诊 (1) = 精确共 176 个业务端点（+ 按挂号恢复检查单列表 1）
+        assertThat(businessRoutes).hasSize(176);
         assertThat(businessRoutes).contains(
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/complete",
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/restore-skipped",
@@ -84,6 +84,7 @@ class ThreeGroupV2ReleaseAuditContractTest {
                 "POST /api/inpatient/v1/exam-orders/{examOrderId}/submit",
                 "POST /api/inpatient/v1/exam-orders/{examOrderId}/sync-payment",
                 "GET /api/inpatient/v1/exam-orders/{examOrderId}",
+                "GET /api/inpatient/v1/outpatient-visits/{registrationId}/exam-orders",
                 "POST /internal/shen/v1/exam-requests/{examRequestId}/execution",
                 "POST /api/inpatient/v1/exam-orders/{examOrderId}/cancel",
                 "POST /api/inpatient/v1/exam-requests/{examRequestId}/check-in",

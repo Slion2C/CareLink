@@ -42,14 +42,14 @@ describe('Nursing Own Scope Contract', () => {
 
     expect(view).toContain('isSelfOnlyNursingScope')
     expect(view).toContain('selfOnly')
-    expect(view).toMatch(/v-if="!selfOnly"[\s\S]{0,400}责任护士编号/)
+    expect(view).toMatch(/v-if="!selfOnly"[\s\S]{0,400}责任护士"/)
     expect(view).toContain('仅显示本人任务与工作量')
     expect(view).toContain("nursing.filters.nurseId = ''")
     expect(view).toMatch(/watch\(\s*selfOnly[\s\S]{0,240}nursing\.filters\.nurseId|watch\(\s*selfOnly/)
 
-    // 护士长/质控仍保留责任护士编号筛选输入（仅护士隐藏）
+    // 护士长/质控仍保留责任护士筛选选择器（仅护士隐藏）
     expect(view).toContain('v-model="nursing.filters.nurseId"')
-    expect(view).toContain('placeholder="责任护士编号"')
+    expect(view).toContain('placeholder="责任护士"')
 
     // 既有工作量图、工作量表、任务表、筛选与操作全部保留
     for (const token of [

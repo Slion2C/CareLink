@@ -10,6 +10,7 @@ import com.carelink.inpatient.application.bed.BedModels.BedRecommendationRequest
 import com.carelink.inpatient.application.bed.BedModels.ReasonRequest;
 import com.carelink.inpatient.application.bed.BedModels.TemporaryBedRequest;
 import com.carelink.inpatient.application.admission.AdmissionModels.TemporaryBedOptions;
+import com.carelink.inpatient.application.common.NaturalOrder;
 import com.carelink.inpatient.application.config.BedApprovalMarks;
 import com.carelink.inpatient.application.config.ConfigJson;
 import com.carelink.inpatient.application.config.ConfigModels.BedView;
@@ -152,7 +153,7 @@ public class BedAllocationService {
         for (BedEntity bed : availableBeds(department, ward, roomType, Boolean.TRUE.equals(isolationRequired))) {
             matched.add(toBed(bed));
         }
-        matched.sort(Comparator.comparing(BedView::bedCode, Comparator.nullsLast(String::compareTo))
+        matched.sort(Comparator.comparing(BedView::bedCode, NaturalOrder.comparator())
                 .thenComparing(BedView::bedId, Comparator.nullsLast(String::compareTo)));
         int from = (page - 1) * size;
         List<BedView> pageItems = from >= matched.size() ? List.of() : matched.subList(from, Math.min(from + size, matched.size()));
@@ -1642,6 +1643,18 @@ public class BedAllocationService {
     ) {
     }
 
+    private String wardNameOf(Long wardId) {
+        if (wardId == null) {
+            return null;
+        }
+        try {
+            WardEntity ward = wardMapper.selectById(wardId);
+            return ward == null ? null : ward.getWardName();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     private final class DraftBed {
         private final BedEntity bed;
         private final RoomEntity room;
@@ -1675,7 +1688,8 @@ public class BedAllocationService {
                     // 候选预估日费与计费一致：临时床取其定价，无标记回退标准价。
                     BedModels.TemporaryBedFee.resolveDailyFee(
                             flag(bed.getAddedBed()), bed.getRemark(),
-                            type == null ? null : type.getDailyFee())
+                            type == null ? null : type.getDailyFee()),
+                    wardNameOf(bed.getWardId())
             );
         }
     }

@@ -474,7 +474,7 @@ describe('Admission placement recommendation and reserve-bed accept behavior', (
       '仅接收，稍后分床',
       '确认接收',
       '已生成住院号',
-      '已预留床位',
+      '已预约床位',
       '已指派医生',
       '查看病历',
       '去床位看板',

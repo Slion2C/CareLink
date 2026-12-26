@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { labelOf } from '@/utils/labels'
+import { displayName, labelOf } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useOutpatientCall, type OutpatientCallStation } from '@/composables/useOutpatientCall'
@@ -216,8 +216,8 @@ onMounted(async () => {
       <el-card v-if="currentCall" shadow="never">
         <div class="call-card">
           <div>
-            <strong>挂号单 {{ currentCall.registrationId }}</strong>
-            <span class="muted">患者编号 {{ currentCall.patientId }} · 队列号 {{ currentCall.queueNo ?? '—' }}</span>
+            <strong>{{ displayName(currentCall.patientName) }}</strong>
+            <span class="muted">挂号单 {{ currentCall.registrationId }} · 患者编号 {{ currentCall.patientId }} · 队列号 {{ currentCall.queueNo ?? '—' }}</span>
             <el-tag size="small" style="margin-left: 8px">{{ labelOf(currentCall.status) }}</el-tag>
           </div>
           <div class="call-actions">

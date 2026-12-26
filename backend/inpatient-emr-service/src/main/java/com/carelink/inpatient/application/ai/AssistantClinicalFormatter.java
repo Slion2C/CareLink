@@ -1,5 +1,6 @@
 package com.carelink.inpatient.application.ai;
 
+import com.carelink.inpatient.application.allergy.AllergyStatusText;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -106,26 +107,41 @@ public final class AssistantClinicalFormatter {
         return "主管医生：" + doctor + "；责任护士：" + nurse;
     }
 
-    public static List<String> allergyLines(Map<String, Object> data) {
-        String allergyStatus = textOf(data.get("allergyStatus"));
-        if (allergyStatus == null || allergyStatus.isBlank()) {
-            allergyStatus = "UNKNOWN";
+    /**
+     * 过敏三态结论（唯一来源 {@link AllergyStatusText#conclude}）：
+     * 状态码与明细不一致时以明细为准，与既往史过敏工具共用同一判定，
+     * 避免 patient_info 说无过敏、过敏工具说待核实的口径打架。
+     */
+    public static AllergyStatusText.Conclusion allergyConclusion(Map<String, Object> data) {
+        List<AllergyStatusText.Item> items = new ArrayList<>();
+        for (Map<String, Object> item : listOfMaps(data.get("allergies"))) {
+            items.add(new AllergyStatusText.Item(textOf(item.get("allergen")), textOf(item.get("status"))));
         }
+        boolean degraded = Boolean.TRUE.equals(data.get("allergyDegraded"))
+                || "true".equalsIgnoreCase(String.valueOf(data.get("allergyDegraded")));
+        // 查询降级时状态不可信，强制未知待核实，绝不沿用可能残留的无过敏结论
+        return AllergyStatusText.conclude(degraded ? "UNKNOWN" : textOf(data.get("allergyStatus")), items);
+    }
+
+    public static List<String> allergyLines(Map<String, Object> data) {
+        AllergyStatusText.Conclusion conclusion = allergyConclusion(data);
         List<String> lines = new ArrayList<>();
-        lines.add("- 过敏状态：" + allergyStatusLabel(allergyStatus)
+        lines.add("- 过敏状态：" + conclusion.headline()
                 + (Boolean.TRUE.equals(data.get("allergyDegraded")) ? "（过敏查询降级）" : ""));
         List<Map<String, Object>> allergies = listOfMaps(data.get("allergies"));
-        if (allergies.isEmpty()) {
-            String normalizedStatus = allergyStatus.trim().toUpperCase(java.util.Locale.ROOT);
-            lines.add(switch (normalizedStatus) {
-                case "UNKNOWN" -> "- 过敏项：未记录/待核实（不能视为无过敏）";
-                case "HAS_ALLERGY" -> "- 过敏项：未返回过敏明细，请核实";
-                case "NONE_KNOWN" -> "- 过敏项：无";
-                default -> "- 过敏项：未知，请核实";
+        List<Map<String, Object>> shown = allergies.stream()
+                .filter(item -> AllergyStatusText.isConfirmed(textOf(item.get("status")))
+                        || AllergyStatusText.isPending(textOf(item.get("status"))))
+                .toList();
+        if (shown.isEmpty()) {
+            lines.add(switch (conclusion.state()) {
+                case UNKNOWN_PENDING -> "- 过敏项：未记录/待核实（不能视为无过敏）";
+                case VERIFIED_HAS_ALLERGY -> "- 过敏项：未返回过敏明细，请核实";
+                case VERIFIED_NO_ALLERGY -> "- 过敏项：无";
             });
         } else {
             lines.add("- 过敏项：");
-            for (Map<String, Object> item : allergies) {
+            for (Map<String, Object> item : shown) {
                 String allergen = firstNonBlank(textOf(item.get("allergen")), "未提供过敏原");
                 lines.add("  - " + allergen
                         + "（严重度：" + severityLabel(textOf(item.get("severity")))
@@ -133,6 +149,87 @@ public final class AssistantClinicalFormatter {
             }
         }
         return lines;
+    }
+
+    /** 过敏段原文（工具结论），模型二次组织后逐字拼接/校验用。 */
+    public static String allergyBlock(Map<String, Object> data) {
+        return String.join("\n", allergyLines(data));
+    }
+
+    /** 从一段工具回复中抽出过敏段原文（过敏状态行 + 随后的过敏项行），无则 null。 */
+    public static String extractAllergyBlock(String text) {
+        if (text == null || !text.contains("- 过敏状态：")) {
+            return null;
+        }
+        List<String> block = new ArrayList<>();
+        for (String line : text.split("\n")) {
+            String trimmed = line.trim();
+            if (block.isEmpty()) {
+                if (trimmed.startsWith("- 过敏状态：")) {
+                    block.add(trimmed);
+                }
+            } else if (block.size() == 1) {
+                if (trimmed.startsWith("- 过敏项")) {
+                    block.add(trimmed);
+                } else {
+                    break;
+                }
+            } else if (block.get(1).equals("- 过敏项：") && line.startsWith("  - ")) {
+                block.add(line);
+            } else {
+                break;
+            }
+        }
+        return block.size() < 2 ? null : String.join("\n", block);
+    }
+
+    /**
+     * 模型二次组织回答的过敏后校验：过敏结论不得被模型改写。
+     * 已逐字包含过敏段原文则原样保留；否则剔除模型自写的过敏相关句段，
+     * 再把工具过敏段原文拼回末尾。剔除后为空时只返回过敏段原文。
+     */
+    public static String enforceAllergyConclusion(String composed, String canonicalBlock,
+                                                  List<String> allergenNames) {
+        if (canonicalBlock == null || canonicalBlock.isBlank()) {
+            return composed;
+        }
+        if (composed == null || composed.isBlank()) {
+            return canonicalBlock;
+        }
+        if (composed.contains(canonicalBlock)) {
+            return composed;
+        }
+        List<String> keptLines = new ArrayList<>();
+        for (String line : composed.split("\n")) {
+            String kept = stripAllergySegments(line, allergenNames);
+            if (!kept.isBlank()) {
+                keptLines.add(kept.trim());
+            }
+        }
+        String kept = String.join("\n", keptLines).trim();
+        return kept.isEmpty() ? canonicalBlock : kept + "\n" + canonicalBlock;
+    }
+
+    /** 剔除一行中提及过敏/过敏原的句段（按中文句读切分），其余内容保留。 */
+    private static String stripAllergySegments(String line, List<String> allergenNames) {
+        if (line == null || line.isBlank()) {
+            return "";
+        }
+        String[] segments = line.split("(?<=[。；;])");
+        List<String> kept = new ArrayList<>();
+        for (String segment : segments) {
+            String trimmed = segment.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            boolean allergySegment = trimmed.contains("过敏")
+                    || (allergenNames != null && allergenNames.stream()
+                            .anyMatch(name -> name != null && name.length() >= 2 && trimmed.contains(name)));
+            if (!allergySegment) {
+                kept.add(trimmed);
+            }
+        }
+        return String.join("", kept);
     }
 
     public static String vitalSignsLine(Map<String, Object> data) {
@@ -531,7 +628,8 @@ public final class AssistantClinicalFormatter {
             switch (scope) {
                 case "location" -> copyKeys(data, scoped, "wardCode", "wardName", "roomNo", "bedCode", "bedStatus",
                         "departmentId", "inpatientNo", "status");
-                case "allergy" -> copyKeys(data, scoped, "allergyStatus", "allergies", "allergyDegraded");
+                case "allergy" -> copyKeys(data, scoped, "allergyStatus", "allergies", "allergyDegraded",
+                        "allergyConclusion");
                 case "diagnosis" -> copyKeys(data, scoped, "admissionDiagnosisName", "admissionDiagnosisCode");
                 case "staff" -> copyKeys(data, scoped, "attendingDoctorName", "primaryNurseName",
                         "attendingDoctorId", "primaryNurseId");
@@ -757,11 +855,12 @@ public final class AssistantClinicalFormatter {
                 "STABLE", "平稳"), "未知");
     }
 
+    /** 仅状态码时的三态口径（与 {@link AllergyStatusText#headline} 同一措辞）；有明细时须用 allergyConclusion。 */
     public static String allergyStatusLabel(String status) {
-        return codeLabel(status, Map.of(
-                "NONE_KNOWN", "无已知过敏，已核实",
-                "UNKNOWN", "过敏史未知，待核实",
-                "HAS_ALLERGY", "有过敏史"), "过敏史未知，待核实");
+        if (status != null && containsChinese(status)) {
+            return status.trim();
+        }
+        return AllergyStatusText.conclude(status, List.of()).headline();
     }
 
     public static String allergyItemStatusLabel(String status) {

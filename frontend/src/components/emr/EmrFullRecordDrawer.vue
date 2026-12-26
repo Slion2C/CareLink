@@ -75,10 +75,6 @@ function goEdit() {
               <dt>当前版本</dt>
               <dd>v{{ viewer.selectedVersion.value?.versionNo ?? '—' }}</dd>
             </div>
-            <div>
-              <dt>内容哈希</dt>
-              <dd class="hash-text">{{ viewer.selectedVersion.value?.contentHash?.slice(0, 12) || '—' }}</dd>
-            </div>
           </dl>
         </header>
 

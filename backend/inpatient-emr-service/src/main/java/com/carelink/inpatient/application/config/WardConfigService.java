@@ -2,6 +2,8 @@ package com.carelink.inpatient.application.config;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.bed.BedModels;
+import com.carelink.inpatient.application.common.DisplayNameResolver;
+import com.carelink.inpatient.application.common.NaturalOrder;
 import com.carelink.inpatient.application.config.ConfigModels.BedLayoutCommand;
 import com.carelink.inpatient.application.config.ConfigModels.BedLayoutView;
 import com.carelink.inpatient.application.config.ConfigModels.BedView;
@@ -94,7 +96,14 @@ public class WardConfigService {
         if (status != null && !status.isBlank()) {
             query.eq(WardEntity::getStatus, status.trim());
         }
-        return wardMapper.selectList(query).stream().map(this::toWard).toList();
+        List<WardEntity> wards = wardMapper.selectList(query);
+        Map<String, String> departmentNames = new DisplayNameResolver(staffPort, null)
+                .departmentNames(wards.stream()
+                        .map(ward -> ConfigChecks.idText(ward.getDepartmentId())).toList());
+        return wards.stream()
+                .map(ward -> toWard(ward,
+                        departmentNames.get(ConfigChecks.idText(ward.getDepartmentId()))))
+                .toList();
     }
 
     public WardView createWard(String idempotencyKey, WardCommand command) {
@@ -144,7 +153,7 @@ public class WardConfigService {
                 .filter(bed -> status == null || status.isBlank() || status.trim().equals(bed.getStatus()))
                 .filter(bed -> bedType == null || bedType.isBlank() || bedType.trim().equals(bed.getBedType()))
                 .filter(bed -> typeFilter == null || typeFilter.equals(roomOf(rooms, bed).getRoomTypeId()))
-                .sorted(Comparator.comparing(BedEntity::getBedNo, Comparator.nullsLast(String::compareTo))
+                .sorted(Comparator.comparing(BedEntity::getBedNo, NaturalOrder.comparator())
                         .thenComparing(BedEntity::getRoomId, Comparator.nullsLast(Long::compareTo)))
                 .map(bed -> toBed(bed, rooms, types))
                 .toList();
@@ -553,6 +562,11 @@ public class WardConfigService {
     }
 
     private WardView toWard(WardEntity entity) {
+        return toWard(entity, new DisplayNameResolver(staffPort, null)
+                .departmentName(ConfigChecks.idText(entity.getDepartmentId())));
+    }
+
+    private WardView toWard(WardEntity entity, String departmentName) {
         return new WardView(
                 ConfigChecks.idText(entity.getId()),
                 entity.getWardCode(),
@@ -561,7 +575,8 @@ public class WardConfigService {
                 entity.getLocation(),
                 entity.getGenderPolicy(),
                 ConfigChecks.flag(entity.getIsolationSupported()),
-                entity.getStatus()
+                entity.getStatus(),
+                departmentName
         );
     }
 

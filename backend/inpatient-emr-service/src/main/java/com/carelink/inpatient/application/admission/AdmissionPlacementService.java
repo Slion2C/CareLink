@@ -10,7 +10,10 @@ import com.carelink.inpatient.application.doctor.DoctorAssignmentService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -29,6 +32,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class AdmissionPlacementService {
 
     private final InpatientApplicationMapper applicationMapper;
+    private final InpatientEncounterMapper encounterMapper;
+    private final WardMapper wardMapper;
+    private final BedMapper bedMapper;
     private final BedAllocationService bedAllocationService;
     private final DoctorAssignmentService doctorAssignmentService;
     private final IdempotencyGuard idempotencyGuard;
@@ -38,6 +44,9 @@ public class AdmissionPlacementService {
 
     public AdmissionPlacementService(
             InpatientApplicationMapper applicationMapper,
+            InpatientEncounterMapper encounterMapper,
+            WardMapper wardMapper,
+            BedMapper bedMapper,
             BedAllocationService bedAllocationService,
             DoctorAssignmentService doctorAssignmentService,
             IdempotencyGuard idempotencyGuard,
@@ -46,6 +55,9 @@ public class AdmissionPlacementService {
             PlatformTransactionManager transactionManager
     ) {
         this.applicationMapper = applicationMapper;
+        this.encounterMapper = encounterMapper;
+        this.wardMapper = wardMapper;
+        this.bedMapper = bedMapper;
         this.bedAllocationService = bedAllocationService;
         this.doctorAssignmentService = doctorAssignmentService;
         this.idempotencyGuard = idempotencyGuard;
@@ -87,6 +99,9 @@ public class AdmissionPlacementService {
             if (!"SUBMITTED".equals(application.getStatus())) {
                 throw new DomainExceptions.StateConflictException("只有已提交的申请可以生成安置推荐");
             }
+            // 重复住院拦截：患者已在院时接收弹窗打开即明确提示，不再生成安置推荐
+            ActiveEncounterGuard.requireNoActiveEncounter(
+                    encounterMapper, wardMapper, bedMapper, application.getPatientId(), null);
             BedRecommendation bed = bedAllocationService.recommendForApplication(
                     application, request.roomTypePreferenceId(), request.preferCostEfficient());
             DoctorAssignmentService.ApplicationRecommendation doctor =

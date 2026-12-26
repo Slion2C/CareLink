@@ -16,6 +16,7 @@ import {
   toErrorMessage,
 } from './clinicalAsync'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
+import { addDaysToDateString, todayInShanghai } from '../utils/labels'
 
 const ARRIVAL_STORAGE_KEY = 'carelink.outpatient.arrived.v1'
 let memoryArrivedRaw: string | null = null
@@ -112,11 +113,33 @@ function callArrivalKey(call: OutpatientCallView): string {
 }
 
 function localDateString(): string {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
+  return todayInShanghai()
+}
+
+export interface QueuePatientOption {
+  value: string
+  label: string
+  registrationId: string
+}
+
+/** 今日候诊队列患者选项（姓名+排队号+挂号单），供患者选择器替代手输患者编号。 */
+export async function loadQueuePatientOptions(): Promise<QueuePatientOption[]> {
+  try {
+    const queue = await callApi.getOutpatientCallQueue()
+    const rows = [queue.currentCall, ...(queue.waiting ?? []), ...(queue.skipped ?? [])]
+      .filter((row): row is NonNullable<typeof row> => Boolean(row))
+    const map = new Map<string, QueuePatientOption>()
+    for (const row of rows) {
+      map.set(row.patientId, {
+        value: row.patientId,
+        label: `${row.patientName?.trim() || '患者'} · 排队号 #${row.queueNo ?? '—'} · 挂号单 ${row.registrationId}`,
+        registrationId: row.registrationId,
+      })
+    }
+    return [...map.values()]
+  } catch {
+    return []
+  }
 }
 
 export function useOutpatientCall() {
@@ -345,9 +368,7 @@ export function useOutpatientCall() {
       // 演示数据跨日回退：今日队列为空且未指定日期时，回退最近一天有数据的队列
       if (date === localDateString() && !view.currentCall && view.waiting.length === 0) {
         for (let back = 1; back <= 3; back++) {
-          const d = new Date(`${date}T00:00:00`)
-          d.setDate(d.getDate() - back)
-          const prev = d.toISOString().slice(0, 10)
+          const prev = addDaysToDateString(date, -back)
           const prevView = await callApi.getOutpatientCallQueue(prev).catch(() => null)
           if (prevView && (prevView.currentCall || prevView.waiting.length > 0)) {
             view = prevView
@@ -626,7 +647,7 @@ export function useOutpatientCall() {
     } catch (error) {
       if (!isMockCompleteAvailable() && isNotFoundError(error)) {
         if (stillCurrent(contextDate, token)) {
-          errorMessage.value = '当前环境未启用本地演示完成接诊接口，无法结束接诊'
+          errorMessage.value = '当前环境未启用本地联调完成接诊接口，无法结束接诊'
         }
         return null
       }

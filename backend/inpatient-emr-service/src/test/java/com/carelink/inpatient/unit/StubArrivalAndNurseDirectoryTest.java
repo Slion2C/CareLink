@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,7 +48,8 @@ class StubArrivalAndNurseDirectoryTest {
                   PRIMARY KEY (registration_id))""");
 
         StubOutpatientPort first = stubWith(jdbc);
-        first.seedLocalDemoQueue(TODAY);
+        // 固定开诊时段锚定签到候诊，避免深夜运行时队列为预约未签到
+        first.seedLocalDemoQueue(TODAY, LocalDateTime.of(TODAY, java.time.LocalTime.of(10, 0)));
         OutpatientPort.OutpatientCallView called = first.callNext("3001", TODAY, "k-call-stub");
         assertThat(called.registrationId()).isEqualTo("60001");
         assertThat(called.arrivedAt()).isNull();

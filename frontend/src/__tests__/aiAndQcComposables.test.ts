@@ -66,7 +66,7 @@ describe('quality board filters', () => {
   it('filters by status, keyword and unresolved conflicts', () => {
     expect(filterQcRows(rows, { status: 'ARCHIVED', keyword: '', onlyConflicts: false }).map((row) => row.recordId)).toEqual(['R2'])
     expect(filterQcRows(rows, { status: '', keyword: '入院', onlyConflicts: false }).map((row) => row.recordId)).toEqual(['R1'])
-    expect(filterQcRows(rows, { status: '', keyword: '', onlyConflicts: true }).map((row) => row.recordId)).toEqual(['R1', 'R3'])
+    expect(filterQcRows(rows, { status: '', keyword: '', onlyConflicts: true }).map((row) => row.recordId)).toEqual(['R3', 'R1'])
   })
 
   it('summarizes the five quality indicators from the full row set', () => {

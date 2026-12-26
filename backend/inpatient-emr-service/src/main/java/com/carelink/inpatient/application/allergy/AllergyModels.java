@@ -110,6 +110,7 @@ public final class AllergyModels {
             int profileVersion,
             String action,
             String actorUserId,
+            String actorName,
             String reason,
             JsonNode snapshot,
             OffsetDateTime createdAt

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { labelOf } from '@/utils/labels'
+import { DEPARTMENT_OPTIONS, DOCTOR_OPTIONS } from '@/utils/clinicalDictionaries'
 import {
   completeMockExamRequest,
   fetchMockScenarios,
@@ -32,6 +33,18 @@ const arrival = reactive({
   autoCheckIn: true,
 })
 
+// 到院模拟选择器：医生/科室字典 + 今日队列与过敏样本患者，显示名称提交编号
+const arrivalPatientOptions = computed(() => {
+  const map = new Map<string, string>()
+  for (const row of scenarios.value?.outpatientQueue ?? []) {
+    map.set(row.patientId, `患者 ${row.patientId} · 排队号 #${row.queueNo ?? '—'}`)
+  }
+  for (const hint of scenarios.value?.patientHints ?? []) {
+    if (!map.has(hint.patientId)) map.set(hint.patientId, `患者 ${hint.patientId} · ${hint.label}`)
+  }
+  if (!map.has(arrival.patientId)) map.set(arrival.patientId, `患者 ${arrival.patientId}`)
+  return [...map.entries()].map(([value, label]) => ({ value, label }))
+})
 const payOrderNo = ref('')
 const examRequestId = ref('')
 const examResult = ref('白细胞计数 11.2×10^9/L，轻度升高')
@@ -57,7 +70,7 @@ async function loadScenarios() {
   try {
     scenarios.value = await fetchMockScenarios()
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '沙箱场景加载失败'
+    errorMessage.value = error instanceof Error ? error.message : '联调场景加载失败'
   } finally {
     loadingScenarios.value = false
   }
@@ -72,7 +85,7 @@ async function runAction(key: string, action: () => Promise<void>) {
   try {
     await action()
   } catch (error) {
-    const message = error instanceof Error ? error.message : '沙箱操作失败'
+    const message = error instanceof Error ? error.message : '联调操作失败'
     errorMessage.value = message
     ElMessage.error(message)
   } finally {
@@ -96,14 +109,14 @@ async function simulateArrival() {
 async function resetQueue() {
   await runAction('reset', async () => {
     scenarios.value = await resetMockDemoData()
-    ElMessage.success('今日演示队列已重置')
+    ElMessage.success('今日候诊队列已重置')
   })
 }
 
 async function simulatePay() {
   const orderNo = payOrderNo.value.trim()
   if (!orderNo) {
-    ElMessage.warning('请输入缴费单号')
+    ElMessage.warning('请从缴费单复制缴费单号')
     return
   }
   await runAction('pay', async () => {
@@ -115,7 +128,7 @@ async function simulatePay() {
 async function simulateExamComplete() {
   const requestId = examRequestId.value.trim()
   if (!requestId) {
-    ElMessage.warning('请输入检查分项编号')
+    ElMessage.warning('请从检查单详情复制检查分项编号')
     return
   }
   await runAction('exam', async () => {
@@ -129,13 +142,13 @@ async function simulateExamComplete() {
 async function simulatePharmacy(status: string) {
   const no = prescriptionNo.value.trim()
   if (!no) {
-    ElMessage.warning('请输入处方号')
+    ElMessage.warning('请从处方列表复制处方号')
     return
   }
   await runAction(`rx-${status}`, async () => {
     const view = await triggerMockPharmacyEvent(no, {
       pharmacyStatus: status,
-      returnReason: status === 'RETURNED' ? '演示模拟缺药退回' : undefined,
+      returnReason: status === 'RETURNED' ? '药品缺货退回' : undefined,
     })
     ElMessage.success(`处方 ${view.prescriptionNo} 药房状态已推进到${labelOf(view.pharmacyStatus)}`)
   })
@@ -149,7 +162,7 @@ function updateVisible(value: boolean) {
 <template>
   <el-drawer
     :model-value="modelValue"
-    title="测试沙箱 · 本地模拟联调"
+    title="联调工具 · 本地模拟回调"
     size="580px"
     append-to-body
     @update:model-value="updateVisible"
@@ -165,15 +178,15 @@ function updateVisible(value: boolean) {
       <section class="sandbox-section">
         <div class="sandbox-section__head">
           <div>
-            <h3>演示测试速查</h3>
-            <span>今日演示挂号、患者过敏样本与常用项目</span>
+            <h3>今日联调速查</h3>
+            <span>今日挂号、患者过敏档案与常用项目</span>
           </div>
           <el-button size="small" :loading="loadingScenarios" @click="loadScenarios">刷新场景</el-button>
         </div>
 
         <div class="sandbox-metrics">
           <span>今日挂号 <b class="calm-mono">{{ scenarios?.outpatientQueue?.length ?? 0 }}</b></span>
-          <span>演示患者 <b class="calm-mono">{{ scenarios?.patientHints?.length ?? 0 }}</b></span>
+          <span>过敏样本患者 <b class="calm-mono">{{ scenarios?.patientHints?.length ?? 0 }}</b></span>
         </div>
 
         <div v-if="scenarios?.outpatientQueue?.length" class="queue-hints">
@@ -187,7 +200,7 @@ function updateVisible(value: boolean) {
             <span class="allergy-hint">{{ row.allergyLabel }}</span>
           </div>
         </div>
-        <p v-else class="sandbox-empty">暂无演示挂号，可点击「重置今日队列」初始化。</p>
+        <p v-else class="sandbox-empty">暂无今日挂号，可点击「重置今日队列」初始化。</p>
 
         <div class="hint-grid">
           <div v-for="hint in scenarios?.patientHints ?? []" :key="hint.patientId" class="hint-item">
@@ -212,9 +225,15 @@ function updateVisible(value: boolean) {
         </div>
 
         <div class="sandbox-form-row">
-          <el-input v-model="arrival.doctorId" size="small" placeholder="医生编号" style="width: 90px" />
-          <el-input v-model="arrival.departmentId" size="small" placeholder="科室编号" style="width: 90px" />
-          <el-input v-model="arrival.patientId" size="small" placeholder="患者编号" style="width: 100px" />
+          <el-select v-model="arrival.doctorId" size="small" filterable placeholder="选择医生" style="width: 170px">
+            <el-option v-for="item in DOCTOR_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+          <el-select v-model="arrival.departmentId" size="small" filterable placeholder="选择科室" style="width: 130px">
+            <el-option v-for="item in DEPARTMENT_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+          <el-select v-model="arrival.patientId" size="small" filterable placeholder="选择患者" style="width: 220px">
+            <el-option v-for="item in arrivalPatientOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
           <el-checkbox v-model="arrival.autoCheckIn" size="small">自动签到</el-checkbox>
         </div>
         <div class="sandbox-actions">
@@ -235,7 +254,7 @@ function updateVisible(value: boolean) {
           </div>
         </div>
         <div class="sandbox-form-row">
-          <el-input v-model="payOrderNo" size="small" placeholder="缴费单号" />
+          <el-input v-model="payOrderNo" size="small" placeholder="从缴费单复制缴费单号" />
           <el-button size="small" type="primary" :loading="actionKey === 'pay'" @click="simulatePay">
             模拟患者支付完成
           </el-button>
@@ -250,7 +269,7 @@ function updateVisible(value: boolean) {
           </div>
         </div>
         <div class="sandbox-form-row">
-          <el-input v-model="examRequestId" size="small" placeholder="检查分项编号" style="width: 180px" />
+          <el-input v-model="examRequestId" size="small" placeholder="从检查单详情复制分项编号" style="width: 180px" />
         </div>
         <el-input
           v-model="examResult"
@@ -272,7 +291,7 @@ function updateVisible(value: boolean) {
           </div>
         </div>
         <div class="sandbox-form-row">
-          <el-input v-model="prescriptionNo" size="small" placeholder="处方号" />
+          <el-input v-model="prescriptionNo" size="small" placeholder="从处方列表复制处方号" />
         </div>
         <div class="sandbox-actions">
           <el-button

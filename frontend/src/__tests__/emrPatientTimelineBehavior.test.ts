@@ -28,7 +28,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
     patientId: '10001',
     patientName: '张建国',
     encounterId: 'enc-1',
-    inpatientNo: 'IP-DEMO-001',
+    inpatientNo: 'IP-20261223-1001',
     wardId: 'W01',
     bedId: 'bed-501-01',
     admissionDiagnosisName: '社区获得性肺炎',
@@ -47,7 +47,7 @@ function boxOf(overrides: Partial<EmrPatientBox> = {}): EmrPatientBox {
 function recordOf(overrides: Partial<EmrRecord> = {}): EmrRecord {
   return {
     recordId: 'r-1',
-    recordNo: 'EMR-DEMO-1',
+    recordNo: 'EMR-20261223-1201',
     emrCategory: 'INPATIENT',
     encounterId: 'enc-1',
     registrationId: null,
@@ -179,12 +179,30 @@ describe('EMR patient timeline behavior', () => {
     ])
   })
 
+  it('orders same-day records by clinical sequence, discharge leftmost and admission rightmost', () => {
+    const day = '2026-12-25'
+    const input: EmrTimelineItem[] = [
+      itemOf(recordOf({ recordId: 'adm', recordType: 'ADMISSION', recordDate: day, recordSeq: 1, createdAt: '2026-12-25T08:00:00Z' })),
+      itemOf(recordOf({ recordId: 'dis', recordType: 'DISCHARGE', recordDate: day, recordSeq: 1, createdAt: '2026-12-25T01:00:00Z' })),
+      itemOf(recordOf({ recordId: 'first', recordType: 'FIRST_COURSE', recordDate: day, recordSeq: 1, createdAt: '2026-12-25T07:00:00Z' })),
+      itemOf(recordOf({ recordId: 'daily1', recordType: 'DAILY_COURSE', recordDate: day, recordSeq: 1, createdAt: '2026-12-25T06:00:00Z' })),
+      itemOf(recordOf({ recordId: 'daily2', recordType: 'DAILY_COURSE', recordDate: day, recordSeq: 2, createdAt: '2026-12-25T05:00:00Z' })),
+    ]
+    expect(sortEmrTimelineItems(input).map((row) => row.record.recordId)).toEqual([
+      'dis',
+      'daily2',
+      'daily1',
+      'first',
+      'adm',
+    ])
+  })
+
   it('loadPatients auto-selects first, preserves existing selection, clears on empty list and reports failure without throwing', async () => {
     const box10001 = boxOf()
     const box10005 = boxOf({
       patientId: '10005',
       patientName: '周过敏',
-      inpatientNo: 'IP-DEMO-002',
+      inpatientNo: 'IP-20261224-1002',
       encounterId: 'enc-2',
       allergyStatus: 'HAS_ALLERGY',
     })
@@ -208,7 +226,7 @@ describe('EMR patient timeline behavior', () => {
     await station.loadPatients()
     expect(patientsSpy).toHaveBeenCalledTimes(1)
     expect(station.selectedPatientId.value).toBe('10001')
-    expect(station.selectedPatient.value?.inpatientNo).toBe('IP-DEMO-001')
+    expect(station.selectedPatient.value?.inpatientNo).toBe('IP-20261223-1001')
     expect(station.timeline.value.map((row) => row.record.recordId)).toEqual(['r-1'])
     expect(station.allergyProfile.value?.allergyStatus).toBe('NONE_KNOWN')
 
@@ -219,7 +237,7 @@ describe('EMR patient timeline behavior', () => {
 
     await station.loadPatients()
     expect(station.selectedPatientId.value).toBe('10005')
-    expect(station.selectedPatient.value?.inpatientNo).toBe('IP-DEMO-002')
+    expect(station.selectedPatient.value?.inpatientNo).toBe('IP-20261224-1002')
 
     await station.loadPatients()
     expect(station.patients.value).toEqual([])
@@ -239,13 +257,13 @@ describe('EMR patient timeline behavior', () => {
     const box10004 = boxOf({
       patientId: '10004',
       patientName: '孙降级',
-      inpatientNo: 'IP-DEMO-003',
+      inpatientNo: 'IP-20261221-1003',
       encounterId: 'enc-3',
     })
     const box10005 = boxOf({
       patientId: '10005',
       patientName: '周过敏',
-      inpatientNo: 'IP-DEMO-002',
+      inpatientNo: 'IP-20261224-1002',
       encounterId: 'enc-2',
       allergyStatus: 'HAS_ALLERGY',
     })

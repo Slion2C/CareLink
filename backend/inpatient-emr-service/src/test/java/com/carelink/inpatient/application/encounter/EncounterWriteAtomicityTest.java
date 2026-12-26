@@ -342,13 +342,16 @@ class EncounterWriteAtomicityTest {
                 "SELECT id FROM bed WHERE ward_id = ? AND bed_no = ?", Long.class, ward, "9" + suffix + "-01");
         Long bed2 = jdbcTemplate.queryForObject(
                 "SELECT id FROM bed WHERE ward_id = ? AND bed_no = ?", Long.class, ward, "9" + suffix + "-02");
+        // B/C 两条预住院记录在同一用例内并存，须属不同患者（同患者重复收住院已被拦截）
+        String patientId = "C".equals(suffix) ? "10005" : "10001";
+        String applicationBody = "10001".equals(patientId)
+                ? "{\"patientId\":\"10001\",\"sourceType\":\"OUTPATIENT\",\"sourceRegistrationId\":\"50001\",\"targetDepartmentId\":\"1001\",\"applicantDepartmentId\":\"1001\",\"admissionReason\":\"T2C-ATOMIC " + suffix + "\"}"
+                : "{\"patientId\":\"" + patientId + "\",\"sourceType\":\"INTERNAL\",\"targetDepartmentId\":\"1001\",\"applicantDepartmentId\":\"1001\",\"admissionReason\":\"T2C-ATOMIC " + suffix + "\"}";
         MvcResult created = mockMvc.perform(post("/api/inpatient/v1/admission-applications")
                         .header("Authorization", doctor)
                         .header("Idempotency-Key", "idem-t2c-app-" + suffix)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"patientId":"10001","sourceType":"OUTPATIENT","sourceRegistrationId":"50001","targetDepartmentId":"1001","applicantDepartmentId":"1001","admissionReason":"T2C-ATOMIC %s"}
-                                """.formatted(suffix)))
+                        .content(applicationBody))
                 .andExpect(status().isCreated())
                 .andReturn();
         long applicationId = Long.parseLong(objectMapper.readTree(created.getResponse().getContentAsString())

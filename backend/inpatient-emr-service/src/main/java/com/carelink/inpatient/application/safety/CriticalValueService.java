@@ -49,6 +49,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -143,10 +144,11 @@ public class CriticalValueService {
         if (encounterFilter != null && !encounterIds.contains(encounterFilter)) {
             return List.of();
         }
+        // 队列排序与紧急播报统一（见 queueComparator）：不用上报倒序，
+        // 否则最早上报、已超时升级的告警会被新上报沉底。
         LambdaQueryWrapper<CriticalValueAlertEntity> query = new LambdaQueryWrapper<CriticalValueAlertEntity>()
                 .in(CriticalValueAlertEntity::getEncounterId, encounterIds)
-                .orderByDesc(CriticalValueAlertEntity::getReportedAt)
-                .orderByDesc(CriticalValueAlertEntity::getId);
+                .orderByAsc(CriticalValueAlertEntity::getId);
         if (state != null) {
             query.eq(CriticalValueAlertEntity::getStatus, state);
         }
@@ -161,10 +163,22 @@ public class CriticalValueService {
             encounterById.put(encounter.getId(), encounter);
         }
         Map<Long, String> bedNoByEncounterId = currentBedNos(encounters);
-        return alertMapper.selectList(query).stream()
+        List<CriticalValueAlertEntity> rows = new ArrayList<>(alertMapper.selectList(query));
+        rows.sort(queueComparator(utcNow()));
+        return rows.stream()
                 .map(row -> toView(row, currentBedNo(row, encounterById.get(row.getEncounterId()),
                         bedNoByEncounterId.get(row.getEncounterId()))))
                 .toList();
+    }
+
+    /**
+     * 危急值队列统一排序（队列页与前端紧急播报同一规则，后端为准）：
+     * 已升级/超时未签收优先 → 其余未签收 → 已签收/已关闭；
+     * 同级按签收截止升序（无截止沉底）→ 上报时间升序 → 编号升序。
+     * 超时以服务端 UTC 时钟判定，不依赖数据库时区与升级任务是否已跑。
+     */
+    static Comparator<CriticalValueAlertEntity> queueComparator(LocalDateTime now) {
+        return CriticalValueOrdering.queueComparator(now);
     }
 
     public CriticalValueAlert ack(String alertId, String idempotencyKey, CriticalValueAckRequest command) {

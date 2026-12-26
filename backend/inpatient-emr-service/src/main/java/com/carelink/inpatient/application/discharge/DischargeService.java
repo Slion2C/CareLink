@@ -1,12 +1,14 @@
 package com.carelink.inpatient.application.discharge;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.carelink.inpatient.application.discharge.DischargeModels.CancelDischargeRequest;
 import com.carelink.inpatient.application.discharge.DischargeModels.CompleteDischargeRequest;
 import com.carelink.inpatient.application.discharge.DischargeModels.DischargeProcess;
 import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.emr.EmrRecordOrdering;
 import com.carelink.inpatient.application.discharge.DischargeModels.InitiateDischargeRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
@@ -638,11 +640,11 @@ public class DischargeService {
     }
 
     private EmrRecordEntity latestDischargeSummary(long encounterId) {
-        List<EmrRecordEntity> rows = emrRecordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getEncounterId, encounterId)
-                .eq(EmrRecordEntity::getRecordType, "DISCHARGE")
-                .in(EmrRecordEntity::getStatus, "SIGNED", "ARCHIVED")
-                .orderByDesc(EmrRecordEntity::getId)
+        List<EmrRecordEntity> rows = emrRecordMapper.selectList(EmrRecordOrdering.applyOrder(
+                        new QueryWrapper<EmrRecordEntity>()
+                                .eq("encounter_id", encounterId)
+                                .eq("record_type", "DISCHARGE")
+                                .in("status", "SIGNED", "ARCHIVED"))
                 .last("LIMIT 1"));
         return rows.isEmpty() ? null : rows.get(0);
     }

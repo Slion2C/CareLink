@@ -71,7 +71,10 @@ public class AssistantChatService {
     private final com.carelink.inpatient.application.nursing.NursingCommandService nursingCommands;
     private final com.carelink.inpatient.application.emr.EmrCommandService emrCommands;
     private final com.carelink.inpatient.application.discharge.ChargeService chargeService;
+    /** 本病区护士目录（指定派工校验用）；旧构造器单测可为 null，此时只用工作量候选名单。 */
+    private final com.carelink.inpatient.infrastructure.integration.port.StaffPort staffPort;
     private final AssistantConfirmStore confirmStore;
+    private final AssistantDispatchSupport dispatchSupport;
     private final AssistantMemoryStore memoryStore;
     private final AssistantSessionStore sessionStore;
 
@@ -96,6 +99,7 @@ public class AssistantChatService {
         return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(finishedNanos - startedNanos));
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
     public AssistantChatService(RagKnowledgeService rag, NurseAssignmentRecommendService nurseRecommend,
                                 AiToolService aiToolService, AiPort aiPort, ObjectMapper objectMapper,
                                 org.springframework.jdbc.core.JdbcTemplate jdbc,
@@ -105,7 +109,8 @@ public class AssistantChatService {
                                 com.carelink.inpatient.application.nursing.NursingQueryService nursingQueries,
                                 com.carelink.inpatient.application.nursing.NursingCommandService nursingCommands,
                                 com.carelink.inpatient.application.emr.EmrCommandService emrCommands,
-                                com.carelink.inpatient.application.discharge.ChargeService chargeService) {
+                                com.carelink.inpatient.application.discharge.ChargeService chargeService,
+                                com.carelink.inpatient.infrastructure.integration.port.StaffPort staffPort) {
         this.rag = rag;
         this.nurseRecommend = nurseRecommend;
         this.aiToolService = aiToolService;
@@ -119,10 +124,28 @@ public class AssistantChatService {
         this.nursingCommands = nursingCommands;
         this.emrCommands = emrCommands;
         this.chargeService = chargeService;
+        this.staffPort = staffPort;
         this.confirmStore = new AssistantConfirmStore(objectMapper, jdbc);
+        this.dispatchSupport = new AssistantDispatchSupport(
+                nurseRecommend, nursingQueries, wardMapper, staffPort, confirmStore);
         this.memoryStore = new AssistantMemoryStore(jdbc, emrQueries);
         this.sessionStore = new AssistantSessionStore(objectMapper, jdbc);
         registerTools();
+    }
+
+    /** 兼容既有单测的旧构造器：无护士目录时指定派工只校验工作量候选名单。 */
+    public AssistantChatService(RagKnowledgeService rag, NurseAssignmentRecommendService nurseRecommend,
+                                AiToolService aiToolService, AiPort aiPort, ObjectMapper objectMapper,
+                                org.springframework.jdbc.core.JdbcTemplate jdbc,
+                                com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper wardMapper,
+                                com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper auditMapper,
+                                com.carelink.inpatient.application.emr.EmrQueryService emrQueries,
+                                com.carelink.inpatient.application.nursing.NursingQueryService nursingQueries,
+                                com.carelink.inpatient.application.nursing.NursingCommandService nursingCommands,
+                                com.carelink.inpatient.application.emr.EmrCommandService emrCommands,
+                                com.carelink.inpatient.application.discharge.ChargeService chargeService) {
+        this(rag, nurseRecommend, aiToolService, aiPort, objectMapper, jdbc, wardMapper, auditMapper,
+                emrQueries, nursingQueries, nursingCommands, emrCommands, chargeService, null);
     }
 
     /** 工具调用落在请求者权限交集内：默认病区只能取本人授权病区，不取全院首个。 */
@@ -141,7 +164,11 @@ public class AssistantChatService {
         return null;
     }
 
-    public record Turn(String role, String text) {
+    /** 对话一轮；createdAt 为 ISO-8601 UTC 时间戳，历史旧数据可为 null（前端不显示）。 */
+    public record Turn(String role, String text, String createdAt) {
+        public Turn(String role, String text) {
+            this(role, text, java.time.Instant.now().toString());
+        }
     }
 
     public record ChatRequest(String message, String wardId, String sessionId, String encounterId) {
@@ -255,7 +282,12 @@ public class AssistantChatService {
         }
     }
 
-    public record SessionInfo(String sessionId, String title, int turnCount, String encounterId) {
+    /** 历史会话条目；updatedAt 为最近一轮对话时间（ISO-8601 UTC），列表按其降序。 */
+    public record SessionInfo(String sessionId, String title, int turnCount, String encounterId,
+                              String updatedAt) {
+        public SessionInfo(String sessionId, String title, int turnCount, String encounterId) {
+            this(sessionId, title, turnCount, encounterId, null);
+        }
     }
 
     public record ToolResult(String reply, Action action, String navigateTo) {
@@ -379,10 +411,10 @@ public class AssistantChatService {
     private void registerTools() {
         // 既有导航/预填优先级保持高于患者只读工具，患者只读工具高于宽泛 RAG 关键词
         register(new ToolDef("draft_emr_record",
-                "当医生想把刚问询/查房得知的病情变化、好转情况或临床记录写进病历、新建病程记录或病历草稿时调用；只整理草稿并返回确认卡供医生核对编辑，不直接落库也不自动签名，医生确认后才以 DRAFT 写入",
-                Set.of(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF),
+                "当医生想把刚问询/查房得知的病情变化、好转情况或临床记录写进病历、新建病程记录或病历草稿时调用；只整理草稿并返回确认卡供医生核对编辑，不直接落库也不自动签名，医生确认后才以 DRAFT 写入。草稿只能写进会话已选患者：未选患者时要求先选患者，指定患者与已选患者不一致时拒绝并提示重新选择，绝不串患者写入",
+                Set.of(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.DOCTOR),
                 List.of("写进病历", "写入病历", "记入病历", "写病程", "记病程", "写份病历", "写一份病历", "病历草稿", "新建病历"),
-                schema("patientName|用户提到的患者姓名/患者编号/住院号；未选患者时可据此解析",
+                schema("patientName|用户提到的患者姓名/患者编号/住院号；必须与已选患者一致，不一致将被拒绝，未选患者时也不能据此自动落笔",
                         "recordType|文书类型|DAILY_COURSE,FIRST_COURSE,ADMISSION",
                         "content|根据医生原话整理的客观病情与诊疗记录正文，不得编造未提及数据"),
                 (actor, message, request, args) -> AssistantEmrDraftSupport.prepareDraft(
@@ -428,7 +460,7 @@ public class AssistantChatService {
         }));
         register(new ToolDef("prefill_orders",
                 "仅当用户已给出具体医嘱内容（药名/剂量/频次/检验项目等）时调用，将整段原文预填到住院医嘱页的批量解析框（form=batch-orders、batchText=原话），由医嘱页调用意图解析生成草稿；不直接创建、提交或执行医嘱，需医生确认",
-                Set.of(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF),
+                Set.of(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.DOCTOR),
                 List.of("开医嘱", "开立医嘱", "开立"),
                 schema("orderText|用户给出的具体医嘱内容原文"),
                 (actor, message, request, args) -> {
@@ -470,11 +502,10 @@ public class AssistantChatService {
             if (encounterId != null) {
                 try {
                     var records = emrQueries.listInpatient(encounterId, null, null, null, null, 1, 20).items();
+                    // 最新一份按病历统一临床序取首条，不能只比日期（同日顺序会反）。
                     var target = records.stream()
                             .filter(record -> "SIGNED".equals(record.status()) || "ARCHIVED".equals(record.status()))
-                            .max(java.util.Comparator.comparing(
-                                    record -> record.recordDate() == null
-                                            ? java.time.LocalDate.MIN : record.recordDate()))
+                            .min(com.carelink.inpatient.application.emr.EmrRecordOrdering.dtoComparator())
                             .orElse(null);
                     if (target != null) {
                         targetRecordId = target.recordId();
@@ -563,80 +594,14 @@ public class AssistantChatService {
                 schema(),
                 (actor, message, request, args) -> listMyPatients()));
         register(new ToolDef("nurse_assignment_recommendation",
-                "仅护士长可用；根据当前病区候选护士待执行任务数、已完成数与工作量点数推荐承接新派工的护士及理由，并定位未分派任务给出聊天内确认卡（确认后直接指派，也可跳转护理工作台预填派工 form=nurse-assign、nurseId、nurseName、comment）；需护士长确认后才生效；无候选时明确提示暂无数据",
+                "仅护士长可用；派工指派：用户指定护士姓名时必须按指定护士派工（校验其在本病区护士列表中，不在则拒绝并列出可选护士），未指定才根据当前病区候选护士待执行任务数、已完成数与工作量点数推荐；任务可按 taskId 或 taskDescription 指定匹配未分派任务，指定任务不存在时拒绝并列出未分派任务，未指定任务时取计划时间最早一项并明示。给出聊天内确认卡（确认后直接指派，也可跳转护理工作台预填派工 form=nurse-assign、nurseId、nurseName、taskId、comment）；需护士长确认后才生效",
                 Set.of(RoleCode.HEAD_NURSE), List.of("派工", "分配", "派给谁", "排班"),
-                schema("taskDescription|待派工任务内容"),
-                (actor, message, request, args) -> {
-            String wardId = defaultWardId(actor);
-            var result = wardId == null
-                    ? new NurseAssignmentRecommendService.Recommendation("RULE", List.of())
-                    : nurseRecommend.recommend(wardId, null, null, message);
-            if (result.candidates().isEmpty()) {
-                return new ToolResult("当前病区暂无护士工作量数据，无法推荐派工。", null, null);
-            }
-            var top = result.candidates().get(0);
-            String comment = "AI 推荐：" + String.join("；", top.reasons());
-            // 聊天内确认：定位未分派且可分派的任务，生成一次性确认令牌。
-            // 旧逻辑仅在「描述关键词命中标题」或「未分派恰好 1 项」时才给确认卡，
-            // 演示库多项未分派 + 模型描述与标题措辞不一致时恒落预填；现放宽为：
-            // 关键词命中优先，否则取计划时间最早的未分派任务并在摘要中明示共几项，
-            // 由护士长在确认卡核对具体任务后确认/跳转/取消，不会误派。
-            String confirmToken = null;
-            String confirmSummary = null;
-            boolean noUnassignedTask = false;
-            try {
-                String taskDesc = argText(args, "taskDescription");
-                if (taskDesc == null || taskDesc.isBlank()) {
-                    taskDesc = message;
-                }
-                var unassignedList = unassignedAssignableTasks(wardId, null);
-                if (unassignedList.isEmpty()) {
-                    // 今日无未分派时再看明日已生成的待分派任务，避免确认卡整日不可用
-                    unassignedList = unassignedAssignableTasks(wardId,
-                            java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
-                                    .plusDays(1).toString());
-                }
-                noUnassignedTask = unassignedList.isEmpty();
-                String desc = taskDesc;
-                var unassigned = unassignedList.stream()
-                        .filter(task -> task.title() != null
-                                && (desc.contains(task.title()) || task.title().contains(desc)
-                                || java.util.stream.Stream.of("输液", "雾化", "换药", "测血压", "血压",
-                                                "巡视", "发药", "口服", "注射", "采血", "血糖", "体温",
-                                                "翻身", "吸痰", "监护", "宣教", "核对", "监测")
-                                        .anyMatch(k -> desc.contains(k) && task.title().contains(k))))
-                        .findFirst()
-                        .orElse(unassignedList.isEmpty() ? null : unassignedList.get(0));
-                if (unassigned != null) {
-                    confirmToken = issueConfirmToken(actor, "nurse-assign", Map.of(
-                            "taskId", unassigned.taskId(), "nurseId", top.nurseId(),
-                            "shiftCode", unassigned.shiftCode() == null ? "DAY" : unassigned.shiftCode(),
-                            "comment", comment, "version", String.valueOf(unassigned.version()),
-                            "summary", "派工：" + unassigned.title()));
-                    confirmSummary = "将任务「" + unassigned.title() + "」"
-                            + (unassigned.plannedAt() == null ? "" : "（" + unassigned.plannedAt().toLocalDate() + "）")
-                            + "指派给 "
-                            + (top.nurseName() == null ? "推荐护士" : top.nurseName())
-                            + "（待执行 " + top.taskPending() + " 项）"
-                            + (unassignedList.size() > 1
-                                    ? "。当前共 " + unassignedList.size()
-                                            + " 项未分派任务，此为计划时间最早一项，可跳转护理页查看全部"
-                                    : "");
-                }
-            } catch (RuntimeException ignored) {
-            }
-            return new ToolResult("建议派给 " + (top.nurseName() == null ? "护士" : top.nurseName())
-                    + "（待执行 " + top.taskPending() + " 项，工作量点数 " + top.workloadPoints() + "）。"
-                    + String.join("；", top.reasons())
-                    + (confirmToken != null ? "。可在下方直接确认指派，或跳转护理页查看全部任务。"
-                            : noUnassignedTask
-                                    ? "。当前没有未分派的待派任务，点下方按钮跳转护理页查看任务列表。"
-                                    : "。点下方按钮跳转护理页，推荐排班会自动填入，确认后生效。"),
-                    new Action("prefill", "/nursing", "跳转并填入推荐排班",
-                            Map.of("form", "nurse-assign", "nurseId", top.nurseId(),
-                                    "nurseName", top.nurseName() == null ? "" : top.nurseName(),
-                                    "comment", comment), confirmToken, confirmSummary), null);
-        }));
+                schema("nurseName|用户明确指定的护士姓名；未指定则省略，不要填推荐结果",
+                        "nurseId|用户明确指定的护士编号；未指定则省略",
+                        "taskId|用户明确指定的护理任务编号；未指定则省略",
+                        "taskDescription|用户指定的待派工任务内容/标题；未指定具体任务则省略"),
+                (actor, message, request, args) ->
+                        dispatchSupport.handle(actor, message, args, defaultWardId(actor))));
         register(new ToolDef("search_rag_knowledge",
                 "检索本地 RAG 知识库中的诊疗规范、药品知识与过敏交叉反应；命中时仅返回规范标题/摘要列表并提醒结合患者过敏史与医生判断，未命中时返回知识库状态并建议查说明书/咨询药师；不生成处方、不替代过敏与相互作用校验",
                 Set.of(), List.of("过敏", "规范", "指南", "交叉"),
@@ -654,16 +619,6 @@ public class AssistantChatService {
             retrieval.guidelines().forEach(hit -> sb.append("《").append(hit.title()).append("》"));
             return new ToolResult(sb.append("。具体处置请结合患者过敏史与医嘱审查结论。").toString(), null, null);
         }));
-    }
-
-    /** 未分派且状态可分派（与 NursingRules.ASSIGNABLE 一致）的任务，按计划时间升序。 */
-    private java.util.List<com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask>
-            unassignedAssignableTasks(String wardId, String date) {
-        return nursingQueries.list(wardId, date, null, null, null, 1, 100).items().stream()
-                .filter(task -> task.assignedNurseId() == null || task.assignedNurseId().isBlank())
-                .filter(task -> java.util.Set.of("PENDING", "ASSIGNED", "DELAYED")
-                        .contains(task.status() == null ? "" : task.status()))
-                .toList();
     }
 
     private void register(ToolDef tool) {
@@ -878,14 +833,29 @@ public class AssistantChatService {
                         }
                     }
                     evidence.append("请只依据以上工具结果，完整回答用户问题的每一部分，不要遗漏前面步骤的信息。");
+                    // 过敏段原文后校验：工具结果含过敏结论时，汇总模型不得改写；
+                    // 涉及过敏时不用流式，避免错误结论先流到前端再被替换。
+                    String canonicalAllergy = null;
+                    for (AiPort.AiToolMessage item : toolHistory) {
+                        if ("tool".equals(item.role())) {
+                            String block = extractAllergyBlock(item.content());
+                            if (block != null) {
+                                canonicalAllergy = block;
+                            }
+                        }
+                    }
+                    if (canonicalAllergy != null) {
+                        evidence.append("过敏结论必须原样保留工具结果中的过敏段，不得改写。");
+                    }
                     if (cancelCheck.getAsBoolean()) {
                         return cancelledChatReply(session, reply, toolUsed, steps);
                     }
-                    String synthesized = listener == null
+                    String synthesized = listener == null || canonicalAllergy != null
                             ? modelReply(actor, session, evidence.toString())
                             : modelReplyStreaming(actor, session, evidence.toString(), listener, cancelCheck);
                     if (synthesized != null && !synthesized.isBlank()) {
-                        reply = synthesized;
+                        reply = canonicalAllergy == null ? synthesized
+                                : enforceAllergyConclusion(synthesized, canonicalAllergy, List.of());
                     }
                 }
                 if (cancelCheck.getAsBoolean()) {
@@ -911,8 +881,9 @@ public class AssistantChatService {
                 synchronized (turns) {
                     turns.addLast(new Turn("user", message));
                     turns.addLast(new Turn("assistant", reply));
-                    if ("新会话".equals(session.title)) {
-                        session.title = message.length() > 18 ? message.substring(0, 18) + "…" : message;
+                    if (AssistantSessionTitles.isIdLikeTitle(session.title)) {
+                        // 首条消息后标题自动更新为主题式命名（患者·事项），不再是编号/原文截断
+                        session.title = AssistantSessionTitles.derive(message);
                     }
                     sessionStore.compressIfNeeded(session, MAX_TURNS, this::modelSummarize);
                 }
@@ -1430,13 +1401,32 @@ public class AssistantChatService {
         Set<String> scopes = aspect != null && QUESTION_SCOPES.containsKey(aspect)
                 ? Set.of(aspect) : questionScopes(message);
         String fallback = fallbackByScopes.apply(scopes);
+        // 过敏结论后校验准备：本轮回答涉及过敏（概览或过敏方面）时，
+        // 过敏段以工具三态结论原文为准，模型二次组织不得改写。
+        boolean allergyInScope = "patient_info".equals(toolName)
+                && (scopes.isEmpty() || scopes.contains("allergy"))
+                && (data.containsKey("allergyStatus") || data.containsKey("allergies"));
+        String canonicalAllergy = allergyInScope ? allergyBlock(data) : null;
+        List<String> allergenNames = allergyInScope
+                ? listOfMaps(data.get("allergies")).stream()
+                        .map(item -> textOf(item.get("allergen")))
+                        .filter(name -> name != null && !name.isBlank()).toList()
+                : List.of();
         try {
             ObjectNode input = objectMapper.createObjectNode();
             input.put("question", message == null ? "" : message);
             input.put("toolName", toolName);
             input.put("answerScope", scopes.isEmpty() ? "full" : String.join(",", scopes));
-            input.put("answerRule", "只回答用户问到的方面，使用中文标签，不要输出内部编号或英文状态码");
-            input.set("toolData", objectMapper.valueToTree(sanitizeToolData(scopeToolData(data, scopes))));
+            input.put("answerRule", "只回答用户问到的方面，使用中文标签，不要输出内部编号或英文状态码"
+                    + (allergyInScope
+                            ? "；过敏结论以 toolData.allergyConclusion 为准，不得改写为其他结论" : ""));
+            Map<String, Object> scopedData = new LinkedHashMap<>(scopeToolData(data, scopes));
+            if (allergyInScope) {
+                // 喂模型的数据也用三态结论口径，避免状态码与明细不一致时模型先被误导
+                scopedData.put("allergyConclusion", allergyConclusion(data).headline());
+                scopedData.put("allergyStatus", allergyConclusion(data).headline());
+            }
+            input.set("toolData", objectMapper.valueToTree(sanitizeToolData(scopedData)));
             AiPort.AiStructuredResponse response = aiPort.structured(new AiPort.AiStructuredRequest(
                     TraceContext.currentTraceId(), AiPort.InpatientAiScene.EMR_CHAT, "1", input));
             if (response == null || response.output() == null) {
@@ -1447,7 +1437,9 @@ public class AssistantChatService {
                 return fallback;
             }
             noteModelUsed(response.modelVersion());
-            return composed;
+            return allergyInScope
+                    ? enforceAllergyConclusion(composed, canonicalAllergy, allergenNames)
+                    : composed;
         } catch (RuntimeException ex) {
             return fallback;
         }

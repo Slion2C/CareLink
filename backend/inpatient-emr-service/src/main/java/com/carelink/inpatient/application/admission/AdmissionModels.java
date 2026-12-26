@@ -145,11 +145,19 @@ public final class AdmissionModels {
             OffsetDateTime acceptedAt,
             String acceptedBy,
             String rejectReason,
+            OffsetDateTime rejectedAt,
             String cancelReason,
+            OffsetDateTime cancelledAt,
             String sourceRegistrationId,
             int version,
             OffsetDateTime createdAt,
-            OffsetDateTime updatedAt
+            OffsetDateTime updatedAt,
+            // 展示名称（沈组本地增量字段，查不到为 null，前端以编号副行兜底）
+            String patientName,
+            String applicantDoctorName,
+            String targetDepartmentName,
+            String expectedCareLevelName,
+            String preferredRoomTypeName
     ) {
     }
 

@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.emr;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.carelink.inpatient.application.emr.EmrDocuments.Section;
 import com.carelink.inpatient.application.emr.EmrModels.EmrConflict;
@@ -42,6 +43,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -112,9 +114,9 @@ public class EmrQueryService {
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
-        LambdaQueryWrapper<EmrRecordEntity> query = new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getEncounterId, id)
-                .eq(EmrRecordEntity::getEmrCategory, EmrRules.INPATIENT);
+        QueryWrapper<EmrRecordEntity> query = new QueryWrapper<EmrRecordEntity>()
+                .eq("encounter_id", id)
+                .eq("emr_category", EmrRules.INPATIENT);
         applyFilters(query, recordType, status, fromDate, toDate);
         return page(query, safePage, safeSize);
     }
@@ -126,9 +128,9 @@ public class EmrQueryService {
         int safePage = EmrRules.page(page);
         int safeSize = EmrRules.size(size);
         flush();
-        LambdaQueryWrapper<EmrRecordEntity> query = new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getRegistrationId, id)
-                .eq(EmrRecordEntity::getEmrCategory, EmrRules.OUTPATIENT);
+        QueryWrapper<EmrRecordEntity> query = new QueryWrapper<EmrRecordEntity>()
+                .eq("registration_id", id)
+                .eq("emr_category", EmrRules.OUTPATIENT);
         applyFilters(query, recordType, status, null, null);
         return page(query, safePage, safeSize);
     }
@@ -201,12 +203,11 @@ public class EmrQueryService {
                         .eq(InpatientEncounterEntity::getPatientId, pid)
                         .orderByDesc(InpatientEncounterEntity::getAdmissionTime)
                         .orderByDesc(InpatientEncounterEntity::getId));
-        List<EmrRecordEntity> records = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+        List<EmrRecordEntity> records = new ArrayList<>(recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getPatientId, pid)
-                .ne(EmrRecordEntity::getStatus, EmrRules.VOID)
-                .orderByDesc(EmrRecordEntity::getRecordDate)
-                .orderByDesc(EmrRecordEntity::getCreatedAt)
-                .orderByDesc(EmrRecordEntity::getId));
+                .ne(EmrRecordEntity::getStatus, EmrRules.VOID)));
+        // 病历书从左到右最新→最旧，与所有病历列表共用 EmrRecordOrdering。
+        EmrRecordOrdering.sort(records);
         List<EmrTimelineItem> items = new ArrayList<>();
         for (EmrRecordEntity record : records) {
             EmrVersion version = latestVersion(record);
@@ -220,6 +221,11 @@ public class EmrQueryService {
                 EmrRules.text(pid),
                 resolvePatientName(pid, encounters, records),
                 items);
+    }
+
+    /** 同日临床发生顺序权重，统一实现见 {@link EmrRecordOrdering}。 */
+    static int clinicalOrderWeight(String recordType) {
+        return EmrRecordOrdering.clinicalOrderWeight(recordType);
     }
 
     private EmrPatientBox toPatientBox(InpatientEncounterEntity encounter) {
@@ -248,12 +254,11 @@ public class EmrQueryService {
                 .eq(EmrRecordEntity::getPatientId, encounter.getPatientId())
                 .ne(EmrRecordEntity::getStatus, EmrRules.VOID));
         int recordCount = count == null ? 0 : (int) count.longValue();
-        EmrRecordEntity latest = recordMapper.selectOne(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getPatientId, encounter.getPatientId())
-                .ne(EmrRecordEntity::getStatus, EmrRules.VOID)
-                .orderByDesc(EmrRecordEntity::getRecordDate)
-                .orderByDesc(EmrRecordEntity::getCreatedAt)
-                .orderByDesc(EmrRecordEntity::getId)
+        // 患者盒子「最新病历」与病历书首篇一致：同日出院小结优先于补记的入院记录。
+        EmrRecordEntity latest = recordMapper.selectOne(EmrRecordOrdering.applyOrder(
+                        new QueryWrapper<EmrRecordEntity>()
+                                .eq("patient_id", encounter.getPatientId())
+                                .ne("status", EmrRules.VOID))
                 .last("LIMIT 1"));
         return new EmrPatientBox(
                 patientId,
@@ -500,8 +505,9 @@ public class EmrQueryService {
                 .toList();
     }
 
-    private PageResult<EmrRecord> page(LambdaQueryWrapper<EmrRecordEntity> query, int page, int size) {
-        query.orderByDesc(EmrRecordEntity::getCreatedAt).orderByDesc(EmrRecordEntity::getId);
+    private PageResult<EmrRecord> page(QueryWrapper<EmrRecordEntity> query, int page, int size) {
+        // 病历列表（质控/编辑器/出院页共用）与病历书同序：补记旧病历不得因创建时间新跳最前。
+        EmrRecordOrdering.applyOrder(query);
         Page<EmrRecordEntity> result = recordMapper.selectPage(new Page<>(page, size), query);
         List<EmrRecord> items = result.getRecords().stream()
                 .map(record -> EmrViews.record(record, notice(record)))
@@ -510,7 +516,7 @@ public class EmrQueryService {
     }
 
     private static void applyFilters(
-            LambdaQueryWrapper<EmrRecordEntity> query,
+            QueryWrapper<EmrRecordEntity> query,
             String recordType,
             String status,
             LocalDate fromDate,
@@ -519,19 +525,19 @@ public class EmrQueryService {
         String type = EmrRules.optionalToken(recordType);
         String state = EmrRules.optionalToken(status);
         if (type != null) {
-            query.eq(EmrRecordEntity::getRecordType, type);
+            query.eq("record_type", type);
         }
         if (state != null) {
             if (!EmrRules.RECORD_STATUSES.contains(state)) {
                 throw new DomainExceptions.ValidationException("病历状态不在允许范围内");
             }
-            query.eq(EmrRecordEntity::getStatus, state);
+            query.eq("status", state);
         }
         if (fromDate != null) {
-            query.ge(EmrRecordEntity::getRecordDate, fromDate);
+            query.ge("record_date", fromDate);
         }
         if (toDate != null) {
-            query.le(EmrRecordEntity::getRecordDate, toDate);
+            query.le("record_date", toDate);
         }
     }
 

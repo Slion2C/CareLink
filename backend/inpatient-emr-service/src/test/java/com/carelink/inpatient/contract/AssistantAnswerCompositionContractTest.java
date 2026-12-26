@@ -1,5 +1,6 @@
 package com.carelink.inpatient.contract;
 
+import com.carelink.inpatient.infrastructure.config.DemoSeedNumbers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -135,7 +136,7 @@ class AssistantAnswerCompositionContractTest {
         REQUEST_BODIES.clear();
         String attending = loginAttending();
         Long e2 = jdbcTemplate.queryForObject(
-                "SELECT id FROM inpatient_encounter WHERE inpatient_no = 'IP-DEMO-002'", Long.class);
+                "SELECT id FROM inpatient_encounter WHERE inpatient_no = '" + DemoSeedNumbers.inpatientNo(2) + "'", Long.class);
         assertThat(e2).isNotNull();
 
         String body = objectMapper.writeValueAsString(java.util.Map.of(

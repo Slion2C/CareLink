@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppShell from '@/components/AppShell.vue'
-import { fmtDateTime, labelOf } from '@/utils/labels'
+import { displayName, fmtDateShanghai, fmtDateTime, labelOf } from '@/utils/labels'
 import {
   useDischarge,
   validatePayerUserId,
@@ -464,8 +464,8 @@ const { wardLabel, loadWardNames } = useWardNames()
               <el-tag :type="statusTone(encounter.status)" size="small">{{ statusLabel(encounter.status) }}</el-tag>
             </div>
             <div class="patient-card-meta">
-              患者编号 {{ encounter.patientId }}
-              <span v-if="encounter.admissionTime"> · 入院 {{ encounter.admissionTime.slice(0, 10) }}</span>
+              {{ displayName(encounter.patientName) }} · 患者编号 {{ encounter.patientId }}
+              <span v-if="encounter.admissionTime"> · 入院 {{ fmtDateShanghai(encounter.admissionTime) }}</span>
             </div>
             <div class="patient-card-diagnosis">{{ encounter.admissionDiagnosisName || '未填写诊断' }}</div>
             <div class="patient-card-meta">
@@ -865,7 +865,20 @@ const { wardLabel, loadWardNames } = useWardNames()
       />
       <el-form label-width="110px">
         <el-form-item label="付款人账号" :error="payerError">
-          <el-input v-model="payerUserId" placeholder="例如 88001" maxlength="19" />
+''          <el-select
+            v-model="payerUserId"
+            filterable
+            allow-create
+            default-first-option
+            placeholder="选择患者本人或录入授权代办账号"
+            style="width: 100%"
+          >
+            <el-option
+              v-if="selectedEncounter?.patientId"
+              :label="`患者本人（${selectedEncounter.patientName || '患者'}）`"
+              :value="String(selectedEncounter.patientId)"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item label="本批待结费用">
           <span>¥{{ moneyText(charges.filter((item) => item.status === 'UNBILLED').reduce((sum, item) => sum + Number(item.amount || 0), 0)) }}（{{ unbilledCount }} 项）</span>

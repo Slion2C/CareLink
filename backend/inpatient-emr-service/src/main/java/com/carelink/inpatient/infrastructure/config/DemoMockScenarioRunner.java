@@ -13,6 +13,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrSignatureEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrTemplateEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
@@ -27,6 +28,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrSignatureMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrTemplateMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
@@ -87,6 +89,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
     private final BedAssignmentMapper bedAssignmentMapper;
     private final EmrRecordMapper emrRecordMapper;
     private final EmrRecordVersionMapper emrRecordVersionMapper;
+    private final EmrSignatureMapper emrSignatureMapper;
     private final EmrTemplateMapper emrTemplateMapper;
     private final ExecutionTaskMapper executionTaskMapper;
     private final DemoFullScenarioSeeder fullScenarioSeeder;
@@ -109,6 +112,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             BedAssignmentMapper bedAssignmentMapper,
             EmrRecordMapper emrRecordMapper,
             EmrRecordVersionMapper emrRecordVersionMapper,
+            EmrSignatureMapper emrSignatureMapper,
             EmrTemplateMapper emrTemplateMapper,
             ExecutionTaskMapper executionTaskMapper,
             DemoFullScenarioSeeder fullScenarioSeeder,
@@ -130,6 +134,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         this.bedAssignmentMapper = bedAssignmentMapper;
         this.emrRecordMapper = emrRecordMapper;
         this.emrRecordVersionMapper = emrRecordVersionMapper;
+        this.emrSignatureMapper = emrSignatureMapper;
         this.emrTemplateMapper = emrTemplateMapper;
         this.executionTaskMapper = executionTaskMapper;
         this.fullScenarioSeeder = fullScenarioSeeder;
@@ -207,7 +212,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
      */
     public void seedDemoHistoricalEmrRecords() {
         seedHistoricalRecord(
-                "EMR-DEMO-HIST-10001-0",
+                1101, "EMR-DEMO-HIST-10001-0",
                 10001L,
                 59000L,
                 "OUTPATIENT_INITIAL",
@@ -221,7 +226,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
                 )
         );
         seedHistoricalRecord(
-                "EMR-DEMO-HIST-10001-1",
+                1102, "EMR-DEMO-HIST-10001-1",
                 10001L,
                 59001L,
                 "OUTPATIENT_FOLLOWUP",
@@ -235,7 +240,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
                 )
         );
         seedHistoricalRecord(
-                "EMR-DEMO-HIST-10001-2",
+                1103, "EMR-DEMO-HIST-10001-2",
                 10001L,
                 59002L,
                 "OUTPATIENT_INITIAL",
@@ -249,7 +254,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
                 )
         );
         seedHistoricalRecord(
-                "EMR-DEMO-HIST-10001-3",
+                1104, "EMR-DEMO-HIST-10001-3",
                 10001L,
                 59003L,
                 "OUTPATIENT_FOLLOWUP",
@@ -270,7 +275,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
                 )
         );
         seedHistoricalRecord(
-                "EMR-DEMO-HIST-10005-1",
+                1105, "EMR-DEMO-HIST-10005-1",
                 10005L,
                 59005L,
                 "OUTPATIENT_INITIAL",
@@ -286,21 +291,18 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
     }
 
     /**
-     * 本地演示在院患者 IP-DEMO-001 的 mock 住院电子病历：
+     * 在院患者（住院号序号 1）的住院电子病历：
      * 1 份已签名入院记录 + 2 份草稿病程记录（幂等，按 record_no 查重存在即跳过）。
      */
     public void seedDemoInpatientEmrRecords() {
-        InpatientEncounterEntity encounter = encounterMapper.selectOne(
-                new LambdaQueryWrapper<InpatientEncounterEntity>()
-                        .eq(InpatientEncounterEntity::getInpatientNo, "IP-DEMO-001")
-                        .last("LIMIT 1"));
+        InpatientEncounterEntity encounter = findSeedEncounter();
         if (encounter == null || encounter.getId() == null) {
             return;
         }
         LocalDate today = today();
         seedInpatientRecord(
                 encounter.getId(),
-                "EMR-DEMO-INP-10001-ADM",
+                1201, "EMR-DEMO-INP-10001-ADM",
                 "ADMISSION",
                 "TPL_ADMISSION",
                 "入院记录（社区获得性肺炎）",
@@ -325,11 +327,11 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         );
         seedInpatientRecord(
                 encounter.getId(),
-                "EMR-DEMO-INP-10001-FIRST",
+                1202, "EMR-DEMO-INP-10001-FIRST",
                 "FIRST_COURSE",
                 "TPL_FIRST_COURSE",
                 "首次病程记录",
-                today.minusDays(1),
+                today.minusDays(2),
                 1,
                 "DRAFT",
                 "RESIDENT_DRAFT",
@@ -345,10 +347,10 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         );
         seedInpatientRecord(
                 encounter.getId(),
-                "EMR-DEMO-INP-10001-ROUND",
+                1203, "EMR-DEMO-INP-10001-ROUND",
                 "DAILY_COURSE",
                 "TPL_FIRST_COURSE",
-                "日常病程记录（入院第2天）",
+                "日常病程记录（入院第3天）",
                 today,
                 2,
                 "DRAFT",
@@ -357,7 +359,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
                 false,
                 List.of(
                         new DemoSection("chiefComplaint", "病情变化",
-                                "入院第 2 天，患者咳嗽较前减轻，体温降至 37.4℃，精神食欲改善。"),
+                                "入院第 3 天，患者咳嗽较前减轻，体温降至 37.4℃，精神食欲改善。"),
                         new DemoSection("physicalExam", "体格检查",
                                 "体温 37.4℃，脉搏 84 次/分，血压 122/76 mmHg，右下肺湿啰音较前减少。"),
                         new DemoSection("diagnosis", "目前诊断", "社区获得性肺炎（右下肺）"),
@@ -369,7 +371,8 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
 
     private void seedInpatientRecord(
             long encounterId,
-            String recordNo,
+            int sequence,
+            String legacyRecordNo,
             String recordType,
             String templateCode,
             String title,
@@ -381,9 +384,37 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             boolean signed,
             List<DemoSection> contentSections
     ) {
-        Long existing = emrRecordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getRecordNo, recordNo));
-        if (existing != null && existing > 0) {
+        String recordNo = DemoSeedNumbers.emrNo(recordDate, sequence);
+        EmrRecordEntity existingRecord = findSeedRecord(sequence, legacyRecordNo);
+        if (existingRecord != null) {
+            // 重种时按相对 today 派生刷新日期（隔日重启不冻结、与入院日对齐），
+            // 只动日期/标题/序号基线，不覆盖演示中已编辑的内容与状态。
+            LocalDateTime refreshNow = LocalDateTime.now(ZoneOffset.UTC);
+            LocalDateTime refreshedCreatedAt = seedRecordCreatedAt(recordType, recordDate, refreshNow);
+            LambdaUpdateWrapper<EmrRecordEntity> refresh = new LambdaUpdateWrapper<EmrRecordEntity>()
+                    .eq(EmrRecordEntity::getId, existingRecord.getId())
+                    .set(EmrRecordEntity::getRecordNo, recordNo)
+                    .set(EmrRecordEntity::getEncounterId, encounterId)
+                    .set(EmrRecordEntity::getTitle, title)
+                    .set(EmrRecordEntity::getRecordDate, recordDate)
+                    .set(EmrRecordEntity::getRecordSeq, recordSeq)
+                    .set(EmrRecordEntity::getCreatedAt, refreshedCreatedAt)
+                    .set(EmrRecordEntity::getUpdatedAt, refreshNow);
+            if (signed) {
+                LocalDateTime refreshedSignedAt = refreshedCreatedAt.plusHours(1);
+                refresh.set(EmrRecordEntity::getSignedAt,
+                        refreshedSignedAt.isAfter(refreshNow) ? refreshNow : refreshedSignedAt);
+            }
+            emrRecordMapper.update(null, refresh);
+            emrRecordVersionMapper.update(null, new LambdaUpdateWrapper<EmrRecordVersionEntity>()
+                    .eq(EmrRecordVersionEntity::getRecordId, existingRecord.getId())
+                    .eq(EmrRecordVersionEntity::getVersionNo, 1)
+                    .set(EmrRecordVersionEntity::getCreatedAt, refreshedCreatedAt));
+            if (signed) {
+                LocalDateTime refreshedSignedAt = refreshedCreatedAt.plusHours(1);
+                ensureSeedSignature(existingRecord.getId(),
+                        refreshedSignedAt.isAfter(refreshNow) ? refreshNow : refreshedSignedAt);
+            }
             return;
         }
         EmrTemplateEntity template = emrTemplateMapper.selectOne(new LambdaQueryWrapper<EmrTemplateEntity>()
@@ -428,7 +459,10 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         record.setDepartmentId(1001L);
         record.setStatus(status);
         record.setCreationSource("MANUAL");
-        record.setSignedAt(signed ? now : null);
+        LocalDateTime seedCreatedAt = seedRecordCreatedAt(recordType, recordDate, now);
+        record.setCreatedAt(seedCreatedAt);
+        LocalDateTime seedSignedAt = seedCreatedAt.plusHours(1);
+        record.setSignedAt(signed ? (seedSignedAt.isAfter(now) ? now : seedSignedAt) : null);
         record.setSignedBy(signed ? DEMO_ACTOR_ID : null);
         record.setReviewStage(reviewStage);
         record.setQcStatus(qcStatus);
@@ -445,16 +479,85 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         version.setSource("MANUAL");
         version.setVersionStatus(status);
         version.setCreatedBy(90003L);
+        version.setCreatedAt(seedCreatedAt);
         emrRecordVersionMapper.insert(version);
 
         emrRecordMapper.update(null, new LambdaUpdateWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getId, record.getId())
                 .set(EmrRecordEntity::getCurrentVersionId, version.getId())
                 .set(EmrRecordEntity::getUpdatedAt, now));
+        if (signed) {
+            ensureSeedSignature(record.getId(), record.getSignedAt());
+        }
+    }
+
+    /**
+     * 已签名种子病历补 VALID 签名行（contentHash 与当前版本一致），
+     * 否则归档确认会被「缺少与当前版本一致的有效签名」409 拒绝。幂等 upsert。
+     */
+    private void ensureSeedSignature(long recordId, LocalDateTime signedAt) {
+        EmrRecordEntity record = emrRecordMapper.selectById(recordId);
+        if (record == null || record.getCurrentVersionId() == null) {
+            return;
+        }
+        EmrRecordVersionEntity version = emrRecordVersionMapper.selectById(record.getCurrentVersionId());
+        if (version == null || version.getContentHash() == null) {
+            return;
+        }
+        LocalDateTime effectiveSignedAt = signedAt != null ? signedAt
+                : (record.getSignedAt() != null ? record.getSignedAt() : LocalDateTime.now(ZoneOffset.UTC));
+        EmrSignatureEntity existing = emrSignatureMapper.selectOne(new LambdaQueryWrapper<EmrSignatureEntity>()
+                .eq(EmrSignatureEntity::getVersionId, version.getId())
+                .eq(EmrSignatureEntity::getSignerId, DEMO_ACTOR_ID)
+                .eq(EmrSignatureEntity::getSignerRole, "RESIDENT")
+                .last("LIMIT 1"));
+        EmrSignatureEntity signature = existing == null ? new EmrSignatureEntity() : existing;
+        signature.setRecordId(recordId);
+        signature.setVersionId(version.getId());
+        signature.setSignerId(DEMO_ACTOR_ID);
+        signature.setSignerRole("RESIDENT");
+        signature.setSignerName("王建军");
+        signature.setSignedAt(effectiveSignedAt);
+        signature.setContentHash(version.getContentHash());
+        signature.setSignatureValue(sha256Hex(version.getContentHash() + "\n" + DEMO_ACTOR_ID + "\n" + effectiveSignedAt));
+        signature.setAlgorithm("SHA-256");
+        signature.setAttestation("医生已确认病历内容并完成签名");
+        signature.setStatus("VALID");
+        signature.setCreatedBy(90003L);
+        signature.setCreatedAt(effectiveSignedAt);
+        if (existing == null) {
+            emrSignatureMapper.insert(signature);
+        } else {
+            emrSignatureMapper.updateById(signature);
+        }
+    }
+
+    /**
+     * 种子病历创建时间按临床顺序错开：病历日期当天按类型时点
+     * （入院 09 时 → 首次 11 时 → 查房/日常 15 时 → 出院 16 时，上海时间转 UTC）；
+     * 若时点晚于当前时刻（当天病历），按时点差回退分钟数封顶，保证同日顺序不乱。
+     */
+    private static LocalDateTime seedRecordCreatedAt(String recordType, LocalDate recordDate, LocalDateTime nowUtc) {
+        int hour = switch (recordType == null ? "" : recordType) {
+            case "ADMISSION" -> 9;
+            case "FIRST_COURSE" -> 11;
+            case "WARD_ROUND", "DAILY_COURSE" -> 15;
+            case "DISCHARGE", "SUMMARY" -> 16;
+            default -> 10;
+        };
+        LocalDateTime createdAt = recordDate.atTime(hour, 0)
+                .atZone(SHANGHAI)
+                .withZoneSameInstant(ZoneOffset.UTC)
+                .toLocalDateTime();
+        if (createdAt.isAfter(nowUtc)) {
+            createdAt = nowUtc.minusMinutes(Math.max(0, 16 - hour) * 10L);
+        }
+        return createdAt;
     }
 
     private void seedHistoricalRecord(
-            String recordNo,
+            int sequence,
+            String legacyRecordNo,
             long patientId,
             long registrationId,
             String recordType,
@@ -463,9 +566,17 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             LocalDate recordDate,
             List<DemoSection> contentSections
     ) {
-        Long existing = emrRecordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getRecordNo, recordNo));
-        if (existing != null && existing > 0) {
+        // 历史病历为固定历史日期，存在即跳过（不随 today 刷新）；
+        // 旧 DEMO 编号行命中时先把病历号迁移为真实格式再跳过。
+        String recordNo = DemoSeedNumbers.emrNo(recordDate, sequence);
+        EmrRecordEntity existing = findSeedRecord(sequence, legacyRecordNo);
+        if (existing != null) {
+            if (!recordNo.equals(existing.getRecordNo())) {
+                emrRecordMapper.update(null, new LambdaUpdateWrapper<EmrRecordEntity>()
+                        .eq(EmrRecordEntity::getId, existing.getId())
+                        .set(EmrRecordEntity::getRecordNo, recordNo));
+            }
+            ensureSeedSignature(existing.getId(), existing.getSignedAt());
             return;
         }
         EmrTemplateEntity template = emrTemplateMapper.selectOne(new LambdaQueryWrapper<EmrTemplateEntity>()
@@ -510,7 +621,9 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         record.setDepartmentId(1001L);
         record.setStatus("SIGNED");
         record.setCreationSource("MANUAL");
-        record.setSignedAt(now);
+        LocalDateTime seedCreatedAt = seedRecordCreatedAt(recordType, recordDate, now);
+        record.setCreatedAt(seedCreatedAt);
+        record.setSignedAt(seedCreatedAt.plusMinutes(30));
         record.setSignedBy(DEMO_ACTOR_ID);
         record.setReviewStage("SIGNED");
         record.setQcStatus("ON_TIME");
@@ -527,12 +640,14 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         version.setSource("MANUAL");
         version.setVersionStatus("SIGNED");
         version.setCreatedBy(90003L);
+        version.setCreatedAt(seedCreatedAt);
         emrRecordVersionMapper.insert(version);
 
         emrRecordMapper.update(null, new LambdaUpdateWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getId, record.getId())
                 .set(EmrRecordEntity::getCurrentVersionId, version.getId())
                 .set(EmrRecordEntity::getUpdatedAt, now));
+        ensureSeedSignature(record.getId(), record.getSignedAt());
     }
 
     private static String sha256Hex(String text) {
@@ -606,16 +721,16 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         event.setPatientId(patientId);
         event.setAllergyId(null);
         event.setProfileVersion(1);
-        event.setAction("DEMO_SEED");
+        event.setAction("SEED_INIT");
         event.setActorUserId(DEMO_ACTOR_ID);
-        event.setReason("本地演示初始化过敏档案");
+        event.setReason("过敏档案初始化");
         event.setSnapshot(snapshot.toString());
         event.setCreatedAt(now);
         allergyEventMapper.insert(event);
     }
 
     /**
-     * 本地演示护理任务（W01 / IP-DEMO-001 今日 9 条固定 planId）：
+     * 护理任务（W01 / 住院号序号 1，今日 9 条固定 planId）：
      * 4011 白班 6 条（含已完成/执行中/高危已分派/宣教/雾化/跳过）、4012 小夜 2 条、待分派 1 条。
      * 启动与重置均按 plan_id 幂等 upsert，重置时覆盖恢复全部基线字段。
      */
@@ -623,65 +738,68 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         WardEntity ward = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getWardCode, "W01")
                 .last("LIMIT 1"));
-        InpatientEncounterEntity encounter = encounterMapper.selectOne(
-                new LambdaQueryWrapper<InpatientEncounterEntity>()
-                        .eq(InpatientEncounterEntity::getInpatientNo, "IP-DEMO-001")
-                        .last("LIMIT 1"));
+        InpatientEncounterEntity encounter = findSeedEncounter();
         if (ward == null || ward.getId() == null || encounter == null || encounter.getId() == null) {
             return;
         }
         long wardId = ward.getId();
         long encounterId = encounter.getId();
         LocalDate day = today();
+        // 相对 now 锚定（DemoSeedTimes）：已完成/跳过封顶不晚于 now 且仍在今日，
+        // 执行中开始距 now 不足 2 小时，待执行顺延到 now 之后今日剩余时段，避免晚间逾期堆积/清晨未来已完成。
+        LocalDateTime now = DemoSeedTimes.nowUtc();
 
+        LocalDateTime vitalsPlanned = DemoSeedTimes.pastToday(shanghaiAt(day, 8, 30), now, 90, 5);
         upsertDemoNursingTask(
                 9910001L, encounterId, wardId, "MONITORING", "生命体征监测", null,
-                4011L, "DAY", shanghaiAt(day, 8, 30), "COMPLETED",
-                shanghaiAt(day, 8, 32), shanghaiAt(day, 8, 40),
+                4011L, "DAY", vitalsPlanned, "COMPLETED",
+                DemoSeedTimes.earlier(vitalsPlanned.plusMinutes(2), now),
+                DemoSeedTimes.earlier(vitalsPlanned.plusMinutes(10), now),
                 "体温 36.7℃，血压 126/78 mmHg，已记录", null, 0, new BigDecimal("1.00")
         );
+        LocalDateTime infusionStarted = DemoSeedTimes.inProgressStartedAt(shanghaiAt(day, 9, 2), now);
         upsertDemoNursingTask(
                 9910002L, encounterId, wardId, "MEDICATION", "0.9%氯化钠 250ml 静脉滴注", null,
-                4011L, "DAY", shanghaiAt(day, 9, 0), "IN_PROGRESS",
-                shanghaiAt(day, 9, 2), null, null, null, 0, new BigDecimal("1.50")
+                4011L, "DAY", infusionStarted.minusMinutes(2), "IN_PROGRESS",
+                infusionStarted, null, null, null, 0, new BigDecimal("1.50")
         );
         upsertDemoNursingTask(
                 9910003L, encounterId, wardId, "MEDICATION", "头孢曲松钠 2g 静脉滴注",
                 "高危药品双人核对后执行",
-                4011L, "DAY", shanghaiAt(day, 10, 0), "ASSIGNED",
+                4011L, "DAY", DemoSeedTimes.futureToday(shanghaiAt(day, 10, 0), now, 45, 50), "ASSIGNED",
                 null, null, null, null, 1, new BigDecimal("2.00")
         );
         upsertDemoNursingTask(
                 9910004L, encounterId, wardId, "EDUCATION", "社区获得性肺炎健康宣教",
                 "指导有效咳嗽与深呼吸训练",
-                4011L, "DAY", shanghaiAt(day, 14, 0), "ASSIGNED",
+                4011L, "DAY", DemoSeedTimes.futureToday(shanghaiAt(day, 14, 0), now, 105, 40), "ASSIGNED",
                 null, null, null, null, 0, new BigDecimal("0.80")
         );
         upsertDemoNursingTask(
                 9910005L, encounterId, wardId, "NURSING_CARE", "雾化吸入治疗",
                 "雾化后协助拍背排痰",
-                4011L, "DAY", shanghaiAt(day, 16, 30), "ASSIGNED",
+                4011L, "DAY", DemoSeedTimes.futureToday(shanghaiAt(day, 16, 30), now, 165, 30), "ASSIGNED",
                 null, null, null, null, 0, new BigDecimal("1.20")
         );
         upsertDemoNursingTask(
                 9910006L, encounterId, wardId, "LAB_COLLECT", "餐前血糖采集", null,
-                4011L, "DAY", shanghaiAt(day, 12, 0), "SKIPPED",
+                4011L, "DAY", DemoSeedTimes.pastToday(shanghaiAt(day, 12, 0), now, 60, 20), "SKIPPED",
                 null, null, null, "患者外出检查未在床", 0, new BigDecimal("0.50")
         );
         upsertDemoNursingTask(
                 9910007L, encounterId, wardId, "MONITORING", "晚间生命体征监测", null,
-                4012L, "EVENING", shanghaiAt(day, 17, 30), "ASSIGNED",
+                4012L, "EVENING", DemoSeedTimes.futureToday(shanghaiAt(day, 17, 30), now, 225, 20), "ASSIGNED",
                 null, null, null, null, 0, new BigDecimal("1.00")
         );
         upsertDemoNursingTask(
                 9910008L, encounterId, wardId, "MEDICATION", "睡前口服药发放", null,
-                4012L, "EVENING", shanghaiAt(day, 18, 0), "ASSIGNED",
+                4012L, "EVENING", DemoSeedTimes.futureToday(shanghaiAt(day, 18, 0), now, 285, 10), "ASSIGNED",
                 null, null, null, null, 0, new BigDecimal("0.80")
         );
         upsertDemoNursingTask(
                 9910009L, encounterId, wardId, "NURSING_CARE", "待分派：雾化吸入治疗",
-                "待护士长派工示范",
-                null, "DAY", shanghaiAt(day, 15, 0), "PENDING",
+                "待护士长派工",
+                null, "DAY", DemoSeedTimes.futureToday(shanghaiAt(day, 15, 0), now, 75, 45), "PENDING",
                 null, null, null, null, 0, new BigDecimal("1.20")
         );
     }
@@ -738,6 +856,8 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             task.setDoubleCheckAt(null);
             task.setPoints(points);
             task.setCreatedBy(DEMO_NURSE_ID);
+            task.setCreatedAt(DemoSeedTimes.earlier(
+                    plannedAt.minusHours(1), DemoSeedTimes.nowUtc().minusMinutes(5)));
             task.setUpdatedBy(DEMO_NURSE_ID);
             executionTaskMapper.insert(task);
             return;
@@ -764,21 +884,42 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
                 .set(ExecutionTaskEntity::getDoubleCheckBy, null)
                 .set(ExecutionTaskEntity::getDoubleCheckAt, null)
                 .set(ExecutionTaskEntity::getPoints, points)
+                .set(ExecutionTaskEntity::getCreatedAt, DemoSeedTimes.earlier(
+                        plannedAt.minusHours(1), now.minusMinutes(5)))
                 .set(ExecutionTaskEntity::getUpdatedBy, DEMO_NURSE_ID)
                 .set(ExecutionTaskEntity::getUpdatedAt, now)
                 .set(ExecutionTaskEntity::getVersion, nextVersion));
+    }
+
+    /** 种子住院记录（序号 1）定位：固定流水尾号或旧 DEMO 编号，跨日重种不丢行。 */
+    private InpatientEncounterEntity findSeedEncounter() {
+        return encounterMapper.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
+                .and(w -> w.apply("inpatient_no LIKE {0}",
+                                DemoSeedNumbers.tailPattern("IP", DemoSeedNumbers.inpatientSequence(1)))
+                        .or().eq(InpatientEncounterEntity::getInpatientNo, "IP-DEMO-001"))
+                .last("LIMIT 1"));
+    }
+
+    /** 种子病历定位：固定流水尾号或旧 DEMO 编号。 */
+    private EmrRecordEntity findSeedRecord(int sequence, String legacyRecordNo) {
+        return emrRecordMapper.selectOne(new LambdaQueryWrapper<EmrRecordEntity>()
+                .and(w -> w.apply("record_no LIKE {0}", DemoSeedNumbers.tailPattern("EMR", sequence))
+                        .or().eq(EmrRecordEntity::getRecordNo, legacyRecordNo))
+                .last("LIMIT 1"));
     }
 
     private void seedDemoInpatient() {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         InpatientApplicationEntity application = applicationMapper.selectOne(
                 new LambdaQueryWrapper<InpatientApplicationEntity>()
-                        .eq(InpatientApplicationEntity::getApplyNo, "ZYSQ-DEMO-001")
+                        .and(w -> w.apply("apply_no LIKE {0}",
+                                        DemoSeedNumbers.tailPattern("ZYSQ", 1001))
+                                .or().eq(InpatientApplicationEntity::getApplyNo, "ZYSQ-DEMO-001"))
                         .last("LIMIT 1"));
         if (application == null) {
             application = new InpatientApplicationEntity();
             application.setVersion(0);
-            application.setApplyNo("ZYSQ-DEMO-001");
+            application.setApplyNo(DemoSeedNumbers.applicationNo(1));
             application.setPatientId(10001L);
             application.setSourceType("INTERNAL");
             application.setApplicantDoctorId(DEMO_ACTOR_ID);
@@ -786,7 +927,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             application.setTargetDepartmentId(1001L);
             application.setPreliminaryDiagnosisCode("J18.9");
             application.setPreliminaryDiagnosisName("社区获得性肺炎");
-            application.setAdmissionReason("本地演示预置在院患者");
+            application.setAdmissionReason("社区获得性肺炎收住院治疗");
             application.setPriority("NORMAL");
             application.setIsolationRequired(0);
             application.setStatus("ADMITTED");
@@ -802,10 +943,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             applicationMapper.insert(application);
         }
 
-        InpatientEncounterEntity encounter = encounterMapper.selectOne(
-                new LambdaQueryWrapper<InpatientEncounterEntity>()
-                        .eq(InpatientEncounterEntity::getInpatientNo, "IP-DEMO-001")
-                        .last("LIMIT 1"));
+        InpatientEncounterEntity encounter = findSeedEncounter();
         WardEntity ward = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getWardCode, "W01")
                 .last("LIMIT 1"));
@@ -833,7 +971,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
         if (encounter == null) {
             encounter = new InpatientEncounterEntity();
             encounter.setVersion(0);
-            encounter.setInpatientNo("IP-DEMO-001");
+            encounter.setInpatientNo(DemoSeedNumbers.inpatientNo(1));
             encounter.setApplicationId(application.getId());
             encounter.setPatientId(10001L);
             encounter.setAdmittingDepartmentId(1001L);
@@ -856,6 +994,14 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             encounterMapper.insert(encounter);
         }
 
+        // 旧编号行迁移：申请号/住院号改为真实格式（FullSeeder 随后按尾号命中同一行）
+        application.setApplyNo(DemoSeedNumbers.applicationNo(1));
+        if (!DemoSeedNumbers.inpatientNo(1).equals(encounter.getInpatientNo())) {
+            encounterMapper.update(null, new LambdaUpdateWrapper<InpatientEncounterEntity>()
+                    .eq(InpatientEncounterEntity::getId, encounter.getId())
+                    .set(InpatientEncounterEntity::getInpatientNo, DemoSeedNumbers.inpatientNo(1)));
+            encounter.setInpatientNo(DemoSeedNumbers.inpatientNo(1));
+        }
         application.setCurrentEncounterId(encounter.getId());
         application.setStatus("ADMITTED");
         application.setUpdatedBy(DEMO_ACTOR_ID);
@@ -885,14 +1031,26 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             assignment.setRoomId(room.getId());
             assignment.setAssignmentType("ADMISSION");
             assignment.setStatus("ACTIVE");
-            assignment.setReason("本地演示预置在院患者");
+            assignment.setReason("收住院治疗");
             assignment.setAssignedBy(DEMO_NURSE_ID);
-            assignment.setReservedAt(now);
-            assignment.setStartedAt(encounter.getAdmissionTime() == null ? now : encounter.getAdmissionTime());
+            LocalDateTime assignmentStartedAt =
+                    encounter.getAdmissionTime() == null ? now : encounter.getAdmissionTime();
+            // 预留必须早于启用，避免 reserved 晚于 started 的倒挂
+            assignment.setReservedAt(assignmentStartedAt.minusMinutes(30));
+            assignment.setStartedAt(assignmentStartedAt);
             assignment.setApprovalLevel("HEAD_NURSE");
             assignment.setCreatedBy(DEMO_NURSE_ID);
             assignment.setUpdatedBy(DEMO_NURSE_ID);
             bedAssignmentMapper.insert(assignment);
+        } else if (existingAssignment.getStartedAt() != null
+                && (existingAssignment.getReservedAt() == null
+                || existingAssignment.getReservedAt().isAfter(existingAssignment.getStartedAt()))) {
+            // 旧种子 reserved=now 晚于 started 的倒挂行，重种时自愈
+            bedAssignmentMapper.update(null, new LambdaUpdateWrapper<BedAssignmentEntity>()
+                    .eq(BedAssignmentEntity::getId, existingAssignment.getId())
+                    .set(BedAssignmentEntity::getReservedAt,
+                            existingAssignment.getStartedAt().minusMinutes(30))
+                    .set(BedAssignmentEntity::getUpdatedAt, now));
         }
     }
 
