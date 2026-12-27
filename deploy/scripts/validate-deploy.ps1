@@ -71,7 +71,8 @@ Check-True ($compose -match 'utf8mb4') "compose configures utf8mb4 for mysql"
 $healthcheckCount = ([regex]::Matches($compose, '(?m)^\s*healthcheck:\s*$')).Count
 Check-True ($healthcheckCount -ge 4) "compose defines healthcheck for all 4 services"
 $healthyDependsCount = ([regex]::Matches($compose, 'condition:\s*service_healthy')).Count
-Check-True ($healthyDependsCount -ge 3) "compose depends_on uses service_healthy conditions"
+Check-True ($healthyDependsCount -ge 2) "compose depends_on uses service_healthy for hard dependencies (mysql + backend)"
+Check-True ($compose -match 'condition:\s*service_started' -and $compose -match 'required:\s*false') "compose marks degradable redis dependency as service_started + required:false"
 Check-True ($compose -match 'context:\s*\.\.') "compose build context points to repository root"
 Check-True ($compose -match 'dockerfile:\s*deploy/backend\.Dockerfile') "compose references deploy/backend.Dockerfile"
 Check-True ($compose -match 'dockerfile:\s*deploy/frontend\.Dockerfile') "compose references deploy/frontend.Dockerfile"
