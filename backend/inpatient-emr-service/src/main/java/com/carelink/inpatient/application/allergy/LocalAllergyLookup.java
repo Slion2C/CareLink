@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.allergy;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.carelink.inpatient.application.port.LocalAllergyLookupPort;
 import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AllergyProfileEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.PatientAllergyEntity;
@@ -15,7 +16,7 @@ import java.util.List;
  * 无档案返回 null，由调用方按契约回退或显式返回 UNKNOWN，绝不冒充 NONE_KNOWN。
  */
 @Service
-public class LocalAllergyLookup {
+public class LocalAllergyLookup implements LocalAllergyLookupPort {
 
     private final AllergyProfileMapper profileMapper;
     private final PatientAllergyMapper allergyMapper;
@@ -25,6 +26,7 @@ public class LocalAllergyLookup {
         this.allergyMapper = allergyMapper;
     }
 
+    @Override
     public PatientPort.AllergyProfile lookup(String patientId) {
         Long pid = parsePatientId(patientId);
         if (pid == null) {

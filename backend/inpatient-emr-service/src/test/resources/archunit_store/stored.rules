@@ -1,4 +1,0 @@
-#
-#Sun Dec 27 03:11:46 UTC 2026
-no\ classes\ that\ reside\ in\ a\ package\ 'com.carelink.inpatient.infrastructure..'\ should\ depend\ on\ classes\ that\ reside\ in\ a\ package\ 'com.carelink.inpatient.application..'\ and\ reside\ outside\ of\ package\ 'com.carelink.inpatient.application.port..'=af93b40b-62d3-4427-9f66-51d5c3e4650d
-no\ classes\ that\ reside\ in\ a\ package\ 'com.carelink.inpatient.infrastructure..'\ should\ depend\ on\ classes\ that\ reside\ in\ a\ package\ 'com.carelink.inpatient.interfaces..'=49e47634-7680-4fc5-9aab-cf0ba979df77

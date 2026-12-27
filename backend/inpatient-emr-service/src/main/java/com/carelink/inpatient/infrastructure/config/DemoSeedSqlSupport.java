@@ -1,5 +1,8 @@
 package com.carelink.inpatient.infrastructure.config;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import java.math.BigDecimal;
@@ -229,6 +232,16 @@ class DemoSeedSqlSupport {
                 "version", 0
         );
         upsert("execution_task", "plan_id = ?", new Object[]{planId}, values);
+    }
+    String writeJson(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(node);
+        } catch (JsonProcessingException ex) {
+            throw new DomainExceptions.ValidationException("JSON 内容无法保存");
+        }
     }
 }
 record DemoSection(String code, String title, String content) {

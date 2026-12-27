@@ -1,6 +1,6 @@
 package com.carelink.inpatient.infrastructure.integration.stub;
 
-import com.carelink.inpatient.application.allergy.LocalAllergyLookup;
+import com.carelink.inpatient.application.port.LocalAllergyLookupPort;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.application.port.PatientPort;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,7 +24,7 @@ public class StubPatientPort implements PatientPort {
     static final String FORBIDDEN = "P-FORBIDDEN";
     static final String FAIL = "P-FAIL";
 
-    private final LocalAllergyLookup localAllergies;
+    private final LocalAllergyLookupPort localAllergies;
 
     /**
      * 无参构造供既有单元测试直接实例化，不依赖 Spring 上下文与本地过敏查询。
@@ -34,7 +34,7 @@ public class StubPatientPort implements PatientPort {
     }
 
     @Autowired
-    public StubPatientPort(LocalAllergyLookup localAllergies) {
+    public StubPatientPort(LocalAllergyLookupPort localAllergies) {
         this.localAllergies = localAllergies;
     }
 

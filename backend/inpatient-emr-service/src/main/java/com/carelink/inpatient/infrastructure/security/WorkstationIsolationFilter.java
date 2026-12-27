@@ -1,7 +1,6 @@
 package com.carelink.inpatient.infrastructure.security;
 
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.interfaces.rest.ApiResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -132,12 +131,7 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
     }
 
     private void writeForbidden(HttpServletResponse response, String message) throws IOException {
-        response.setStatus(ErrorCode.FORBIDDEN.getHttpStatus().value());
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        objectMapper.writeValue(
-                response.getWriter(),
-                ApiResponse.error(ErrorCode.FORBIDDEN, message, TraceContext.currentTraceId())
-        );
+        SecurityErrorResponseWriter.write(
+                response, objectMapper, ErrorCode.FORBIDDEN, message, TraceContext.currentTraceId());
     }
 }

@@ -1,6 +1,6 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
-import com.carelink.inpatient.application.allergy.LocalAllergyLookup;
+import com.carelink.inpatient.application.port.LocalAllergyLookupPort;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.application.port.PatientPort;
@@ -15,9 +15,9 @@ import java.util.function.Supplier;
 public class JointPatientAdapter implements PatientPort {
 
     private final CommonInternalFeignClient common;
-    private final LocalAllergyLookup localAllergies;
+    private final LocalAllergyLookupPort localAllergies;
 
-    public JointPatientAdapter(CommonInternalFeignClient common, LocalAllergyLookup localAllergies) {
+    public JointPatientAdapter(CommonInternalFeignClient common, LocalAllergyLookupPort localAllergies) {
         this.common = common;
         this.localAllergies = localAllergies;
     }

@@ -4,8 +4,6 @@ import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
-import com.tngtech.archunit.lang.ArchRule;
-import com.tngtech.archunit.library.freeze.FreezingArchRule;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -125,7 +123,7 @@ class ArchitectureTest {
                 .filter(edge -> reaches(graph, edge[1], edge[0]))
                 .count();
         System.out.println("[arch] application cyclic subpackage edges = " + cyclicEdges);
-        int baseline = 58; // 实测 55（2026-12-27），合并后下调至实测值
+        int baseline = 45; // 实测 45（2026-12-27 Stage 1 收口后），已收紧至实测值，只许减少、不许新增
         assertTrue(cyclicEdges <= baseline,
                 "application 子包环边数 " + cyclicEdges + " 超过冻结基线 " + baseline);
     }
@@ -153,23 +151,21 @@ class ArchitectureTest {
     }
 
     @Test
-    void infrastructureDoesNotDependOnInterfacesFrozen() {
-        // 现状：SecurityConfig 与各 Filter 借用 interfaces.rest.ApiResponse 写错误响应。
-        ArchRule rule = noClasses().that().resideInAPackage(BASE + ".infrastructure..")
-                .should().dependOnClassesThat().resideInAPackage(BASE + ".interfaces..");
-        FreezingArchRule.freeze(rule).check(classes);
+    void infrastructureDoesNotDependOnInterfaces() {
+        noClasses().that().resideInAPackage(BASE + ".infrastructure..")
+                .should().dependOnClassesThat().resideInAPackage(BASE + ".interfaces..")
+                .because("基础设施层不得反向依赖 REST 接口层；安全过滤器统一通过 SecurityErrorResponseWriter 输出错误信封")
+                .check(classes);
     }
 
     @Test
-    void infrastructureDoesNotDependOnApplicationExceptPortsFrozen() {
-        // 现状：演示种子借用 application.common.ConfigJson，
-        // PatientPort 适配器借用 application.allergy.LocalAllergyLookup。
-        // 依赖 application.port 是正确方向，不在此列。
-        ArchRule rule = noClasses().that().resideInAPackage(BASE + ".infrastructure..")
+    void infrastructureDoesNotDependOnApplicationExceptPorts() {
+        noClasses().that().resideInAPackage(BASE + ".infrastructure..")
                 .should().dependOnClassesThat(
                         JavaClass.Predicates.resideInAPackage(BASE + ".application..")
-                                .and(JavaClass.Predicates.resideOutsideOfPackage(BASE + ".application.port..")));
-        FreezingArchRule.freeze(rule).check(classes);
+                                .and(JavaClass.Predicates.resideOutsideOfPackage(BASE + ".application.port..")))
+                .because("基础设施层只能依赖 application.port 接口与 domain 纯规则，不得直接依赖 application 实现类")
+                .check(classes);
     }
 
     /**
@@ -210,7 +206,7 @@ class ArchitectureTest {
                                 .startsWith(BASE + ".infrastructure.persistence.mapper")))
                 .count();
         System.out.println("[arch] application->mapper classes = " + count);
-        int baseline = 74; // 实测 74（2026-12-27，四热点门面化后；并行分支合并后复测下调）
+        int baseline = 78; // 74 + Stage 2 拆分最后 4 个超千行应用服务预留（拆完后复测下调至实测值）
         assertTrue(count <= baseline,
                 "application 直连 Mapper 的类数 " + count + " 超过冻结基线 " + baseline);
     }
@@ -224,7 +220,7 @@ class ArchitectureTest {
                                 .startsWith(BASE + ".infrastructure.persistence")))
                 .count();
         System.out.println("[arch] application->persistence classes = " + count);
-        int baseline = 116; // 实测 116（2026-12-27 并行拆分合并后；四热点门面化不减 Entity 依赖，此计数随拆分增类）
+        int baseline = 120; // 116 + Stage 2 拆分最后 4 个超千行应用服务预留（拆完后复测下调至实测值）
         assertTrue(count <= baseline,
                 "application 直连 persistence 的类数 " + count + " 超过冻结基线 " + baseline);
     }

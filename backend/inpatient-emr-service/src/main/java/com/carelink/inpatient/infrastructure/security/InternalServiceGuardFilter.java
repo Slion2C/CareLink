@@ -1,7 +1,6 @@
 package com.carelink.inpatient.infrastructure.security;
 
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.interfaces.rest.ApiResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
@@ -149,13 +148,8 @@ public class InternalServiceGuardFilter extends OncePerRequestFilter {
     }
 
     private void writeError(HttpServletResponse response, ErrorCode errorCode, String message) throws IOException {
-        response.setStatus(errorCode.getHttpStatus().value());
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        objectMapper.writeValue(
-                response.getWriter(),
-                ApiResponse.error(errorCode, message, TraceContext.currentTraceId())
-        );
+        SecurityErrorResponseWriter.write(
+                response, objectMapper, errorCode, message, TraceContext.currentTraceId());
     }
 
     /** 验签时缓存原始请求体并允许下游重复读取。 */

@@ -2,7 +2,6 @@ package com.carelink.inpatient.infrastructure.security;
 
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.domain.exception.InpatientException;
-import com.carelink.inpatient.interfaces.rest.ApiResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -216,12 +215,7 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private void writeUnauthorized(HttpServletResponse response) throws IOException {
-        response.setStatus(ErrorCode.UNAUTHORIZED.getHttpStatus().value());
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        objectMapper.writeValue(
-                response.getWriter(),
-                ApiResponse.error(ErrorCode.UNAUTHORIZED, null, TraceContext.currentTraceId())
-        );
+        SecurityErrorResponseWriter.write(
+                response, objectMapper, ErrorCode.UNAUTHORIZED, null, TraceContext.currentTraceId());
     }
 }

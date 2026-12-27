@@ -7,10 +7,10 @@ import com.carelink.inpatient.infrastructure.cache.RateLimitProperties;
 import com.carelink.inpatient.infrastructure.security.InternalServiceGuardFilter;
 import com.carelink.inpatient.infrastructure.security.InpatientAuthenticationFilter;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
+import com.carelink.inpatient.infrastructure.security.SecurityErrorResponseWriter;
 import com.carelink.inpatient.infrastructure.security.SecurityProperties;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.carelink.inpatient.infrastructure.security.WorkstationIsolationFilter;
-import com.carelink.inpatient.interfaces.rest.ApiResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -288,24 +288,14 @@ public class SecurityConfig {
                     auth.anyRequest().authenticated();
                 })
                 .exceptionHandling(ex -> ex
-                        .authenticationEntryPoint((req, resp, e) -> {
-                            resp.setStatus(ErrorCode.UNAUTHORIZED.getHttpStatus().value());
-                            resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
-                            resp.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                            objectMapper.writeValue(
-                                    resp.getWriter(),
-                                    ApiResponse.error(ErrorCode.UNAUTHORIZED, null, TraceContext.currentTraceId())
-                            );
-                        })
-                        .accessDeniedHandler((req, resp, e) -> {
-                            resp.setStatus(ErrorCode.FORBIDDEN.getHttpStatus().value());
-                            resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
-                            resp.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                            objectMapper.writeValue(
-                                    resp.getWriter(),
-                                    ApiResponse.error(ErrorCode.FORBIDDEN, null, TraceContext.currentTraceId())
-                            );
-                        })
+                        .authenticationEntryPoint((req, resp, e) ->
+                                SecurityErrorResponseWriter.write(
+                                        resp, objectMapper, ErrorCode.UNAUTHORIZED, null,
+                                        TraceContext.currentTraceId()))
+                        .accessDeniedHandler((req, resp, e) ->
+                                SecurityErrorResponseWriter.write(
+                                        resp, objectMapper, ErrorCode.FORBIDDEN, null,
+                                        TraceContext.currentTraceId()))
                 );
         return http.build();
     }

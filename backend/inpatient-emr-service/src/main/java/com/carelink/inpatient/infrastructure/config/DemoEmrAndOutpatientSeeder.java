@@ -1,6 +1,5 @@
 package com.carelink.inpatient.infrastructure.config;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
-import com.carelink.inpatient.application.common.ConfigJson;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -217,7 +216,7 @@ class DemoEmrAndOutpatientSeeder {
             }
             plainBuilder.append(section.title()).append("：").append(section.content());
         }
-        String contentJson = ConfigJson.write(support.objectMapper, content);
+        String contentJson = support.writeJson(content);
         String plainText = plainBuilder.toString();
         String contentHash = DemoSeedSqlSupport.sha256Hex(contentJson);
 
