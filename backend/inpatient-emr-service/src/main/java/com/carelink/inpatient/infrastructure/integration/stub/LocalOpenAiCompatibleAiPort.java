@@ -430,7 +430,8 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
         }
         switch (scene) {
             case EMR_GENERATION -> prompt.append("本次任务为病历草稿生成（EMR_GENERATION）。请输出多章节结构化 JSON：")
-                    .append("{\"draftText\":\"...\",\"sections\":{\"chiefComplaint\":\"...\",\"presentIllness\":\"...\",\"pastHistory\":\"...\",\"diagnosis\":\"...\",\"treatmentPlan\":\"...\"},\"warnings\":[]}。")
+                    .append("{\"draftText\":\"...\",\"sections\":{\"chiefComplaint\":\"...\",\"presentIllness\":\"...\",\"pastHistory\":\"...\",\"auxiliaryExam\":\"...\",\"diagnosis\":\"...\",\"treatmentPlan\":\"...\"},\"warnings\":[]}。")
+                    .append("若输入包含 exams（检查检验）、labs（检验）、prescriptions（门诊处方）或 activeOrders（住院用药医嘱），必须将检查检验项目与结果如实写入 auxiliaryExam，将处方与用药医嘱如实写入 treatmentPlan，严禁在已有处方或检查时写“未开立处方/未查”，也严禁虚构未开立项目或药品。")
                     .append("严禁编造生命体征、未查检验结果或 UNKNOWN 过敏结论。");
             case ORDER_REVIEW -> prompt.append("本次任务为医嘱预审（ORDER_REVIEW）。输出 JSON 格式：{\"explanation\":\"...\",\"warnings\":[]}");
             case DOCTOR_INTENT -> prompt.append("本次任务为医生意图解析（DOCTOR_INTENT）：把医生一段话拆成多个独立任务，一条医嘱一个动作，不要合并、不要遗漏。\n")

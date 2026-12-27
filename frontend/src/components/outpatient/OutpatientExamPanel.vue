@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { examAdviceStatusLabel, fmtDateTime, labelOf } from '@/utils/labels'
 import './OutpatientExamPanel.styles.scss'
@@ -9,11 +9,13 @@ import type { OutpatientExamPanelProps } from './outpatientExamPanelContext'
 const props = defineProps<OutpatientExamPanelProps>()
 const {
   canAccessOutpatientStation,
-  canCheckInOutpatientOrder,
   loadOrderId,
   cancelReason,
   currentOrder,
   activeOrderId,
+  resultDialogOpen,
+  activeExamItem,
+  openResultDetail,
   createForm,
   catalogType,
   catalogKeyword,
@@ -33,8 +35,33 @@ const {
   syncPayment,
   canSyncPayment,
   cancelOrder,
-  doCheckIn,
 } = useOutpatientExamPanel(props)
+
+const detailCardRef = ref<HTMLElement | null>(null)
+const detailHighlighted = ref(false)
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
+
+function flashDetailCard() {
+  if (highlightTimer) clearTimeout(highlightTimer)
+  detailHighlighted.value = true
+  highlightTimer = setTimeout(() => {
+    detailHighlighted.value = false
+    highlightTimer = null
+  }, 1600)
+}
+
+async function viewHistoryOrder(examOrderId: string) {
+  const loaded = await doLoadOrder(examOrderId, true)
+  if (!loaded) return
+  await nextTick()
+  detailCardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  flashDetailCard()
+}
+
+onBeforeUnmount(() => {
+  if (highlightTimer) clearTimeout(highlightTimer)
+  highlightTimer = null
+})
 
 // 选中患者/挂号变化（含刷新、重登后带挂号进入）时从后端恢复本挂号检查单列表
 let restoreSeq = 0
@@ -115,7 +142,7 @@ onMounted(() => {
           :value="row.examOrderId"
         />
       </el-select>
-      <el-button :loading="station.loading.value" @click="doLoadOrder()">加载检查单</el-button>
+      <el-button :loading="station.loading.value" @click="doLoadOrder(undefined, true)">加载检查单</el-button>
       <el-button :loading="station.loading.value" :disabled="!registrationId.trim()" @click="restoreOrders">
         刷新本挂号检查单
       </el-button>
@@ -292,10 +319,10 @@ onMounted(() => {
           核验缴费
         </el-button>
         <span v-if="currentOrder && currentOrder.payStatus !== 'PAID'" class="muted">
-          患者缴费后点击「核验缴费」同步实付状态，核验为已缴费后可分项签到
+          患者缴费后点击「核验缴费」同步实付状态；签到由医技科完成，本页支持查看签到状态与执行结果
         </span>
-        <span v-else-if="currentOrder?.payStatus === 'PAID'" class="muted">已缴费，可在下方详情进行分项签到</span>
-        <el-button :disabled="!activeOrderId" @click="doLoadOrder()">刷新状态</el-button>
+        <span v-else-if="currentOrder?.payStatus === 'PAID'" class="muted">已缴费，患者前往医技科签到后可在此查看签到状态与检查结果</span>
+        <el-button :disabled="!activeOrderId" :loading="station.loading.value" @click="doLoadOrder(undefined, true)">刷新状态</el-button>
         <el-input v-model="cancelReason" placeholder="撤销原因" style="width: 180px" />
         <el-button
           type="danger"
@@ -307,7 +334,8 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-card v-if="currentOrder" shadow="never" header="检查申请详情">
+    <div v-if="currentOrder" ref="detailCardRef" class="exam-detail-anchor" :class="{ 'exam-detail-anchor--highlight': detailHighlighted }">
+      <el-card shadow="never" header="检查申请详情">
       <el-descriptions :column="3" border size="small">
         <el-descriptions-item label="申请号">{{ currentOrder.examOrderNo }}</el-descriptions-item>
         <el-descriptions-item label="患者编号">{{ currentOrder.patientId }}</el-descriptions-item>
@@ -319,70 +347,125 @@ onMounted(() => {
         <el-descriptions-item label="AI 建议">{{ examAdviceStatusLabel(currentOrder.adviceStatus) }}</el-descriptions-item>
         <el-descriptions-item label="申请时间">{{ fmtDateTime(currentOrder.createdAt) }}</el-descriptions-item>
       </el-descriptions>
-      <el-table :data="currentOrder.items" border size="small" style="margin-top: 10px">
-        <el-table-column prop="itemName" label="项目名称" width="150" />
-        <el-table-column label="类型" width="90"><template #default="{ row }">{{ labelOf(row.examType) }}</template></el-table-column>
-        <el-table-column label="业务状态" width="110"><template #default="{ row }">{{ labelOf(row.examState) }}</template></el-table-column>
-        <el-table-column label="签到状态" width="110"><template #default="{ row }">{{ labelOf(row.checkInStatus) }}</template></el-table-column>
-        <el-table-column label="设备" width="90"><template #default="{ row }">{{ row.equipmentId ? '已分配' : '待分配' }}</template></el-table-column>
-        <el-table-column prop="assignReason" label="分诊原因" />
-        <el-table-column label="执行结果"><template #default="{ row }">{{ row.examResult ? labelOf(row.examResult) : '—' }}</template></el-table-column>
-        <el-table-column label="检查报告" width="100"><template #default="{ row }">{{ row.resultFileId ? '已出具' : '未出具' }}</template></el-table-column>
-        <el-table-column label="完成时间" width="160"><template #default="{ row }">{{ fmtDateTime(row.finishTime) }}</template></el-table-column>
-        <el-table-column label="签到">
+      <el-table :data="currentOrder.items" border size="small" class="exam-items-table">
+        <el-table-column label="检查检验项目" min-width="150">
           <template #default="{ row }">
-            <el-button
-              size="small"
-              type="primary"
-              :disabled="!canCheckInOutpatientOrder || currentOrder.payStatus !== 'PAID' || row.checkInStatus === 'CHECKED_IN'"
-              @click="doCheckIn(row.examRequestId)"
+            <div class="exam-item-cell">
+              <span class="exam-item-cell__name">{{ row.itemName }}</span>
+              <el-tag size="small" effect="plain" :type="row.examType === 'CHECK' ? 'warning' : 'success'">
+                {{ labelOf(row.examType) }}
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="签到与进度" width="168">
+          <template #default="{ row }">
+            <div class="exam-status-tags">
+              <el-tag size="small" :type="row.checkInStatus === 'CHECKED_IN' ? 'success' : 'info'">
+                {{ labelOf(row.checkInStatus) }}
+              </el-tag>
+              <el-tag size="small" effect="plain" :type="row.examState === 'DONE' ? 'success' : 'warning'">
+                {{ labelOf(row.examState) }}
+              </el-tag>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="结果摘要" min-width="240">
+          <template #default="{ row }">
+            <span
+              class="exam-result-snippet"
+              :class="{ 'exam-result-snippet--empty': !row.examResult }"
+              :title="row.examResult ? labelOf(row.examResult) : '待医技科回写'"
             >
-              分项签到
+              {{ row.examResult ? labelOf(row.examResult) : '待医技科回写' }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="报告" width="88" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain" :type="row.resultFileId ? 'success' : 'info'">
+              {{ row.resultFileId ? '已出具' : '未出具' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="104" align="center">
+          <template #default="{ row }">
+            <el-button size="small" plain type="primary" @click="openResultDetail(row)">
+              查看结果
             </el-button>
           </template>
         </el-table-column>
       </el-table>
-    </el-card>
+      </el-card>
+    </div>
+
+    <el-dialog
+      v-model="resultDialogOpen"
+      title="检查检验分项状态与结果"
+      width="560px"
+      append-to-body
+    >
+      <el-descriptions v-if="activeExamItem" :column="2" border size="small">
+        <el-descriptions-item label="项目名称">{{ activeExamItem.itemName }}</el-descriptions-item>
+        <el-descriptions-item label="项目类型">{{ labelOf(activeExamItem.examType) }}</el-descriptions-item>
+        <el-descriptions-item label="签到状态">
+          <el-tag size="small" :type="activeExamItem.checkInStatus === 'CHECKED_IN' ? 'success' : 'info'">
+            {{ labelOf(activeExamItem.checkInStatus) }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="业务状态">{{ labelOf(activeExamItem.examState) }}</el-descriptions-item>
+        <el-descriptions-item label="分诊设备">{{ activeExamItem.equipmentId ? `设备 ${activeExamItem.equipmentId}` : '待分配' }}</el-descriptions-item>
+        <el-descriptions-item label="分诊说明">{{ activeExamItem.assignReason || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="检查报告">{{ activeExamItem.resultFileId ? '已出具（受控文件）' : '未出具' }}</el-descriptions-item>
+        <el-descriptions-item label="完成时间">{{ fmtDateTime(activeExamItem.finishTime) }}</el-descriptions-item>
+        <el-descriptions-item label="分项编号" :span="2">{{ activeExamItem.examRequestId }}</el-descriptions-item>
+        <el-descriptions-item label="执行结果" :span="2">
+          <div class="exam-result-full">
+            {{ activeExamItem.examResult ? labelOf(activeExamItem.examResult) : '医技科尚未回写执行结果，请在检查完成后点击「刷新状态」查看。' }}
+          </div>
+        </el-descriptions-item>
+      </el-descriptions>
+      <template #footer>
+        <el-button size="small" :loading="station.loading.value" @click="doLoadOrder(undefined, true)">刷新状态</el-button>
+        <el-button size="small" type="primary" @click="resultDialogOpen = false">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <el-card shadow="never" header="本挂号检查单">
       <p v-if="station.ordersHistory.value.length === 0" class="muted">
         {{ registrationId.trim() ? '本挂号暂无检查单，确认开单后在此恢复展示' : '请先选择患者/挂号' }}
       </p>
       <el-table v-else :data="station.ordersHistory.value" border size="small">
-        <el-table-column prop="examOrderNo" label="申请号" />
+        <el-table-column label="申请号">
+          <template #default="{ row }">
+            <span>{{ row.examOrderNo }}</span>
+            <el-tag
+              v-if="currentOrder?.examOrderId === row.examOrderId"
+              size="small"
+              type="success"
+              style="margin-left: 8px"
+            >
+              当前查看
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="申请时间" width="160"><template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template></el-table-column>
         <el-table-column label="支付状态" width="130"><template #default="{ row }">{{ row.payStatus ? labelOf(row.payStatus) : '未提交缴费' }}</template></el-table-column>
         <el-table-column label="撤销状态" width="110"><template #default="{ row }">{{ labelOf(row.cancelState) }}</template></el-table-column>
-        <el-table-column label="操作" width="100">
+        <el-table-column label="操作" width="110">
           <template #default="{ row }">
-            <el-button size="small" @click="doLoadOrder(row.examOrderId)">查看</el-button>
+            <el-button
+              size="small"
+              :type="currentOrder?.examOrderId === row.examOrderId ? 'primary' : 'default'"
+              plain
+              :loading="station.loading.value && loadOrderId === row.examOrderId"
+              @click="viewHistoryOrder(row.examOrderId)"
+            >
+              查看
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
     </el-card>
-
-    <el-alert
-      v-if="station.lastCheckIn.value"
-      type="success"
-      :closable="false"
-      :title="`最近分项签到：${labelOf(station.lastCheckIn.value.checkInStatus)}`"
-    />
   </div>
 </template>
-<style scoped>
-.outpatient-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.outpatient-panel .muted {
-  color: var(--muted);
-  font-size: 12px;
-  font-family: var(--font-mono);
-}
-@media (max-width: 900px) {
-  .outpatient-panel .item-row {
-    grid-template-columns: 1fr;
-  }
-}
-</style>

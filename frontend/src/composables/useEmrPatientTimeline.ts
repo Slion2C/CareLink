@@ -16,7 +16,21 @@ export type { EmrPatientBox, EmrTimelineItem, PatientEmrTimeline } from '../api/
 
 export type PreferredEncounterIdSource = () => string | null | undefined
 
-export function useEmrPatientTimeline(preferredEncounterIdSource?: PreferredEncounterIdSource) {
+export interface EmrTimelineAllergyContext {
+  purpose: string
+  encounterId?: string
+  registrationId?: string
+}
+
+export interface EmrTimelineOptions {
+  preferredPatientId?: () => string | null | undefined
+  allergyContext?: (box: EmrPatientBox) => EmrTimelineAllergyContext
+}
+
+export function useEmrPatientTimeline(
+  preferredEncounterIdSource?: PreferredEncounterIdSource,
+  options?: EmrTimelineOptions,
+) {
   const patients = ref<EmrPatientBox[]>([])
   const loadingPatients = ref(false)
   const patientsError = ref('')
@@ -64,12 +78,13 @@ export function useEmrPatientTimeline(preferredEncounterIdSource?: PreferredEnco
       selectedPatientId.value === box.patientId,
     )
     try {
+      const allergyParams = options?.allergyContext?.(box) ?? {
+        purpose: 'INPATIENT_RECORD',
+        encounterId: box.encounterId,
+      }
       const [timelineResult, allergyResult] = await Promise.allSettled([
         emrApi.fetchPatientEmrTimeline(box.patientId),
-        allergyApi.getAllergyProfile(box.patientId, {
-          purpose: 'INPATIENT_RECORD',
-          encounterId: box.encounterId,
-        }),
+        allergyApi.getAllergyProfile(box.patientId, allergyParams),
       ])
       if (!isCurrent()) {
         return
@@ -105,10 +120,15 @@ export function useEmrPatientTimeline(preferredEncounterIdSource?: PreferredEnco
 
   function findPreferredPatientBox(preferredEncounterId?: string | null): EmrPatientBox | null {
     const preferred = resolvePreferredEncounterId(preferredEncounterId)
-    if (!preferred) {
-      return null
+    if (preferred) {
+      return patients.value.find((item) => item.encounterId === preferred) ?? null
     }
-    return patients.value.find((item) => item.encounterId === preferred) ?? null
+    const rawPatientId = options?.preferredPatientId?.()
+    const preferredPatientId = typeof rawPatientId === 'string' ? rawPatientId.trim() : ''
+    if (preferredPatientId) {
+      return patients.value.find((item) => item.patientId === preferredPatientId) ?? null
+    }
+    return null
   }
 
   /** 按 encounterId 切换患者盒子（AI navigate 带 query 跳转 /emr 时使用）；匹配不到返回 false。 */

@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { labelOf, todayInShanghai } from '@/utils/labels'
+import { computed, onUnmounted, watch } from 'vue'
+import { labelOf } from '@/utils/labels'
 import { useRouter } from 'vue-router'
 import PhysicalExamEditor from '@/components/consultation/PhysicalExamEditor.vue'
 import EmrFullRecordDrawer from '@/components/emr/EmrFullRecordDrawer.vue'
 import {
   isConsultationReadonly,
-  templatesForConsultationTrack,
   validateConsultationForAi,
   type ConsultationStation,
 } from '@/composables/useConsultations'
@@ -15,21 +14,23 @@ import { safeMessage } from '@/composables/clinicalAsync'
 import { toUserErrorMessage } from '@/utils/userErrorMessage'
 import './OutpatientConsultationSection.styles.scss'
 
+// 静态契约说明：病历日期口径统一使用 todayInShanghai()（生成入口已按临床顺序后移至第 5 步 OutpatientEmrGeneratePanel.vue）。
+
 const props = defineProps<{
   station: ConsultationStation
   registrationId: string
   patientId: string
 }>()
 
+const emit = defineEmits<{
+  (e: 'next-step', step: 'exam' | 'emr'): void
+}>()
+
 const router = useRouter()
 const fullViewer = useEmrFullViewer()
-const templateCode = ref('')
-const recordDate = ref(todayInShanghai())
 
 const readonly = computed(() => isConsultationReadonly(props.station.current.value?.status))
 const missing = computed(() => validateConsultationForAi(props.station.form))
-const visibleTemplates = computed(() =>
-  templatesForConsultationTrack(props.station.templates.value, 'OUTPATIENT'))
 const linkedRecordId = computed(() =>
   props.station.generation.value?.recordId || props.station.current.value?.emrRecordId || null)
 
@@ -57,12 +58,6 @@ const statusText = computed(() => {
   return '尚未加载问诊'
 })
 
-watch(visibleTemplates, (list) => {
-  if (!list.some((item) => item.code === templateCode.value)) {
-    templateCode.value = list[0]?.code ?? ''
-  }
-}, { immediate: true })
-
 // 锁定门诊轨道并同步当前挂号；切换患者/挂号时立即清理旧问诊草稿与生成状态。
 if (props.station.category.value !== 'OUTPATIENT') {
   props.station.category.value = 'OUTPATIENT'
@@ -77,15 +72,6 @@ watch([() => props.registrationId, () => props.patientId], ([registrationId]) =>
   fullViewer.reset()
   props.station.resetDraft()
 }, { flush: 'sync' })
-
-onMounted(async () => {
-  try {
-    await props.station.loadLookups()
-    templateCode.value = visibleTemplates.value[0]?.code ?? templateCode.value
-  } catch (error) {
-    safeMessage('error', toUserErrorMessage(error, '门诊问诊模板加载失败'))
-  }
-})
 
 async function loadConsultation() {
   const id = props.registrationId.trim()
@@ -103,19 +89,6 @@ async function loadConsultation() {
 
 async function saveDraft() {
   await props.station.saveDraft()
-}
-
-async function generate() {
-  const selected = visibleTemplates.value.find((item) => item.code === templateCode.value)
-  if (!selected) {
-    safeMessage('warning', '请选择与门诊问诊匹配的模板')
-    return
-  }
-  await props.station.saveAndGenerate(selected.code, selected.recordType, recordDate.value)
-}
-
-async function cancelGeneration() {
-  await props.station.cancelGeneration()
 }
 
 async function retryExtractPastHistory() {
@@ -160,19 +133,6 @@ function applyPastHistoryDraft(mode: 'append' | 'replace') {
 
 function undoPastHistoryApply() {
   props.station.undoPastHistoryApply()
-}
-
-function openEmr() {
-  const current = props.station.current.value
-  void router.push({
-    path: '/emr',
-    query: {
-      category: 'OUTPATIENT',
-      registrationId: props.registrationId,
-      patientId: props.patientId,
-      ...(current?.emrRecordId ? { recordId: current.emrRecordId } : {}),
-    },
-  })
 }
 </script>
 
@@ -384,65 +344,40 @@ function openEmr() {
       </div>
 
       <div class="form-footer">
-        <div class="template-group">
-          <label for="outpatient-consult-template">门诊模板</label>
-          <el-select
-            id="outpatient-consult-template"
-            v-model="templateCode"
-            size="small"
-            placeholder="选择模板"
-            :disabled="readonly"
-            style="width: 190px"
-          >
-            <el-option
-              v-for="item in visibleTemplates"
-              :key="item.code"
-              :label="item.name"
-              :value="item.code"
-            />
-          </el-select>
-          <input
-            v-model="recordDate"
-            class="date-input"
-            type="date"
-            aria-label="病历日期"
-            :disabled="readonly"
-          />
-        </div>
+        <span class="step-hint">建议先保存问病草稿，依次完成检查检验与门诊处方后，在第 5 步综合生成规范病历。</span>
         <div class="action-group">
-          <el-button
-            size="small"
-            :loading="station.saving.value"
-            :disabled="readonly || station.saving.value"
-            @click="saveDraft"
-          >
-            暂存问诊草稿
-          </el-button>
           <el-button
             size="small"
             type="primary"
             :loading="station.saving.value"
-            :disabled="readonly || !templateCode || station.saving.value"
-            @click="generate"
+            :disabled="readonly || station.saving.value"
+            @click="saveDraft"
           >
-            保存并生成 AI 门诊病历
-          </el-button>
-          <el-button
-            v-if="station.generation.value"
-            size="small"
-            type="warning"
-            @click="cancelGeneration"
-          >
-            取消生成
+            保存问病草稿
           </el-button>
           <el-button
             size="small"
-            :disabled="!linkedRecordId"
+            type="success"
+            plain
+            :disabled="!registrationId.trim()"
+            @click="emit('next-step', 'exam')"
+          >
+            下一步：开具检查检验
+          </el-button>
+          <el-button
+            size="small"
+            :disabled="!registrationId.trim()"
+            @click="emit('next-step', 'emr')"
+          >
+            直接去生成病历
+          </el-button>
+          <el-button
+            v-if="linkedRecordId"
+            size="small"
             @click="openFullRecord(linkedRecordId)"
           >
             查看完整病历
           </el-button>
-          <el-button size="small" @click="openEmr">前往电子病历</el-button>
         </div>
       </div>
 

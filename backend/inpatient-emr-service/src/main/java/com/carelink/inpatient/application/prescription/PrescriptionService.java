@@ -9,6 +9,7 @@ import com.carelink.inpatient.application.prescription.PrescriptionModels.Archiv
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CancelPrescriptionRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CreatePrescriptionItem;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CreatePrescriptionRequest;
+import com.carelink.inpatient.application.prescription.PrescriptionModels.DrugCatalogItemView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyStatusRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionDrugSafetyChecker.PricedItem;
@@ -17,6 +18,7 @@ import com.carelink.inpatient.application.prescription.PrescriptionDrugSafetyChe
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
+import com.carelink.inpatient.application.port.LiDrugPort;
 import com.carelink.inpatient.application.port.OutpatientPort;
 import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.application.port.StaffPort;
@@ -76,6 +78,28 @@ public class PrescriptionService {
         this.idempotencyGuard = support.idempotencyGuard;
         this.transactionTemplate = support.transactionTemplate;
         this.treatmentPlanSync = support.treatmentPlanSync;
+    }
+
+    public List<DrugCatalogItemView> listDrugCatalog(String keyword) {
+        AuthenticatedActor actor = ActorContext.requireRole(PrescriptionDomainSupport.DOCTOR_ROLES);
+        support.requireCurrentDoctorId(actor);
+        String kw = PrescriptionDomainSupport.safeTrim(keyword);
+        List<LiDrugPort.LiDrugItem> items = support.liDrugPort.listDrugs(kw.isEmpty() ? null : kw);
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        return items.stream()
+                .filter(Objects::nonNull)
+                .filter(LiDrugPort.LiDrugItem::isEnabled)
+                .map(item -> new DrugCatalogItemView(
+                        item.drugId(),
+                        item.drugName(),
+                        item.drugFormat(),
+                        item.drugPrice(),
+                        item.stockQuantity(),
+                        item.substituteGroup(),
+                        item.isEnabled()))
+                .toList();
     }
 
     public ArchivePrescriptionEmrView archivePrescriptionEmr(String prescriptionId, String idempotencyKey) {

@@ -36,6 +36,48 @@
   border-radius: var(--radius-lg);
   box-shadow: none;
   background: var(--surface);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.outpatient-exam-panel.calm-panel .exam-detail-anchor--highlight .el-card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.outpatient-exam-panel .exam-items-table {
+  margin-top: 10px;
+}
+
+.outpatient-exam-panel .exam-item-cell,
+.outpatient-exam-panel .exam-status-tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.outpatient-exam-panel .exam-item-cell__name {
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.outpatient-exam-panel .exam-result-snippet {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+
+.outpatient-exam-panel .exam-result-snippet--empty {
+  color: var(--muted);
+}
+
+.exam-result-full {
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .outpatient-exam-panel.calm-panel .el-card__header {

@@ -253,6 +253,7 @@ public class DemoSeedRunner implements ApplicationRunner {
                 new TemplateSection("presentIllness", "现病史", true),
                 new TemplateSection("pastHistory", "既往史", false),
                 new TemplateSection("physicalExam", "体格检查", false),
+                new TemplateSection("auxiliaryExam", "辅助检查", false),
                 new TemplateSection("diagnosis", "初步诊断", true),
                 new TemplateSection("treatmentPlan", "处理计划", false)
         );

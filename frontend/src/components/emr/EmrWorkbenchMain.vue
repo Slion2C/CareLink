@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { emrSectionTitle } from '@/utils/labels'
+import { evidenceVersionTag } from '@/composables/useEmrEditor'
 import EmrRecordBook from '@/components/emr/EmrRecordBook.vue'
 import type { EmrWorkbenchCtx } from './emrWorkbenchContext'
 
@@ -333,13 +334,19 @@ async function rejectConflictWithReason(conflictId: string) {
                 </el-table>
               </el-tab-pane>
               <el-tab-pane label="证据">
-                <el-alert v-if="degraded" type="warning" show-icon title="证据不足或已降级：缺少锁定的 ragDocVersion，或 支持状态为未命中/冲突。不能把缺失当成无异常。" />
+                <el-alert
+                  v-if="degraded"
+                  type="warning"
+                  show-icon
+                  title="证据不足或已降级：知识库推理证据缺少锁定版本，或存在未命中/冲突证据，不能把缺失当成无异常。"
+                />
                 <el-table :data="editor.store.evidence">
-                  <el-table-column label="章节"><template #default="{ row }">{{ emrSectionLabel(row.sectionCode) }}</template></el-table-column>
-                  <el-table-column label="支持状态"><template #default="{ row }">{{ labelOf(row.supportStatus) }}</template></el-table-column>
-                  <el-table-column label="锁定版本">
+                  <el-table-column label="章节" width="120"><template #default="{ row }">{{ emrSectionLabel(row.sectionCode) }}</template></el-table-column>
+                  <el-table-column label="证据来源" width="130"><template #default="{ row }">{{ labelOf(row.sourceType) }}</template></el-table-column>
+                  <el-table-column label="支持状态" width="130"><template #default="{ row }">{{ labelOf(row.supportStatus) }}</template></el-table-column>
+                  <el-table-column label="来源/版本" width="140">
                     <template #default="{ row }">
-                      <el-tag type="success">{{ row.ragDocVersion || '未锁定' }}</el-tag>
+                      <el-tag :type="evidenceVersionTag(row).tone">{{ evidenceVersionTag(row).label }}</el-tag>
                     </template>
                   </el-table-column>
                   <el-table-column prop="excerpt" label="摘录" />

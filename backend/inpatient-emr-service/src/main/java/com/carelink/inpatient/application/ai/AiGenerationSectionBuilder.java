@@ -69,6 +69,16 @@ public class AiGenerationSectionBuilder {
     }
 
     List<SectionView> sectionsFrom(EmrTemplateEntity template, String diagnosis, String instruction, String draftText) {
+        return sectionsFrom(template, diagnosis, instruction, draftText, "");
+    }
+
+    List<SectionView> sectionsFrom(
+            EmrTemplateEntity template,
+            String diagnosis,
+            String instruction,
+            String draftText,
+            String medicationSummary
+    ) {
         List<SectionView> sections = new ArrayList<>();
         JsonNode schema = ConfigJson.read(writes.objectMapper, template.getSectionSchemaJson());
         JsonNode nodes = schema == null ? null : schema.get("sections");
@@ -76,15 +86,17 @@ public class AiGenerationSectionBuilder {
             for (JsonNode node : nodes) {
                 String code = node.path("code").asText("section");
                 String title = resolveSectionTitle(node, code);
-                sections.add(new SectionView(code, title, body(code, diagnosis, instruction)));
+                sections.add(new SectionView(code, title, body(code, diagnosis, instruction, medicationSummary)));
             }
         } else {
             for (SectionView section : EmrTexts.read(writes.objectMapper, template.getDefaultContentJson())) {
-                sections.add(new SectionView(section.code(), section.title(), body(section.code(), diagnosis, instruction)));
+                sections.add(new SectionView(section.code(), section.title(),
+                        body(section.code(), diagnosis, instruction, medicationSummary)));
             }
         }
         if (sections.isEmpty()) {
-            sections.add(new SectionView("chiefComplaint", "主诉", body("chiefComplaint", diagnosis, instruction)));
+            sections.add(new SectionView("chiefComplaint", "主诉",
+                    body("chiefComplaint", diagnosis, instruction, medicationSummary)));
         }
         if (draftText != null && !draftText.isBlank()) {
             List<SectionView> withDraft = new ArrayList<>();
@@ -106,12 +118,19 @@ public class AiGenerationSectionBuilder {
     }
 
     static String body(String code, String diagnosis, String instruction) {
+        return body(code, diagnosis, instruction, "");
+    }
+
+    static String body(String code, String diagnosis, String instruction, String medicationSummary) {
         String safeDiagnosis = diagnosis == null || diagnosis.isBlank() ? "未提供" : diagnosis;
         if ("presentIllness".equals(code) && instruction != null && !instruction.isBlank()) {
             return "参考诊断：" + safeDiagnosis + "。医生补充：" + clip(instruction, 300);
         }
         if ("allergyHistory".equals(code)) {
             return "过敏信息以患者档案状态为准，模型未补充临床事实。";
+        }
+        if ("treatmentPlan".equals(code) && medicationSummary != null && !medicationSummary.isBlank()) {
+            return clip(medicationSummary, 800);
         }
         return "参考诊断：" + safeDiagnosis + "。正文待医生确认，模型未返回可引用事实。";
     }
@@ -124,6 +143,18 @@ public class AiGenerationSectionBuilder {
             JsonNode aiSections,
             String allergyStatus
     ) {
+        return consultationSections(template, consultation, secrets, draftText, aiSections, allergyStatus, "");
+    }
+
+    List<SectionView> consultationSections(
+            EmrTemplateEntity template,
+            ConsultationRecordEntity consultation,
+            List<String> secrets,
+            String draftText,
+            JsonNode aiSections,
+            String allergyStatus,
+            String medicationSummary
+    ) {
         List<SectionView> sections = new ArrayList<>();
         JsonNode schema = template == null ? null : ConfigJson.read(writes.objectMapper, template.getSectionSchemaJson());
         JsonNode nodes = schema == null ? null : schema.get("sections");
@@ -132,25 +163,25 @@ public class AiGenerationSectionBuilder {
                 String code = node.path("code").asText("section");
                 String title = resolveSectionTitle(node, code);
                 String content = consultationSectionContent(
-                        code, consultation, secrets, draftText, aiSections, allergyStatus);
+                        code, consultation, secrets, draftText, aiSections, allergyStatus, medicationSummary);
                 sections.add(new SectionView(code, title, content));
             }
         }
         if (sections.isEmpty()) {
             sections.add(new SectionView("chiefComplaint", "主诉", consultationSectionContent(
-                    "chiefComplaint", consultation, secrets, draftText, aiSections, allergyStatus)));
+                    "chiefComplaint", consultation, secrets, draftText, aiSections, allergyStatus, medicationSummary)));
             sections.add(new SectionView("presentIllness", "现病史", consultationSectionContent(
-                    "presentIllness", consultation, secrets, draftText, aiSections, allergyStatus)));
+                    "presentIllness", consultation, secrets, draftText, aiSections, allergyStatus, medicationSummary)));
             sections.add(new SectionView("pastHistory", "既往史", consultationSectionContent(
-                    "pastHistory", consultation, secrets, draftText, aiSections, allergyStatus)));
+                    "pastHistory", consultation, secrets, draftText, aiSections, allergyStatus, medicationSummary)));
             sections.add(new SectionView("physicalExam", "体格检查", consultationSectionContent(
-                    "physicalExam", consultation, secrets, draftText, aiSections, allergyStatus)));
+                    "physicalExam", consultation, secrets, draftText, aiSections, allergyStatus, medicationSummary)));
             sections.add(new SectionView("initialDiagnosis", "初步诊断", consultationSectionContent(
-                    "initialDiagnosis", consultation, secrets, draftText, aiSections, allergyStatus)));
+                    "initialDiagnosis", consultation, secrets, draftText, aiSections, allergyStatus, medicationSummary)));
             sections.add(new SectionView("treatmentPlan", "处理计划", consultationSectionContent(
-                    "treatmentPlan", consultation, secrets, draftText, aiSections, allergyStatus)));
+                    "treatmentPlan", consultation, secrets, draftText, aiSections, allergyStatus, medicationSummary)));
             sections.add(new SectionView("note", "问诊备注", consultationSectionContent(
-                    "note", consultation, secrets, draftText, aiSections, allergyStatus)));
+                    "note", consultation, secrets, draftText, aiSections, allergyStatus, medicationSummary)));
         }
         return sections;
     }
@@ -162,6 +193,18 @@ public class AiGenerationSectionBuilder {
             String draftText,
             JsonNode aiSections,
             String allergyStatus
+    ) {
+        return consultationSectionContent(code, row, secrets, draftText, aiSections, allergyStatus, "");
+    }
+
+    static String consultationSectionContent(
+            String code,
+            ConsultationRecordEntity row,
+            List<String> secrets,
+            String draftText,
+            JsonNode aiSections,
+            String allergyStatus,
+            String medicationSummary
     ) {
         String aiDraft = redactField(draftText, secrets);
         String rowChief = redactField(row.getChiefComplaint(), secrets);
@@ -197,7 +240,9 @@ public class AiGenerationSectionBuilder {
                     aiSectionText(aiSections, secrets, "diagnosis"),
                     rowDiagnosis);
             case "treatmentPlan" -> firstNonBlank(
-                    aiSectionText(aiSections, secrets, "treatmentPlan"), rowNote);
+                    aiSectionText(aiSections, secrets, "treatmentPlan"),
+                    rowNote,
+                    medicationSummary == null ? "" : clip(medicationSummary, 800));
             case "note" -> rowNote;
             default -> aiSectionText(aiSections, secrets, code);
         };
@@ -441,8 +486,13 @@ record DraftContext(
         String warning,
         List<String> secrets,
         String instruction,
-        String modelName
+        String modelName,
+        List<AiMedicationContextSupport.MedicationEvidence> medicationEvidences
 ) {
+    DraftContext(List<SectionView> sections, String manifestJson, Retrieval retrieval, String warning,
+            List<String> secrets, String instruction, String modelName) {
+        this(sections, manifestJson, retrieval, warning, secrets, instruction, modelName, List.of());
+    }
 }
 record ConsultationPreparation(GenerationTask task, Job job) {
 }

@@ -7,7 +7,6 @@ import com.carelink.inpatient.application.ai.RagRanking.GuidelineHit;
 import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
 import com.carelink.inpatient.application.ai.RagRanking.Retrieval;
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
-import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.consultation.ConsultationAccess;
 import com.carelink.inpatient.application.consultation.ConsultationRules;
@@ -18,7 +17,6 @@ import com.carelink.inpatient.application.emr.EmrTexts;
 import com.carelink.inpatient.application.emr.EmrTexts.SectionView;
 import com.carelink.inpatient.application.emr.EmrTexts.StoredView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.application.port.AiPort.AiStructuredRequest;
@@ -56,10 +54,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -324,14 +318,16 @@ public class AiGenerationService {
         for (String sourceId : job.additionalSourceIds()) {
             sourceNode.add(sourceId);
         }
+        ObjectNode manifest = writes.objectMapper.createObjectNode();
+        var medContext = AiMedicationContextSupport.append(input, manifest,
+                consultationGenerationService.medicationContextPort.findOutpatientPrescriptions(encounter.getSourceRegistrationId(), encounter.getPatientId(), 5),
+                consultationGenerationService.medicationContextPort.findInpatientMedicationOrders(encounter.getId(), 10), secrets);
         AiGenerationSectionBuilder.addGenerationTools(input);
-        AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest( job.actor().traceId() + "-" + job.generationId(), InpatientAiScene.EMR_GENERATION, "1", input
-        ));
+        AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest( job.actor().traceId() + "-" + job.generationId(), InpatientAiScene.EMR_GENERATION, "1", input ));
         String warning = ai.output() == null ? "" : ai.output().path("warnings").toString();
         String draftText = ai.output() == null ? "" : ai.output().path("draftText").asText("");
         EmrTemplateEntity template = templateMapper.selectById(job.templateId());
-        List<SectionView> sections = sectionBuilder.sectionsFrom(template, diagnosis, instruction, EmrRedactor.redact(draftText, secrets));
-        ObjectNode manifest = writes.objectMapper.createObjectNode();
+        List<SectionView> sections = sectionBuilder.sectionsFrom(template, diagnosis, instruction, EmrRedactor.redact(draftText, secrets), medContext.summaryText());
         manifest.put("ragDegraded", retrieval.degraded());
         manifest.put("ragStatus", retrieval.status().name());
         manifest.put("hasHistory", retrieval.hasHistory());
@@ -377,7 +373,7 @@ public class AiGenerationService {
         }
         if (warning != null && !warning.isBlank()) { manifest.put("warning", EmrRedactor.redact(warning, secrets)); }
         String manifestJson = EmrRedactor.redact(writes.json(manifest), secrets);
-        return new DraftContext(sections, manifestJson, retrieval, warning, secrets, instruction, AiGenerationSectionBuilder.modelNameOf(ai));
+        return new DraftContext(sections, manifestJson, retrieval, warning, secrets, instruction, AiGenerationSectionBuilder.modelNameOf(ai), medContext.evidences());
     }
     private Boolean save(Job job, DraftContext context, long startedNanos) {
         writes.refresh();
@@ -456,6 +452,11 @@ public class AiGenerationService {
         AiWrites.insert(() -> evidenceMapper.insert(doctor), "病历证据已存在");
         for (GuidelineHit hit : context.retrieval().guidelines()) {
             EmrEvidenceEntity row = evidence(versionId, "presentIllness", "AI_INFERENCE", hit.title(), hit.version(), userId);
+            AiWrites.insert(() -> evidenceMapper.insert(row), "病历证据已存在");
+        }
+        for (var med : context.medicationEvidences()) {
+            EmrEvidenceEntity row = evidence(versionId, "treatmentPlan", "ORDER", med.summary(), null, userId);
+            row.setSourceId(med.sourceId());
             AiWrites.insert(() -> evidenceMapper.insert(row), "病历证据已存在");
         }
     }

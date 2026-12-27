@@ -22,6 +22,7 @@ import com.carelink.inpatient.application.port.AiPort.AiStructuredRequest;
 import com.carelink.inpatient.application.port.AiPort.AiStructuredResponse;
 import com.carelink.inpatient.application.port.AiPort.InpatientAiScene;
 import com.carelink.inpatient.application.port.DiagnosticPort;
+import com.carelink.inpatient.application.port.MedicationContextPort;
 import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.application.port.StaffPort;
@@ -72,7 +73,8 @@ public class AiConsultationGenerationService {
     final ConsultationAccess consultationAccess;
     final IdempotencyGuard idempotencyGuard;
     final AiWrites writes;
-    public AiConsultationGenerationService( AiGenerationSectionBuilder sectionBuilder, EmrAiGenerationMapper generationMapper, AiContextSnapshotMapper snapshotMapper, EmrRecordRepository emrRecordRepository, EmrRecordVersionMapper versionMapper, EmrEvidenceMapper evidenceMapper, EmrTemplateMapper templateMapper, PatientPort patientPort, StaffPort staffPort, DiagnosticPort diagnosticPort, AiPort aiPort, RagKnowledgeService ragKnowledgeService, ConsultationRecordMapper consultationMapper, ConsultationAccess consultationAccess, IdempotencyGuard idempotencyGuard, AiWrites writes
+    final MedicationContextPort medicationContextPort;
+    public AiConsultationGenerationService( AiGenerationSectionBuilder sectionBuilder, EmrAiGenerationMapper generationMapper, AiContextSnapshotMapper snapshotMapper, EmrRecordRepository emrRecordRepository, EmrRecordVersionMapper versionMapper, EmrEvidenceMapper evidenceMapper, EmrTemplateMapper templateMapper, PatientPort patientPort, StaffPort staffPort, DiagnosticPort diagnosticPort, AiPort aiPort, RagKnowledgeService ragKnowledgeService, ConsultationRecordMapper consultationMapper, ConsultationAccess consultationAccess, IdempotencyGuard idempotencyGuard, AiWrites writes, MedicationContextPort medicationContextPort
     ) {
         this.sectionBuilder = sectionBuilder;
         this.generationMapper = generationMapper;
@@ -90,6 +92,7 @@ public class AiConsultationGenerationService {
         this.consultationAccess = consultationAccess;
         this.idempotencyGuard = idempotencyGuard;
         this.writes = writes;
+        this.medicationContextPort = medicationContextPort;
     }
     public ConsultationPreparation prepareQueuedConsultation(String consultationId, String idempotencyKey, GenerateEmrRequest command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
@@ -223,11 +226,16 @@ public class AiConsultationGenerationService {
             item.put("ref", hit.ref());
             item.put("excerpt", hit.excerpt());
         }
-        boolean diagnosticMissing = consultation.getEncounterId() == null;
-        input.put("diagnosticMissing", diagnosticMissing);
-        var labNode = input.putArray("labs");
+        ObjectNode manifest = writes.objectMapper.createObjectNode();
         var examNode = input.putArray("exams");
-        if (!diagnosticMissing) {
+        var labNode = input.putArray("labs");
+        var outpatientExams = (outpatient || consultation.getRegistrationId() != null)
+                ? medicationContextPort.findOutpatientExams(consultation.getRegistrationId(), 5)
+                : List.<MedicationContextPort.OutpatientExamSnapshot>of();
+        var examContext = AiMedicationContextSupport.appendOutpatientExams(examNode, manifest, outpatientExams, secrets);
+        boolean diagnosticMissing = consultation.getEncounterId() == null && examContext.evidences().isEmpty();
+        input.put("diagnosticMissing", diagnosticMissing);
+        if (consultation.getEncounterId() != null) {
             String encounterText = ClinicalIds.text(consultation.getEncounterId());
             for (DiagnosticPort.LabResult lab : diagnosticPort.getLabResults(encounterText)) {
                 ObjectNode item = labNode.addObject();
@@ -242,6 +250,15 @@ public class AiConsultationGenerationService {
                 item.put("verified", report.verified());
             }
         }
+        var prescriptions = (outpatient || consultation.getRegistrationId() != null)
+                ? medicationContextPort.findOutpatientPrescriptions(consultation.getRegistrationId(), consultation.getPatientId(), 5)
+                : List.<MedicationContextPort.OutpatientPrescriptionSnapshot>of();
+        var activeOrders = consultation.getEncounterId() != null
+                ? medicationContextPort.findInpatientMedicationOrders(consultation.getEncounterId(), 10)
+                : List.<MedicationContextPort.InpatientMedicationOrderSnapshot>of();
+        var medContext = AiMedicationContextSupport.append(input, manifest, prescriptions, activeOrders, secrets);
+        List<AiMedicationContextSupport.MedicationEvidence> allEvidences = new ArrayList<>(examContext.evidences());
+        allEvidences.addAll(medContext.evidences());
         AiGenerationSectionBuilder.addGenerationTools(input);
         AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest( job.actor().traceId() + "-" + job.generationId(), InpatientAiScene.EMR_GENERATION, "1", input
         ));
@@ -249,8 +266,9 @@ public class AiConsultationGenerationService {
         String draftText = ai.output() == null ? "" : ai.output().path("draftText").asText("");
         JsonNode aiSections = AiGenerationSectionBuilder.aiSections(ai);
         EmrTemplateEntity template = templateMapper.selectById(job.templateId());
-        List<SectionView> sections = sectionBuilder.consultationSections( template, consultation, secrets, draftText, aiSections, allergyStatus);
-        ObjectNode manifest = writes.objectMapper.createObjectNode();
+        List<SectionView> sections = AiMedicationContextSupport.enrichSectionsWithFacts(
+                sectionBuilder.consultationSections(template, consultation, secrets, draftText, aiSections, allergyStatus, medContext.summaryText()),
+                examContext.summaryText(), medContext.summaryText(), aiSections, secrets);
         manifest.put("ragDegraded", retrieval.degraded());
         manifest.put("ragStatus", retrieval.status().name());
         manifest.put("hasHistory", retrieval.hasHistory());
@@ -281,7 +299,7 @@ public class AiConsultationGenerationService {
         }
         if (warning != null && !warning.isBlank()) { manifest.put("warning", EmrRedactor.redact(warning, secrets)); }
         String manifestJson = EmrRedactor.redact(writes.json(manifest), secrets);
-        return new DraftContext(sections, manifestJson, retrieval, warning, secrets, instruction, AiGenerationSectionBuilder.modelNameOf(ai));
+        return new DraftContext(sections, manifestJson, retrieval, warning, secrets, instruction, AiGenerationSectionBuilder.modelNameOf(ai), List.copyOf(allEvidences));
     }
     Boolean saveConsultation(Job job, DraftContext context, long startedNanos) {
         writes.refresh();
@@ -452,6 +470,11 @@ public class AiConsultationGenerationService {
         AiWrites.insert(() -> evidenceMapper.insert(doctor), "病历证据已存在");
         for (GuidelineHit hit : context.retrieval().guidelines()) {
             EmrEvidenceEntity row = evidence(versionId, "presentIllness", "AI_INFERENCE", hit.title(), hit.version(), userId);
+            AiWrites.insert(() -> evidenceMapper.insert(row), "病历证据已存在");
+        }
+        for (var med : context.medicationEvidences()) {
+            EmrEvidenceEntity row = evidence(versionId, med.sectionCode(), med.sourceType(), med.summary(), null, userId);
+            row.setSourceId(med.sourceId());
             AiWrites.insert(() -> evidenceMapper.insert(row), "病历证据已存在");
         }
     }

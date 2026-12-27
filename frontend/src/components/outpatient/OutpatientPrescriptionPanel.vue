@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { fmtDateTime, labelOf } from '@/utils/labels'
+import './OutpatientPrescriptionPanel.styles.scss'
 import {
   useOutpatientPrescriptionPanel,
   type OutpatientPrescriptionPanelEmits,
@@ -18,10 +19,16 @@ const {
   statusTone,
   shortagesText,
   createForm,
-  QUICK_DRUGS,
   DRUG_OPTIONS,
+  drugKeyword,
+  drugCatalog,
+  drugCatalogLoading,
+  drugCatalogError,
+  drugSelectOptions,
+  searchDrugCatalog,
+  isDrugSelected,
+  addCatalogDrug,
   onDrugChange,
-  addQuickDrug,
   removeDrug,
   loadByRegistration,
   loadDetail,
@@ -91,7 +98,22 @@ const {
           <el-input v-model="createForm.diagnosis" placeholder="如：急性支气管炎" />
         </el-form-item>
         <el-form-item label="关联检查单">
-          <el-input v-model="createForm.examOrderId" placeholder="可选：从检查面板复制同挂号申请单号" style="width: 300px" />
+          <el-select
+            v-model="createForm.examOrderId"
+            filterable
+            allow-create
+            default-first-option
+            clearable
+            placeholder="可选：选择本挂号已开检查单"
+            style="width: 340px"
+          >
+            <el-option
+              v-for="order in examOrders ?? []"
+              :key="order.examOrderId"
+              :label="`${order.examOrderNo} · ${order.allDone ? '已完成' : (order.payStatus ? labelOf(order.payStatus) : '待缴费')}`"
+              :value="order.examOrderId"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item label="原处方号">
           <el-select
@@ -101,7 +123,7 @@ const {
             default-first-option
             clearable
             placeholder="驳回/缺药重开时选择原处方"
-            style="width: 300px"
+            style="width: 340px"
           >
             <el-option
               v-for="row in station.prescriptions.value"
@@ -112,16 +134,48 @@ const {
           </el-select>
           <span v-if="reopenHint" class="muted" style="margin-left: 8px">{{ reopenHint }}</span>
         </el-form-item>
-        <el-form-item label="常用药">
-          <el-button
-            v-for="drug in QUICK_DRUGS"
-            :key="drug.id"
-            size="small"
-            style="margin: 0 6px 6px 0"
-            @click="addQuickDrug(drug)"
-          >
-            {{ drug.name }}
-          </el-button>
+        <el-form-item label="药品目录">
+          <div class="drug-search-bar">
+            <el-input
+              v-model="drugKeyword"
+              clearable
+              placeholder="搜索药品名称 / 编号 / 药理类别（实时查询药房目录）"
+              style="width: 340px"
+              @keyup.enter="searchDrugCatalog(drugKeyword)"
+            />
+            <el-button size="small" :loading="drugCatalogLoading" @click="searchDrugCatalog(drugKeyword)">
+              搜索药品
+            </el-button>
+            <el-button size="small" :loading="drugCatalogLoading" @click="drugKeyword = ''; searchDrugCatalog('')">
+              刷新全部
+            </el-button>
+          </div>
+          <p v-if="drugCatalogError" class="drug-catalog-error">{{ drugCatalogError }}</p>
+          <div class="drug-catalog-list" role="listbox" aria-label="药房药品目录">
+            <button
+              v-for="drug in drugCatalog"
+              :key="drug.drugId"
+              type="button"
+              class="drug-catalog-row"
+              :class="{ selected: isDrugSelected(drug.drugId) }"
+              :aria-selected="isDrugSelected(drug.drugId)"
+              @click="addCatalogDrug(drug)"
+            >
+              <span class="drug-catalog-check">{{ isDrugSelected(drug.drugId) ? '✓' : '' }}</span>
+              <span class="drug-catalog-name">{{ drug.drugName }}</span>
+              <span v-if="drug.drugFormat" class="drug-catalog-spec">{{ drug.drugFormat }}</span>
+              <span class="drug-catalog-price">¥{{ drug.drugPrice }}</span>
+              <span
+                class="drug-catalog-stock"
+                :class="{ 'drug-catalog-stock--low': drug.stockQuantity !== null && drug.stockQuantity <= 5 }"
+              >
+                {{ drug.stockQuantity !== null ? `库存 ${drug.stockQuantity}` : '库存待核验' }}
+              </span>
+            </button>
+            <p v-if="!drugCatalogLoading && drugCatalog.length === 0" class="muted">
+              未搜索到匹配药品，可更换关键词或清空搜索框查看全部
+            </p>
+          </div>
         </el-form-item>
         <el-form-item label="药品明细">
           <div class="item-list">
@@ -129,11 +183,16 @@ const {
               <el-select
                 v-model="item.drugId"
                 filterable
-                placeholder="选择药品"
-                style="width: 220px"
+                placeholder="输入药名筛选或上方搜索添加"
+                style="width: 240px"
                 @change="onDrugChange(item)"
               >
-                <el-option v-for="drug in DRUG_OPTIONS" :key="drug.value" :label="drug.label" :value="drug.value" />
+                <el-option
+                  v-for="drug in drugSelectOptions.length ? drugSelectOptions : DRUG_OPTIONS"
+                  :key="drug.value"
+                  :label="drug.label"
+                  :value="drug.value"
+                />
               </el-select>
               <el-input v-model="item.drugUsage" placeholder="用法用量" style="flex: 1; min-width: 200px" />
               <el-input-number v-model="item.drugNumber" :min="0.001" :step="1" style="width: 120px" />
@@ -268,37 +327,3 @@ const {
     />
   </div>
 </template>
-
-<style scoped>
-.outpatient-panel { display: flex; flex-direction: column; gap: 16px; }
-.panel-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.item-list { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.item-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.warning-list { margin: 4px 0 0; padding-left: 18px; }
-.context-chip { font-size: 12px; color: var(--muted); font-family: var(--font-mono); }
-.muted { color: var(--muted); font-size: 12px; }
-:global(.outpatient-prescription-panel.calm-panel .el-card) {
-  border-color: var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: none;
-  background: var(--surface);
-}
-:global(.outpatient-prescription-panel.calm-panel .el-card__header) {
-  padding: 14px 18px;
-  border-bottom-color: var(--border);
-  color: var(--fg);
-  font-size: 14px;
-  font-weight: 600;
-}
-:global(.outpatient-prescription-panel.calm-panel .el-card__body) { padding: 14px 18px 18px; }
-:global(.outpatient-prescription-panel.calm-panel .el-table th) {
-  background: var(--fg-soft);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-:global(.outpatient-prescription-panel.calm-panel .el-descriptions__content),
-:global(.outpatient-prescription-panel.calm-panel .el-table td .cell) { font-variant-numeric: tabular-nums; }
-:global(.outpatient-prescription-panel.calm-panel .el-tag) { border-radius: 999px; }
-:global(.outpatient-prescription-panel.calm-panel .el-button) { border-radius: var(--radius-md); }
-</style>

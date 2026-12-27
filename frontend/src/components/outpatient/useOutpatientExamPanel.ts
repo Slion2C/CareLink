@@ -3,7 +3,7 @@ import { labelOf } from '@/utils/labels'
 import { toUserErrorMessage } from '@/utils/userErrorMessage'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError } from '@/api/client'
-import type { ExamCatalogItem, ExamItemCreate } from '@/api/outpatientExam'
+import type { ExamCatalogItem, ExamItemCreate, ExamRequestView } from '@/api/outpatientExam'
 import { InpatientErrorCode } from '@/types/api'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import {
@@ -19,6 +19,19 @@ export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
   const cancelReason = ref('')
   const currentOrder = computed(() => props.station.currentOrder.value)
   const activeOrderId = computed(() => currentOrder.value?.examOrderId ?? loadOrderId.value.trim())
+  const resultDialogOpen = ref(false)
+  const activeExamItemId = ref('')
+  const activeExamItem = computed<ExamRequestView | null>(() => {
+    if (!activeExamItemId.value || !currentOrder.value) {
+      return null
+    }
+    return currentOrder.value.items.find((item) => item.examRequestId === activeExamItemId.value) ?? null
+  })
+
+  function openResultDetail(item: ExamRequestView) {
+    activeExamItemId.value = item.examRequestId
+    resultDialogOpen.value = true
+  }
 
   function onPayerInput(value: string) {
     payerState.payerUserId = value
@@ -203,17 +216,22 @@ export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
     }
   }
 
-  async function doLoadOrder(orderId = loadOrderId.value) {
+  async function doLoadOrder(orderId = loadOrderId.value, notify = false) {
     const id = orderId.trim()
     if (!id) {
       ElMessage.warning('请填写检查申请单号')
-      return
+      return null
     }
     loadOrderId.value = id
     try {
-      await props.station.loadOrder(id)
+      const loaded = await props.station.loadOrder(id)
+      if (notify && loaded) {
+        ElMessage.success(`已加载检查单 ${loaded.examOrderNo}`)
+      }
+      return loaded
     } catch {
       ElMessage.error(props.station.errorMessage.value || '检查申请加载失败')
+      return null
     }
   }
 
@@ -242,7 +260,7 @@ export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
     try {
       const view = await props.station.syncPayment(activeOrderId.value)
       if (view.payStatus === 'PAID') {
-        ElMessage.success('缴费核验完成：已缴费，可进行分项签到')
+        ElMessage.success('缴费核验完成：已缴费，患者前往医技科签到后可在此查看签到状态与结果')
       } else {
         ElMessage.warning(`缴费核验完成：当前${labelOf(view.payStatus)}，患者缴费后可再次核验`)
       }
@@ -309,6 +327,9 @@ export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
     cancelReason,
     currentOrder,
     activeOrderId,
+    resultDialogOpen,
+    activeExamItem,
+    openResultDetail,
     onPayerInput,
     createForm,
     catalogType,

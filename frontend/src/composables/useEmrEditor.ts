@@ -121,12 +121,48 @@ function browserDownloadHost(): DownloadHost {
   }
 }
 
-export function evidenceDegraded(items: { supportStatus?: string | null; ragDocVersion?: string | null }[]): boolean {
+const DIRECT_CLINICAL_EVIDENCE_SOURCES = new Set([
+  'DOCTOR_INPUT',
+  'CONSULTATION',
+  'EXAM_REPORT',
+  'LAB_RESULT',
+  'ORDER',
+  'PRESCRIPTION',
+  'VITAL_SIGN',
+  'NURSING_RECORD',
+])
+
+export function evidenceRequiresRagVersion(sourceType?: string | null): boolean {
+  const normalized = (sourceType ?? '').trim().toUpperCase()
+  if (!normalized) {
+    return true
+  }
+  return !DIRECT_CLINICAL_EVIDENCE_SOURCES.has(normalized)
+}
+
+export function evidenceVersionTag(item: {
+  sourceType?: string | null
+  ragDocVersion?: string | null
+}): { label: string; tone: 'success' | 'info' | 'warning' } {
+  if (item.ragDocVersion) {
+    return { label: item.ragDocVersion, tone: 'success' }
+  }
+  if (!evidenceRequiresRagVersion(item.sourceType)) {
+    return { label: '本院实时记录', tone: 'info' }
+  }
+  return { label: '未锁定', tone: 'warning' }
+}
+
+export function evidenceDegraded(
+  items: { sourceType?: string | null; supportStatus?: string | null; ragDocVersion?: string | null }[],
+): boolean {
   if (items.length === 0) {
     return true
   }
   const degradedStatuses = new Set(['MISSING', 'CONFLICTED', 'NOT_FOUND', 'CONFLICT', 'UNSUPPORTED'])
-  return items.some((item) => degradedStatuses.has(item.supportStatus ?? '') || !item.ragDocVersion)
+  return items.some((item) =>
+    degradedStatuses.has(item.supportStatus ?? '')
+    || (evidenceRequiresRagVersion(item.sourceType) && !item.ragDocVersion))
 }
 
 export function useEmrEditor() {

@@ -8,6 +8,7 @@ import {
   emrActionVisibility,
   emrAuthorActionsVisible,
   evidenceDegraded,
+  evidenceVersionTag,
   mountAndClickDownload,
   type DownloadHost,
 } from '../composables/useEmrEditor'
@@ -85,6 +86,20 @@ describe('consultation and emr gates', () => {
     expect(evidenceDegraded([])).toBe(true)
     expect(evidenceDegraded([{ supportStatus: 'MISSING', ragDocVersion: '2026.1' }])).toBe(true)
     expect(evidenceDegraded([{ supportStatus: 'DIRECTLY_SUPPORTED', ragDocVersion: '2026.1' }])).toBe(false)
+    expect(evidenceDegraded([
+      { sourceType: 'DOCTOR_INPUT', supportStatus: 'DIRECTLY_SUPPORTED', ragDocVersion: null },
+      { sourceType: 'EXAM_REPORT', supportStatus: 'DIRECTLY_SUPPORTED', ragDocVersion: null },
+      { sourceType: 'ORDER', supportStatus: 'DIRECTLY_SUPPORTED', ragDocVersion: null },
+    ])).toBe(false)
+    expect(evidenceDegraded([
+      { sourceType: 'AI_INFERENCE', supportStatus: 'DIRECTLY_SUPPORTED', ragDocVersion: null },
+    ])).toBe(true)
+    expect(evidenceVersionTag({ sourceType: 'EXAM_REPORT', ragDocVersion: null }))
+      .toEqual({ label: '本院实时记录', tone: 'info' })
+    expect(evidenceVersionTag({ sourceType: 'AI_INFERENCE', ragDocVersion: null }))
+      .toEqual({ label: '未锁定', tone: 'warning' })
+    expect(evidenceVersionTag({ sourceType: 'AI_INFERENCE', ragDocVersion: '2026.1' }))
+      .toEqual({ label: '2026.1', tone: 'success' })
   })
 
   it('allows PENDING_SIGN to be signed and blocks draft writes and archive', () => {

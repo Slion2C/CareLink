@@ -487,4 +487,32 @@ describe('EMR patient timeline behavior', () => {
     expect(openBlock).toContain("editor.store.adoptTrack('OUTPATIENT')")
     expect(openBlock).toContain('editor.store.registrationId = item.record.registrationId')
   })
+
+  it('outpatient EMR context selects patient by preferredPatientId and queries allergy with OUTPATIENT purpose', async () => {
+    const box10005 = boxOf({
+      patientId: '10005',
+      patientName: '周过敏',
+      encounterId: 'enc-2',
+      allergyStatus: 'HAS_ALLERGY',
+    })
+    const box10001 = boxOf({
+      patientId: '10001',
+      patientName: '张心内',
+      encounterId: 'enc-1',
+      allergyStatus: 'NONE_KNOWN',
+    })
+    vi.spyOn(emrApi, 'fetchEmrPatients').mockResolvedValue([box10005, box10001])
+    vi.spyOn(emrApi, 'fetchPatientEmrTimeline').mockResolvedValue(timelineOf('10001', []))
+    const allergySpy = vi.spyOn(allergyApi, 'getAllergyProfile').mockResolvedValue(allergyOf('10001', 'NONE_KNOWN'))
+
+    const station = useEmrPatientTimeline(() => '', {
+      preferredPatientId: () => '10001',
+      allergyContext: () => ({ purpose: 'OUTPATIENT', registrationId: '61001' }),
+    })
+    await station.loadPatients()
+
+    expect(station.selectedPatientId.value).toBe('10001')
+    expect(station.selectedPatient.value?.patientName).toBe('张心内')
+    expect(allergySpy).toHaveBeenCalledWith('10001', { purpose: 'OUTPATIENT', registrationId: '61001' })
+  })
 })

@@ -131,4 +131,15 @@ public final class PrescriptionModels {
             OffsetDateTime archivedAt
     ) {
     }
+
+    public record DrugCatalogItemView(
+            String drugId,
+            String drugName,
+            String drugFormat,
+            BigDecimal drugPrice,
+            BigDecimal stockQuantity,
+            String substituteGroup,
+            boolean enabled
+    ) {
+    }
 }

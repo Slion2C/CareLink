@@ -1,15 +1,18 @@
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { labelOf } from '@/utils/labels'
 import { DRUG_OPTIONS } from '@/utils/clinicalDictionaries'
 import { useRolePermissions } from '@/composables/useRolePermissions'
-import type { PrescriptionView } from '@/api/outpatientPrescription'
+import { fetchDrugCatalog, type DrugCatalogItem, type PrescriptionView } from '@/api/outpatientPrescription'
+import type { ExamOrderView } from '@/api/outpatientExam'
 import type { OutpatientPrescriptionStation } from '@/composables/useOutpatientPrescription'
+import { toUserErrorMessage } from '@/utils/userErrorMessage'
 
 export interface OutpatientPrescriptionPanelProps {
   station: OutpatientPrescriptionStation
   registrationId: string
   patientId: string
+  examOrders?: ExamOrderView[]
 }
 
 export interface OutpatientPrescriptionPanelEmits {
@@ -88,8 +91,93 @@ export function useOutpatientPrescriptionPanel(
     usage: drug.usage,
   }))
 
+  const drugKeyword = ref('')
+  const drugCatalog = ref<DrugCatalogItem[]>([])
+  const drugCatalogLoading = ref(false)
+  const drugCatalogError = ref('')
+  let drugSearchSeq = 0
+  let drugSearchTimer: ReturnType<typeof setTimeout> | null = null
+
+  const fallbackUsageByDrugId = new Map(DRUG_OPTIONS.map((item) => [item.value, item.usage]))
+
+  async function searchDrugCatalog(keyword = drugKeyword.value) {
+    const seq = ++drugSearchSeq
+    drugCatalogLoading.value = true
+    drugCatalogError.value = ''
+    try {
+      const list = await fetchDrugCatalog(keyword)
+      if (seq !== drugSearchSeq) return
+      drugCatalog.value = Array.isArray(list) ? list : []
+    } catch (error) {
+      if (seq !== drugSearchSeq) return
+      drugCatalogError.value = toUserErrorMessage(error, '药品目录查询失败')
+    } finally {
+      if (seq === drugSearchSeq) {
+        drugCatalogLoading.value = false
+      }
+    }
+  }
+
+  watch(drugKeyword, (next) => {
+    if (drugSearchTimer) clearTimeout(drugSearchTimer)
+    drugSearchTimer = setTimeout(() => {
+      drugSearchTimer = null
+      void searchDrugCatalog(next)
+    }, 220)
+  })
+
+  onMounted(() => {
+    void searchDrugCatalog('')
+  })
+
+  onBeforeUnmount(() => {
+    if (drugSearchTimer) clearTimeout(drugSearchTimer)
+    drugSearchTimer = null
+    drugSearchSeq += 1
+  })
+
+  const drugSelectOptions = computed(() => {
+    const map = new Map<string, { value: string; label: string; usage: string }>()
+    for (const drug of drugCatalog.value) {
+      const spec = drug.drugFormat ? ` ${drug.drugFormat}` : ''
+      const price = typeof drug.drugPrice === 'number' ? ` · ¥${drug.drugPrice}` : ''
+      map.set(drug.drugId, {
+        value: drug.drugId,
+        label: `${drug.drugName}${spec}${price}`,
+        usage: fallbackUsageByDrugId.get(drug.drugId) ?? '按医嘱服用',
+      })
+    }
+    for (const option of DRUG_OPTIONS) {
+      if (!map.has(option.value)) {
+        map.set(option.value, { value: option.value, label: option.label, usage: option.usage })
+      }
+    }
+    return [...map.values()]
+  })
+
+  function isDrugSelected(drugId: string): boolean {
+    return createForm.items.some((item) => item.drugId === drugId)
+  }
+
+  function addCatalogDrug(drug: DrugCatalogItem) {
+    const usage = fallbackUsageByDrugId.get(drug.drugId) ?? '按医嘱服用'
+    const existing = createForm.items.find((item) => item.drugId === drug.drugId)
+    if (existing) {
+      existing.drugNumber = Number(existing.drugNumber || 1) + 1
+      return
+    }
+    const emptyRow = createForm.items.find((item) => !item.drugId.trim())
+    if (emptyRow) {
+      emptyRow.drugId = drug.drugId
+      emptyRow.drugUsage = emptyRow.drugUsage.trim() || usage
+      return
+    }
+    createForm.items.push({ drugId: drug.drugId, drugUsage: usage, drugNumber: 1 })
+  }
+
   function onDrugChange(item: { drugId: string; drugUsage: string }) {
-    const drug = DRUG_OPTIONS.find((option) => option.value === item.drugId)
+    const drug = drugSelectOptions.value.find((option) => option.value === item.drugId)
+      ?? DRUG_OPTIONS.find((option) => option.value === item.drugId)
     if (drug && !item.drugUsage.trim()) item.drugUsage = drug.usage
   }
 
@@ -251,6 +339,14 @@ export function useOutpatientPrescriptionPanel(
     createForm,
     QUICK_DRUGS,
     DRUG_OPTIONS,
+    drugKeyword,
+    drugCatalog,
+    drugCatalogLoading,
+    drugCatalogError,
+    drugSelectOptions,
+    searchDrugCatalog,
+    isDrugSelected,
+    addCatalogDrug,
     onDrugChange,
     addQuickDrug,
     removeDrug,

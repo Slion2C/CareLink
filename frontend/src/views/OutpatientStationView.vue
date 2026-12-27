@@ -7,6 +7,7 @@ import OutpatientCopilotAside from '@/components/outpatient/OutpatientCopilotAsi
 import OutpatientAllergyPanel from '@/components/outpatient/OutpatientAllergyPanel.vue'
 import OutpatientExamPanel from '@/components/outpatient/OutpatientExamPanel.vue'
 import OutpatientPrescriptionPanel from '@/components/outpatient/OutpatientPrescriptionPanel.vue'
+import OutpatientEmrGeneratePanel from '@/components/outpatient/OutpatientEmrGeneratePanel.vue'
 import { useOutpatientStation } from '@/components/outpatient/useOutpatientStation'
 import type { OutpatientStationCtx } from '@/components/outpatient/outpatientStationContext'
 import './OutpatientStationView.styles.scss'
@@ -228,11 +229,12 @@ const ctx: OutpatientStationCtx = { ...state, displayName }
               <div class="section-title">候诊叫号</div>
               <div class="section-body queue-stage-body">
                 <p>当前叫号：{{ currentCall ? `${displayName(currentCall.patientName)}（挂号 ${currentCall.registrationId} · 患者编号 ${currentCall.patientId}）` : '暂无' }}</p>
-                <p>请从左侧候诊队列选择患者、代签到或点击叫下一位，随后进入问病与病历。</p>
+                <p>请从左侧候诊队列选择患者、代签到或点击叫下一位，随后依次完成问病记录、检查检验、门诊处方与 AI 病历生成。</p>
                 <div class="queue-stage-actions">
-                  <el-button type="primary" size="small" @click="selectStep('consultation')">进入问病与病历</el-button>
-                  <el-button size="small" @click="selectStep('exam')">查看检查检验</el-button>
-                  <el-button size="small" @click="selectStep('prescription')">查看处方归档</el-button>
+                  <el-button type="primary" size="small" @click="selectStep('consultation')">进入问病记录</el-button>
+                  <el-button size="small" @click="selectStep('exam')">检查检验</el-button>
+                  <el-button size="small" @click="selectStep('prescription')">门诊处方</el-button>
+                  <el-button size="small" @click="selectStep('emr')">生成病历</el-button>
                 </div>
               </div>
             </section>
@@ -243,6 +245,7 @@ const ctx: OutpatientStationCtx = { ...state, displayName }
             :station="consultationStation"
             :registration-id="registrationId"
             :patient-id="patientId"
+            @next-step="selectStep"
           />
 
           <div v-else-if="activeStep === 'exam'" class="stage-panel">
@@ -252,6 +255,10 @@ const ctx: OutpatientStationCtx = { ...state, displayName }
               :registration-id="registrationId"
               :patient-id="patientId"
             />
+            <div class="stage-step-footer">
+              <el-button size="small" @click="selectStep('consultation')">← 返回问病记录</el-button>
+              <el-button size="small" type="primary" @click="selectStep('prescription')">下一步：开具门诊处方 →</el-button>
+            </div>
           </div>
 
           <div v-else-if="activeStep === 'prescription'" class="stage-panel">
@@ -259,8 +266,24 @@ const ctx: OutpatientStationCtx = { ...state, displayName }
               :station="prescriptionStation"
               :registration-id="registrationId"
               :patient-id="patientId"
+              :exam-orders="examStation.ordersHistory.value"
             />
+            <div class="stage-step-footer">
+              <el-button size="small" @click="selectStep('exam')">← 返回检查检验</el-button>
+              <el-button size="small" type="primary" @click="selectStep('emr')">下一步：综合生成 AI 病历 →</el-button>
+            </div>
           </div>
+
+          <OutpatientEmrGeneratePanel
+            v-else-if="activeStep === 'emr'"
+            :consultation-station="consultationStation"
+            :exam-station="examStation"
+            :prescription-station="prescriptionStation"
+            :allergy-station="allergyStation"
+            :registration-id="registrationId"
+            :patient-id="patientId"
+            @go-step="selectStep"
+          />
         </div>
       </main>
 
@@ -298,6 +321,7 @@ const ctx: OutpatientStationCtx = { ...state, displayName }
 .outpatient-workbench :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .outpatient-workbench .calm-mono { font-variant-numeric: tabular-nums; }
 .outpatient-workbench .section-card { border-radius: var(--radius-lg); }
+.stage-step-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 @media (max-width: 1180px) { .outpatient-workbench { grid-template-columns: 256px minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .outpatient-workbench * { transition-duration: 0.01ms !important; } }
 </style>

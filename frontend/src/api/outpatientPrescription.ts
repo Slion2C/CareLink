@@ -90,6 +90,23 @@ export interface ArchivePrescriptionEmrView {
   archivedAt: string | null
 }
 
+export interface DrugCatalogItem {
+  drugId: string
+  drugName: string
+  drugFormat: string | null
+  drugPrice: number
+  stockQuantity: number | null
+  substituteGroup: string | null
+  enabled: boolean
+}
+
+export function fetchDrugCatalog(keyword?: string): Promise<DrugCatalogItem[]> {
+  const kw = keyword?.trim()
+  return apiGet<DrugCatalogItem[]>('/prescriptions/drugs', {
+    params: kw ? { keyword: kw } : undefined,
+  })
+}
+
 export function createPrescription(
   registrationId: string,
   body: CreatePrescriptionRequest,

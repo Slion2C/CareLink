@@ -22,7 +22,7 @@ import type { OutpatientCallView } from '@/api/outpatientCall'
 
 export function useOutpatientStation() {
 
-type VisitStep = 'queue' | 'consultation' | 'exam' | 'prescription'
+type VisitStep = 'queue' | 'consultation' | 'exam' | 'prescription' | 'emr'
 
 const route = useRoute()
 const router = useRouter()
@@ -31,7 +31,7 @@ const { canAccessOutpatientStation } = useRolePermissions()
 
 const registrationId = ref(typeof route.query.registrationId === 'string' ? route.query.registrationId : '')
 const patientId = ref(typeof route.query.patientId === 'string' ? route.query.patientId : '')
-const STEP_IDS: VisitStep[] = ['queue', 'consultation', 'exam', 'prescription']
+const STEP_IDS: VisitStep[] = ['queue', 'consultation', 'exam', 'prescription', 'emr']
 const queryStep = typeof route.query.step === 'string' ? route.query.step as VisitStep : null
 const activeStep = ref<VisitStep>(
   queryStep && STEP_IDS.includes(queryStep)
@@ -171,10 +171,7 @@ const step1Done = computed(() => {
 
 const step2Done = computed(() =>
   Boolean(
-    consultationStation.current.value?.emrRecordId
-    || consultationStation.current.value?.status === 'RECORD_SIGNED'
-    || consultationStation.current.value?.status === 'RECORD_GENERATED'
-    || consultationStation.generation.value?.status === 'SUCCEEDED'
+    consultationStation.current.value
     || consultationStation.form.chiefComplaint.trim(),
   ))
 
@@ -184,11 +181,20 @@ const step3Done = computed(() =>
 const step4Done = computed(() =>
   prescriptionStation.prescriptions.value.length > 0 || Boolean(prescriptionStation.lastArchive.value))
 
+const step5Done = computed(() =>
+  Boolean(
+    consultationStation.current.value?.emrRecordId
+    || consultationStation.current.value?.status === 'RECORD_SIGNED'
+    || consultationStation.current.value?.status === 'RECORD_GENERATED'
+    || consultationStation.generation.value?.status === 'SUCCEEDED',
+  ))
+
 const steps = computed<Array<{ id: VisitStep; index: string; label: string; done: boolean }>>(() => [
   { id: 'queue', index: '1', label: '候诊叫号', done: step1Done.value },
-  { id: 'consultation', index: '2', label: '问病与病历', done: step2Done.value },
+  { id: 'consultation', index: '2', label: '问病记录', done: step2Done.value },
   { id: 'exam', index: '3', label: '检查检验', done: step3Done.value },
-  { id: 'prescription', index: '4', label: '处方归档', done: step4Done.value },
+  { id: 'prescription', index: '4', label: '门诊处方', done: step4Done.value },
+  { id: 'emr', index: '5', label: '生成病历', done: step5Done.value },
 ])
 
 watch([registrationId, patientId], ([nextReg, nextPid]) => {
@@ -229,8 +235,12 @@ watch([registrationId, patientId], ([nextReg, nextPid]) => {
 function selectStep(step: VisitStep) {
   activeStep.value = step
   syncSelectionToRoute()
-  if (step === 'exam' && registrationId.value.trim()) {
-    void examStation.loadByRegistration(registrationId.value.trim()).catch(() => undefined)
+  const cleanReg = registrationId.value.trim()
+  if ((step === 'exam' || step === 'emr') && cleanReg) {
+    void examStation.loadByRegistration(cleanReg).catch(() => undefined)
+  }
+  if ((step === 'prescription' || step === 'emr') && cleanReg) {
+    void prescriptionStation.loadByRegistration(cleanReg).catch(() => undefined)
   }
 }
 

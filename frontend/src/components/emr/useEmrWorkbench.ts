@@ -67,6 +67,8 @@ const pageTitle = computed(() => {
 const route = useRoute()
 const router = useRouter()
 const routeEncounterId = () => (typeof route.query.encounterId === 'string' ? route.query.encounterId : '')
+const routeRegistrationId = () => (typeof route.query.registrationId === 'string' ? route.query.registrationId.trim() : '')
+const routePatientId = () => (typeof route.query.patientId === 'string' ? route.query.patientId.trim() : '')
 const routeRecordId = () => {
   const value = route.query.recordId
   const raw = Array.isArray(value) ? value[0] : value
@@ -95,7 +97,30 @@ function sectionPlaceholder(section: Pick<EmrSection, 'code' | 'title'>) {
   return resolveSectionPlaceholder(section)
 }
 
-const timelineStation = useEmrPatientTimeline(routeEncounterId)
+function activeOutpatientRegistrationId(): string {
+  return (editor.store.current?.registrationId
+    || editor.store.registrationId
+    || routeRegistrationId()
+    || '').trim()
+}
+
+function allergyScopeForBox(box: EmrPatientBox) {
+  if (lockedTrack.value === 'OUTPATIENT') {
+    const regId = activeOutpatientRegistrationId()
+    return regId
+      ? { purpose: 'OUTPATIENT', registrationId: regId }
+      : { purpose: 'OUTPATIENT' }
+  }
+  return {
+    purpose: 'INPATIENT_RECORD',
+    encounterId: box.encounterId,
+  }
+}
+
+const timelineStation = useEmrPatientTimeline(routeEncounterId, {
+  preferredPatientId: () => editor.store.current?.patientId || routePatientId() || '',
+  allergyContext: allergyScopeForBox,
+})
 const allergyStation = useAllergy()
 const bookRef = ref<InstanceType<typeof EmrRecordBook> | null>(null)
 const assistant = useAiAssistantStore()
@@ -122,6 +147,23 @@ const bookPages = computed(() => buildEmrBookPages(
   timelineStation.selectedPatient.value,
   timelineStation.timeline.value,
 ))
+watch(
+  () => editor.store.current?.patientId ?? '',
+  async (nextPatientId) => {
+    const pid = nextPatientId.trim()
+    if (!pid || lockedTrack.value !== 'OUTPATIENT') {
+      return
+    }
+    if (timelineStation.selectedPatientId.value === pid) {
+      return
+    }
+    const matched = timelineStation.patients.value.find((item) => item.patientId === pid)
+    if (matched) {
+      await timelineStation.selectPatient(matched)
+    }
+  },
+)
+
 watch(() => route.query.recordId, async (value, oldValue) => {
   const recordId = typeof value === 'string' ? value.trim() : ''
   const previousRecordId = typeof oldValue === 'string' ? oldValue.trim() : ''
@@ -409,8 +451,7 @@ async function confirmNoneKnownAllergy() {
       version: context.profile.version,
       decision: ALLERGY_REVIEW_CONFIRM_NONE_KNOWN,
       allergyId: null,
-      purpose: ALLERGY_PURPOSE,
-      encounterId: context.box.encounterId,
+      ...allergyScopeForBox(context.box),
     })
     if (timelineStation.selectedPatient.value?.patientId !== patientId) {
       return
@@ -442,8 +483,7 @@ async function confirmAllergyItem(allergyId: string) {
       version: context.profile.version,
       decision: ALLERGY_REVIEW_CONFIRM_ITEM,
       allergyId,
-      purpose: ALLERGY_PURPOSE,
-      encounterId: context.box.encounterId,
+      ...allergyScopeForBox(context.box),
     })
     if (timelineStation.selectedPatient.value?.patientId !== patientId) {
       return
@@ -480,8 +520,7 @@ async function createAllergyInline(payload: InlineAllergyDraft) {
       allergenName,
       reaction: payload.reaction.trim() || null,
       severity: payload.severity || 'MODERATE',
-      purpose: ALLERGY_PURPOSE,
-      encounterId: context.box.encounterId,
+      ...allergyScopeForBox(context.box),
     })
     if (timelineStation.selectedPatient.value?.patientId !== patientId) {
       return

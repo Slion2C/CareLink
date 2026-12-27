@@ -5,6 +5,7 @@ import jakarta.validation.Valid;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.ArchivePrescriptionEmrView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CancelPrescriptionRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CreatePrescriptionRequest;
+import com.carelink.inpatient.application.prescription.PrescriptionModels.DrugCatalogItemView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
 import com.carelink.inpatient.application.prescription.PrescriptionService;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -32,6 +34,13 @@ public class OutpatientPrescriptionController {
 
     public OutpatientPrescriptionController(PrescriptionService prescriptions) {
         this.prescriptions = prescriptions;
+    }
+
+    @GetMapping("/prescriptions/drugs")
+    public ApiResponse<List<DrugCatalogItemView>> listDrugs(
+            @RequestParam(value = "keyword", required = false) String keyword
+    ) {
+        return ok(prescriptions.listDrugCatalog(keyword));
     }
 
     @PostMapping("/outpatient-visits/{registrationId}/prescriptions")
