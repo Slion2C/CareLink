@@ -160,7 +160,7 @@
 | `V5` | `backend/inpatient-emr-service/src/main/resources/db/migration/V5__three_group_outpatient_and_allergy.sql` | v2.0 三组联合新增 9 张表（`S1～S10`：检查/处方/签到与过敏史主域） | [ ] 成功/时间：`____` |
 | 表数核对 | `information_schema.tables WHERE table_schema='inpatient_emr'` | 预期 48 张表（v1.4 39 表 + v2.0 9 表） | [ ] 实测表数：`____` |
 
-### 增量迁移补充（Flyway `V6`～`V15`，当前代码共 54 张表 / 180 业务端点，2026-12-26）
+### 增量迁移补充（Flyway `V6`～`V20`，当前代码共 58 张表 / 180 业务端点，2026-12-27）
 
 | 版本 | 路径 | 内容摘要 |
 | --- | --- | --- |
@@ -173,7 +173,12 @@
 | `V12` | `backend/inpatient-emr-service/src/main/resources/db/migration/V12__outpatient_call_arrived_at.sql` | `outpatient_call_queue` 增加 `arrived_at` 到诊时间列（表 +0） |
 | `V13` | `backend/inpatient-emr-service/src/main/resources/db/migration/V13__order_safety_gates.sql` | 医嘱安全门禁例外理由与皮试审计列（表 +0） |
 | `V14` | `backend/inpatient-emr-service/src/main/resources/db/migration/V14__state_machine_trace_batch_b.sql` | 新增 `nursing_task_reassign_history` 护理改派历史表 + 医生/出院留痕列（表 +1） |
-| `V15` | `backend/inpatient-emr-service/src/main/resources/db/migration/V15__idempotency_record.sql` | 新增 `idempotency_record` 24h 写操作幂等快照表（表 +1；累计 **54 张表**，全服务注册 **180 个业务端点**，见 `T4-3_变更说明_2026-12-24.md` §8～§9） |
+| `V15` | `backend/inpatient-emr-service/src/main/resources/db/migration/V15__idempotency_record.sql` | 新增 `idempotency_record` 24h 写操作幂等快照表（表 +1） |
+| `V16` | `backend/inpatient-emr-service/src/main/resources/db/migration/V16__performance_indexes.sql` | 住院/护理/危急值高频查询复合索引（表 +0） |
+| `V17` | `backend/inpatient-emr-service/src/main/resources/db/migration/V17__idempotency_concurrency_compensation.sql` | 幂等占位令牌、在院防重生成列、床号自然序键与 `treatment_plan_sync_task`（表 +1） |
+| `V18` | `backend/inpatient-emr-service/src/main/resources/db/migration/V18__ai_generation_owner_lease.sql` | `emr_ai_generation` 所有权令牌与租约到期列（表 +0） |
+| `V19` | `backend/inpatient-emr-service/src/main/resources/db/migration/V19__export_store_compensation_outbox.sql` | 新增 `emr_export_file` 与 `compensation_task` 异步补偿 Outbox（表 +2） |
+| `V20` | `backend/inpatient-emr-service/src/main/resources/db/migration/V20__audit_log.sql` | 新增 `audit_log` 数据库审计日志表（表 +1；累计 **58 张表**，全服务注册 **180 个业务端点**，见 `T4-3_变更说明_2026-12-24.md` §8～§10） |
 
 ## 六、安全与边界复核清单
 
