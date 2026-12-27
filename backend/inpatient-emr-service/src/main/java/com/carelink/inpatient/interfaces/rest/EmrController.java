@@ -1,5 +1,9 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import jakarta.validation.Valid;
+
+import com.carelink.inpatient.application.common.PageResult;
+
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveEmrRequest;
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveResult;
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ExportEmrRequest;
@@ -119,7 +123,7 @@ public class EmrController {
     public ApiResponse<EmrRecord> saveDraft(
             @PathVariable String recordId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) DraftSaveRequest command
+            @Valid @RequestBody(required = false) DraftSaveRequest command
     ) {
         return ok(commands.saveDraft(recordId, idempotencyKey, command));
     }
@@ -191,7 +195,7 @@ public class EmrController {
     public ApiResponse<EmrRecord> amend(
             @PathVariable String recordId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) AmendEmrRequest command
+            @Valid @RequestBody(required = false) AmendEmrRequest command
     ) {
         return ok(commands.amend(recordId, idempotencyKey, command));
     }

@@ -7,15 +7,15 @@ import com.carelink.inpatient.application.bed.BedModels.TransferDoctorCandidate;
 import com.carelink.inpatient.application.bed.BedModels.TransferRecommendation;
 import com.carelink.inpatient.application.bed.BedModels.TransferRecommendationRequest;
 import com.carelink.inpatient.application.config.BedApprovalMarks;
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.doctor.DoctorAssignmentService;
 import com.carelink.inpatient.application.doctor.DoctorModels.DoctorCandidate;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.config.BedProperties;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
@@ -24,12 +24,12 @@ import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -73,11 +73,11 @@ public class TransferRecommendationService {
     private static final int MAX_CANDIDATES = 20;
     private static final int MAX_ADD_BED_OPTIONS = 20;
 
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final InpatientApplicationMapper applicationMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final RoomMapper roomMapper;
-    private final BedMapper bedMapper;
+    private final BedRepository bedRepository;
     private final RoomTypeMapper roomTypeMapper;
     private final AiRecommendationMapper recommendationMapper;
     private final PatientPort patientPort;
@@ -91,11 +91,11 @@ public class TransferRecommendationService {
     private final BedProperties bedProperties;
 
     public TransferRecommendationService(
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             InpatientApplicationMapper applicationMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             RoomMapper roomMapper,
-            BedMapper bedMapper,
+            BedRepository bedRepository,
             RoomTypeMapper roomTypeMapper,
             AiRecommendationMapper recommendationMapper,
             PatientPort patientPort,
@@ -108,11 +108,11 @@ public class TransferRecommendationService {
             PlatformTransactionManager transactionManager,
             BedProperties bedProperties
     ) {
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.applicationMapper = applicationMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.roomMapper = roomMapper;
-        this.bedMapper = bedMapper;
+        this.bedRepository = bedRepository;
         this.roomTypeMapper = roomTypeMapper;
         this.recommendationMapper = recommendationMapper;
         this.patientPort = patientPort;
@@ -178,7 +178,7 @@ public class TransferRecommendationService {
         String isolationType = application == null ? null : application.getIsolationType();
         Map<Long, String> occupantGender = occupantGenderByRoom(encounter.getId());
 
-        List<WardEntity> wards = wardMapper.selectList(new LambdaQueryWrapper<WardEntity>()
+        List<WardEntity> wards = wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getStatus, "ACTIVE"));
         Map<Long, WardEntity> wardById = new HashMap<>();
         for (WardEntity ward : wards) {
@@ -197,7 +197,7 @@ public class TransferRecommendationService {
         if (roomById.isEmpty()) {
             return List.of();
         }
-        List<BedEntity> beds = bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
+        List<BedEntity> beds = bedRepository.selectList(new LambdaQueryWrapper<BedEntity>()
                 .in(BedEntity::getRoomId, roomById.keySet())
                 .eq(BedEntity::getStatus, "AVAILABLE")
                 .isNull(BedEntity::getArchivedAt));
@@ -454,7 +454,7 @@ public class TransferRecommendationService {
             wards.put(currentWard.getId(), currentWard);
         }
         if (encounter.getAdmittingDepartmentId() != null) {
-            List<WardEntity> sameDepartment = wardMapper.selectList(new LambdaQueryWrapper<WardEntity>()
+            List<WardEntity> sameDepartment = wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
                     .eq(WardEntity::getStatus, "ACTIVE")
                     .eq(WardEntity::getDepartmentId, encounter.getAdmittingDepartmentId())
                     .orderByAsc(WardEntity::getId));
@@ -576,10 +576,10 @@ public class TransferRecommendationService {
     private WardEntity currentWard(InpatientEncounterEntity encounter) {
         Long wardId = encounter.getWardId();
         if (wardId == null && encounter.getBedId() != null) {
-            BedEntity bed = bedMapper.selectById(encounter.getBedId());
+            BedEntity bed = bedRepository.selectById(encounter.getBedId());
             wardId = bed == null ? null : bed.getWardId();
         }
-        return wardId == null ? null : wardMapper.selectById(wardId);
+        return wardId == null ? null : wardRepository.selectById(wardId);
     }
 
     private void assertCurrentWardScope(
@@ -600,7 +600,7 @@ public class TransferRecommendationService {
         if (bedId == null) {
             return null;
         }
-        BedEntity bed = bedMapper.selectById(bedId);
+        BedEntity bed = bedRepository.selectById(bedId);
         RoomEntity room = bed == null || bed.getRoomId() == null ? null : roomMapper.selectById(bed.getRoomId());
         RoomTypeEntity type = room == null || room.getRoomTypeId() == null
                 ? null : roomTypeMapper.selectById(room.getRoomTypeId());
@@ -612,13 +612,13 @@ public class TransferRecommendationService {
     }
 
     private Map<Long, String> occupantGenderByRoom(Long currentEncounterId) {
-        List<BedEntity> occupied = bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
+        List<BedEntity> occupied = bedRepository.selectList(new LambdaQueryWrapper<BedEntity>()
                 .isNotNull(BedEntity::getCurrentEncounterId)
                 .ne(currentEncounterId != null, BedEntity::getCurrentEncounterId, currentEncounterId));
         Map<Long, String> genders = new HashMap<>();
         Map<Long, String> patientGender = new HashMap<>();
         for (BedEntity bed : occupied) {
-            InpatientEncounterEntity occupant = encounterMapper.selectById(bed.getCurrentEncounterId());
+            InpatientEncounterEntity occupant = encounterRepository.selectById(bed.getCurrentEncounterId());
             if (occupant == null || !OCCUPANT_STATUS.contains(occupant.getStatus()) || bed.getRoomId() == null) {
                 continue;
             }
@@ -676,7 +676,7 @@ public class TransferRecommendationService {
         if (wardId == null) {
             return 0;
         }
-        Long count = bedMapper.selectCount(new LambdaQueryWrapper<BedEntity>()
+        Long count = bedRepository.selectCount(new LambdaQueryWrapper<BedEntity>()
                 .eq(BedEntity::getWardId, wardId)
                 .eq(BedEntity::getAddedBed, 1)
                 .ne(BedEntity::getStatus, "DISABLED")
@@ -702,7 +702,7 @@ public class TransferRecommendationService {
 
     private InpatientEncounterEntity requireEncounter(long id) {
         sqlSession.clearCache();
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }

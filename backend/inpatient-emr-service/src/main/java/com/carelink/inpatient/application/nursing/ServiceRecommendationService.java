@@ -1,7 +1,7 @@
 package com.carelink.inpatient.application.nursing;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.discharge.DischargeRules;
 import com.carelink.inpatient.application.discharge.InsuranceSplitService;
 import com.carelink.inpatient.application.nursing.CareLevelModels.ServiceCandidate;
@@ -11,7 +11,7 @@ import com.carelink.inpatient.application.nursing.CareLevelModels.ServiceConfirm
 import com.carelink.inpatient.application.nursing.CareLevelModels.ServiceRecommendation;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelAssessmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
@@ -28,8 +28,8 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.CriticalValueAle
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -73,7 +73,7 @@ public class ServiceRecommendationService {
     private static final int MAX_CANDIDATES = 8;
     private static final int MIN_SCORE = 20;
 
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final InpatientApplicationMapper applicationMapper;
     private final CareLevelMapper careLevelMapper;
     private final CareLevelAssessmentMapper assessmentMapper;
@@ -82,7 +82,7 @@ public class ServiceRecommendationService {
     private final InpatientChargeItemMapper chargeMapper;
     private final InsuranceSplitService insuranceSplit;
     private final AiRecommendationMapper recommendationMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final AiPort aiPort;
     private final IdempotencyGuard idempotencyGuard;
     private final ObjectMapper objectMapper;
@@ -91,7 +91,7 @@ public class ServiceRecommendationService {
     private final TransactionTemplate transactionTemplate;
 
     public ServiceRecommendationService(
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             InpatientApplicationMapper applicationMapper,
             CareLevelMapper careLevelMapper,
             CareLevelAssessmentMapper assessmentMapper,
@@ -100,7 +100,7 @@ public class ServiceRecommendationService {
             InpatientChargeItemMapper chargeMapper,
             InsuranceSplitService insuranceSplit,
             AiRecommendationMapper recommendationMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             AiPort aiPort,
             IdempotencyGuard idempotencyGuard,
             ObjectMapper objectMapper,
@@ -108,7 +108,7 @@ public class ServiceRecommendationService {
             Clock clock,
             PlatformTransactionManager transactionManager
     ) {
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.applicationMapper = applicationMapper;
         this.careLevelMapper = careLevelMapper;
         this.assessmentMapper = assessmentMapper;
@@ -117,7 +117,7 @@ public class ServiceRecommendationService {
         this.chargeMapper = chargeMapper;
         this.insuranceSplit = insuranceSplit;
         this.recommendationMapper = recommendationMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.aiPort = aiPort;
         this.idempotencyGuard = idempotencyGuard;
         this.objectMapper = objectMapper;
@@ -654,7 +654,7 @@ public class ServiceRecommendationService {
     }
 
     private void assertWardScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
-        WardEntity ward = encounter.getWardId() == null ? null : wardMapper.selectById(encounter.getWardId());
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
         String wardId = CareLevelAssessmentService.text(encounter.getWardId());
         String wardCode = ward == null ? null : ward.getWardCode();
         if ((wardId != null && actor.canAccessWard(wardId))
@@ -665,7 +665,7 @@ public class ServiceRecommendationService {
     }
 
     private InpatientEncounterEntity requireEncounter(long id) {
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
@@ -673,7 +673,7 @@ public class ServiceRecommendationService {
     }
 
     private InpatientEncounterEntity lockEncounter(long id) {
-        InpatientEncounterEntity encounter = encounterMapper.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
+        InpatientEncounterEntity encounter = encounterRepository.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getId, id)
                 .last("FOR UPDATE"));
         if (encounter == null) {

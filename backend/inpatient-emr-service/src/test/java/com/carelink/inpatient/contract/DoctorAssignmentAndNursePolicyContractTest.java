@@ -2,7 +2,7 @@ package com.carelink.inpatient.contract;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.domain.service.InpatientNursePolicy;
+import com.carelink.inpatient.application.nursing.InpatientNursePolicy;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
 import com.carelink.inpatient.infrastructure.security.RoleCode;

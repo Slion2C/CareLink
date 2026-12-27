@@ -1,6 +1,6 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.format.annotation.DateTimeFormat;

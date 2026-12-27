@@ -4,16 +4,16 @@ import com.carelink.inpatient.application.order.OrderModels.Order;
 import com.carelink.inpatient.application.order.OrderModels.OrderStopRequest;
 import com.carelink.inpatient.application.order.OrderModels.VersionedActionRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.domain.service.InpatientNursePolicy;
+import com.carelink.inpatient.application.nursing.InpatientNursePolicy;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPlanMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderItemMapper;
@@ -61,7 +61,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OrderWriteAtomicityTest {
 
     @Autowired private MockMvc mockMvc;
-    @Autowired private WardMapper wardMapper;
+    @Autowired private WardRepository wardRepository;
     @Autowired private DoctorAssignmentMapper doctorAssignmentMapper;
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private ObjectMapper objectMapper;
@@ -71,7 +71,7 @@ class OrderWriteAtomicityTest {
     @Autowired private OrderExecutionPlanMapper planMapper;
     @Autowired private ExecutionTaskMapper taskMapper;
     @Autowired private InpatientChargeItemMapper chargeMapper;
-    @Autowired private InpatientEncounterMapper encounterMapper;
+    @Autowired private InpatientEncounterRepository encounterRepository;
     @Autowired private OrderQueryService queries;
     @Autowired private StaffPort staffPort;
     @Autowired private PatientPort patientPort;
@@ -103,7 +103,7 @@ class OrderWriteAtomicityTest {
     @DisplayName("D-07 校对写入计划时失败，医嘱仍为待校对且不留计划、任务和费用")
     void verifyRollsBackPlansTasksAndCharges() throws Exception {
         Prepared prepared = prepare("VER", "811", "T3A原子校对药", "idem-t3a-ver");
-        OrderCommandService local = service(failingPlans(planMapper, "insert", "模拟校对写入失败"), notificationPort);
+        OrderCommandService local = service(failingPlans(planMapper, "insertBatch", "模拟校对写入失败"), notificationPort);
         runAs("2011", RoleCode.NURSE, () -> assertThatThrownBy(() -> local.verify(
                 prepared.orderId,
                 "idem-t3a-ver-fail",
@@ -282,7 +282,7 @@ class OrderWriteAtomicityTest {
                 plans,
                 taskMapper,
                 chargeMapper,
-                encounterMapper,
+                encounterRepository,
                 queries,
                 staffPort,
                 patientPort,
@@ -294,7 +294,7 @@ class OrderWriteAtomicityTest {
                 clock,
                 com.carelink.inpatient.application.discharge.InsuranceSplitService.withDefaults(),
                 transactionManager,
-                wardMapper,
+                wardRepository,
                 doctorAssignmentMapper
         );
     }

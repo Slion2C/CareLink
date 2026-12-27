@@ -1,10 +1,10 @@
 package com.carelink.inpatient.unit;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.FilePort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubFilePort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubNotificationPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubStaffPort;

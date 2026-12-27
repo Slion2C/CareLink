@@ -1,0 +1,14 @@
+# CareLink 数据库备份定时器：每天 03:17（与 backup-db.sh 头部 cron 示例一致），
+# 随机延迟最多 5 分钟避免整点扎堆；Persistent=true 保证停机错过后开机补跑。
+# 安装见 carelink-backup.service 头部注释。与 deploy/cron/ 二选一，不要同时启用。
+[Unit]
+Description=Daily CareLink inpatient EMR database backup
+
+[Timer]
+OnCalendar=*-*-* 03:17:00
+RandomizedDelaySec=5m
+Persistent=true
+Unit=carelink-backup.service
+
+[Install]
+WantedBy=timers.target

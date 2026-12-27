@@ -1,9 +1,9 @@
 package com.carelink.inpatient.application.safety;
 
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredResponse;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredResponse;
+import com.carelink.inpatient.application.port.NotificationPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubNotificationPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubStaffPort;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;

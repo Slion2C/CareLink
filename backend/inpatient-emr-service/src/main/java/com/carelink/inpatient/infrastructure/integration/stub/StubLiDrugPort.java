@@ -1,7 +1,7 @@
 package com.carelink.inpatient.infrastructure.integration.stub;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
+import com.carelink.inpatient.application.port.LiDrugPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 

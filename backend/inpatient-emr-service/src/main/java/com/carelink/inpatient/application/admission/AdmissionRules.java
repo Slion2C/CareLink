@@ -1,5 +1,6 @@
 package com.carelink.inpatient.application.admission;
 
+import com.carelink.inpatient.application.common.UtcTimes;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import org.springframework.dao.DuplicateKeyException;
@@ -36,7 +37,7 @@ public final class AdmissionRules {
     private static final char[] NODE_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".toCharArray();
 
     enum DuplicateKind {
-        NUMBER, OTHER, NONE
+        NUMBER, ACTIVE_PATIENT, OTHER, NONE
     }
 
     private AdmissionRules() {
@@ -94,7 +95,7 @@ public final class AdmissionRules {
     }
 
     /**
-     * 单号唯一冲突最多重试 3 次。uk_encounter_application 以及无法识别的唯一冲突立即失败，不重试。
+     * 单号唯一冲突最多重试 3 次。uk_encounter_application、uk_encounter_active_patient（重复收住院）以及无法识别的唯一冲突立即转 409，不重试。
      */
     public static void insertRetryingNumber(
             Runnable prepareAttempt,
@@ -116,6 +117,11 @@ public final class AdmissionRules {
                 if (kind == DuplicateKind.NUMBER) {
                     lastNumberConflict = new DomainExceptions.StateConflictException(numberConflictMessage);
                     continue;
+                }
+                if (kind == DuplicateKind.ACTIVE_PATIENT) {
+                    // V17 生成列唯一键 uk_encounter_active_patient：并发重复收住院的 DB 仲裁结果。
+                    throw new DomainExceptions.StateConflictException(
+                            "患者已在院，不能重复收住院");
                 }
                 if (kind == DuplicateKind.OTHER) {
                     throw new DomainExceptions.StateConflictException(otherConflictMessage);
@@ -153,6 +159,9 @@ public final class AdmissionRules {
             return DuplicateKind.NONE;
         }
         String blob = messages.toString().toLowerCase();
+        if (blob.contains("uk_encounter_active_patient") || blob.contains("active_patient_id")) {
+            return DuplicateKind.ACTIVE_PATIENT;
+        }
         if (blob.contains("uk_encounter_application")) {
             return DuplicateKind.OTHER;
         }
@@ -166,7 +175,7 @@ public final class AdmissionRules {
     }
 
     public static LocalDateTime utcNow(Clock clock) {
-        return LocalDateTime.ofInstant(clock.instant().truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
+        return UtcTimes.now(clock);
     }
 
     static String required(String value, String label) {

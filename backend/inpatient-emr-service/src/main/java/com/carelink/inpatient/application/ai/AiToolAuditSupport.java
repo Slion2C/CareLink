@@ -4,20 +4,20 @@ import com.carelink.inpatient.application.ai.AiModels.ToolDescriptor;
 import com.carelink.inpatient.application.ai.AiModels.ToolExecuteRequest;
 import com.carelink.inpatient.application.ai.AiModels.ToolExecutionResult;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
-import com.carelink.inpatient.application.emr.EmrIds;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.emr.EmrRedactor;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiToolCallEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
@@ -33,24 +33,24 @@ public class AiToolAuditSupport {
     private static final String REDACTED_AUDIT = "{\"redacted\":true}";
 
     private final AiToolCallMapper toolCallMapper;
-    private final InpatientEncounterMapper encounterMapper;
-    private final WardMapper wardMapper;
-    private final EmrRecordMapper recordMapper;
+    private final InpatientEncounterRepository encounterRepository;
+    private final WardRepository wardRepository;
+    private final EmrRecordRepository emrRecordRepository;
     private final PatientPort patientPort;
     private final AiWrites writes;
 
     public AiToolAuditSupport(
             AiToolCallMapper toolCallMapper,
-            InpatientEncounterMapper encounterMapper,
-            WardMapper wardMapper,
-            EmrRecordMapper recordMapper,
+            InpatientEncounterRepository encounterRepository,
+            WardRepository wardRepository,
+            EmrRecordRepository emrRecordRepository,
             PatientPort patientPort,
             AiWrites writes
     ) {
         this.toolCallMapper = toolCallMapper;
-        this.encounterMapper = encounterMapper;
-        this.wardMapper = wardMapper;
-        this.recordMapper = recordMapper;
+        this.encounterRepository = encounterRepository;
+        this.wardRepository = wardRepository;
+        this.emrRecordRepository = emrRecordRepository;
         this.patientPort = patientPort;
         this.writes = writes;
     }
@@ -83,7 +83,7 @@ public class AiToolAuditSupport {
             AiWrites.insert(() -> toolCallMapper.insert(call), "工具调用已存在");
             return Boolean.TRUE;
         });
-        return new ToolExecutionResult(tool.name(), "SUCCEEDED", result, false, null, EmrIds.text(call.getId()), "已完成");
+        return new ToolExecutionResult(tool.name(), "SUCCEEDED", result, false, null, ClinicalIds.text(call.getId()), "已完成");
     }
 
     public void auditFailure(
@@ -142,19 +142,19 @@ public class AiToolAuditSupport {
         call.setCallMode(tool.mode());
         call.setStatus(status);
         call.setStartedAt(now);
-        call.setCreatedBy(EmrIds.actorId(actor));
-        call.setUpdatedBy(EmrIds.actorId(actor));
+        call.setCreatedBy(ClinicalIds.actorId(actor));
+        call.setUpdatedBy(ClinicalIds.actorId(actor));
         return call;
     }
 
     public InpatientEncounterEntity scoped(AuthenticatedActor actor, long encounterId) {
-        InpatientEncounterEntity encounter = encounterMapper.selectById(encounterId);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(encounterId);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
         String wardCode = null;
         if (encounter.getWardId() != null) {
-            WardEntity ward = wardMapper.selectById(encounter.getWardId());
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
         ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
@@ -171,7 +171,7 @@ public class AiToolAuditSupport {
         String recordText = text(args.get("recordId"));
         if (recordText != null && !recordText.isBlank()) {
             try {
-                EmrRecordEntity record = recordMapper.selectById(EmrIds.parse(recordText, "病历编号"));
+                EmrRecordEntity record = emrRecordRepository.selectById(ClinicalIds.parseId(recordText, "病历编号"));
                 if (record != null) {
                     category = record.getEmrCategory();
                 }
@@ -226,7 +226,7 @@ public class AiToolAuditSupport {
             if (raw == null || raw.isBlank()) {
                 return 0L;
             }
-            return EmrIds.parse(raw, "住院编号");
+            return ClinicalIds.parseId(raw, "住院编号");
         } catch (RuntimeException ex) {
             return 0L;
         }
@@ -282,13 +282,13 @@ public class AiToolAuditSupport {
         if (encounterId <= 0L) {
             return List.of();
         }
-        InpatientEncounterEntity encounter = encounterMapper.selectById(encounterId);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(encounterId);
         if (encounter == null || encounter.getPatientId() == null) {
             return List.of();
         }
         PatientPort.PatientBasic patient = patientPort.getPatientBasic(
-                EmrIds.text(encounter.getPatientId()),
-                new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null));
+                ClinicalIds.text(encounter.getPatientId()),
+                new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null));
         if (patient == null || patient.patientName() == null || patient.patientName().isBlank()) {
             return List.of();
         }
@@ -325,7 +325,7 @@ public class AiToolAuditSupport {
         if (raw == null || raw.isBlank()) {
             raw = args == null ? null : text(args.get("encounterId"));
         }
-        return EmrIds.parse(raw, "住院编号");
+        return ClinicalIds.parseId(raw, "住院编号");
     }
 
     public static String text(Object value) {

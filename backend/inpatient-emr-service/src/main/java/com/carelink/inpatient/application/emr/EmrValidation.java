@@ -1,14 +1,14 @@
 package com.carelink.inpatient.application.emr;
 
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.emr.EmrDocuments.Section;
 import com.carelink.inpatient.application.emr.EmrModels.ValidationIssue;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.AllergyItem;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.AllergyProfile;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.AllergyItem;
+import com.carelink.inpatient.application.port.PatientPort.AllergyProfile;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
@@ -63,17 +63,41 @@ public final class EmrValidation {
         }
     }
 
+    /** 事务外过敏预检结果：profile 为远程结论，unavailable 表示过敏服务不可用（降级警告口径）。 */
+    public record AllergyCheck(AllergyProfile profile, boolean unavailable) {
+    }
+
+    /** 事务外远程预检过敏档案（失败口径与 evaluate 内一致：不可用降级为警告，不冒充无过敏）。 */
+    public AllergyCheck fetchAllergy(EmrRecordEntity record) {
+        try {
+            return new AllergyCheck(patientPort.getAllergies(EmrRules.text(record.getPatientId()), access(record)), false);
+        } catch (DomainExceptions.ExternalServiceException ex) {
+            return new AllergyCheck(null, true);
+        }
+    }
+
     public Outcome evaluate(
             EmrRecordEntity record,
             EmrRecordVersionEntity version,
             EmrTemplateEntity template,
             List<EmrConflictEntity> existing
     ) {
+        return evaluate(record, version, template, existing, fetchAllergy(record));
+    }
+
+    /** 用预检/本地复检的过敏结论评估（事务内调用，不调远程 Port）。 */
+    public Outcome evaluate(
+            EmrRecordEntity record,
+            EmrRecordVersionEntity version,
+            EmrTemplateEntity template,
+            List<EmrConflictEntity> existing,
+            AllergyCheck allergy
+    ) {
         List<Section> sections = EmrDocuments.read(objectMapper, version.getContentJson());
         List<ValidationIssue> issues = new ArrayList<>();
         List<Draft> drafts = new ArrayList<>();
         requireSections(template, sections, issues);
-        checkAllergy(record, sections, existing, issues, drafts);
+        checkAllergy(allergy, sections, existing, issues, drafts);
         for (EmrConflictEntity conflict : existing) {
             if (!EmrRules.resolved(conflict.getResolved())) {
                 issues.add(issue(EmrRules.BLOCKING, "UNRESOLVED_CONFLICT", conflict.getSectionCode(), "存在未解决的跨源冲突"));
@@ -133,16 +157,13 @@ public final class EmrValidation {
     }
 
     private void checkAllergy(
-            EmrRecordEntity record,
+            AllergyCheck allergy,
             List<Section> sections,
             List<EmrConflictEntity> existing,
             List<ValidationIssue> issues,
             List<Draft> drafts
     ) {
-        AllergyProfile profile;
-        try {
-            profile = patientPort.getAllergies(EmrRules.text(record.getPatientId()), access(record));
-        } catch (DomainExceptions.ExternalServiceException ex) {
+        if (allergy.unavailable()) {
             issues.add(issue(
                     EmrRules.WARNING,
                     "ALLERGY_SERVICE_UNAVAILABLE",
@@ -151,6 +172,7 @@ public final class EmrValidation {
             ));
             return;
         }
+        AllergyProfile profile = allergy.profile();
         if (profile == null || "UNKNOWN".equals(profile.allergyStatus())) {
             issues.add(issue(EmrRules.WARNING, "ALLERGY_UNKNOWN", null, "过敏状态未知，不能按无过敏处理"));
             return;

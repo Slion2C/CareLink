@@ -40,7 +40,16 @@ class DemoPendingSignSeedSignableContractTest {
     @Test
     @DisplayName("孙降级待主治签审的首次病程记录版本为 DRAFT 且主任医师可直接签名通过")
     void seededPendingSignFirstCourseMustBeSignableByChief() throws Exception {
-        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
+        // mock 端点须 ADMIN 鉴权（未鉴权 401、业务角色 403）。
+        MvcResult adminLoginRes = mockMvc.perform(post("/api/inpatient/v1/demo-auth/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"ADMIN\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String adminToken = "Bearer " + objectMapper.readTree(adminLoginRes.getResponse().getContentAsString())
+                .path("data").path("token").asText();
+        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset")
+                        .header("Authorization", adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
 

@@ -6,17 +6,17 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.infrastructure.config.BedProperties;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -64,12 +64,12 @@ class EncounterWriteAtomicityTest {
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
-    @Autowired private InpatientEncounterMapper encounterMapper;
+    @Autowired private InpatientEncounterRepository encounterRepository;
     @Autowired private InpatientApplicationMapper applicationMapper;
-    @Autowired private BedMapper bedMapper;
+    @Autowired private BedRepository bedRepository;
     @Autowired private BedAssignmentMapper assignmentMapper;
     @Autowired private DoctorAssignmentMapper doctorMapper;
-    @Autowired private WardMapper wardMapper;
+    @Autowired private WardRepository wardRepository;
     @Autowired private RoomMapper roomMapper;
     @Autowired private CareLevelMapper careLevelMapper;
     @Autowired private StaffPort staffPort;
@@ -104,7 +104,7 @@ class EncounterWriteAtomicityTest {
     @DisplayName("B-03 入院写到住院记录更新时失败会回滚床位和医生分配，随后真实入院成功")
     void admitRollsBackPartialWritesThenRealAdmitWorks() throws Exception {
         Prepared prepared = prepare("A");
-        EncounterCommandService local = service(throwingUpdate(encounterMapper, "模拟入院写入失败"), bedMapper);
+        EncounterCommandService local = service(throwingUpdate(encounterRepository, "模拟入院写入失败"), bedRepository);
         runAsHeadNurse(() -> assertThatThrownBy(() -> local.admit(
                 Long.toString(prepared.encounterId),
                 "idem-t2c-admit-fail",
@@ -136,7 +136,7 @@ class EncounterWriteAtomicityTest {
     @DisplayName("B-03 床位乐观锁 0 行返回 50006 并回滚，版本 0 行返回 50007 并回滚")
     void admitConflictsLeaveNoPartialWrite() throws Exception {
         Prepared bedConflict = prepare("B");
-        EncounterCommandService bedLocal = service(encounterMapper, zeroBedUpdate(bedMapper));
+        EncounterCommandService bedLocal = service(encounterRepository, zeroBedUpdate(bedRepository));
         runAsHeadNurse(() -> assertThatThrownBy(() -> bedLocal.admit(
                 Long.toString(bedConflict.encounterId),
                 "idem-t2c-admit-bed",
@@ -148,7 +148,7 @@ class EncounterWriteAtomicityTest {
         assertThat(bedStatus(bedConflict.bed1Id)).isEqualTo("RESERVED");
 
         Prepared versionConflict = prepare("C");
-        EncounterCommandService versionLocal = service(zeroUpdate(encounterMapper), bedMapper);
+        EncounterCommandService versionLocal = service(zeroUpdate(encounterRepository), bedRepository);
         runAsHeadNurse(() -> assertThatThrownBy(() -> versionLocal.admit(
                 Long.toString(versionConflict.encounterId),
                 "idem-t2c-admit-ver",
@@ -167,7 +167,7 @@ class EncounterWriteAtomicityTest {
         Prepared prepared = prepare("D");
         String nurse = token("2010", RoleCode.HEAD_NURSE);
         long version = admit(nurse, prepared, "idem-t2c-xfer-admit");
-        EncounterCommandService local = service(throwingUpdate(encounterMapper, "模拟转床写入失败"), bedMapper);
+        EncounterCommandService local = service(throwingUpdate(encounterRepository, "模拟转床写入失败"), bedRepository);
         runAsHeadNurse(() -> assertThatThrownBy(() -> local.transfer(
                 Long.toString(prepared.encounterId),
                 "idem-t2c-xfer-fail",
@@ -205,7 +205,7 @@ class EncounterWriteAtomicityTest {
     @DisplayName("重发住院号在作废原记录时失败会回滚新记录，随后真实重发成功")
     void reissueRollsBackInsertedCopyThenRealReissueWorks() throws Exception {
         Prepared prepared = prepare("E", false);
-        EncounterCommandService local = service(throwingUpdate(encounterMapper, "模拟重发写入失败"), bedMapper);
+        EncounterCommandService local = service(throwingUpdate(encounterRepository, "模拟重发写入失败"), bedRepository);
         runAsHeadNurse(() -> assertThatThrownBy(() -> local.reissue(
                 Long.toString(prepared.encounterId),
                 "idem-t2c-reissue-fail",
@@ -256,14 +256,14 @@ class EncounterWriteAtomicityTest {
         assertThat(applicationStatus(prepared.applicationId)).isEqualTo("ACCEPTED");
     }
 
-    private EncounterCommandService service(InpatientEncounterMapper encounters, BedMapper beds) {
+    private EncounterCommandService service(InpatientEncounterRepository encounters, BedRepository beds) {
         return new EncounterCommandService(
                 encounters,
                 applicationMapper,
                 beds,
                 assignmentMapper,
                 doctorMapper,
-                wardMapper,
+                wardRepository,
                 roomMapper,
                 careLevelMapper,
                 staffPort,
@@ -279,10 +279,10 @@ class EncounterWriteAtomicityTest {
         );
     }
 
-    private static InpatientEncounterMapper throwingUpdate(InpatientEncounterMapper delegate, String message) {
-        return (InpatientEncounterMapper) Proxy.newProxyInstance(
-                InpatientEncounterMapper.class.getClassLoader(),
-                new Class<?>[]{InpatientEncounterMapper.class},
+    private static InpatientEncounterRepository throwingUpdate(InpatientEncounterRepository delegate, String message) {
+        return (InpatientEncounterRepository) Proxy.newProxyInstance(
+                InpatientEncounterRepository.class.getClassLoader(),
+                new Class<?>[]{InpatientEncounterRepository.class},
                 (proxy, method, args) -> {
                     if ("update".equals(method.getName())) {
                         throw new IllegalStateException(message);
@@ -292,10 +292,10 @@ class EncounterWriteAtomicityTest {
         );
     }
 
-    private static InpatientEncounterMapper zeroUpdate(InpatientEncounterMapper delegate) {
-        return (InpatientEncounterMapper) Proxy.newProxyInstance(
-                InpatientEncounterMapper.class.getClassLoader(),
-                new Class<?>[]{InpatientEncounterMapper.class},
+    private static InpatientEncounterRepository zeroUpdate(InpatientEncounterRepository delegate) {
+        return (InpatientEncounterRepository) Proxy.newProxyInstance(
+                InpatientEncounterRepository.class.getClassLoader(),
+                new Class<?>[]{InpatientEncounterRepository.class},
                 (proxy, method, args) -> {
                     if ("update".equals(method.getName())) {
                         return 0;
@@ -305,10 +305,10 @@ class EncounterWriteAtomicityTest {
         );
     }
 
-    private static BedMapper zeroBedUpdate(BedMapper delegate) {
-        return (BedMapper) Proxy.newProxyInstance(
-                BedMapper.class.getClassLoader(),
-                new Class<?>[]{BedMapper.class},
+    private static BedRepository zeroBedUpdate(BedRepository delegate) {
+        return (BedRepository) Proxy.newProxyInstance(
+                BedRepository.class.getClassLoader(),
+                new Class<?>[]{BedRepository.class},
                 (proxy, method, args) -> {
                     if ("update".equals(method.getName())) {
                         return 0;

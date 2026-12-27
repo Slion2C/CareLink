@@ -2,15 +2,15 @@ package com.carelink.inpatient.application.prescription;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import com.carelink.inpatient.application.port.FilePort;
+import com.carelink.inpatient.application.port.LiDrugPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubLiDrugPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -68,7 +68,7 @@ class OutpatientPrescriptionRegressionTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private OutpatientPort outpatientPort;
-    @Autowired private EmrRecordMapper emrRecordMapper;
+    @Autowired private EmrRecordRepository emrRecordRepository;
     @Autowired private EmrRecordVersionMapper emrRecordVersionMapper;
     @SpyBean private LiDrugPort liDrugPort;
     @SpyBean private FilePort filePort;
@@ -171,7 +171,7 @@ class OutpatientPrescriptionRegressionTest {
             record.setSignedAt(LocalDateTime.now());
             record.setSignedBy(3001L);
         }
-        emrRecordMapper.insert(record);
+        emrRecordRepository.insert(record);
         createdEmrIds.add(record.getId());
 
         EmrRecordVersionEntity version = new EmrRecordVersionEntity();
@@ -186,7 +186,7 @@ class OutpatientPrescriptionRegressionTest {
         emrRecordVersionMapper.insert(version);
 
         record.setCurrentVersionId(version.getId());
-        emrRecordMapper.updateById(record);
+        emrRecordRepository.updateById(record);
         return record;
     }
 

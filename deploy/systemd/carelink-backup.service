@@ -1,0 +1,30 @@
+# CareLink 住院域数据库定时备份（oneshot，由 carelink-backup.timer 触发）。
+# 安装（路径按实际部署调整，默认 /opt/carelink）：
+#   sudo cp deploy/systemd/carelink-backup.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now carelink-backup.timer
+#   systemctl list-timers carelink-backup.timer   # 查看下次执行
+#   sudo systemctl start carelink-backup.service  # 立即手动跑一次
+# 备份模式/口令经 /opt/carelink/deploy/backup.env 注入（chmod 600，勿入仓库），例如：
+#   BACKUP_MODE=compose
+# 或直连：BACKUP_MODE=mysql / MYSQL_HOST=... / MYSQL_USER=... / MYSQL_PWD=... / MYSQL_DATABASE=inpatient_emr
+# 保留天数 RETENTION_DAYS 默认 14（backup-db.sh 内清理超期备份）。
+[Unit]
+Description=CareLink inpatient EMR database backup
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/carelink/deploy
+EnvironmentFile=-/opt/carelink/deploy/backup.env
+Environment=BACKUP_MODE=compose
+ExecStart=/opt/carelink/deploy/scripts/backup-db.sh
+# 备份含医疗数据：收紧权限与沙箱（compose 模式需访问 docker socket，
+# 故不启用 PrivateDevices/ProtectSystem=strict）。
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

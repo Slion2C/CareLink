@@ -1,5 +1,7 @@
 package com.carelink.inpatient.application.emr;
 
+import jakarta.validation.constraints.Size;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
@@ -36,10 +38,10 @@ public final class EmrModels {
     public record SectionInput(String code, String title, String content, JsonNode fields) {
     }
 
-    public record DraftSaveRequest(Integer baseVersionNo, List<SectionInput> sections, String changeReason) {
+    public record DraftSaveRequest(Integer baseVersionNo, @Size(max = 100, message = "病历章节不能超过100个") List<SectionInput> sections, @Size(max = 1000, message = "变更原因不能超过1000字") String changeReason) {
     }
 
-    public record AmendEmrRequest(Integer baseVersionNo, String changeReason, List<SectionInput> sections) {
+    public record AmendEmrRequest(Integer baseVersionNo, @Size(max = 1000, message = "变更原因不能超过1000字") String changeReason, @Size(max = 100, message = "病历章节不能超过100个") List<SectionInput> sections) {
     }
 
     public record VersionedActionRequest(Long version, String comment) {
@@ -194,7 +196,8 @@ public final class EmrModels {
 
     public record EmrPatientBox(
             String patientId, String patientName, String encounterId, String inpatientNo,
-            String wardId, String bedId, String admissionDiagnosisName, OffsetDateTime admissionTime,
+            String wardId, String bedId, String wardName, String bedNo,
+            String admissionDiagnosisName, OffsetDateTime admissionTime,
             String status, String allergyStatus,
             int recordCount, LocalDate latestRecordDate, String latestRecordTitle,
             String latestRecordStatus, String latestRecordEmrCategory

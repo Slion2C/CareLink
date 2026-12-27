@@ -2,6 +2,7 @@ package com.carelink.inpatient.application.bed;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.bed.BedModels.TemporaryBedRequest;
+import com.carelink.inpatient.application.common.NaturalOrder;
 import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.application.config.BedApprovalMarks;
 import com.carelink.inpatient.application.config.ConfigModels.BedView;
@@ -11,9 +12,9 @@ import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -31,18 +32,18 @@ public class TemporaryBedService {
 
     private final BedDomainSupport support;
     private final IdempotencyGuard idempotencyGuard;
-    private final BedMapper bedMapper;
+    private final BedRepository bedRepository;
     private final RoomMapper roomMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final BedProperties bedProperties;
     private final SqlSession sqlSession;
 
     public TemporaryBedService(BedDomainSupport support, IdempotencyGuard idempotencyGuard) {
         this.support = support;
         this.idempotencyGuard = idempotencyGuard;
-        this.bedMapper = support.bedMapper;
+        this.bedRepository = support.bedRepository;
         this.roomMapper = support.roomMapper;
-        this.wardMapper = support.wardMapper;
+        this.wardRepository = support.wardRepository;
         this.bedProperties = support.bedProperties;
         this.sqlSession = support.sqlSession;
     }
@@ -89,7 +90,7 @@ public class TemporaryBedService {
             int limit
     ) {
         sqlSession.clearCache();
-        WardEntity ward = wardMapper.selectById(wardId);
+        WardEntity ward = wardRepository.selectById(wardId);
         if (ward == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
@@ -97,12 +98,12 @@ public class TemporaryBedService {
             throw new DomainExceptions.StateConflictException("病区未启用");
         }
         ward.setUpdatedBy(actorId);
-        int locked = wardMapper.updateById(ward);
+        int locked = wardRepository.updateById(ward);
         if (locked != 1) {
             throw DomainExceptions.ConcurrencyConflictException.versionConflict("病区已被并发修改，请刷新后重试");
         }
         sqlSession.clearCache();
-        WardEntity lockedWard = wardMapper.selectById(wardId);
+        WardEntity lockedWard = wardRepository.selectById(wardId);
         if (lockedWard == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
@@ -129,6 +130,7 @@ public class TemporaryBedService {
         bed.setWardId(wardId);
         bed.setRoomId(room.getId());
         bed.setBedNo(bedCode);
+            bed.setBedNoSortKey(NaturalOrder.sortKey(bedCode));
         bed.setBedType("TEMPORARY");
         bed.setStatus("AVAILABLE");
         bed.setAddedBed(1);
@@ -140,7 +142,7 @@ public class TemporaryBedService {
         bed.setCreatedBy(actorId);
         bed.setUpdatedBy(actorId);
         try {
-            bedMapper.insert(bed);
+            bedRepository.insert(bed);
         } catch (RuntimeException ex) {
             if (BedDomainSupport.isDuplicate(ex)) {
                 throw new DomainExceptions.StateConflictException("同一病房床位号已存在");
@@ -148,7 +150,7 @@ public class TemporaryBedService {
             throw ex;
         }
         sqlSession.clearCache();
-        BedEntity stored = bedMapper.selectById(bed.getId());
+        BedEntity stored = bedRepository.selectById(bed.getId());
         return support.toBed(stored == null ? bed : stored);
     }
 
@@ -160,7 +162,7 @@ public class TemporaryBedService {
     }
 
     int tempBedCount(long wardId) {
-        Long count = bedMapper.selectCount(new LambdaQueryWrapper<BedEntity>()
+        Long count = bedRepository.selectCount(new LambdaQueryWrapper<BedEntity>()
                 .eq(BedEntity::getWardId, wardId)
                 .eq(BedEntity::getAddedBed, 1)
                 .ne(BedEntity::getStatus, "DISABLED")
@@ -174,7 +176,7 @@ public class TemporaryBedService {
     }
 
     private WardEntity requireActiveWard(long id) {
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, id);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, id);
         if (!"ACTIVE".equals(ward.getStatus())) {
             throw new DomainExceptions.StateConflictException("病区未启用");
         }

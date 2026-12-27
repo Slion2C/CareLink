@@ -12,28 +12,28 @@ import com.carelink.inpatient.application.discharge.DischargeModels.SubmitCharge
 import com.carelink.inpatient.application.discharge.DischargeModels.VoidChargeRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort.PayOrderStatusView;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.BillingPort.PayOrderStatusView;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientDischargeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelAssessmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientDischargeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
-import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.carelink.inpatient.application.common.PageResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.session.SqlSession;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -56,12 +56,12 @@ public class ChargeService {
     private final ChargeSettlementSubmitService settlementSubmitService;
 
     public ChargeService(
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             InpatientDischargeMapper dischargeMapper,
             InpatientChargeItemMapper chargeMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             BedAssignmentMapper assignmentMapper,
-            BedMapper bedMapper,
+            BedRepository bedRepository,
             RoomMapper roomMapper,
             RoomTypeMapper roomTypeMapper,
             CareLevelMapper careLevelMapper,
@@ -78,8 +78,8 @@ public class ChargeService {
             PlatformTransactionManager transactionManager
     ) {
         this(assemble(new ChargeDomainSupport(
-                encounterMapper, dischargeMapper, chargeMapper, wardMapper, assignmentMapper,
-                bedMapper, roomMapper, roomTypeMapper, careLevelMapper, careLevelAssessmentMapper,
+                encounterRepository, dischargeMapper, chargeMapper, wardRepository, assignmentMapper,
+                bedRepository, roomMapper, roomTypeMapper, careLevelMapper, careLevelAssessmentMapper,
                 taskMapper, billingPort, notificationPort, staffPort, idempotencyGuard,
                 objectMapper, sqlSession, clock, insuranceSplit, transactionManager)));
     }
@@ -126,12 +126,6 @@ public class ChargeService {
         AuthenticatedActor actor = ActorContext.requireStaff();
         InpatientEncounterEntity encounter = support.requireEncounter(encounterId);
         support.assertWard(actor, encounter);
-        // 服务任务已跳过/取消的费用先作废退费再展示，避免已退服务仍显示待缴。
-        // 已出院患者只读查看结算明细：查询不得再同步改账。
-        if (DischargeRules.inHospital(encounter.getStatus())) {
-            support.transactionTemplate.executeWithoutResult(
-                    tx -> dailyGenerationService.syncServiceTaskRefunds(encounter.getId(), support.actorIdOrNull(actor)));
-        }
         int safePage = Math.max(page, 1);
         int safeSize = size < 1 ? 50 : Math.min(size, 100);
         // 费用按计费日期降序（最新在前）：分页第一页即最新费用，
@@ -144,6 +138,11 @@ public class ChargeService {
             query.eq(InpatientChargeItemEntity::getStatus, status.trim());
         }
         Page<InpatientChargeItemEntity> result = support.chargeMapper.selectPage(new Page<>(safePage, safeSize), query);
+        // GET 只读：已退服务费用内存投影作废展示，不锁行改账；退费落库在 generate/submit 写路径。
+        // 已出院患者结算明细为最终账，不做投影。
+        if (DischargeRules.inHospital(encounter.getStatus())) {
+            dailyGenerationService.applyRefundProjection(result.getRecords());
+        }
         List<ChargeItem> items = result.getRecords().stream()
                 .map(row -> support.toItem(row, encounter.getInsuranceType())).toList();
         return PageResult.of(items, safePage, safeSize, result.getTotal());
@@ -153,13 +152,12 @@ public class ChargeService {
         AuthenticatedActor actor = ActorContext.requireStaff();
         InpatientEncounterEntity encounter = support.requireEncounter(encounterId);
         support.assertWard(actor, encounter);
-        // 已出院患者只读查看账户汇总：查询不得再同步改账。
-        if (DischargeRules.inHospital(encounter.getStatus())) {
-            support.transactionTemplate.executeWithoutResult(
-                    tx -> dailyGenerationService.syncServiceTaskRefunds(encounter.getId(), support.actorIdOrNull(actor)));
-        }
         List<InpatientChargeItemEntity> rows = support.chargeMapper.selectList(new LambdaQueryWrapper<InpatientChargeItemEntity>()
                 .eq(InpatientChargeItemEntity::getEncounterId, encounter.getId()));
+        // GET 只读：汇总前内存投影已退服务费用（不计入应缴），不锁行改账。
+        if (DischargeRules.inHospital(encounter.getStatus())) {
+            dailyGenerationService.applyRefundProjection(rows);
+        }
         // 非 VOID 行汇总；存量拆分列为空的行按当前规则即时补算，不写库。
         InsuranceSplitService.Summary summary = support.insuranceSplit.summarize(rows, encounter.getInsuranceType());
         BigDecimal occurred = summary.occurredAmount();
@@ -215,7 +213,7 @@ public class ChargeService {
         VoidChargeRequest body = request == null ? new VoidChargeRequest(null, null) : request;
         DischargeRules.requireReason(body.reason());
         DischargeRules.requireVersion(body.version());
-        return support.idempotencyGuard.execute(actor.userId(), "charge.void", idempotencyKey, support.json(body), () ->
+        return support.idempotencyGuard.execute(actor.userId(), "charge.void:" + chargeId, idempotencyKey, support.json(body), () ->
                 support.transactionTemplate.execute(status -> voidLocked(chargeId, actor, body)));
     }
 
@@ -228,7 +226,7 @@ public class ChargeService {
         // 入口只要求至少传一个可调字段并校验已传字段本身；缺失字段在 adjustLocked
         // 读到现有行后反算补齐，再做完整勾稽校验。
         DischargeRules.requireAdjustableProvided(body.quantity(), body.unitPrice(), body.amount());
-        return support.idempotencyGuard.execute(actor.userId(), "charge.adjust", idempotencyKey, support.json(body), () ->
+        return support.idempotencyGuard.execute(actor.userId(), "charge.adjust:" + chargeId, idempotencyKey, support.json(body), () ->
                 support.transactionTemplate.execute(status -> adjustLocked(chargeId, actor, body)));
     }
 
@@ -239,7 +237,7 @@ public class ChargeService {
             throw new DomainExceptions.ResourceNotFoundException("费用项不存在");
         }
         if (peek.getEncounterId() != null) {
-            InpatientEncounterEntity preview = support.encounterMapper.selectById(peek.getEncounterId());
+            InpatientEncounterEntity preview = support.encounterRepository.selectById(peek.getEncounterId());
             if (preview != null && preview.getWardId() != null) {
                 support.lockWard(preview.getWardId());
             }
@@ -274,7 +272,7 @@ public class ChargeService {
             throw new DomainExceptions.ResourceNotFoundException("费用项不存在");
         }
         if (peek.getEncounterId() != null) {
-            InpatientEncounterEntity preview = support.encounterMapper.selectById(peek.getEncounterId());
+            InpatientEncounterEntity preview = support.encounterRepository.selectById(peek.getEncounterId());
             if (preview != null && preview.getWardId() != null) {
                 support.lockWard(preview.getWardId());
             }

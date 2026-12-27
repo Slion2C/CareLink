@@ -1,8 +1,8 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
+import com.carelink.inpatient.application.port.IdempotencyKeys;
+import com.carelink.inpatient.application.port.NotificationPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;

@@ -6,26 +6,26 @@ import com.carelink.inpatient.application.discharge.DischargeModels.SubmitCharge
 import com.carelink.inpatient.application.discharge.InsuranceSplitService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort.PayOrderView;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort.PaymentCreateRequest;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.BillingPort.PayOrderView;
+import com.carelink.inpatient.application.port.BillingPort.PaymentCreateRequest;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientDischargeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelAssessmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientDischargeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -75,10 +75,10 @@ class SettlementDeadlockRecoveryTest {
 
     @BeforeEach
     void setUp() {
-        InpatientEncounterMapper encounterMapper = mock(InpatientEncounterMapper.class);
+        InpatientEncounterRepository encounterRepository = mock(InpatientEncounterRepository.class);
         dischargeMapper = mock(InpatientDischargeMapper.class);
         chargeMapper = mock(InpatientChargeItemMapper.class);
-        WardMapper wardMapper = mock(WardMapper.class);
+        WardRepository wardRepository = mock(WardRepository.class);
         CareLevelAssessmentMapper careLevelAssessmentMapper = mock(CareLevelAssessmentMapper.class);
         when(careLevelAssessmentMapper.selectList(any())).thenReturn(List.of());
         billingPort = mock(BillingPort.class);
@@ -103,12 +103,12 @@ class SettlementDeadlockRecoveryTest {
             return 1;
         });
         service = new ChargeService(
-                encounterMapper,
+                encounterRepository,
                 dischargeMapper,
                 chargeMapper,
-                wardMapper,
+                wardRepository,
                 mock(BedAssignmentMapper.class),
-                mock(BedMapper.class),
+                mock(BedRepository.class),
                 mock(RoomMapper.class),
                 mock(RoomTypeMapper.class),
                 mock(CareLevelMapper.class),
@@ -131,14 +131,14 @@ class SettlementDeadlockRecoveryTest {
         encounter.setWardId(1L);
         encounter.setStatus("IN_HOSPITAL");
         encounter.setInsuranceType("EMPLOYEE_MI");
-        when(encounterMapper.selectById(1L)).thenReturn(encounter);
-        when(encounterMapper.selectOne(any())).thenReturn(encounter);
+        when(encounterRepository.selectById(1L)).thenReturn(encounter);
+        when(encounterRepository.selectOne(any())).thenReturn(encounter);
 
         WardEntity ward = new WardEntity();
         ward.setId(1L);
         ward.setWardCode("W1");
-        when(wardMapper.selectById(1L)).thenReturn(ward);
-        when(wardMapper.selectOne(any())).thenReturn(ward);
+        when(wardRepository.selectById(1L)).thenReturn(ward);
+        when(wardRepository.selectOne(any())).thenReturn(ward);
 
         discharge = new InpatientDischargeEntity();
         discharge.setId(10L);

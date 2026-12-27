@@ -15,7 +15,7 @@ import com.carelink.inpatient.application.nursing.NursingModels.NurseWorkload;
 import com.carelink.inpatient.application.order.OrderModels.Order;
 import com.carelink.inpatient.application.order.OrderQueryService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
@@ -25,15 +25,15 @@ import com.carelink.inpatient.infrastructure.persistence.entity.NurseWorkloadDai
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.NurseWorkloadDailyMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import org.apache.ibatis.session.SqlSession;
@@ -62,13 +62,13 @@ public class OpenShareService {
     private static final String RETURNED_QC = "RETURNED_QC";
     private static final String INPATIENT = "INPATIENT";
 
-    private final InpatientEncounterMapper encounterMapper;
-    private final WardMapper wardMapper;
-    private final BedMapper bedMapper;
+    private final InpatientEncounterRepository encounterRepository;
+    private final WardRepository wardRepository;
+    private final BedRepository bedRepository;
     private final RoomMapper roomMapper;
     private final RoomTypeMapper roomTypeMapper;
     private final CareLevelMapper careLevelMapper;
-    private final EmrRecordMapper recordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrArchiveMapper archiveMapper;
     private final NurseWorkloadDailyMapper workloadMapper;
     private final OrderQueryService orderQueryService;
@@ -78,13 +78,13 @@ public class OpenShareService {
     private final Clock clock;
 
     public OpenShareService(
-            InpatientEncounterMapper encounterMapper,
-            WardMapper wardMapper,
-            BedMapper bedMapper,
+            InpatientEncounterRepository encounterRepository,
+            WardRepository wardRepository,
+            BedRepository bedRepository,
             RoomMapper roomMapper,
             RoomTypeMapper roomTypeMapper,
             CareLevelMapper careLevelMapper,
-            EmrRecordMapper recordMapper,
+            EmrRecordRepository emrRecordRepository,
             EmrArchiveMapper archiveMapper,
             NurseWorkloadDailyMapper workloadMapper,
             OrderQueryService orderQueryService,
@@ -93,13 +93,13 @@ public class OpenShareService {
             SqlSession sqlSession,
             Clock clock
     ) {
-        this.encounterMapper = encounterMapper;
-        this.wardMapper = wardMapper;
-        this.bedMapper = bedMapper;
+        this.encounterRepository = encounterRepository;
+        this.wardRepository = wardRepository;
+        this.bedRepository = bedRepository;
         this.roomMapper = roomMapper;
         this.roomTypeMapper = roomTypeMapper;
         this.careLevelMapper = careLevelMapper;
-        this.recordMapper = recordMapper;
+        this.emrRecordRepository = emrRecordRepository;
         this.archiveMapper = archiveMapper;
         this.workloadMapper = workloadMapper;
         this.orderQueryService = orderQueryService;
@@ -167,7 +167,7 @@ public class OpenShareService {
         OpenShareRules.assertScope(actor, OpenShareRules.SCOPE_BED_READ);
         long wardKey = OpenShareRules.parseId(wardId, "病区编号");
         flush();
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         if (!ACTIVE.equals(ward.getStatus())) {
             return List.of();
@@ -177,7 +177,7 @@ public class OpenShareService {
         if (careLevelKey != null) {
             requireActiveCareLevel(careLevelKey);
         }
-        List<BedEntity> beds = bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
+        List<BedEntity> beds = bedRepository.selectList(new LambdaQueryWrapper<BedEntity>()
                 .eq(BedEntity::getWardId, ward.getId())
                 .eq(BedEntity::getStatus, "AVAILABLE")
                 .eq(BedEntity::getLocked, 0)
@@ -276,7 +276,7 @@ public class OpenShareService {
         LocalDate day = OpenShareRules.dateOrToday(date, clock);
         String shift = OpenShareRules.optionalOneOf(shiftCode, OpenShareRules.SHIFTS, "班次");
         flush();
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         LambdaQueryWrapper<NurseWorkloadDailyEntity> query = new LambdaQueryWrapper<NurseWorkloadDailyEntity>()
                 .eq(NurseWorkloadDailyEntity::getWardId, wardKey)
@@ -321,7 +321,7 @@ public class OpenShareService {
     }
 
     private List<EmrRecord> visibleEmrRecords(long encounterId, String recordType, String status) {
-        List<EmrRecordEntity> records = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+        List<EmrRecordEntity> records = emrRecordRepository.selectList(EmrRecordOrdering.applyOrder(
                 new QueryWrapper<EmrRecordEntity>()
                         .eq("encounter_id", encounterId)
                         .eq("emr_category", INPATIENT)));
@@ -408,7 +408,7 @@ public class OpenShareService {
         if (value == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
-        InpatientEncounterEntity encounter = encounterMapper.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
+        InpatientEncounterEntity encounter = encounterRepository.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getInpatientNo, value)
                 .last("LIMIT 1"));
         if (encounter == null) {
@@ -418,7 +418,7 @@ public class OpenShareService {
     }
 
     private InpatientEncounterEntity requireEncounter(long encounterId) {
-        InpatientEncounterEntity encounter = encounterMapper.selectById(encounterId);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(encounterId);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
@@ -429,7 +429,7 @@ public class OpenShareService {
         if (encounter.getWardId() == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, encounter.getWardId());
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, encounter.getWardId());
         WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
     }
 

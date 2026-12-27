@@ -4,7 +4,7 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.joint.JointLiDrugAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.LiInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
+import com.carelink.inpatient.application.port.LiDrugPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubLiDrugPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

@@ -1,6 +1,6 @@
 package com.carelink.inpatient.application.emr;
 
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.emr.EmrModels.EmrConflict;
 import com.carelink.inpatient.application.emr.EmrModels.EmrEvidence;
 import com.carelink.inpatient.application.emr.EmrModels.EmrRecord;

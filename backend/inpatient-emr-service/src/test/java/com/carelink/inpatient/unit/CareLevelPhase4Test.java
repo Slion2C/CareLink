@@ -1,7 +1,7 @@
 package com.carelink.inpatient.unit;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubAiPort;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -100,14 +100,16 @@ class CareLevelPhase4Test {
                 """, wardId, "W-P4-" + tag, "Phase4病区" + tag);
         wardIds.add(wardId);
         long appId = IdWorker.getId();
+        // V17 在院唯一键：每例唯一患者，避免同测试多 fixture 未出院撞键。
+        long patientId = IdWorker.getId();
         jdbcTemplate.update("""
                 INSERT INTO inpatient_application
                     (id, apply_no, patient_id, source_type, applicant_doctor_id, applicant_department_id,
                      target_department_id, preliminary_diagnosis_name, admission_reason, status, severity,
                      created_at, updated_at, version)
-                VALUES (?, ?, 10001, 'INTERNAL', 2001, 1001, 1001, '2型糖尿病合并肺炎', '血糖控制不佳伴发热咳嗽',
+                VALUES (?, ?, ?, 'INTERNAL', 2001, 1001, 1001, '2型糖尿病合并肺炎', '血糖控制不佳伴发热咳嗽',
                         'ADMITTED', 'SERIOUS', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
-                """, appId, "P4" + tag);
+                """, appId, "P4" + tag, patientId);
         appIds.add(appId);
         long encounterId = IdWorker.getId();
         LocalDateTime admissionUtc = LocalDate.now(BUSINESS_ZONE).minusDays(6)
@@ -117,9 +119,9 @@ class CareLevelPhase4Test {
                     (id, inpatient_no, application_id, patient_id, admitting_department_id, ward_id,
                      care_level_id, admission_diagnosis_name, status, admission_time, severity,
                      insurance_type, created_at, updated_at, version)
-                VALUES (?, ?, ?, 10001, 1001, ?, ?, '2型糖尿病合并肺炎', 'IN_HOSPITAL', ?, 'SERIOUS',
+                VALUES (?, ?, ?, ?, 1001, ?, ?, '2型糖尿病合并肺炎', 'IN_HOSPITAL', ?, 'SERIOUS',
                         'EMPLOYEE_MI', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
-                """, encounterId, "IPP4" + tag, appId, wardId, careLevelId("LEVEL_3"), admissionUtc);
+                """, encounterId, "IPP4" + tag, appId, patientId, wardId, careLevelId("LEVEL_3"), admissionUtc);
         encounterIds.add(encounterId);
         String nurse = token("2011", RoleCode.NURSE, Set.of(Long.toString(wardId)));
         String headNurse = token("2010", RoleCode.HEAD_NURSE, Set.of(Long.toString(wardId)));

@@ -4,7 +4,7 @@ import com.carelink.inpatient.application.order.OrderModels.Order;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
-import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.carelink.inpatient.application.common.PageResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

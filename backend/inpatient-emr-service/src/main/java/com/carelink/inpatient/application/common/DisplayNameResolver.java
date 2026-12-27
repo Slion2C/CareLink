@@ -1,9 +1,9 @@
 package com.carelink.inpatient.application.common;
 
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientBatchItem;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.PatientPort.PatientBatchItem;
+import com.carelink.inpatient.application.port.StaffPort;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;

@@ -14,9 +14,9 @@ import com.carelink.inpatient.application.emr.EmrQueryService;
 import com.carelink.inpatient.application.nursing.NurseAssignmentRecommendService;
 import com.carelink.inpatient.application.nursing.NursingCommandService;
 import com.carelink.inpatient.application.nursing.NursingQueryService;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -76,7 +76,7 @@ class AssistantDegradedAnswerTest {
                 aiPort,
                 objectMapper,
                 mock(JdbcTemplate.class),
-                mock(WardMapper.class),
+                mock(WardRepository.class),
                 mock(AiToolCallMapper.class),
                 emrQueries,
                 mock(NursingQueryService.class),
@@ -87,7 +87,7 @@ class AssistantDegradedAnswerTest {
                 "3001", "attending_w1", Set.of(RoleCode.ATTENDING), Set.of("W01"), "D01", "JWT");
         SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(attendant));
         when(emrQueries.myPatients()).thenReturn(List.of(new EmrPatientBox(
-                "10005", "周过敏", LONG_ENCOUNTER_ID, "IP-20261224-1002", "W01", "502-01",
+                "10005", "周过敏", LONG_ENCOUNTER_ID, "IP-20261224-1002", "9001", "8001", "W01", "502-01",
                 "慢性阻塞性肺疾病急性加重", OffsetDateTime.parse("2026-12-22T01:00:00Z"),
                 "IN_HOSPITAL", "HAS_ALLERGY", 0, null, null, null, null)));
     }

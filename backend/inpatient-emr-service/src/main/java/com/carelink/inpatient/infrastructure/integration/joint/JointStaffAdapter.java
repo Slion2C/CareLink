@@ -1,6 +1,6 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 

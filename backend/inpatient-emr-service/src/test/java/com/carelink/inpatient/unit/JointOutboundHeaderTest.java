@@ -4,10 +4,10 @@ import com.carelink.inpatient.infrastructure.integration.joint.CommonInternalFei
 import com.carelink.inpatient.infrastructure.integration.joint.JointRequestInterceptor;
 import com.carelink.inpatient.infrastructure.integration.joint.LiInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.PayInternalFeignClient;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
-import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.LiDrugPort;
+import com.carelink.inpatient.application.port.LiExamPort;
+import com.carelink.inpatient.application.port.NotificationPort;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;

@@ -7,16 +7,17 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.carelink.inpatient.application.discharge.DischargeModels.CancelDischargeRequest;
 import com.carelink.inpatient.application.discharge.DischargeModels.CompleteDischargeRequest;
 import com.carelink.inpatient.application.discharge.DischargeModels.DischargeProcess;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.compensation.CompensationEnqueuer;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.emr.EmrRecordOrdering;
 import com.carelink.inpatient.application.discharge.DischargeModels.InitiateDischargeRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort.PayOrderStatusView;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort.RefundRequest;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort.RefundView;
-import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.BillingPort.PayOrderStatusView;
+import com.carelink.inpatient.application.port.BillingPort.RefundRequest;
+import com.carelink.inpatient.application.port.BillingPort.RefundView;
+import com.carelink.inpatient.application.port.IdempotencyKeys;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.OrderExecutionPlanEntity;
@@ -30,13 +31,13 @@ import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPlanMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.BedRepository;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientDischargeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -63,13 +64,13 @@ import java.util.Set;
 @Service
 public class DischargeService {
 
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final InpatientDischargeMapper dischargeMapper;
     private final InpatientChargeItemMapper chargeMapper;
     private final InpatientOrderMapper orderMapper;
-    private final EmrRecordMapper emrRecordMapper;
-    private final WardMapper wardMapper;
-    private final BedMapper bedMapper;
+    private final EmrRecordRepository emrRecordRepository;
+    private final WardRepository wardRepository;
+    private final BedRepository bedRepository;
     private final BedAssignmentMapper assignmentMapper;
     private final BillingPort billingPort;
     private final InsuranceSplitService insuranceSplit;
@@ -80,6 +81,22 @@ public class DischargeService {
     private final TransactionTemplate transactionTemplate;
     private final OrderExecutionPlanMapper planMapper;
     private final ExecutionTaskMapper taskMapper;
+    private CompensationEnqueuer compensationEnqueuer;
+    private com.carelink.inpatient.application.common.AuditRecorder auditRecorder =
+            com.carelink.inpatient.application.common.AuditRecorder.noop();
+
+    /** 补偿落单（可选注入：手动构造的单测可缺省，生产由 Spring 注入）。 */
+    @Autowired(required = false)
+    public void setCompensationEnqueuer(CompensationEnqueuer compensationEnqueuer) {
+        this.compensationEnqueuer = compensationEnqueuer;
+    }
+
+
+    /** 关键写操作审计（可选注入：手动构造的单测可缺省，生产由 Spring 注入；审计失败不阻断主流程）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditRecorder(com.carelink.inpatient.application.common.AuditRecorder auditRecorder) {
+        this.auditRecorder = auditRecorder;
+    }
 
     /** D-10 出院护理任务标题（plan_id 为空，靠标题识别取消/去重）。 */
     private static final List<String> DISCHARGE_TASK_TITLES = List.of(
@@ -87,13 +104,13 @@ public class DischargeService {
 
     @Autowired
     public DischargeService(
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             InpatientDischargeMapper dischargeMapper,
             InpatientChargeItemMapper chargeMapper,
             InpatientOrderMapper orderMapper,
-            EmrRecordMapper emrRecordMapper,
-            WardMapper wardMapper,
-            BedMapper bedMapper,
+            EmrRecordRepository emrRecordRepository,
+            WardRepository wardRepository,
+            BedRepository bedRepository,
             BedAssignmentMapper assignmentMapper,
             BillingPort billingPort,
             InsuranceSplitService insuranceSplit,
@@ -105,13 +122,13 @@ public class DischargeService {
             OrderExecutionPlanMapper planMapper,
             ExecutionTaskMapper taskMapper
     ) {
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.dischargeMapper = dischargeMapper;
         this.chargeMapper = chargeMapper;
         this.orderMapper = orderMapper;
-        this.emrRecordMapper = emrRecordMapper;
-        this.wardMapper = wardMapper;
-        this.bedMapper = bedMapper;
+        this.emrRecordRepository = emrRecordRepository;
+        this.wardRepository = wardRepository;
+        this.bedRepository = bedRepository;
         this.assignmentMapper = assignmentMapper;
         this.billingPort = billingPort;
         this.insuranceSplit = insuranceSplit;
@@ -126,13 +143,13 @@ public class DischargeService {
 
     /** 兼容既有单元测试直接构造（无计划/任务 mapper 时跳过停嘱计划取消与出院任务生成）。 */
     public DischargeService(
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             InpatientDischargeMapper dischargeMapper,
             InpatientChargeItemMapper chargeMapper,
             InpatientOrderMapper orderMapper,
-            EmrRecordMapper emrRecordMapper,
-            WardMapper wardMapper,
-            BedMapper bedMapper,
+            EmrRecordRepository emrRecordRepository,
+            WardRepository wardRepository,
+            BedRepository bedRepository,
             BedAssignmentMapper assignmentMapper,
             BillingPort billingPort,
             InsuranceSplitService insuranceSplit,
@@ -142,8 +159,8 @@ public class DischargeService {
             Clock clock,
             PlatformTransactionManager transactionManager
     ) {
-        this(encounterMapper, dischargeMapper, chargeMapper, orderMapper, emrRecordMapper,
-                wardMapper, bedMapper, assignmentMapper, billingPort, insuranceSplit,
+        this(encounterRepository, dischargeMapper, chargeMapper, orderMapper, emrRecordRepository,
+                wardRepository, bedRepository, assignmentMapper, billingPort, insuranceSplit,
                 idempotencyGuard, objectMapper, sqlSession, clock, transactionManager, null, null);
     }
 
@@ -155,8 +172,8 @@ public class DischargeService {
                 body.followUpOwner(), body.followUpPhone(), body.consentDocRef());
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
         assertWard(actor, encounter);
-        return idempotencyGuard.execute(actor.userId(), "discharge.initiate", idempotencyKey, json(body), () -> {
-            InpatientEncounterEntity current = encounterMapper.selectById(encounter.getId());
+        return idempotencyGuard.execute(actor.userId(), "discharge.initiate:" + encounter.getId(), idempotencyKey, json(body), () -> {
+            InpatientEncounterEntity current = encounterRepository.selectById(encounter.getId());
             if (current == null) {
                 throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
             }
@@ -197,12 +214,12 @@ public class DischargeService {
                 && !body.settlementNo().equals(discharge.getSettlementNo())) {
             throw new DomainExceptions.StateConflictException("结算批次与出院流程不一致");
         }
-        return idempotencyGuard.execute(actor.userId(), "discharge.complete", idempotencyKey, json(body), () -> {
+        return idempotencyGuard.execute(actor.userId(), "discharge.complete:" + discharge.getId(), idempotencyKey, json(body), () -> {
             InpatientDischargeEntity current = dischargeMapper.selectById(discharge.getId());
             if (current == null) {
                 throw new DomainExceptions.ResourceNotFoundException("出院流程不存在");
             }
-            InpatientEncounterEntity currentEncounter = encounterMapper.selectById(current.getEncounterId());
+            InpatientEncounterEntity currentEncounter = encounterRepository.selectById(current.getEncounterId());
             if (currentEncounter == null) {
                 throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
             }
@@ -277,7 +294,9 @@ public class DischargeService {
                         "不能完成出院：" + String.join("；", issues));
             }
             PayOrderStatusView checked = payment;
-            return transactionTemplate.execute(tx -> completeLocked(current.getId(), actor, checked));
+            DischargeProcess result = transactionTemplate.execute(tx -> completeLocked(current.getId(), actor, checked));
+            auditRecorder.record("DISCHARGE_COMPLETE", "DISCHARGE", current.getId());
+            return result;
         });
     }
 
@@ -290,7 +309,7 @@ public class DischargeService {
         InpatientDischargeEntity discharge = requireDischarge(dischargeId);
         InpatientEncounterEntity encounter = requireEncounter(text(discharge.getEncounterId()));
         assertWard(actor, encounter);
-        return idempotencyGuard.execute(actor.userId(), "discharge.cancel", idempotencyKey, json(body), () -> {
+        return idempotencyGuard.execute(actor.userId(), "discharge.cancel:" + discharge.getId(), idempotencyKey, json(body), () -> {
             InpatientDischargeEntity current = dischargeMapper.selectById(discharge.getId());
             if (current == null) {
                 throw new DomainExceptions.ResourceNotFoundException("出院流程不存在");
@@ -309,7 +328,7 @@ public class DischargeService {
 
     private DischargeProcess initiateLocked(long encounterId, AuthenticatedActor actor, InitiateDischargeRequest body) {
         sqlSession.clearCache();
-        InpatientEncounterEntity preview = encounterMapper.selectById(encounterId);
+        InpatientEncounterEntity preview = encounterRepository.selectById(encounterId);
         if (preview != null && preview.getWardId() != null) {
             lockWard(preview.getWardId());
         }
@@ -510,7 +529,7 @@ public class DischargeService {
                 }
             }
         }
-        InpatientEncounterEntity encounter = encounterMapper.selectById(encounterId);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(encounterId);
         if (encounter != null && DischargeRules.PENDING_DISCHARGE.equals(encounter.getStatus())) {
             encounter.setStatus(DischargeRules.IN_HOSPITAL);
             encounter.setUpdatedBy(actorId);
@@ -528,7 +547,7 @@ public class DischargeService {
         if (located == null) {
             throw new DomainExceptions.ResourceNotFoundException("出院流程不存在");
         }
-        InpatientEncounterEntity preview = encounterMapper.selectById(located.getEncounterId());
+        InpatientEncounterEntity preview = encounterRepository.selectById(located.getEncounterId());
         Long previewBedId = preview == null ? null : preview.getBedId();
         if (preview != null && preview.getWardId() != null) {
             lockWard(preview.getWardId());
@@ -560,8 +579,8 @@ public class DischargeService {
         }
         if (encounter.getBedId() != null) {
             lockBed(encounter.getBedId());
-            BedEntity bed = bedMapper.selectById(encounter.getBedId());
-            int updated = bedMapper.update(null, new LambdaUpdateWrapper<BedEntity>()
+            BedEntity bed = bedRepository.selectById(encounter.getBedId());
+            int updated = bedRepository.update(null, new LambdaUpdateWrapper<BedEntity>()
                     .eq(BedEntity::getId, bed.getId())
                     .eq(BedEntity::getVersion, bed.getVersion())
                     .set(BedEntity::getStatus, "CLEANING")
@@ -702,7 +721,7 @@ public class DischargeService {
         if (peek == null) {
             throw new DomainExceptions.ResourceNotFoundException("出院流程不存在");
         }
-        InpatientEncounterEntity preview = encounterMapper.selectById(peek.getEncounterId());
+        InpatientEncounterEntity preview = encounterRepository.selectById(peek.getEncounterId());
         if (preview != null && preview.getWardId() != null) {
             lockWard(preview.getWardId());
         }
@@ -744,7 +763,7 @@ public class DischargeService {
         if (peek == null) {
             throw new DomainExceptions.ResourceNotFoundException("出院流程不存在");
         }
-        InpatientEncounterEntity preview = encounterMapper.selectById(peek.getEncounterId());
+        InpatientEncounterEntity preview = encounterRepository.selectById(peek.getEncounterId());
         if (preview != null && preview.getWardId() != null) {
             lockWard(preview.getWardId());
         }
@@ -763,6 +782,51 @@ public class DischargeService {
         }
         discharge.setUpdatedBy(actorId);
         touch(discharge);
+        // 退款补偿与 REFUND_PENDING 标记同事务落单：退款调用失败/进程崩溃后
+        // 由补偿扫描以同幂等键重试，不再靠人工重走撤销。
+        if (compensationEnqueuer != null) {
+            compensationEnqueuer.enqueueRefundDischarge(dischargeId, actorId, body.reason().trim());
+        }
+    }
+
+    /**
+     * 退款补偿恢复（补偿扫描调用）：费用已 REFUND_PENDING 的出院撤销，
+     * 以原幂等键重试退款并收尾；已取消视为完成。返回是否已收尾。
+     */
+    public boolean recoverRefund(long dischargeId, long actorId, String reason) {
+        InpatientDischargeEntity current = dischargeMapper.selectById(dischargeId);
+        if (current == null || DischargeRules.CANCELLED.equals(current.getStatus())) {
+            return true;
+        }
+        if (current.getPayOrderNo() == null || current.getPayOrderNo().isBlank()) {
+            return false;
+        }
+        AuthenticatedActor system = new AuthenticatedActor(
+                Long.toString(actorId), "system-compensation",
+                Set.of(RoleCode.ADMIN), Set.of(), null, "SYSTEM");
+        PayOrderStatusView payment = callBilling(() -> billingPort.queryPayOrder(current.getPayOrderNo()));
+        if (payment == null || payment.status() == null) {
+            throw new DomainExceptions.ExternalServiceException("公共缴费服务不可用");
+        }
+        if (!"PAID".equals(payment.status()) && !"REFUNDED".equals(payment.status())) {
+            throw new DomainExceptions.StateConflictException("缴费单状态不允许撤销出院");
+        }
+        BigDecimal expected = current.getSettlementAmount() == null
+                ? BigDecimal.ZERO.setScale(2) : DischargeRules.money(current.getSettlementAmount());
+        String safeReason = reason == null || reason.isBlank() ? "撤销出院退款" : reason.trim();
+        RefundView refund = callBilling(() -> billingPort.refundPayOrder(new RefundRequest(
+                current.getPayOrderNo(),
+                BillingPort.BIZ_TYPE_INPATIENT_SETTLEMENT,
+                current.getSettlementNo(),
+                BillingPort.REFUND_REASON_INPATIENT_CANCEL,
+                safeReason
+        ), IdempotencyKeys.fit("refund:" + current.getPayOrderNo())));
+        if (refund == null || !"SUCCESS".equals(refund.status()) || refund.refundAmount() == null
+                || refund.refundAmount().compareTo(expected) != 0) {
+            throw new DomainExceptions.ExternalServiceException("退款结果未确认");
+        }
+        transactionTemplate.execute(status -> finalizeRefundLocked(dischargeId, system, safeReason));
+        return true;
     }
 
     private DischargeProcess finalizeRefundLocked(long dischargeId, AuthenticatedActor actor, String reason) {
@@ -771,7 +835,7 @@ public class DischargeService {
         if (peek == null) {
             throw new DomainExceptions.ResourceNotFoundException("出院流程不存在");
         }
-        InpatientEncounterEntity preview = encounterMapper.selectById(peek.getEncounterId());
+        InpatientEncounterEntity preview = encounterRepository.selectById(peek.getEncounterId());
         if (preview != null && preview.getWardId() != null) {
             lockWard(preview.getWardId());
         }
@@ -849,7 +913,7 @@ public class DischargeService {
      * 出院小结门禁缺项：未签字与尚未创建分别提示；已签名/归档返回 null。
      */
     private String summaryGateIssue(long encounterId) {
-        List<EmrRecordEntity> rows = emrRecordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+        List<EmrRecordEntity> rows = emrRecordRepository.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getEncounterId, encounterId)
                 .eq(EmrRecordEntity::getRecordType, "DISCHARGE"));
         String unsignedStatus = null;
@@ -879,7 +943,7 @@ public class DischargeService {
     }
 
     private EmrRecordEntity latestDischargeSummary(long encounterId) {
-        List<EmrRecordEntity> rows = emrRecordMapper.selectList(EmrRecordOrdering.applyOrder(
+        List<EmrRecordEntity> rows = emrRecordRepository.selectList(EmrRecordOrdering.applyOrder(
                         new QueryWrapper<EmrRecordEntity>()
                                 .eq("encounter_id", encounterId)
                                 .eq("record_type", "DISCHARGE")
@@ -889,7 +953,7 @@ public class DischargeService {
     }
 
     private InpatientEncounterEntity requireEncounter(String encounterId) {
-        InpatientEncounterEntity encounter = encounterMapper.selectById(parse(encounterId, "住院编号"));
+        InpatientEncounterEntity encounter = encounterRepository.selectById(parse(encounterId, "住院编号"));
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
@@ -905,7 +969,7 @@ public class DischargeService {
     }
 
     private InpatientEncounterEntity lockEncounter(long encounterId) {
-        InpatientEncounterEntity encounter = encounterMapper.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
+        InpatientEncounterEntity encounter = encounterRepository.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getId, encounterId)
                 .last("FOR UPDATE"));
         if (encounter == null) {
@@ -931,7 +995,7 @@ public class DischargeService {
     }
 
     private void lockWard(long wardId) {
-        wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
+        wardRepository.selectOne(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getId, wardId)
                 .last("FOR UPDATE"));
     }
@@ -947,7 +1011,7 @@ public class DischargeService {
     }
 
     private BedEntity lockBed(long bedId) {
-        BedEntity bed = bedMapper.selectOne(new LambdaQueryWrapper<BedEntity>()
+        BedEntity bed = bedRepository.selectOne(new LambdaQueryWrapper<BedEntity>()
                 .eq(BedEntity::getId, bedId)
                 .last("FOR UPDATE"));
         if (bed == null) {
@@ -957,7 +1021,7 @@ public class DischargeService {
     }
 
     private void assertWard(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
-        WardEntity ward = encounter.getWardId() == null ? null : wardMapper.selectById(encounter.getWardId());
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
         String wardCode = ward == null ? null : ward.getWardCode();
         String wardId = encounter.getWardId() == null ? null : Long.toString(encounter.getWardId());
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
@@ -982,13 +1046,13 @@ public class DischargeService {
     }
 
     private void touch(InpatientEncounterEntity row) {
-        if (encounterMapper.updateById(row) != 1) {
+        if (encounterRepository.updateById(row) != 1) {
             throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录版本已变化");
         }
     }
 
     private void touch(BedEntity row) {
-        if (bedMapper.updateById(row) != 1) {
+        if (bedRepository.updateById(row) != 1) {
             throw DomainExceptions.ConcurrencyConflictException.versionConflict("床位版本已变化");
         }
     }

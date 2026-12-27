@@ -1,7 +1,7 @@
 package com.carelink.inpatient.application.allergy;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AllergyProfileEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.PatientAllergyEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AllergyProfileMapper;
@@ -35,6 +35,16 @@ public class LocalAllergyLookup {
             return null;
         }
         return new PatientPort.AllergyProfile(profile.getAllergyStatus(), itemsOf(pid));
+    }
+
+    /**
+     * 事务内过敏复检（事务内 Feign 清零）：本地有档案以本地最新事实为准
+     * （含事务外预检后新登记的过敏），无本地档案回退事务外远程预检结论，
+     * 保持 D-06「以复检结论为准」语义且不在事务内调远程 Port。
+     */
+    public PatientPort.AllergyProfile recheck(String patientId, PatientPort.AllergyProfile prechecked) {
+        PatientPort.AllergyProfile local = lookup(patientId);
+        return local != null ? local : prechecked;
     }
 
     public List<PatientPort.AllergyItem> itemsOf(long patientId) {

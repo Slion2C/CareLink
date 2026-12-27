@@ -1,7 +1,7 @@
 package com.carelink.inpatient.unit;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.integration.stub.LocalAiProperties;
 import com.carelink.inpatient.infrastructure.integration.stub.LocalOpenAiCompatibleAiPort;
 import com.fasterxml.jackson.databind.JsonNode;

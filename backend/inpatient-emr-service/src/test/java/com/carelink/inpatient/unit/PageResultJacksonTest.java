@@ -1,7 +1,7 @@
 package com.carelink.inpatient.unit;
 
 import com.carelink.inpatient.infrastructure.config.JacksonConfig;
-import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.carelink.inpatient.application.common.PageResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;

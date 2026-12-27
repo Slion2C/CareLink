@@ -1,6 +1,6 @@
 package com.carelink.inpatient.application.order;
 
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.order.OrderFrequencyPlanner.Slot;
 import com.carelink.inpatient.application.order.OrderModels.Order;
 import com.carelink.inpatient.application.order.OrderModels.OrderExecutionPlan;

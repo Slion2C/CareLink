@@ -14,9 +14,10 @@ import com.carelink.inpatient.application.emr.EmrModels.EmrTimelineItem;
 import com.carelink.inpatient.application.emr.EmrModels.EmrVersion;
 import com.carelink.inpatient.application.emr.EmrModels.PatientEmrTimeline;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrEvidenceEntity;
@@ -26,18 +27,21 @@ import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncount
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrConflictMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrEvidenceMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
+import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.BedRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
-import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.carelink.inpatient.application.common.PageResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.session.SqlSession;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -54,42 +58,67 @@ import java.util.Set;
 @Service
 public class EmrQueryService {
 
-    private final EmrRecordMapper recordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrRecordVersionMapper versionMapper;
     private final EmrEvidenceMapper evidenceMapper;
     private final EmrConflictMapper conflictMapper;
     private final EmrArchiveMapper archiveMapper;
-    private final InpatientEncounterMapper encounterMapper;
-    private final WardMapper wardMapper;
+    private final InpatientEncounterRepository encounterRepository;
+    private final WardRepository wardRepository;
+    private final BedRepository bedRepository;
     private final PatientPort patientPort;
     private final StaffPort staffPort;
+    private final OutpatientPort outpatientPort;
     private final ObjectMapper objectMapper;
     private final SqlSession sqlSession;
 
+    @Autowired
     public EmrQueryService(
-            EmrRecordMapper recordMapper,
+            EmrRecordRepository emrRecordRepository,
             EmrRecordVersionMapper versionMapper,
             EmrEvidenceMapper evidenceMapper,
             EmrConflictMapper conflictMapper,
             EmrArchiveMapper archiveMapper,
-            InpatientEncounterMapper encounterMapper,
-            WardMapper wardMapper,
+            InpatientEncounterRepository encounterRepository,
+            WardRepository wardRepository,
+            BedRepository bedRepository,
+            PatientPort patientPort,
+            StaffPort staffPort,
+            OutpatientPort outpatientPort,
+            ObjectMapper objectMapper,
+            SqlSession sqlSession
+    ) {
+        this.emrRecordRepository = emrRecordRepository;
+        this.versionMapper = versionMapper;
+        this.evidenceMapper = evidenceMapper;
+        this.conflictMapper = conflictMapper;
+        this.archiveMapper = archiveMapper;
+        this.encounterRepository = encounterRepository;
+        this.wardRepository = wardRepository;
+        this.bedRepository = bedRepository;
+        this.patientPort = patientPort;
+        this.staffPort = staffPort;
+        this.outpatientPort = outpatientPort;
+        this.objectMapper = objectMapper;
+        this.sqlSession = sqlSession;
+    }
+
+    /** 兼容既有直接构造：无门诊端口时门诊病历只按作者/科室判范围。 */
+    public EmrQueryService(
+            EmrRecordRepository emrRecordRepository,
+            EmrRecordVersionMapper versionMapper,
+            EmrEvidenceMapper evidenceMapper,
+            EmrConflictMapper conflictMapper,
+            EmrArchiveMapper archiveMapper,
+            InpatientEncounterRepository encounterRepository,
+            WardRepository wardRepository,
             PatientPort patientPort,
             StaffPort staffPort,
             ObjectMapper objectMapper,
             SqlSession sqlSession
     ) {
-        this.recordMapper = recordMapper;
-        this.versionMapper = versionMapper;
-        this.evidenceMapper = evidenceMapper;
-        this.conflictMapper = conflictMapper;
-        this.archiveMapper = archiveMapper;
-        this.encounterMapper = encounterMapper;
-        this.wardMapper = wardMapper;
-        this.patientPort = patientPort;
-        this.staffPort = staffPort;
-        this.objectMapper = objectMapper;
-        this.sqlSession = sqlSession;
+        this(emrRecordRepository, versionMapper, evidenceMapper, conflictMapper, archiveMapper,
+                encounterRepository, wardRepository, null, patientPort, staffPort, null, objectMapper, sqlSession);
     }
 
     public PageResult<EmrRecord> listInpatient(
@@ -110,10 +139,11 @@ public class EmrQueryService {
             throw new DomainExceptions.ValidationException("开始日期不能晚于结束日期");
         }
         flush();
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
+        assertEncounterRead(actor, encounter);
         QueryWrapper<EmrRecordEntity> query = new QueryWrapper<EmrRecordEntity>()
                 .eq("encounter_id", id)
                 .eq("emr_category", EmrRules.INPATIENT);
@@ -128,6 +158,7 @@ public class EmrQueryService {
         int safePage = EmrRules.page(page);
         int safeSize = EmrRules.size(size);
         flush();
+        assertOutpatientListRead(actor, id);
         QueryWrapper<EmrRecordEntity> query = new QueryWrapper<EmrRecordEntity>()
                 .eq("registration_id", id)
                 .eq("emr_category", EmrRules.OUTPATIENT);
@@ -160,8 +191,8 @@ public class EmrQueryService {
         }
         query.orderByDesc(InpatientEncounterEntity::getAdmissionTime)
                 .orderByDesc(InpatientEncounterEntity::getId);
-        List<InpatientEncounterEntity> encounters = encounterMapper.selectList(query);
-        List<EmrPatientBox> boxes = new ArrayList<>();
+        List<InpatientEncounterEntity> encounters = encounterRepository.selectList(query);
+        List<InpatientEncounterEntity> visible = new ArrayList<>();
         Set<Long> seenPatients = new LinkedHashSet<>();
         Map<Long, Boolean> wardAccessCache = new HashMap<>();
         for (InpatientEncounterEntity encounter : encounters) {
@@ -172,7 +203,21 @@ public class EmrQueryService {
             if (patientId == null || !seenPatients.add(patientId)) {
                 continue;
             }
-            boxes.add(toPatientBox(encounter));
+            visible.add(encounter);
+        }
+        // 批量查名（COM-04）+ 批量病历计数/最新一篇，避免逐患者 Feign 与逐患者两条 SQL。
+        Map<Long, String> patientNames = batchPatientNames(visible);
+        Map<Long, PatientRecordSummary> recordSummaries = recordSummaries(visible);
+        // 病区名/床号批量解析供展示，助手与前端不再直显 wardId/bedId 雪花编号。
+        Map<Long, String> wardNames = batchWardNames(visible);
+        Map<Long, String> bedNos = batchBedNos(visible);
+        List<EmrPatientBox> boxes = new ArrayList<>();
+        for (InpatientEncounterEntity encounter : visible) {
+            boxes.add(toPatientBox(encounter,
+                    patientNames.get(encounter.getPatientId()),
+                    recordSummaries.get(encounter.getPatientId()),
+                    wardNames.get(encounter.getWardId()),
+                    bedNos.get(encounter.getBedId())));
         }
         return List.copyOf(boxes);
     }
@@ -188,7 +233,7 @@ public class EmrQueryService {
                 throw new DomainExceptions.AccessDeniedForResourceException("无权查看该患者病历时间轴");
             }
         } else if (!actor.hasRole(RoleCode.ADMIN) && !actor.hasRole(RoleCode.QC_OFFICER)) {
-            List<InpatientEncounterEntity> relatedEncounters = encounterMapper.selectList(
+            List<InpatientEncounterEntity> relatedEncounters = encounterRepository.selectList(
                     new LambdaQueryWrapper<InpatientEncounterEntity>()
                             .eq(InpatientEncounterEntity::getPatientId, pid));
             boolean accessible = relatedEncounters.stream()
@@ -198,24 +243,27 @@ public class EmrQueryService {
             }
         }
 
-        List<InpatientEncounterEntity> encounters = encounterMapper.selectList(
+        List<InpatientEncounterEntity> encounters = encounterRepository.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getPatientId, pid)
                         .orderByDesc(InpatientEncounterEntity::getAdmissionTime)
                         .orderByDesc(InpatientEncounterEntity::getId));
-        List<EmrRecordEntity> records = new ArrayList<>(recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+        List<EmrRecordEntity> records = new ArrayList<>(emrRecordRepository.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getPatientId, pid)
                 .ne(EmrRecordEntity::getStatus, EmrRules.VOID)));
         // 病历书从左到右最新→最旧，与所有病历列表共用 EmrRecordOrdering。
         EmrRecordOrdering.sort(records);
         Map<Long, List<EmrConflictEntity>> unresolvedByRecord = unresolvedConflictsByRecord(records);
+        // 病历书时间轴批量取最新版本与质控提醒，避免逐病历查版本/归档的 N+1。
+        Map<Long, EmrVersion> latestByRecord = latestVersions(records);
+        Set<Long> noticeRecordIds = noticeRecordIds(records);
         List<EmrTimelineItem> items = new ArrayList<>();
         for (EmrRecordEntity record : records) {
-            EmrVersion version = latestVersion(record);
+            EmrVersion version = latestByRecord.get(record.getId());
             List<EmrSection> sections = version == null ? List.of() : version.sections();
             List<EmrConflictEntity> conflicts = unresolvedByRecord.getOrDefault(record.getId(), List.of());
             items.add(new EmrTimelineItem(
-                    EmrViews.record(record, notice(record)),
+                    EmrViews.record(record, noticeRecordIds.contains(record.getId())),
                     version == null ? 0 : version.versionNo(),
                     sections,
                     conflicts.size(),
@@ -303,7 +351,135 @@ public class EmrQueryService {
         return EmrRecordOrdering.clinicalOrderWeight(recordType);
     }
 
-    private EmrPatientBox toPatientBox(InpatientEncounterEntity encounter) {
+    private record PatientRecordSummary(int count, EmrRecordEntity latest) {
+    }
+
+    /**
+     * 批量查名：优先 COM-04 batchGetBasic 一次取全部患者姓名；整批失败（如个别患者
+     * 越权整批拒绝）时逐个按各自访问上下文重试，能解析的照常返回，与 DisplayNameResolver
+     * 同口径，避免一人失败拖垮整页姓名。正常路径只有一次 Feign。
+     */
+    private Map<Long, String> batchPatientNames(List<InpatientEncounterEntity> encounters) {
+        Map<Long, String> names = new HashMap<>();
+        if (encounters.isEmpty()) {
+            return names;
+        }
+        List<PatientPort.PatientBatchItem> items = encounters.stream()
+                .map(encounter -> new PatientPort.PatientBatchItem(
+                        EmrRules.text(encounter.getPatientId()), null,
+                        EmrRules.text(encounter.getId()), null))
+                .toList();
+        try {
+            List<PatientPort.PatientBasic> basics = patientPort.batchGetBasic(
+                    PatientAccessContext.PURPOSE_INPATIENT_RECORD, items);
+            if (basics != null) {
+                for (PatientPort.PatientBasic basic : basics) {
+                    if (basic != null && basic.patientId() != null) {
+                        try {
+                            names.put(Long.valueOf(basic.patientId().trim()), basic.patientName());
+                        } catch (NumberFormatException ignored) {
+                            // 非数字患者编号不入表，盒子姓名留空兜底。
+                        }
+                    }
+                }
+            }
+            if (!names.isEmpty()) {
+                return names;
+            }
+        } catch (RuntimeException ignored) {
+            // 落到逐个查询。
+        }
+        for (InpatientEncounterEntity encounter : encounters) {
+            if (names.containsKey(encounter.getPatientId())) {
+                continue;
+            }
+            try {
+                PatientPort.PatientBasic basic = patientPort.getPatientBasic(
+                        EmrRules.text(encounter.getPatientId()),
+                        new PatientAccessContext(
+                                PatientAccessContext.PURPOSE_INPATIENT_RECORD,
+                                null, EmrRules.text(encounter.getId()), null));
+                names.put(encounter.getPatientId(), basic == null ? null : basic.patientName());
+            } catch (RuntimeException ignored) {
+                names.put(encounter.getPatientId(), null);
+            }
+        }
+        return names;
+    }
+
+    /** 一次查询全部可见患者的非作废病历（仅盒子所需列），内存分组计数并取最新一篇。 */
+    private Map<Long, PatientRecordSummary> recordSummaries(List<InpatientEncounterEntity> encounters) {
+        Map<Long, PatientRecordSummary> summaries = new HashMap<>();
+        if (encounters.isEmpty()) {
+            return summaries;
+        }
+        List<Long> patientIds = encounters.stream()
+                .map(InpatientEncounterEntity::getPatientId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (patientIds.isEmpty()) {
+            return summaries;
+        }
+        List<EmrRecordEntity> records = emrRecordRepository.selectList(new QueryWrapper<EmrRecordEntity>()
+                .select("id", "patient_id", "record_type", "record_date", "record_seq",
+                        "title", "status", "emr_category", "created_at")
+                .in("patient_id", patientIds)
+                .ne("status", EmrRules.VOID));
+        Map<Long, List<EmrRecordEntity>> byPatient = new HashMap<>();
+        if (records != null) {
+            for (EmrRecordEntity record : records) {
+                if (record.getPatientId() != null) {
+                    byPatient.computeIfAbsent(record.getPatientId(), key -> new ArrayList<>()).add(record);
+                }
+            }
+        }
+        for (Map.Entry<Long, List<EmrRecordEntity>> entry : byPatient.entrySet()) {
+            List<EmrRecordEntity> rows = entry.getValue();
+            // 患者盒子「最新病历」与病历书首篇一致：同日出院小结优先于补记的入院记录。
+            EmrRecordOrdering.sort(rows);
+            summaries.put(entry.getKey(),
+                    new PatientRecordSummary(rows.size(), rows.isEmpty() ? null : rows.get(0)));
+        }
+        return summaries;
+    }
+
+    private Map<Long, String> batchWardNames(List<InpatientEncounterEntity> encounters) {
+        List<Long> wardIds = encounters.stream().map(InpatientEncounterEntity::getWardId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> names = new HashMap<>();
+        if (!wardIds.isEmpty()) {
+            for (WardEntity ward : wardRepository.selectBatchIds(wardIds)) {
+                if (ward.getId() != null && ward.getWardName() != null) {
+                    names.put(ward.getId(), ward.getWardCode() == null
+                            ? ward.getWardName() : ward.getWardCode() + " " + ward.getWardName());
+                }
+            }
+        }
+        return names;
+    }
+
+    private Map<Long, String> batchBedNos(List<InpatientEncounterEntity> encounters) {
+        List<Long> bedIds = encounters.stream().map(InpatientEncounterEntity::getBedId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> bedNos = new HashMap<>();
+        if (bedRepository != null && !bedIds.isEmpty()) {
+            for (BedEntity bed : bedRepository.selectBatchIds(bedIds)) {
+                if (bed.getId() != null && bed.getBedNo() != null) {
+                    bedNos.put(bed.getId(), bed.getBedNo() + " 床");
+                }
+            }
+        }
+        return bedNos;
+    }
+
+    private EmrPatientBox toPatientBox(
+            InpatientEncounterEntity encounter,
+            String patientName,
+            PatientRecordSummary summary,
+            String wardName,
+            String bedNo
+    ) {
         String patientId = EmrRules.text(encounter.getPatientId());
         String encounterId = EmrRules.text(encounter.getId());
         PatientAccessContext access = new PatientAccessContext(
@@ -311,13 +487,7 @@ public class EmrQueryService {
                 null,
                 encounterId,
                 null);
-        String patientName = null;
-        try {
-            PatientPort.PatientBasic basic = patientPort.getPatientBasic(patientId, access);
-            patientName = basic == null ? null : basic.patientName();
-        } catch (RuntimeException ignored) {
-            patientName = null;
-        }
+        // 过敏状态无批量接口（PatientPort 只有单查，且 UNKNOWN/失败语义须逐人保留），仍逐人查。
         String allergyStatus = null;
         try {
             PatientPort.AllergyProfile profile = patientPort.getAllergies(patientId, access);
@@ -325,16 +495,7 @@ public class EmrQueryService {
         } catch (RuntimeException ignored) {
             allergyStatus = null;
         }
-        Long count = recordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getPatientId, encounter.getPatientId())
-                .ne(EmrRecordEntity::getStatus, EmrRules.VOID));
-        int recordCount = count == null ? 0 : (int) count.longValue();
-        // 患者盒子「最新病历」与病历书首篇一致：同日出院小结优先于补记的入院记录。
-        EmrRecordEntity latest = recordMapper.selectOne(EmrRecordOrdering.applyOrder(
-                        new QueryWrapper<EmrRecordEntity>()
-                                .eq("patient_id", encounter.getPatientId())
-                                .ne("status", EmrRules.VOID))
-                .last("LIMIT 1"));
+        EmrRecordEntity latest = summary == null ? null : summary.latest();
         return new EmrPatientBox(
                 patientId,
                 patientName,
@@ -342,33 +503,94 @@ public class EmrQueryService {
                 encounter.getInpatientNo(),
                 EmrRules.text(encounter.getWardId()),
                 EmrRules.text(encounter.getBedId()),
+                wardName,
+                bedNo,
                 encounter.getAdmissionDiagnosisName(),
                 encounter.getAdmissionTime() == null
                         ? null : encounter.getAdmissionTime().atOffset(ZoneOffset.UTC),
                 encounter.getStatus(),
                 allergyStatus,
-                recordCount,
+                summary == null ? 0 : summary.count(),
                 latest == null ? null : latest.getRecordDate(),
                 latest == null ? null : latest.getTitle(),
                 latest == null ? null : latest.getStatus(),
                 latest == null ? null : latest.getEmrCategory());
     }
 
-    private EmrVersion latestVersion(EmrRecordEntity record) {
-        EmrRecordVersionEntity entity = null;
-        if (record.getCurrentVersionId() != null) {
-            entity = versionMapper.selectById(record.getCurrentVersionId());
-            if (entity != null && !Objects.equals(entity.getRecordId(), record.getId())) {
-                entity = null;
+    /** 批量取每份病历的最新版本：先按 currentVersionId 批量查，缺失/不一致者再按 recordId 批量补查最高版本号。 */
+    private Map<Long, EmrVersion> latestVersions(List<EmrRecordEntity> records) {
+        Map<Long, EmrVersion> result = new HashMap<>();
+        if (records.isEmpty()) {
+            return result;
+        }
+        List<Long> currentVersionIds = records.stream()
+                .map(EmrRecordEntity::getCurrentVersionId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, EmrRecordVersionEntity> versionById = new HashMap<>();
+        if (!currentVersionIds.isEmpty()) {
+            for (EmrRecordVersionEntity version : versionMapper.selectBatchIds(currentVersionIds)) {
+                if (version.getId() != null) {
+                    versionById.put(version.getId(), version);
+                }
             }
         }
-        if (entity == null) {
-            entity = versionMapper.selectOne(new LambdaQueryWrapper<EmrRecordVersionEntity>()
-                    .eq(EmrRecordVersionEntity::getRecordId, record.getId())
-                    .orderByDesc(EmrRecordVersionEntity::getVersionNo)
-                    .last("LIMIT 1"));
+        List<Long> missingRecordIds = new ArrayList<>();
+        for (EmrRecordEntity record : records) {
+            EmrRecordVersionEntity entity = record.getCurrentVersionId() == null
+                    ? null : versionById.get(record.getCurrentVersionId());
+            if (entity != null && Objects.equals(entity.getRecordId(), record.getId())) {
+                result.put(record.getId(), EmrViews.version(objectMapper, entity));
+            } else if (record.getId() != null) {
+                missingRecordIds.add(record.getId());
+            }
         }
-        return entity == null ? null : EmrViews.version(objectMapper, entity);
+        if (!missingRecordIds.isEmpty()) {
+            List<EmrRecordVersionEntity> versions = versionMapper.selectList(
+                    new LambdaQueryWrapper<EmrRecordVersionEntity>()
+                            .in(EmrRecordVersionEntity::getRecordId, missingRecordIds)
+                            .orderByDesc(EmrRecordVersionEntity::getVersionNo)
+                            .orderByDesc(EmrRecordVersionEntity::getId));
+            if (versions != null) {
+                for (EmrRecordVersionEntity version : versions) {
+                    if (version.getRecordId() != null && !result.containsKey(version.getRecordId())) {
+                        result.put(version.getRecordId(), EmrViews.version(objectMapper, version));
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    /** 批量判定质控退回提醒：reviewStage=RETURNED_QC 或存在 qcRevisionNotice 归档。 */
+    private Set<Long> noticeRecordIds(List<EmrRecordEntity> records) {
+        Set<Long> result = new LinkedHashSet<>();
+        List<Long> recordIds = new ArrayList<>();
+        for (EmrRecordEntity record : records) {
+            if (record.getId() == null) {
+                continue;
+            }
+            recordIds.add(record.getId());
+            if (EmrRules.RETURNED_QC.equals(record.getReviewStage())) {
+                result.add(record.getId());
+            }
+        }
+        if (!recordIds.isEmpty()) {
+            List<EmrArchiveEntity> archives = archiveMapper.selectList(
+                    new LambdaQueryWrapper<EmrArchiveEntity>()
+                            .select(EmrArchiveEntity::getRecordId)
+                            .in(EmrArchiveEntity::getRecordId, recordIds)
+                            .eq(EmrArchiveEntity::getQcRevisionNotice, 1));
+            if (archives != null) {
+                for (EmrArchiveEntity archive : archives) {
+                    if (archive.getRecordId() != null) {
+                        result.add(archive.getRecordId());
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     private String resolvePatientName(
@@ -414,7 +636,7 @@ public class EmrQueryService {
     }
 
     private boolean doctorHasPatientRelationship(AuthenticatedActor actor, long patientId, long doctorId) {
-        Long encounterCount = encounterMapper.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
+        Long encounterCount = encounterRepository.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getPatientId, patientId)
                 .and(wrapper -> wrapper
                         .eq(InpatientEncounterEntity::getAttendingDoctorId, doctorId)
@@ -426,7 +648,7 @@ public class EmrQueryService {
         // 与盒子同口径：本科室在院患者可看时间轴；已出院的本科室患者不因科室放行。
         Set<Long> departmentIds = EmrPatientScope.departmentIds(actor, doctorId, staffPort);
         if (!departmentIds.isEmpty()) {
-            Long departmentCount = encounterMapper.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
+            Long departmentCount = encounterRepository.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
                     .eq(InpatientEncounterEntity::getPatientId, patientId)
                     .in(InpatientEncounterEntity::getStatus, List.of("IN_HOSPITAL", "PENDING_DISCHARGE"))
                     .in(InpatientEncounterEntity::getAdmittingDepartmentId, departmentIds));
@@ -434,7 +656,7 @@ public class EmrQueryService {
                 return true;
             }
         }
-        Long recordCount = recordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
+        Long recordCount = emrRecordRepository.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getPatientId, patientId)
                 .and(wrapper -> wrapper
                         .eq(EmrRecordEntity::getAuthorDoctorId, doctorId)
@@ -484,7 +706,7 @@ public class EmrQueryService {
             if (actor.canAccessWard(Long.toString(id))) {
                 return true;
             }
-            WardEntity ward = wardMapper.selectById(id);
+            WardEntity ward = wardRepository.selectById(id);
             return ward != null && actor.canAccessWard(ward.getWardCode());
         });
     }
@@ -493,7 +715,7 @@ public class EmrQueryService {
         AuthenticatedActor actor = ActorContext.requireStaff();
         flush();
         EmrRecordEntity record = requireRecord(EmrRules.parseId(recordId, "病历编号"));
-        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
+        assertRecordRead(actor, record);
         return EmrViews.record(record, notice(record));
     }
 
@@ -502,7 +724,7 @@ public class EmrQueryService {
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
         EmrRecordEntity record = requireRecord(id);
-        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
+        assertRecordRead(actor, record);
         return versionMapper.selectList(new LambdaQueryWrapper<EmrRecordVersionEntity>()
                         .eq(EmrRecordVersionEntity::getRecordId, id)
                         .orderByAsc(EmrRecordVersionEntity::getVersionNo))
@@ -519,7 +741,7 @@ public class EmrQueryService {
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
         EmrRecordEntity record = requireRecord(id);
-        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
+        assertRecordRead(actor, record);
         return EmrViews.version(objectMapper, requireVersion(id, versionNo));
     }
 
@@ -531,7 +753,7 @@ public class EmrQueryService {
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
         EmrRecordEntity record = requireRecord(id);
-        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
+        assertRecordRead(actor, record);
         EmrRecordVersionEntity from = requireVersion(id, fromVersion);
         EmrRecordVersionEntity to = requireVersion(id, toVersion);
         List<Section> left = EmrDocuments.read(objectMapper, from.getContentJson());
@@ -544,7 +766,7 @@ public class EmrQueryService {
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
         EmrRecordEntity record = requireRecord(id);
-        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
+        assertRecordRead(actor, record);
         long versionId;
         if (versionNo == null) {
             if (record.getCurrentVersionId() == null) {
@@ -570,7 +792,7 @@ public class EmrQueryService {
         long id = EmrRules.parseId(recordId, "病历编号");
         flush();
         EmrRecordEntity record = requireRecord(id);
-        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
+        assertRecordRead(actor, record);
         return conflictMapper.selectList(new LambdaQueryWrapper<EmrConflictEntity>()
                         .eq(EmrConflictEntity::getRecordId, id)
                         .orderByDesc(EmrConflictEntity::getCreatedAt)
@@ -583,9 +805,10 @@ public class EmrQueryService {
     private PageResult<EmrRecord> page(QueryWrapper<EmrRecordEntity> query, int page, int size) {
         // 病历列表（质控/编辑器/出院页共用）与病历书同序：补记旧病历不得因创建时间新跳最前。
         EmrRecordOrdering.applyOrder(query);
-        Page<EmrRecordEntity> result = recordMapper.selectPage(new Page<>(page, size), query);
+        Page<EmrRecordEntity> result = emrRecordRepository.selectPage(new Page<>(page, size), query);
+        Set<Long> noticeIds = noticeRecordIds(result.getRecords());
         List<EmrRecord> items = result.getRecords().stream()
-                .map(record -> EmrViews.record(record, notice(record)))
+                .map(record -> EmrViews.record(record, noticeIds.contains(record.getId())))
                 .toList();
         return PageResult.of(items, page, size, result.getTotal());
     }
@@ -617,7 +840,7 @@ public class EmrQueryService {
     }
 
     private EmrRecordEntity requireRecord(long id) {
-        EmrRecordEntity entity = recordMapper.selectById(id);
+        EmrRecordEntity entity = emrRecordRepository.selectById(id);
         if (entity == null) {
             throw new DomainExceptions.ResourceNotFoundException("病历不存在");
         }
@@ -642,6 +865,72 @@ public class EmrQueryService {
                 .eq(EmrArchiveEntity::getRecordId, record.getId())
                 .eq(EmrArchiveEntity::getQcRevisionNotice, 1));
         return count != null && count > 0;
+    }
+
+    /** 住院病历读范围：病区/科室/责任范围，管理员与质控跨病区放行（与费用模块口径一致）。 */
+    private void assertEncounterRead(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        String wardCode = null;
+        if (encounter.getWardId() != null
+                && !actor.canAccessWard(Long.toString(encounter.getWardId()))) {
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
+            wardCode = ward == null ? null : ward.getWardCode();
+        }
+        ClinicalAccess.assertEncounterRead(actor, encounter, wardCode, staffPort, "无权查看该患者的住院病历");
+    }
+
+    /** 病历正文/版本读范围：住院按病区/责任范围，门诊按作者/签名人+科室+挂号归属。 */
+    private void assertRecordRead(AuthenticatedActor actor, EmrRecordEntity record) {
+        WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
+        if (ClinicalAccess.outpatient(record)) {
+            if (outpatientPort != null) {
+                ClinicalAccess.assertOutpatientRecordRead(actor, record, staffPort, outpatientPort);
+                return;
+            }
+            // 无门诊端口的兼容构造：管理员/质控放行，其余须为作者/签名人或同科室医生。
+            if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+                return;
+            }
+            Long doctorId = ClinicalAccess.resolveDoctorId(actor, staffPort);
+            boolean party = doctorId != null && (doctorId.equals(record.getAuthorDoctorId())
+                    || doctorId.equals(record.getSignedBy()));
+            boolean sameDepartment = record.getDepartmentId() != null && actor.departmentId() != null
+                    && Long.toString(record.getDepartmentId()).equals(actor.departmentId().trim());
+            if (!party && !(sameDepartment && isDoctorRole(actor))) {
+                throw new DomainExceptions.AccessDeniedForResourceException("无权查看该门诊病历");
+            }
+            return;
+        }
+        InpatientEncounterEntity encounter = encounterRepository.selectById(record.getEncounterId());
+        if (encounter == null) {
+            throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
+        }
+        assertEncounterRead(actor, encounter);
+    }
+
+    /** 门诊病历列表读范围：管理员/质控放行；接诊医生本人或同科室医生放行；其余拒绝。 */
+    private void assertOutpatientListRead(AuthenticatedActor actor, long registrationId) {
+        if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+            return;
+        }
+        if (!isDoctorRole(actor)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权查看该门诊病历");
+        }
+        if (outpatientPort == null) {
+            return;
+        }
+        OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(
+                EmrRules.text(registrationId), null);
+        if (summary == null) {
+            throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
+        }
+        Long doctorId = ClinicalAccess.resolveDoctorId(actor, staffPort);
+        boolean ownRegistration = doctorId != null && summary.doctorId() != null
+                && Long.toString(doctorId).equals(summary.doctorId().trim());
+        boolean sameDepartment = summary.departmentId() != null && actor.departmentId() != null
+                && summary.departmentId().trim().equals(actor.departmentId().trim());
+        if (!ownRegistration && !sameDepartment) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权查看该门诊病历");
+        }
     }
 
     private void flush() {

@@ -1,5 +1,9 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import jakarta.validation.Valid;
+
+import com.carelink.inpatient.application.common.PageResult;
+
 import com.carelink.inpatient.application.discharge.ChargeService;
 import com.carelink.inpatient.application.discharge.DischargeModels.AccountSummary;
 import com.carelink.inpatient.application.discharge.DischargeModels.AdjustChargeRequest;
@@ -99,7 +103,7 @@ public class DischargeChargeController {
     public ApiResponse<ChargeSubmitResult> submit(
             @PathVariable String encounterId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) SubmitChargeRequest request
+            @Valid @RequestBody(required = false) SubmitChargeRequest request
     ) {
         return ApiResponse.ok(charges.submit(encounterId, idempotencyKey, request), TraceContext.currentTraceId());
     }
@@ -122,7 +126,7 @@ public class DischargeChargeController {
     public ApiResponse<ChargeItem> adjust(
             @PathVariable String chargeId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) AdjustChargeRequest request
+            @Valid @RequestBody(required = false) AdjustChargeRequest request
     ) {
         return ApiResponse.ok(charges.adjust(chargeId, idempotencyKey, request), TraceContext.currentTraceId());
     }

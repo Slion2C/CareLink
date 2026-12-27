@@ -1,5 +1,7 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import com.carelink.inpatient.application.common.PageResult;
+
 import com.carelink.inpatient.application.bed.BedModels.BedAssignment;
 import com.carelink.inpatient.application.bed.BedModels.ReasonRequest;
 import com.carelink.inpatient.application.encounter.EncounterCommandService;

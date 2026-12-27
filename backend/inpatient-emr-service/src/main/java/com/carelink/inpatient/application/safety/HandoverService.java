@@ -9,12 +9,12 @@ import com.carelink.inpatient.application.emr.EmrRecordOrdering;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.HandoverItem;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.HandoverReport;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredRequest;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredResponse;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.InpatientAiScene;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredRequest;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredResponse;
+import com.carelink.inpatient.application.port.AiPort.InpatientAiScene;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CriticalValueAlertEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
@@ -22,13 +22,13 @@ import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEnt
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CriticalValueAlertMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -66,13 +66,13 @@ public class HandoverService {
     private static final Set<String> SHIFTS = Set.of("DAY", "EVENING", "NIGHT");
     private static final Set<String> PENDING_TASK_STATUSES = Set.of("PENDING", "ASSIGNED", "IN_PROGRESS", "DELAYED");
 
-    private final WardMapper wardMapper;
-    private final InpatientEncounterMapper encounterMapper;
-    private final BedMapper bedMapper;
+    private final WardRepository wardRepository;
+    private final InpatientEncounterRepository encounterRepository;
+    private final BedRepository bedRepository;
     private final RoomMapper roomMapper;
     private final ExecutionTaskMapper taskMapper;
     private final CriticalValueAlertMapper alertMapper;
-    private final EmrRecordMapper recordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final PatientPort patientPort;
     private final AiPort aiPort;
     private final ObjectMapper objectMapper;
@@ -80,26 +80,26 @@ public class HandoverService {
     private final Clock clock;
 
     public HandoverService(
-            WardMapper wardMapper,
-            InpatientEncounterMapper encounterMapper,
-            BedMapper bedMapper,
+            WardRepository wardRepository,
+            InpatientEncounterRepository encounterRepository,
+            BedRepository bedRepository,
             RoomMapper roomMapper,
             ExecutionTaskMapper taskMapper,
             CriticalValueAlertMapper alertMapper,
-            EmrRecordMapper recordMapper,
+            EmrRecordRepository emrRecordRepository,
             PatientPort patientPort,
             AiPort aiPort,
             ObjectMapper objectMapper,
             SqlSession sqlSession,
             Clock clock
     ) {
-        this.wardMapper = wardMapper;
-        this.encounterMapper = encounterMapper;
-        this.bedMapper = bedMapper;
+        this.wardRepository = wardRepository;
+        this.encounterRepository = encounterRepository;
+        this.bedRepository = bedRepository;
         this.roomMapper = roomMapper;
         this.taskMapper = taskMapper;
         this.alertMapper = alertMapper;
-        this.recordMapper = recordMapper;
+        this.emrRecordRepository = emrRecordRepository;
         this.patientPort = patientPort;
         this.aiPort = aiPort;
         this.objectMapper = objectMapper;
@@ -115,12 +115,12 @@ public class HandoverService {
         String shift = shiftOrCurrent(shiftCode);
         LocalDate day = dateOrToday(date);
         flush();
-        WardEntity ward = wardMapper.selectById(wardKey);
+        WardEntity ward = wardRepository.selectById(wardKey);
         if (ward == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
         assertWard(actor, ward);
-        List<InpatientEncounterEntity> encounters = encounterMapper.selectList(
+        List<InpatientEncounterEntity> encounters = encounterRepository.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getWardId, wardKey)
                         .in(InpatientEncounterEntity::getStatus, "IN_HOSPITAL", "PENDING_DISCHARGE")
@@ -507,7 +507,7 @@ public class HandoverService {
     }
 
     private Map<Long, List<EmrRecordEntity>> returnedRecords(List<Long> encounterIds) {
-        List<EmrRecordEntity> rows = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+        List<EmrRecordEntity> rows = emrRecordRepository.selectList(EmrRecordOrdering.applyOrder(
                 new QueryWrapper<EmrRecordEntity>()
                         .in("encounter_id", encounterIds)
                         .eq("review_stage", "RETURNED_QC")));
@@ -531,33 +531,70 @@ public class HandoverService {
             return Map.of();
         }
         Map<Long, String> result = new HashMap<>();
-        for (BedEntity bed : bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
+        for (BedEntity bed : bedRepository.selectList(new LambdaQueryWrapper<BedEntity>()
                 .in(BedEntity::getId, bedIds))) {
             result.put(bed.getId(), bed.getBedNo());
         }
         return result;
     }
 
-    /** 按住院记录取患者姓名（与过敏查询同一访问上下文）；单人失败不拖垮整份交接报告。 */
+    /**
+     * 按住院记录批量取患者姓名（COM-04 一次 Feign，与过敏查询同一访问上下文）；
+     * 整批失败时逐个重试，单人失败不拖垮整份交接报告（姓名留空显示「姓名未记录」）。
+     */
     private Map<Long, String> patientNames(List<InpatientEncounterEntity> encounters) {
         Map<Long, String> result = new HashMap<>();
-        for (InpatientEncounterEntity encounter : encounters) {
-            if (encounter.getPatientId() == null) {
-                continue;
-            }
-            try {
-                PatientPort.PatientBasic basic = patientPort.getPatientBasic(
-                        Long.toString(encounter.getPatientId()),
-                        new PatientAccessContext(
-                                PatientAccessContext.PURPOSE_INPATIENT_RECORD,
-                                null,
-                                Long.toString(encounter.getId()),
-                                null));
-                if (basic != null && basic.patientName() != null && !basic.patientName().isBlank()) {
-                    result.put(encounter.getId(), basic.patientName());
+        List<InpatientEncounterEntity> named = encounters.stream()
+                .filter(encounter -> encounter.getPatientId() != null)
+                .toList();
+        if (named.isEmpty()) {
+            return result;
+        }
+        Map<Long, Long> encounterByPatient = new LinkedHashMap<>();
+        for (InpatientEncounterEntity encounter : named) {
+            encounterByPatient.putIfAbsent(encounter.getPatientId(), encounter.getId());
+        }
+        List<PatientPort.PatientBatchItem> items = encounterByPatient.entrySet().stream()
+                .map(entry -> new PatientPort.PatientBatchItem(
+                        Long.toString(entry.getKey()), null, Long.toString(entry.getValue()), null))
+                .toList();
+        Map<Long, String> nameByPatient = new HashMap<>();
+        try {
+            List<PatientPort.PatientBasic> basics = patientPort.batchGetBasic(
+                    PatientAccessContext.PURPOSE_INPATIENT_RECORD, items);
+            if (basics != null) {
+                for (PatientPort.PatientBasic basic : basics) {
+                    if (basic != null && basic.patientId() != null
+                            && basic.patientName() != null && !basic.patientName().isBlank()) {
+                        try {
+                            nameByPatient.put(Long.valueOf(basic.patientId().trim()), basic.patientName());
+                        } catch (NumberFormatException ignored) {
+                            // 非数字患者编号不入表。
+                        }
+                    }
                 }
-            } catch (RuntimeException ignored) {
-                // 姓名取不到时前端显示「姓名未记录」，床位与 SBAR 其余内容照常返回
+            }
+        } catch (RuntimeException ignored) {
+            // 落到逐个查询。
+        }
+        for (InpatientEncounterEntity encounter : named) {
+            String name = nameByPatient.get(encounter.getPatientId());
+            if (name == null && !nameByPatient.containsKey(encounter.getPatientId())) {
+                try {
+                    PatientPort.PatientBasic basic = patientPort.getPatientBasic(
+                            Long.toString(encounter.getPatientId()),
+                            new PatientAccessContext(
+                                    PatientAccessContext.PURPOSE_INPATIENT_RECORD,
+                                    null,
+                                    Long.toString(encounter.getId()),
+                                    null));
+                    name = basic == null ? null : basic.patientName();
+                } catch (RuntimeException ignored) {
+                    name = null;
+                }
+            }
+            if (name != null && !name.isBlank()) {
+                result.put(encounter.getId(), name);
             }
         }
         return result;

@@ -5,32 +5,32 @@ import com.carelink.inpatient.application.ai.AiModels.AiRecommendation;
 import com.carelink.inpatient.application.ai.AiModels.OrderPreReviewRequest;
 import com.carelink.inpatient.application.allergy.AllergyCrossCheck;
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
-import com.carelink.inpatient.application.config.ConfigJson;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.common.ConfigJson;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
-import com.carelink.inpatient.application.emr.EmrIds;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.emr.EmrRedactor;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredRequest;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredResponse;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.InpatientAiScene;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.AllergyItem;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.AllergyProfile;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
-import com.carelink.inpatient.infrastructure.integration.port.PharmacyPort;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredRequest;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredResponse;
+import com.carelink.inpatient.application.port.AiPort.InpatientAiScene;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.AllergyItem;
+import com.carelink.inpatient.application.port.PatientPort.AllergyProfile;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.PharmacyPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.OrderItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderItemMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -53,8 +53,8 @@ public class OrderPreReviewService {
 
     private final InpatientOrderMapper orderMapper;
     private final OrderItemMapper orderItemMapper;
-    private final InpatientEncounterMapper encounterMapper;
-    private final WardMapper wardMapper;
+    private final InpatientEncounterRepository encounterRepository;
+    private final WardRepository wardRepository;
     private final AiRecommendationMapper recommendationMapper;
     private final PatientPort patientPort;
     private final PharmacyPort pharmacyPort;
@@ -66,8 +66,8 @@ public class OrderPreReviewService {
     public OrderPreReviewService(
             InpatientOrderMapper orderMapper,
             OrderItemMapper orderItemMapper,
-            InpatientEncounterMapper encounterMapper,
-            WardMapper wardMapper,
+            InpatientEncounterRepository encounterRepository,
+            WardRepository wardRepository,
             AiRecommendationMapper recommendationMapper,
             PatientPort patientPort,
             PharmacyPort pharmacyPort,
@@ -78,8 +78,8 @@ public class OrderPreReviewService {
     ) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
-        this.encounterMapper = encounterMapper;
-        this.wardMapper = wardMapper;
+        this.encounterRepository = encounterRepository;
+        this.wardRepository = wardRepository;
         this.recommendationMapper = recommendationMapper;
         this.patientPort = patientPort;
         this.pharmacyPort = pharmacyPort;
@@ -94,8 +94,8 @@ public class OrderPreReviewService {
         if (command == null || command.orderId() == null || command.orderId().isBlank()) {
             throw new DomainExceptions.ValidationException("医嘱编号不能为空");
         }
-        long encounterIdValue = EmrIds.parse(encounterId, "住院编号");
-        long orderId = EmrIds.parse(command.orderId(), "医嘱编号");
+        long encounterIdValue = ClinicalIds.parseId(encounterId, "住院编号");
+        long orderId = ClinicalIds.parseId(command.orderId(), "医嘱编号");
         InpatientEncounterEntity encounter = requireEncounter(encounterIdValue);
         assertScope(actor, encounter);
         InpatientOrderEntity order = requireOrder(orderId);
@@ -111,9 +111,9 @@ public class OrderPreReviewService {
     }
 
     private ReviewFacts reviewOutside(InpatientEncounterEntity encounter, List<OrderItemEntity> items, String focus) {
-        String patientId = EmrIds.text(encounter.getPatientId());
+        String patientId = ClinicalIds.text(encounter.getPatientId());
         PatientAccessContext access = new PatientAccessContext(
-                PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null);
+                PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
         PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
         List<String> secrets = new ArrayList<>();
         if (patient.patientName() != null) {
@@ -142,7 +142,7 @@ public class OrderPreReviewService {
         items.forEach(i -> ragQuery.append(' ').append(i.getItemName()));
         var retrieval = ragKnowledgeService.retrieve(ragQuery.toString(), encounter.getPatientId(), encounter.getId());
         ObjectNode input = writes.objectMapper.createObjectNode();
-        input.put("encounterId", EmrIds.text(encounter.getId()));
+        input.put("encounterId", ClinicalIds.text(encounter.getId()));
         input.put("allergyUnavailable", allergyUnavailable);
         input.put("ragDegraded", retrieval.degraded());
         input.put("ragStatus", retrieval.status().name());
@@ -247,14 +247,14 @@ public class OrderPreReviewService {
         row.setExplanation(explanation);
         row.setOrderId(orderId);
         row.setConfidence(new BigDecimal(explanation.contains("交叉") ? "0.200" : "0.800"));
-        row.setCreatedBy(EmrIds.actorId(actor));
-        row.setUpdatedBy(EmrIds.actorId(actor));
+        row.setCreatedBy(ClinicalIds.actorId(actor));
+        row.setUpdatedBy(ClinicalIds.actorId(actor));
         AiWrites.insert(() -> recommendationMapper.insert(row), "预审建议已存在");
         return new AiRecommendation(
-                EmrIds.text(row.getId()),
-                EmrIds.text(encounter.getId()),
+                ClinicalIds.text(row.getId()),
+                ClinicalIds.text(encounter.getId()),
                 null,
-                EmrIds.text(orderId),
+                ClinicalIds.text(orderId),
                 "ORDER_PRE_REVIEW",
                 row.getStatus(),
                 row.getEngine(),
@@ -336,14 +336,14 @@ public class OrderPreReviewService {
     private void assertScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         String wardCode = null;
         if (encounter.getWardId() != null) {
-            WardEntity ward = wardMapper.selectById(encounter.getWardId());
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
         ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
     }
 
     private InpatientEncounterEntity requireEncounter(long id) {
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }

@@ -1,6 +1,6 @@
 package com.carelink.inpatient.application.bed;
 
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubAiPort;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;

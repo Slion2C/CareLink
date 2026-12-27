@@ -1,5 +1,9 @@
 package com.carelink.inpatient.application.discharge;
 
+import jakarta.validation.constraints.DecimalMax;
+
+import jakarta.validation.constraints.Size;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonSerializer;
@@ -44,13 +48,13 @@ public final class DischargeModels {
     public record GenerateChargeRequest(LocalDate fromDate, LocalDate toDate, Boolean forceRecalculate) {
     }
 
-    public record SubmitChargeRequest(List<String> chargeIds, String payerUserId) {
+    public record SubmitChargeRequest(@Size(max = 500, message = "费用明细不能超过500条") List<String> chargeIds, String payerUserId) {
     }
 
     public record AdjustChargeRequest(
-            BigDecimal quantity,
-            BigDecimal unitPrice,
-            BigDecimal amount,
+            @DecimalMax(value = "100000", message = "数量超出上限") BigDecimal quantity,
+            @DecimalMax(value = "10000000", message = "单价超出上限") BigDecimal unitPrice,
+            @DecimalMax(value = "100000000", message = "金额超出上限") BigDecimal amount,
             String reason,
             Integer version
     ) {

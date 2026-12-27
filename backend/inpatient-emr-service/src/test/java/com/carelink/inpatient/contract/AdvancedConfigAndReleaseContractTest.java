@@ -3,7 +3,7 @@ package com.carelink.inpatient.contract;
 import com.carelink.inpatient.application.ai.RagKnowledgeService;
 import com.carelink.inpatient.application.ai.RagRanking;
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
+import com.carelink.inpatient.application.port.FilePort;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
 import com.carelink.inpatient.infrastructure.security.RoleCode;

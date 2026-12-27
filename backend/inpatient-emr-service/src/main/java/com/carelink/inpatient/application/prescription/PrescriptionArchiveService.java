@@ -9,13 +9,13 @@ import com.carelink.inpatient.application.emr.EmrTexts;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.ArchivePrescriptionEmrView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
+import com.carelink.inpatient.application.port.FilePort;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.PrescriptionEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PrescriptionMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
@@ -35,7 +35,7 @@ public class PrescriptionArchiveService {
 
     private final PrescriptionDomainSupport support;
     private final PrescriptionMapper prescriptionMapper;
-    private final EmrRecordMapper emrRecordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrRecordVersionMapper emrVersionMapper;
     private final EmrArchiveMapper emrArchiveMapper;
     private final FilePort filePort;
@@ -46,7 +46,7 @@ public class PrescriptionArchiveService {
     public PrescriptionArchiveService(PrescriptionDomainSupport support) {
         this.support = support;
         this.prescriptionMapper = support.prescriptionMapper;
-        this.emrRecordMapper = support.emrRecordMapper;
+        this.emrRecordRepository = support.emrRecordRepository;
         this.emrVersionMapper = support.emrVersionMapper;
         this.emrArchiveMapper = support.emrArchiveMapper;
         this.filePort = support.filePort;
@@ -59,7 +59,7 @@ public class PrescriptionArchiveService {
         AuthenticatedActor actor = ActorContext.requireRole(PrescriptionDomainSupport.DOCTOR_ROLES);
         String doctorId = support.requireCurrentDoctorId(actor);
         String body = "SH-RX-05|" + PrescriptionDomainSupport.safeTrim(prescriptionId);
-        return idempotencyGuard.execute(actor.userId(), "SH-RX-05", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "SH-RX-05:" + PrescriptionDomainSupport.safeTrim(prescriptionId), idempotencyKey, body, () -> {
             long rxId = ClinicalIds.parsePositiveId(prescriptionId, "处方编号");
             PrescriptionEntity snapshot = prescriptionMapper.selectById(rxId);
             if (snapshot == null) {
@@ -90,7 +90,7 @@ public class PrescriptionArchiveService {
         if ("CANCELLED".equals(rxStatus) || "LEGACY".equals(rxStatus)) {
             throw new DomainExceptions.StateConflictException("已取消或已替换的处方不能归档病历");
         }
-        EmrRecordEntity record = emrRecordMapper.selectOne(new LambdaQueryWrapper<EmrRecordEntity>()
+        EmrRecordEntity record = emrRecordRepository.selectOne(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getRegistrationId, rx.getRegistrationId())
                 .eq(EmrRecordEntity::getEmrCategory, "OUTPATIENT")
                 .ne(EmrRecordEntity::getStatus, "VOID")
@@ -258,7 +258,7 @@ public class PrescriptionArchiveService {
             throw new DomainExceptions.StateConflictException("归档任务状态已变化");
         }
         int recordVersion = record.getVersion() == null ? 0 : record.getVersion();
-        int recordUpdated = emrRecordMapper.update(null, new LambdaUpdateWrapper<EmrRecordEntity>()
+        int recordUpdated = emrRecordRepository.update(null, new LambdaUpdateWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getId, recordId)
                 .eq(EmrRecordEntity::getVersion, recordVersion)
                 .set(EmrRecordEntity::getStatus, "ARCHIVED")
@@ -294,7 +294,7 @@ public class PrescriptionArchiveService {
     }
 
     private EmrRecordEntity lockRecord(long recordId) {
-        List<EmrRecordEntity> rows = emrRecordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+        List<EmrRecordEntity> rows = emrRecordRepository.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getId, recordId)
                 .last("FOR UPDATE"));
         if (rows.isEmpty()) {

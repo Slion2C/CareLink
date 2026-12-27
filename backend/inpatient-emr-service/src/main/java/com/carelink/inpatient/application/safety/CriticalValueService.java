@@ -4,15 +4,15 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.common.WardAccessGuard;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.CriticalValueAckRequest;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.CriticalValueAlert;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.IdempotencyKeys;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CriticalValueAlertEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
@@ -20,13 +20,13 @@ import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersion
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrTemplateEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CriticalValueAlertMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrTemplateMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -79,10 +79,10 @@ public class CriticalValueService {
     private static final String CRITICAL_VALUE = "CRITICAL_VALUE";
 
     private final CriticalValueAlertMapper alertMapper;
-    private final WardMapper wardMapper;
-    private final InpatientEncounterMapper encounterMapper;
-    private final BedMapper bedMapper;
-    private final EmrRecordMapper recordMapper;
+    private final WardRepository wardRepository;
+    private final InpatientEncounterRepository encounterRepository;
+    private final BedRepository bedRepository;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrRecordVersionMapper versionMapper;
     private final EmrTemplateMapper templateMapper;
     private final StaffPort staffPort;
@@ -92,13 +92,20 @@ public class CriticalValueService {
     private final SqlSession sqlSession;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private com.carelink.inpatient.application.compensation.CompensationEnqueuer compensationEnqueuer;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCompensationEnqueuer(
+            com.carelink.inpatient.application.compensation.CompensationEnqueuer compensationEnqueuer) {
+        this.compensationEnqueuer = compensationEnqueuer;
+    }
 
     public CriticalValueService(
             CriticalValueAlertMapper alertMapper,
-            WardMapper wardMapper,
-            InpatientEncounterMapper encounterMapper,
-            BedMapper bedMapper,
-            EmrRecordMapper recordMapper,
+            WardRepository wardRepository,
+            InpatientEncounterRepository encounterRepository,
+            BedRepository bedRepository,
+            EmrRecordRepository emrRecordRepository,
             EmrRecordVersionMapper versionMapper,
             EmrTemplateMapper templateMapper,
             StaffPort staffPort,
@@ -110,10 +117,10 @@ public class CriticalValueService {
             PlatformTransactionManager transactionManager
     ) {
         this.alertMapper = alertMapper;
-        this.wardMapper = wardMapper;
-        this.encounterMapper = encounterMapper;
-        this.bedMapper = bedMapper;
-        this.recordMapper = recordMapper;
+        this.wardRepository = wardRepository;
+        this.encounterRepository = encounterRepository;
+        this.bedRepository = bedRepository;
+        this.emrRecordRepository = emrRecordRepository;
         this.versionMapper = versionMapper;
         this.templateMapper = templateMapper;
         this.staffPort = staffPort;
@@ -134,9 +141,9 @@ public class CriticalValueService {
         String source = optionalOneOf(sourceType, SOURCE_TYPES, "危急值来源");
         Long encounterFilter = optionalId(encounterId, "住院记录编号");
         flush();
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
-        List<InpatientEncounterEntity> encounters = encounterMapper.selectList(
+        List<InpatientEncounterEntity> encounters = encounterRepository.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getWardId, wardKey));
         List<Long> encounterIds = encounters.stream().map(InpatientEncounterEntity::getId).toList();
@@ -222,14 +229,14 @@ public class CriticalValueService {
         if (alert.getEncounterId() == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
-        InpatientEncounterEntity encounter = encounterMapper.selectById(alert.getEncounterId());
+        InpatientEncounterEntity encounter = encounterRepository.selectById(alert.getEncounterId());
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
         if (encounter.getWardId() == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, encounter.getWardId());
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, encounter.getWardId());
         WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         long doctorId = resolveDoctorId(actor);
         Long wardId = ward.getId();
@@ -259,13 +266,13 @@ public class CriticalValueService {
             long expectedVersion
     ) {
         flush();
-        WardEntity ward = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
+        WardEntity ward = wardRepository.selectOne(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getId, wardId)
                 .last("FOR UPDATE"));
         if (ward == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
-        InpatientEncounterEntity encounter = encounterMapper.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
+        InpatientEncounterEntity encounter = encounterRepository.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getId, encounterId)
                 .last("FOR UPDATE"));
         if (encounter == null) {
@@ -333,7 +340,7 @@ public class CriticalValueService {
                 ? CRITICAL_VALUE
                 : templates.get(0).getTemplateVersion();
         LocalDate recordDate = LocalDate.ofInstant(clock.instant(), SHANGHAI);
-        List<EmrRecordEntity> latest = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+        List<EmrRecordEntity> latest = emrRecordRepository.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getEncounterId, encounter.getId())
                 .eq(EmrRecordEntity::getRecordType, "DAILY_COURSE")
                 .eq(EmrRecordEntity::getRecordDate, recordDate)
@@ -367,7 +374,7 @@ public class CriticalValueService {
         record.setCreatedBy(actorId);
         record.setUpdatedBy(actorId);
         PersistenceFailures.call(() -> {
-            int rows = recordMapper.insert(record);
+            int rows = emrRecordRepository.insert(record);
             return rows == 1 ? Boolean.TRUE : null;
         }, "危急值回写病程记录冲突");
         EmrRecordVersionEntity version = new EmrRecordVersionEntity();
@@ -385,7 +392,7 @@ public class CriticalValueService {
             return rows == 1 ? Boolean.TRUE : null;
         }, "病历版本号冲突");
         record.setCurrentVersionId(version.getId());
-        PersistenceFailures.update(() -> recordMapper.updateById(record), "危急值回写病程记录冲突");
+        PersistenceFailures.update(() -> emrRecordRepository.updateById(record), "危急值回写病程记录冲突");
         return record.getId();
     }
 
@@ -441,8 +448,8 @@ public class CriticalValueService {
                 .lt(CriticalValueAlertEntity::getDeadlineAt, now)
                 .orderByAsc(CriticalValueAlertEntity::getId);
         if (wardFilter != null) {
-            WardAccessGuard.requireWard(wardMapper, wardFilter);
-            List<Long> encounterIds = encounterMapper.selectList(
+            WardAccessGuard.requireWard(wardRepository, wardFilter);
+            List<Long> encounterIds = encounterRepository.selectList(
                     new LambdaQueryWrapper<InpatientEncounterEntity>()
                             .eq(InpatientEncounterEntity::getWardId, wardFilter))
                     .stream().map(InpatientEncounterEntity::getId).toList();
@@ -461,7 +468,7 @@ public class CriticalValueService {
         }
         for (EscalatedAlert target : escalated) {
             try {
-                InpatientEncounterEntity encounter = encounterMapper.selectById(target.encounterId());
+                InpatientEncounterEntity encounter = encounterRepository.selectById(target.encounterId());
                 List<String> userIds = notifyUserIds(encounter);
                 if (userIds.isEmpty()) {
                     continue;
@@ -476,15 +483,26 @@ public class CriticalValueService {
                 params.put("bedCode", nullToEmpty(bedCode == null ? target.bedCode() : bedCode));
                 params.put("itemName", nullToEmpty(target.itemName()));
                 params.put("eventType", EVENT_TYPE_ESCALATION);
-                notificationPort.sendBatch(
-                        userIds,
-                        NotificationPort.TEMPLATE_NURSING_TASK,
-                        params,
-                        BIZ_TYPE_CRITICAL_VALUE_ALERT,
-                        alertIdText,
-                        IdempotencyKeys.fit("critical-value-escalate:" + alertIdText + ":"
-                                + java.util.UUID.randomUUID().toString().replace("-", ""))
-                );
+                String notifyKey = IdempotencyKeys.fit("critical-value-escalate:" + alertIdText + ":"
+                        + java.util.UUID.randomUUID().toString().replace("-", ""));
+                try {
+                    notificationPort.sendBatch(
+                            userIds,
+                            NotificationPort.TEMPLATE_NURSING_TASK,
+                            params,
+                            BIZ_TYPE_CRITICAL_VALUE_ALERT,
+                            alertIdText,
+                            notifyKey
+                    );
+                } catch (RuntimeException notifyEx) {
+                    // 危急值通知失败落补偿单同键重试，升级状态已保留。
+                    if (compensationEnqueuer != null) {
+                        compensationEnqueuer.enqueueNotification(userIds,
+                                NotificationPort.TEMPLATE_NURSING_TASK, params,
+                                BIZ_TYPE_CRITICAL_VALUE_ALERT, alertIdText, notifyKey);
+                    }
+                    throw notifyEx;
+                }
             } catch (RuntimeException ex) {
                 log.warn("危急值升级通知失败，升级状态已保留: alertId={}, alertNo={}, {}",
                         target.alertId(), target.alertNo(), ex.getMessage());
@@ -583,7 +601,7 @@ public class CriticalValueService {
         if (encounter == null || encounter.getBedId() == null) {
             return alert == null ? null : alert.getBedNo();
         }
-        BedEntity bed = bedMapper.selectById(encounter.getBedId());
+        BedEntity bed = bedRepository.selectById(encounter.getBedId());
         return currentBedNo(alert, encounter, bed == null ? null : bed.getBedNo());
     }
 
@@ -606,7 +624,7 @@ public class CriticalValueService {
             return Map.of();
         }
         Map<Long, String> bedNoByBedId = new LinkedHashMap<>();
-        for (BedEntity bed : bedMapper.selectBatchIds(bedIds)) {
+        for (BedEntity bed : bedRepository.selectBatchIds(bedIds)) {
             bedNoByBedId.put(bed.getId(), bed.getBedNo());
         }
         Map<Long, String> bedNoByEncounterId = new LinkedHashMap<>();

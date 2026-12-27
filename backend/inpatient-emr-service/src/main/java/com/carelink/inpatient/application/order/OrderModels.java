@@ -1,5 +1,13 @@
 package com.carelink.inpatient.application.order;
 
+import jakarta.validation.constraints.Max;
+
+import jakarta.validation.constraints.DecimalMax;
+
+import jakarta.validation.Valid;
+
+import jakarta.validation.constraints.Size;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
@@ -22,14 +30,14 @@ public final class OrderModels {
             String itemName,
             String externalItemId,
             String specification,
-            BigDecimal quantity,
+            @DecimalMax(value = "100000", message = "数量超出上限") BigDecimal quantity,
             String unit,
-            BigDecimal unitPrice,
+            @DecimalMax(value = "10000000", message = "单价超出上限") BigDecimal unitPrice,
             String dosage,
             String dosageUnit,
             String frequencyCode,
             String routeCode,
-            Integer durationDays,
+            @Max(value = 3650, message = "疗程天数超出上限") Integer durationDays,
             Boolean highRisk,
             Boolean skinTestRequired,
             JsonNode detail,
@@ -40,7 +48,7 @@ public final class OrderModels {
     public record OrderCreateRequest(
             String orderType,
             OffsetDateTime startTime,
-            List<OrderItemInput> items,
+            @Valid @Size(max = 100, message = "医嘱明细不能超过100条") List<OrderItemInput> items,
             String source,
             String relatedIntentId,
             Boolean debtBypassFlag,
@@ -84,14 +92,14 @@ public final class OrderModels {
             String itemCode,
             String itemName,
             String externalItemId,
-            BigDecimal quantity,
+            @DecimalMax(value = "100000", message = "数量超出上限") BigDecimal quantity,
             String unit,
-            BigDecimal unitPrice,
+            @DecimalMax(value = "10000000", message = "单价超出上限") BigDecimal unitPrice,
             BigDecimal amount,
             String dosage,
             String frequencyCode,
             String routeCode,
-            Integer durationDays,
+            @Max(value = 3650, message = "疗程天数超出上限") Integer durationDays,
             Boolean highRisk,
             Boolean skinTestRequired,
             String skinTestResult,

@@ -2,8 +2,8 @@ package com.carelink.inpatient.infrastructure.config;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.carelink.inpatient.application.config.ConfigJson;
-import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
+import com.carelink.inpatient.application.common.ConfigJson;
+import com.carelink.inpatient.application.port.LiExamPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubLiExamPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AllergyEventEntity;

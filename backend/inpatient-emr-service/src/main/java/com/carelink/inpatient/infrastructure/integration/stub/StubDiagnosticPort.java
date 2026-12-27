@@ -1,7 +1,7 @@
 package com.carelink.inpatient.infrastructure.integration.stub;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.DiagnosticPort;
+import com.carelink.inpatient.application.port.DiagnosticPort;
 import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;

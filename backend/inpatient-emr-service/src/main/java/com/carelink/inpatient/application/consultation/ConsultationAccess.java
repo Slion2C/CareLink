@@ -4,17 +4,17 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.emr.EmrIds;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.RegistrationSummary;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.OutpatientPort.RegistrationSummary;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.DoctorAssignmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
@@ -28,24 +28,24 @@ public class ConsultationAccess {
 
     private final OutpatientPort outpatientPort;
     private final StaffPort staffPort;
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final DoctorAssignmentMapper assignmentMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final ConsultationRecordMapper consultationMapper;
 
     public ConsultationAccess(
             OutpatientPort outpatientPort,
             StaffPort staffPort,
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             DoctorAssignmentMapper assignmentMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             ConsultationRecordMapper consultationMapper
     ) {
         this.outpatientPort = outpatientPort;
         this.staffPort = staffPort;
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.assignmentMapper = assignmentMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.consultationMapper = consultationMapper;
     }
 
@@ -120,7 +120,7 @@ public class ConsultationAccess {
     public InpatientEncounterEntity requireInpatient(AuthenticatedActor actor, long encounterId) {
         requireStaffActor(actor);
         WorkstationGuard.assertEmrCategoryAllowed(actor, ConsultationRules.INPATIENT);
-        InpatientEncounterEntity encounter = encounterMapper.selectById(encounterId);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(encounterId);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
@@ -129,7 +129,7 @@ public class ConsultationAccess {
         }
         String wardCode = null;
         if (encounter.getWardId() != null) {
-            WardEntity ward = wardMapper.selectById(encounter.getWardId());
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
         ClinicalAccess.assertCanRead(

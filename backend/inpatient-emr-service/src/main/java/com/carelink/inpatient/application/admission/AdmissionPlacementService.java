@@ -10,10 +10,10 @@ import com.carelink.inpatient.application.doctor.DoctorAssignmentService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -32,9 +32,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class AdmissionPlacementService {
 
     private final InpatientApplicationMapper applicationMapper;
-    private final InpatientEncounterMapper encounterMapper;
-    private final WardMapper wardMapper;
-    private final BedMapper bedMapper;
+    private final InpatientEncounterRepository encounterRepository;
+    private final WardRepository wardRepository;
+    private final BedRepository bedRepository;
     private final BedAllocationService bedAllocationService;
     private final DoctorAssignmentService doctorAssignmentService;
     private final IdempotencyGuard idempotencyGuard;
@@ -44,9 +44,9 @@ public class AdmissionPlacementService {
 
     public AdmissionPlacementService(
             InpatientApplicationMapper applicationMapper,
-            InpatientEncounterMapper encounterMapper,
-            WardMapper wardMapper,
-            BedMapper bedMapper,
+            InpatientEncounterRepository encounterRepository,
+            WardRepository wardRepository,
+            BedRepository bedRepository,
             BedAllocationService bedAllocationService,
             DoctorAssignmentService doctorAssignmentService,
             IdempotencyGuard idempotencyGuard,
@@ -55,9 +55,9 @@ public class AdmissionPlacementService {
             PlatformTransactionManager transactionManager
     ) {
         this.applicationMapper = applicationMapper;
-        this.encounterMapper = encounterMapper;
-        this.wardMapper = wardMapper;
-        this.bedMapper = bedMapper;
+        this.encounterRepository = encounterRepository;
+        this.wardRepository = wardRepository;
+        this.bedRepository = bedRepository;
         this.bedAllocationService = bedAllocationService;
         this.doctorAssignmentService = doctorAssignmentService;
         this.idempotencyGuard = idempotencyGuard;
@@ -86,53 +86,63 @@ public class AdmissionPlacementService {
     }
 
     private PlacementRecommendation recommendInternal(long applicationId, PlacementRecommendationRequest request) {
-        PlacementRecommendation result = transactionTemplate.execute(status -> {
-            // 事务内行锁申请并复核 SUBMITTED，避免与并发 accept/cancel 产生过期推荐快照
+        // 事务内 Feign 清零：短事务1 锁申请行复核 SUBMITTED + 无在院并快照申请字段；
+        // 床/医生推荐（远程评分/AI 重排，自身落快照走独立短事务）在事务外执行；
+        // 短事务2 重新锁行复核，状态变化则拒绝返回过期推荐（已落推荐快照随过期失效，
+        // 且接收时按申请状态拦截，不会被采纳）。
+        InpatientApplicationEntity application = transactionTemplate.execute(status -> {
             sqlSession.clearCache();
-            InpatientApplicationEntity application = applicationMapper.selectOne(
-                    new LambdaQueryWrapper<InpatientApplicationEntity>()
-                            .eq(InpatientApplicationEntity::getId, applicationId)
-                            .last("FOR UPDATE"));
-            if (application == null) {
-                throw new DomainExceptions.ResourceNotFoundException("住院申请不存在");
-            }
-            if (!"SUBMITTED".equals(application.getStatus())) {
-                throw new DomainExceptions.StateConflictException("只有已提交的申请可以生成安置推荐");
-            }
-            // 重复住院拦截：患者已在院时接收弹窗打开即明确提示，不再生成安置推荐
+            InpatientApplicationEntity locked = lockSubmittedApplication(applicationId);
             ActiveEncounterGuard.requireNoActiveEncounter(
-                    encounterMapper, wardMapper, bedMapper, application.getPatientId(), null);
-            BedRecommendation bed = bedAllocationService.recommendForApplication(
-                    application, request.roomTypePreferenceId(), request.preferCostEfficient());
-            DoctorAssignmentService.ApplicationRecommendation doctor =
-                    doctorAssignmentService.recommendForApplication(
-                            application, request.specialtyCode(), request.includeWorkload());
-            boolean bedFull = bed.candidates() == null || bed.candidates().isEmpty();
-            TemporaryBedOptions options = bedFull
-                    ? bedAllocationService.temporaryBedOptions(application.getTargetDepartmentId())
-                    : new TemporaryBedOptions(false, false);
-            String engine = "HYBRID".equalsIgnoreCase(doctor.engine()) ? "HYBRID" : "RULE";
-            return new PlacementRecommendation(
-                    AdmissionRules.text(application.getId()),
-                    bed.recommendationId(),
-                    doctor.recommendation().recommendationId(),
-                    engine,
-                    bed.candidates(),
-                    doctor.recommendation().candidates(),
-                    bedFull,
-                    options,
-                    bed.expiresAt(),
-                    bed.generatedAt(),
-                    doctor.residentRecommendation() == null
-                            ? null : doctor.residentRecommendation().recommendationId(),
-                    doctor.residentRecommendation() == null
-                            ? java.util.List.of() : doctor.residentRecommendation().candidates()
-            );
+                    encounterRepository, wardRepository, bedRepository, locked.getPatientId(), null);
+            return locked;
         });
-        if (result == null) {
-            throw new IllegalStateException("安置推荐事务没有返回结果");
+        BedRecommendation bed = bedAllocationService.recommendForApplication(
+                application, request.roomTypePreferenceId(), request.preferCostEfficient());
+        DoctorAssignmentService.ApplicationRecommendation doctor =
+                doctorAssignmentService.recommendForApplication(
+                        application, request.specialtyCode(), request.includeWorkload());
+        boolean bedFull = bed.candidates() == null || bed.candidates().isEmpty();
+        TemporaryBedOptions options = bedFull
+                ? bedAllocationService.temporaryBedOptions(application.getTargetDepartmentId())
+                : new TemporaryBedOptions(false, false);
+        transactionTemplate.executeWithoutResult(status -> {
+            sqlSession.clearCache();
+            InpatientApplicationEntity locked = lockSubmittedApplication(applicationId);
+            ActiveEncounterGuard.requireNoActiveEncounter(
+                    encounterRepository, wardRepository, bedRepository, locked.getPatientId(), null);
+        });
+        String engine = "HYBRID".equalsIgnoreCase(doctor.engine()) ? "HYBRID" : "RULE";
+        return new PlacementRecommendation(
+                AdmissionRules.text(application.getId()),
+                bed.recommendationId(),
+                doctor.recommendation().recommendationId(),
+                engine,
+                bed.candidates(),
+                doctor.recommendation().candidates(),
+                bedFull,
+                options,
+                bed.expiresAt(),
+                bed.generatedAt(),
+                doctor.residentRecommendation() == null
+                        ? null : doctor.residentRecommendation().recommendationId(),
+                doctor.residentRecommendation() == null
+                        ? java.util.List.of() : doctor.residentRecommendation().candidates()
+        );
+    }
+
+    private InpatientApplicationEntity lockSubmittedApplication(long applicationId) {
+        InpatientApplicationEntity application = applicationMapper.selectOne(
+                new LambdaQueryWrapper<InpatientApplicationEntity>()
+                        .eq(InpatientApplicationEntity::getId, applicationId)
+                        .last("FOR UPDATE"));
+        if (application == null) {
+            throw new DomainExceptions.ResourceNotFoundException("住院申请不存在");
         }
-        return result;
+        if (!"SUBMITTED".equals(application.getStatus())) {
+            throw new DomainExceptions.StateConflictException("只有已提交的申请可以生成安置推荐");
+        }
+        return application;
     }
 
     private String canonical(Object body) {

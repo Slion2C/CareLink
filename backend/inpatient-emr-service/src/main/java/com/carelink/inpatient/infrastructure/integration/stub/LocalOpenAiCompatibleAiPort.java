@@ -1,7 +1,9 @@
 package com.carelink.inpatient.infrastructure.integration.stub;
 
+import com.carelink.inpatient.infrastructure.integration.OutboundCallBudget;
+
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -59,6 +61,13 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
      * 请求带 tools[{type:function,function:{name,description,parameters}}] + tool_choice=auto，
      * 模型返回 choices[0].message.tool_calls[0].function.{name,arguments}。
      */
+    /** 单次模型调用预算上限 60s：配置超过上限时收敛，与联合模式及前端 AI 超时对齐。 */
+    private long cappedTimeoutMs() {
+        long configured = properties.getTimeoutMs() <= 0 ? 25000L : properties.getTimeoutMs();
+        // 单次上限 60s 且不超单请求出站总预算剩余。
+        return OutboundCallBudget.capTimeoutMs(Math.min(configured, 60_000L), "AI 模型调用");
+    }
+
     @Override
     public AiToolCallResponse toolCall(AiToolCallRequest request) {
         String apiKey = requireApiKey();
@@ -109,7 +118,7 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
         } catch (JsonProcessingException ex) {
             throw new DomainExceptions.ExternalServiceException("工具调用请求构造失败");
         }
-        long timeoutMs = properties.getTimeoutMs() <= 0 ? 25000L : properties.getTimeoutMs();
+        long timeoutMs = cappedTimeoutMs();
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(timeoutMs)).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(Duration.ofMillis(timeoutMs));
@@ -176,7 +185,7 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
             throw new DomainExceptions.ExternalServiceException("本地真实 AI 请求构造失败");
         }
 
-        long timeoutMs = properties.getTimeoutMs() <= 0 ? 25000L : properties.getTimeoutMs();
+        long timeoutMs = cappedTimeoutMs();
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(timeoutMs))
                 .build();
@@ -287,7 +296,7 @@ public class LocalOpenAiCompatibleAiPort implements AiPort {
                             .connectTimeout(Duration.ofSeconds(10)).build();
                     java.net.http.HttpRequest httpRequest = java.net.http.HttpRequest.newBuilder()
                             .uri(URI.create(endpointUrl()))
-                            .timeout(Duration.ofSeconds(90))
+                            .timeout(Duration.ofMillis(OutboundCallBudget.capTimeoutMs(60_000L, "AI 流式调用"))) // 流式单次上限 60s 且不超请求总预算
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
                             .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                             .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE)

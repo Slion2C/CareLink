@@ -3,19 +3,19 @@ package com.carelink.inpatient.application.prescription;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.carelink.inpatient.application.common.ClinicalIds;
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.emr.TreatmentPlanSyncService;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionItemView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort.InteractionWarning;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.FilePort;
+import com.carelink.inpatient.application.port.LiDrugPort;
+import com.carelink.inpatient.application.port.LiDrugPort.InteractionWarning;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
@@ -23,7 +23,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.ExamOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.PrescriptionEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.PrescriptionItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExamOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PharmacyCheckInMapper;
@@ -87,7 +87,7 @@ public class PrescriptionDomainSupport {
     final PrescriptionMapper prescriptionMapper;
     final PrescriptionItemMapper prescriptionItemMapper;
     final PharmacyCheckInMapper checkInMapper;
-    final EmrRecordMapper emrRecordMapper;
+    final EmrRecordRepository emrRecordRepository;
     final EmrRecordVersionMapper emrVersionMapper;
     final EmrArchiveMapper emrArchiveMapper;
     final ExamOrderMapper examOrderMapper;
@@ -107,7 +107,7 @@ public class PrescriptionDomainSupport {
             PrescriptionMapper prescriptionMapper,
             PrescriptionItemMapper prescriptionItemMapper,
             PharmacyCheckInMapper checkInMapper,
-            EmrRecordMapper emrRecordMapper,
+            EmrRecordRepository emrRecordRepository,
             EmrRecordVersionMapper emrVersionMapper,
             EmrArchiveMapper emrArchiveMapper,
             ExamOrderMapper examOrderMapper,
@@ -126,7 +126,7 @@ public class PrescriptionDomainSupport {
         this.prescriptionMapper = prescriptionMapper;
         this.prescriptionItemMapper = prescriptionItemMapper;
         this.checkInMapper = checkInMapper;
-        this.emrRecordMapper = emrRecordMapper;
+        this.emrRecordRepository = emrRecordRepository;
         this.emrVersionMapper = emrVersionMapper;
         this.emrArchiveMapper = emrArchiveMapper;
         this.examOrderMapper = examOrderMapper;

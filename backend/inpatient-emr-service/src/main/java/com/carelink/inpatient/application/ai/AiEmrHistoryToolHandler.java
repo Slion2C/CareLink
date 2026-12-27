@@ -7,18 +7,18 @@ import com.carelink.inpatient.application.ai.RagRanking.GuidelineHit;
 import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
 import com.carelink.inpatient.application.ai.RagRanking.Retrieval;
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
-import com.carelink.inpatient.application.emr.EmrIds;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.emr.EmrModels.ValidationIssue;
 import com.carelink.inpatient.application.emr.EmrRecordOrdering;
 import com.carelink.inpatient.application.emr.EmrRedactor;
 import com.carelink.inpatient.application.emr.EmrValidation;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.*;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredRequest;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredResponse;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.*;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredRequest;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredResponse;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.infrastructure.persistence.entity.*;
 import com.carelink.inpatient.infrastructure.persistence.mapper.*;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
@@ -42,8 +42,8 @@ public class AiEmrHistoryToolHandler {
     private final PatientPort patientPort;
     private final OutpatientPort outpatientPort;
     private final StaffPort staffPort;
-    private final InpatientEncounterMapper encounterMapper;
-    private final EmrRecordMapper recordMapper;
+    private final InpatientEncounterRepository encounterRepository;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrRecordVersionMapper versionMapper;
     private final ConsultationRecordMapper consultationMapper;
     private final EmrTemplateMapper templateMapper;
@@ -58,8 +58,8 @@ public class AiEmrHistoryToolHandler {
             PatientPort patientPort,
             OutpatientPort outpatientPort,
             StaffPort staffPort,
-            InpatientEncounterMapper encounterMapper,
-            EmrRecordMapper recordMapper,
+            InpatientEncounterRepository encounterRepository,
+            EmrRecordRepository emrRecordRepository,
             EmrRecordVersionMapper versionMapper,
             ConsultationRecordMapper consultationMapper,
             EmrTemplateMapper templateMapper,
@@ -74,8 +74,8 @@ public class AiEmrHistoryToolHandler {
         this.patientPort = patientPort;
         this.outpatientPort = outpatientPort;
         this.staffPort = staffPort;
-        this.encounterMapper = encounterMapper;
-        this.recordMapper = recordMapper;
+        this.encounterRepository = encounterRepository;
+        this.emrRecordRepository = emrRecordRepository;
         this.versionMapper = versionMapper;
         this.consultationMapper = consultationMapper;
         this.templateMapper = templateMapper;
@@ -109,17 +109,17 @@ public class AiEmrHistoryToolHandler {
         List<String> secrets = new ArrayList<>();
         PatientAccessContext accessContext;
         if (!encounterBlank) {
-            InpatientEncounterEntity encounter = auditSupport.scoped(actor, EmrIds.parse(encounterText, "住院编号"));
+            InpatientEncounterEntity encounter = auditSupport.scoped(actor, ClinicalIds.parseId(encounterText, "住院编号"));
             if (encounter.getPatientId() == null) {
                 throw new DomainExceptions.StateConflictException("住院记录缺少患者");
             }
-            if (!patientBlank && !patientText.equals(EmrIds.text(encounter.getPatientId()))) {
+            if (!patientBlank && !patientText.equals(ClinicalIds.text(encounter.getPatientId()))) {
                 throw new DomainExceptions.AccessDeniedForResourceException("患者与住院记录不匹配");
             }
             patientId = encounter.getPatientId();
             secrets.addAll(auditSupport.encounterSecrets(encounter.getId()));
             accessContext = new PatientAccessContext(
-                    PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null);
+                    PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
         } else if (!registrationBlank) {
             String regId = registrationText.trim();
             OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(
@@ -134,7 +134,7 @@ public class AiEmrHistoryToolHandler {
                 StaffPort.DoctorBrief doctor = currentDoctor(actor);
                 boolean departmentOk = false;
                 try {
-                    departmentOk = serves(doctor, EmrIds.parse(summary.departmentId(), "科室编号"));
+                    departmentOk = serves(doctor, ClinicalIds.parseId(summary.departmentId(), "科室编号"));
                 } catch (RuntimeException ignored) {
                     departmentOk = false;
                 }
@@ -151,19 +151,19 @@ public class AiEmrHistoryToolHandler {
             if (!patientBlank && !patientText.equals(summaryPatientId)) {
                 throw new DomainExceptions.AccessDeniedForResourceException("患者与挂号单不匹配");
             }
-            patientId = EmrIds.parse(summaryPatientId, "患者编号");
+            patientId = ClinicalIds.parseId(summaryPatientId, "患者编号");
             accessContext = new PatientAccessContext(
                     PatientAccessContext.PURPOSE_OUTPATIENT, null, null, regId);
             String resolvedPatient = Long.toString(patientId);
             requireVerified(resolvedPatient, accessContext);
             secrets.addAll(patientSecrets(actor, resolvedPatient, accessContext));
         } else {
-            patientId = EmrIds.parse(patientText, "患者编号");
+            patientId = ClinicalIds.parseId(patientText, "患者编号");
             VerifiedPatientHistory readable = verifiedPatientHistory(actor, patientId);
             accessContext = readable.context();
             secrets.addAll(readable.secrets());
         }
-        List<EmrRecordEntity> records = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+        List<EmrRecordEntity> records = emrRecordRepository.selectList(EmrRecordOrdering.applyOrder(
                         new QueryWrapper<EmrRecordEntity>()
                                 .eq("patient_id", patientId)
                                 .ne("status", "VOID"))
@@ -181,7 +181,7 @@ public class AiEmrHistoryToolHandler {
                 excerpt = excerpt.substring(0, 180);
             }
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("recordId", EmrIds.text(record.getId()));
+            item.put("recordId", ClinicalIds.text(record.getId()));
             item.put("recordType", record.getRecordType());
             item.put("recordDate", record.getRecordDate() == null ? null : record.getRecordDate().toString());
             item.put("recordSeq", record.getRecordSeq());
@@ -205,7 +205,7 @@ public class AiEmrHistoryToolHandler {
             List<String> secrets,
             Map<String, Object> body
     ) {
-        List<EmrRecordEntity> records = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+        List<EmrRecordEntity> records = emrRecordRepository.selectList(EmrRecordOrdering.applyOrder(
                         new QueryWrapper<EmrRecordEntity>()
                                 .eq("patient_id", patientId)
                                 .in("status", List.of("SIGNED", "ARCHIVED")))
@@ -225,7 +225,7 @@ public class AiEmrHistoryToolHandler {
             String title = EmrRedactor.redact(record.getTitle() == null ? "" : record.getTitle(), secrets);
             String recordDate = record.getRecordDate() == null ? null : record.getRecordDate().toString();
             Map<String, Object> source = new LinkedHashMap<>();
-            source.put("recordId", EmrIds.text(record.getId()));
+            source.put("recordId", ClinicalIds.text(record.getId()));
             source.put("recordType", record.getRecordType());
             source.put("recordDate", recordDate);
             source.put("recordSeq", record.getRecordSeq());
@@ -239,7 +239,7 @@ public class AiEmrHistoryToolHandler {
             source.put("detailTier", detailTier);
             sources.add(source);
             Map<String, Object> aiSource = new LinkedHashMap<>();
-            aiSource.put("recordId", EmrIds.text(record.getId()));
+            aiSource.put("recordId", ClinicalIds.text(record.getId()));
             aiSource.put("recordType", record.getRecordType());
             aiSource.put("recordDate", recordDate);
             aiSource.put("title", title);
@@ -557,14 +557,14 @@ public class AiEmrHistoryToolHandler {
     }
     private PatientAccessContext readableContext(AuthenticatedActor actor, long patientId) {
         if (!actor.isOutpatientWorkstation()) {
-            List<InpatientEncounterEntity> encounters = encounterMapper.selectList(new LambdaQueryWrapper<InpatientEncounterEntity>()
+            List<InpatientEncounterEntity> encounters = encounterRepository.selectList(new LambdaQueryWrapper<InpatientEncounterEntity>()
                     .eq(InpatientEncounterEntity::getPatientId, patientId)
                     .last("LIMIT 50"));
             for (InpatientEncounterEntity encounter : encounters) {
                 try {
                     auditSupport.scoped(actor, encounter.getId());
                     return new PatientAccessContext(
-                            PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null);
+                            PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
                 } catch (DomainExceptions.AccessDeniedForResourceException ex) {
                     // 当前角色看不到这条住院记录。
                 }
@@ -574,7 +574,7 @@ public class AiEmrHistoryToolHandler {
         if (doctor == null) {
             return null;
         }
-        long doctorId = EmrIds.parse(doctor.doctorId(), "医生编号");
+        long doctorId = ClinicalIds.parseId(doctor.doctorId(), "医生编号");
         List<ConsultationRecordEntity> consultations = consultationMapper.selectList(new LambdaQueryWrapper<ConsultationRecordEntity>()
                 .eq(ConsultationRecordEntity::getPatientId, patientId)
                 .eq(ConsultationRecordEntity::getEmrCategory, "OUTPATIENT")
@@ -587,9 +587,9 @@ public class AiEmrHistoryToolHandler {
                 continue;
             }
             return new PatientAccessContext(
-                    PatientAccessContext.PURPOSE_OUTPATIENT, null, null, EmrIds.text(consultation.getRegistrationId()));
+                    PatientAccessContext.PURPOSE_OUTPATIENT, null, null, ClinicalIds.text(consultation.getRegistrationId()));
         }
-        List<EmrRecordEntity> records = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+        List<EmrRecordEntity> records = emrRecordRepository.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getPatientId, patientId)
                 .and(query -> query.eq(EmrRecordEntity::getEmrCategory, "OUTPATIENT")
                         .or()
@@ -603,7 +603,7 @@ public class AiEmrHistoryToolHandler {
                 continue;
             }
             return new PatientAccessContext(
-                    PatientAccessContext.PURPOSE_OUTPATIENT, null, null, EmrIds.text(record.getRegistrationId()));
+                    PatientAccessContext.PURPOSE_OUTPATIENT, null, null, ClinicalIds.text(record.getRegistrationId()));
         }
         return null;
     }
@@ -666,7 +666,7 @@ public class AiEmrHistoryToolHandler {
         }
         EmrTemplateEntity template = rows.get(0);
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("templateId", EmrIds.text(template.getId()));
+        body.put("templateId", ClinicalIds.text(template.getId()));
         body.put("code", template.getCode());
         body.put("recordType", template.getRecordType());
         body.put("name", template.getName());
@@ -681,11 +681,11 @@ public class AiEmrHistoryToolHandler {
         }
         String patientText = AiToolAuditSupport.text(args.get("patientId"));
         String encounterText = AiToolAuditSupport.text(args.get("encounterId"));
-        Long patientId = patientText == null || patientText.isBlank() ? null : EmrIds.parse(patientText, "患者编号");
+        Long patientId = patientText == null || patientText.isBlank() ? null : ClinicalIds.parseId(patientText, "患者编号");
         Long encounterId = null;
         List<String> secrets = new ArrayList<>();
         if (encounterText != null && !encounterText.isBlank()) {
-            InpatientEncounterEntity encounter = auditSupport.scoped(actor, EmrIds.parse(encounterText, "住院编号"));
+            InpatientEncounterEntity encounter = auditSupport.scoped(actor, ClinicalIds.parseId(encounterText, "住院编号"));
             encounterId = encounter.getId();
             if (patientId != null && encounter.getPatientId() != null && !patientId.equals(encounter.getPatientId())) {
                 throw new DomainExceptions.AccessDeniedForResourceException("患者与住院记录不匹配");
@@ -736,8 +736,8 @@ public class AiEmrHistoryToolHandler {
         );
     }
     public Map<String, Object> validateDraft(AuthenticatedActor actor, Map<String, Object> args) {
-        long recordId = EmrIds.parse(AiToolAuditSupport.text(args.get("recordId")), "病历编号");
-        EmrRecordEntity record = recordMapper.selectById(recordId);
+        long recordId = ClinicalIds.parseId(AiToolAuditSupport.text(args.get("recordId")), "病历编号");
+        EmrRecordEntity record = emrRecordRepository.selectById(recordId);
         if (record == null) {
             throw new DomainExceptions.ResourceNotFoundException("病历不存在");
         }

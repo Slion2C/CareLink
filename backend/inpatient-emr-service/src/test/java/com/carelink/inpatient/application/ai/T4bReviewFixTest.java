@@ -14,10 +14,10 @@ import com.carelink.inpatient.application.emr.EmrExportStore;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.FilePort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubAiPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubFilePort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubPatientPort;
@@ -25,11 +25,11 @@ import com.carelink.inpatient.infrastructure.integration.stub.StubPharmacyPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrEvidenceMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrSignatureMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -102,14 +102,14 @@ class T4bReviewFixTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private EmrArchiveService archives;
-    @Autowired private EmrRecordMapper recordMapper;
+    @Autowired private EmrRecordRepository emrRecordRepository;
     @Autowired private EmrRecordVersionMapper versionMapper;
     @Autowired private EmrSignatureMapper signatureMapper;
     @Autowired private EmrArchiveMapper archiveMapper;
     @Autowired private EmrEvidenceMapper evidenceMapper;
     @Autowired private AiToolCallMapper toolCallMapper;
-    @Autowired private InpatientEncounterMapper encounterMapper;
-    @Autowired private WardMapper wardMapper;
+    @Autowired private InpatientEncounterRepository encounterRepository;
+    @Autowired private WardRepository wardRepository;
     @SpyBean private StubFilePort filePort;
     @Autowired private StaffPort staffPort;
     @Autowired private OutpatientPort outpatientPort;
@@ -241,10 +241,10 @@ class T4bReviewFixTest {
                 .path("data").path("confirmationId").asText();
         Long auditEncounter = jdbcTemplate.queryForObject(
                 "SELECT encounter_id FROM ai_tool_call WHERE confirmation_id = ?",
-                Long.class, confirmationId);
+                Long.class, com.carelink.inpatient.application.common.ConfirmTokenHasher.hash(confirmationId));
         String args = jdbcTemplate.queryForObject(
                 "SELECT CAST(request_args_json AS VARCHAR) FROM ai_tool_call WHERE confirmation_id = ?",
-                String.class, confirmationId);
+                String.class, com.carelink.inpatient.application.common.ConfirmTokenHasher.hash(confirmationId));
         assertThat(auditEncounter).isZero();
         assertThat(args).contains("OUTPATIENT").contains("50001");
 
@@ -265,7 +265,7 @@ class T4bReviewFixTest {
         assertThat(body).doesNotContain("storageUri");
         assertThat(text(
                 "SELECT status FROM ai_tool_call WHERE confirmation_id = ? AND tool_name = 'propose_emr_archive'",
-                confirmationId
+                com.carelink.inpatient.application.common.ConfirmTokenHasher.hash(confirmationId)
         )).isEqualTo("SUPERSEDED");
 
         MvcResult exported = mockMvc.perform(post("/api/inpatient/v1/emr-records/" + chart.recordId + "/export")
@@ -327,7 +327,7 @@ class T4bReviewFixTest {
                     new ArchiveEmrRequest(chart.versionId, proposal.confirmationId(), "JSON")
             )).isInstanceOf(DomainExceptions.ExternalServiceException.class);
             assertThat(text("SELECT status FROM emr_archive WHERE record_id = ?", Long.parseLong(chart.recordId))).isEqualTo("PENDING_UPLOAD");
-            assertThat(text("SELECT status FROM ai_tool_call WHERE confirmation_id = ?", proposal.confirmationId())).isEqualTo("PENDING_CONFIRM");
+            assertThat(text("SELECT status FROM ai_tool_call WHERE confirmation_id = ?", com.carelink.inpatient.application.common.ConfirmTokenHasher.hash(proposal.confirmationId()))).isEqualTo("PENDING_CONFIRM");
             Integer failed = jdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM ai_tool_call WHERE encounter_id = ? AND tool_name = 'archive_emr_record' AND status = 'FAILED'",
                     Integer.class, Long.parseLong(chart.encounterId));
@@ -403,7 +403,7 @@ class T4bReviewFixTest {
         assertThat(count("SELECT COUNT(*) FROM emr_archive WHERE record_id = ? AND status = 'ACTIVE'", Long.parseLong(chart.recordId))).isEqualTo(1);
         assertThat(text(
                 "SELECT status FROM ai_tool_call WHERE confirmation_id = ? AND tool_name = 'propose_emr_archive'",
-                confirmationId
+                com.carelink.inpatient.application.common.ConfirmTokenHasher.hash(confirmationId)
         )).isEqualTo("SUPERSEDED");
         assertThat(count(
                 "SELECT COUNT(*) FROM ai_tool_call WHERE encounter_id = ? AND tool_name = 'archive_emr_record' AND status = 'BLOCKED'",
@@ -651,7 +651,7 @@ class T4bReviewFixTest {
         Long storedEncounter = jdbcTemplate.queryForObject(
                 "SELECT encounter_id FROM ai_tool_call WHERE confirmation_id = ? AND tool_name = 'propose_emr_archive'",
                 Long.class,
-                confirmationId);
+                com.carelink.inpatient.application.common.ConfirmTokenHasher.hash(confirmationId));
         assertThat(storedEncounter).isEqualTo(Long.parseLong(chart.encounterId));
 
         mockMvc.perform(post("/internal/inpatient/v1/ai/tools/propose_emr_archive:execute")
@@ -807,7 +807,7 @@ class T4bReviewFixTest {
         )).isEqualTo(before + 1);
         assertThat(text(
                 "SELECT status FROM ai_tool_call WHERE confirmation_id = ? AND tool_name = 'propose_emr_archive'",
-                confirmationId
+                com.carelink.inpatient.application.common.ConfirmTokenHasher.hash(confirmationId)
         )).isEqualTo("PENDING_CONFIRM");
     }
 
@@ -1062,14 +1062,14 @@ class T4bReviewFixTest {
 
     private EmrArchiveService service(FilePort files) {
         return new EmrArchiveService(
-                recordMapper,
+                emrRecordRepository,
                 versionMapper,
                 signatureMapper,
                 archiveMapper,
                 evidenceMapper,
                 toolCallMapper,
-                encounterMapper,
-                wardMapper,
+                encounterRepository,
+                wardRepository,
                 files,
                 staffPort,
                 outpatientPort,

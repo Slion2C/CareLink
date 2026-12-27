@@ -1,6 +1,6 @@
 package com.carelink.inpatient.application.nursing;
 
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;

@@ -40,3 +40,7 @@ carelink:
     gateway-secret: test-gateway-secret-key
   idempotency:
     db-enabled: false
+  rate-limit:
+    # 测试同 IP 大量演示登录会触发生产限流（auth-token 30/min）误报 429，测试档默认关闭；
+    # 限流用例（ActuatorObservabilityTest）以 @TestPropertySource 显式开启，生产默认不变。
+    enabled: false

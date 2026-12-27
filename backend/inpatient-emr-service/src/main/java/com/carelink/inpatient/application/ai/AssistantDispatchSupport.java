@@ -2,8 +2,8 @@ package com.carelink.inpatient.application.ai;
 
 import com.carelink.inpatient.application.nursing.NurseAssignmentRecommendService;
 import com.carelink.inpatient.application.nursing.NursingQueryService;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.StaffPort;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -21,22 +21,23 @@ import static com.carelink.inpatient.application.ai.AssistantClinicalFormatter.a
  * 指定不存在则拒绝并列出未分派任务，未指定才取最早一项并明示。
  * 确认后才指派，聊天内确认令牌一次性、服务端重新校验。
  */
+@org.springframework.stereotype.Component
 public final class AssistantDispatchSupport {
 
     private final NurseAssignmentRecommendService nurseRecommend;
     private final NursingQueryService nursingQueries;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final StaffPort staffPort;
     private final AssistantConfirmStore confirmStore;
 
     public AssistantDispatchSupport(NurseAssignmentRecommendService nurseRecommend,
                                     NursingQueryService nursingQueries,
-                                    WardMapper wardMapper,
+                                    WardRepository wardRepository,
                                     StaffPort staffPort,
                                     AssistantConfirmStore confirmStore) {
         this.nurseRecommend = nurseRecommend;
         this.nursingQueries = nursingQueries;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.staffPort = staffPort;
         this.confirmStore = confirmStore;
     }
@@ -140,7 +141,7 @@ public AssistantChatService.ToolResult handle(
                 + (unassignedList.isEmpty()
                         ? "当前没有未分派的待派任务。"
                         : "当前未分派任务：" + taskOptionsText(unassignedList)
-                                + "。请按任务标题或编号重新指定。"),
+                                + "。请按任务标题重新指定。"),
                 null, null);
     }
     String confirmToken = null;
@@ -157,7 +158,7 @@ public AssistantChatService.ToolResult handle(
                 + (designated ? "，为护士长指定护士" : "")
                 + (specifiedTaskText != null && matchedCount > 1
                         ? "。同类未分派任务共 " + matchedCount
-                                + " 项，此为计划时间最早一项，可指定任务编号改派其他项"
+                                + " 项，此为计划时间最早一项，可按任务标题改派其他项"
                         : specifiedTaskId == null && specifiedTaskText == null
                                 && unassignedList.size() > 1
                                 ? "。当前共 " + unassignedList.size()
@@ -200,11 +201,10 @@ private List<NurseAssignmentRecommendService.Candidate> wardNurseCandidates(
     }
     if (staffPort != null && wardId != null) {
         try {
-            var ward = wardMapper.selectById(Long.valueOf(wardId));
+            var ward = wardRepository.selectById(Long.valueOf(wardId));
             String departmentId = ward == null || ward.getDepartmentId() == null
                     ? null : Long.toString(ward.getDepartmentId());
-            var page = staffPort.listNurses(new com.carelink.inpatient.infrastructure
-                    .integration.port.StaffPort.NurseSearchQuery(
+            var page = staffPort.listNurses(new StaffPort.NurseSearchQuery(
                     departmentId, "INPATIENT", "ACTIVE", 1, 100));
             if (page != null && page.items() != null) {
                 for (var nurse : page.items()) {
@@ -239,8 +239,7 @@ private static String taskOptionsText(
     List<String> parts = new ArrayList<>();
     for (var task : tasks.stream().limit(10).toList()) {
         parts.add("「" + task.title() + "」"
-                + (task.plannedAt() == null ? "" : "（" + task.plannedAt().toLocalDate() + "）")
-                + "编号 " + task.taskId());
+                + (task.plannedAt() == null ? "" : "（" + task.plannedAt().toLocalDate() + "）"));
     }
     return String.join("、", parts) + (tasks.size() > 10 ? "等共 " + tasks.size() + " 项" : "");
 }

@@ -1,6 +1,12 @@
 package com.carelink.inpatient.application.prescription;
 
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort.InteractionWarning;
+import jakarta.validation.constraints.DecimalMax;
+
+import jakarta.validation.Valid;
+
+import jakarta.validation.constraints.Size;
+
+import com.carelink.inpatient.application.port.LiDrugPort.InteractionWarning;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
@@ -16,17 +22,17 @@ public final class PrescriptionModels {
     }
 
     public record CreatePrescriptionRequest(
-            String diagnosis,
+            @Size(max = 1000, message = "诊断不能超过1000字") String diagnosis,
             String examOrderId,
             String previousPrescriptionNo,
-            List<CreatePrescriptionItem> items
+            @Valid @Size(max = 100, message = "处方明细不能超过100条") List<CreatePrescriptionItem> items
     ) {
     }
 
     public record CreatePrescriptionItem(
             String drugId,
             String drugUsage,
-            BigDecimal drugNumber
+            @DecimalMax(value = "100000", message = "药品数量超出上限") BigDecimal drugNumber
     ) {
     }
 
@@ -58,7 +64,7 @@ public final class PrescriptionModels {
             String drugId,
             String drugName,
             String drugUsage,
-            BigDecimal drugNumber,
+            @DecimalMax(value = "100000", message = "药品数量超出上限") BigDecimal drugNumber,
             BigDecimal drugPrice,
             BigDecimal amount
     ) {
@@ -71,7 +77,7 @@ public final class PrescriptionModels {
             String patientId,
             String doctorId,
             String departmentId,
-            String diagnosis,
+            @Size(max = 1000, message = "诊断不能超过1000字") String diagnosis,
             String examOrderId,
             String previousPrescriptionNo,
             String pharmacyStatus,

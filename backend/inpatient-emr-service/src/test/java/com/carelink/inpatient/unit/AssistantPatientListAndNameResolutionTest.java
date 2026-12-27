@@ -14,9 +14,9 @@ import com.carelink.inpatient.application.emr.EmrQueryService;
 import com.carelink.inpatient.application.nursing.NurseAssignmentRecommendService;
 import com.carelink.inpatient.application.nursing.NursingCommandService;
 import com.carelink.inpatient.application.nursing.NursingQueryService;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -73,7 +73,7 @@ class AssistantPatientListAndNameResolutionTest {
                 aiPort,
                 objectMapper,
                 mock(JdbcTemplate.class),
-                mock(WardMapper.class),
+                mock(WardRepository.class),
                 mock(AiToolCallMapper.class),
                 emrQueries,
                 mock(NursingQueryService.class),
@@ -462,8 +462,9 @@ class AssistantPatientListAndNameResolutionTest {
             String diagnosis,
             String status
     ) {
+        // wardId/bedId 为雪花编号，展示只用 wardName/bedNo
         return new EmrPatientBox(
-                patientId, patientName, encounterId, inpatientNo, wardId, bedId, diagnosis,
+                patientId, patientName, encounterId, inpatientNo, "9001", "8001", wardId, bedId, diagnosis,
                 OffsetDateTime.parse("2026-12-22T01:00:00Z"), status, "UNKNOWN",
                 0, null, null, null, null);
     }

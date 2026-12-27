@@ -1,7 +1,6 @@
 package com.carelink.inpatient.application.order;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.admission.AdmissionRules;
-import com.carelink.inpatient.application.config.PersistenceFailures;
 import com.carelink.inpatient.application.discharge.InsuranceSplitService;
 import com.carelink.inpatient.application.order.OrderModels.Order;
 import com.carelink.inpatient.application.order.OrderModels.OrderCancelRequest;
@@ -13,23 +12,22 @@ import com.carelink.inpatient.application.order.OrderModels.VersionedActionReque
 import com.carelink.inpatient.application.order.OrderViews.PreparedItem;
 import com.carelink.inpatient.application.order.OrderViews.PreparedOrder;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.domain.service.InpatientNursePolicy;
+import com.carelink.inpatient.application.nursing.InpatientNursePolicy;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
-import com.carelink.inpatient.infrastructure.persistence.entity.OrderExecutionPlanEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.OrderItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPlanMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderItemMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -40,74 +38,81 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 @Service
 public class OrderCommandService {
     private static final Logger log = LoggerFactory.getLogger(OrderCommandService.class);
-    private static final String DUPLICATE_ORDER = "医嘱号已存在";
-    private static final String DUPLICATE_ITEM = "医嘱明细冲突";
     private final OrderValidationGuard validationGuard;
+    private final OrderCommandWriter writer;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCompensationEnqueuer(
+            com.carelink.inpatient.application.compensation.CompensationEnqueuer compensationEnqueuer) {
+        this.writer.setCompensationEnqueuer(compensationEnqueuer);
+    }
     private final OrderExecutionMaterializer materializer;
     private final OrderQueryService queries;
     private final InpatientOrderMapper orderMapper;
     private final OrderItemMapper itemMapper;
-    private final OrderExecutionPlanMapper planMapper;
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final NotificationPort notificationPort;
     private final InpatientNursePolicy nursePolicy;
     private final IdempotencyGuard idempotencyGuard;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
-    private final StaffPort staffPort;
     private final ObjectMapper objectMapper;
     private final SqlSession sqlSession;
-    private final String nodeToken;
-    private final AtomicInteger sequences = new AtomicInteger();
+    private com.carelink.inpatient.application.common.AuditRecorder auditRecorder =
+            com.carelink.inpatient.application.common.AuditRecorder.noop();
     public OrderCommandService(
             InpatientOrderMapper orderMapper, OrderItemMapper itemMapper, OrderExecutionPlanMapper planMapper,
-            ExecutionTaskMapper taskMapper, InpatientChargeItemMapper chargeMapper, InpatientEncounterMapper encounterMapper,
+            ExecutionTaskMapper taskMapper, InpatientChargeItemMapper chargeMapper, InpatientEncounterRepository encounterRepository,
             OrderQueryService queries, StaffPort staffPort, PatientPort patientPort, NotificationPort notificationPort,
             InpatientNursePolicy nursePolicy, IdempotencyGuard idempotencyGuard, ObjectMapper objectMapper,
             SqlSession sqlSession, Clock clock, InsuranceSplitService insuranceSplit,
-            PlatformTransactionManager transactionManager, WardMapper wardMapper, DoctorAssignmentMapper doctorAssignmentMapper
+            PlatformTransactionManager transactionManager, WardRepository wardRepository, DoctorAssignmentMapper doctorAssignmentMapper
     ) {
-        this(new OrderValidationGuard(patientPort, chargeMapper, objectMapper, wardMapper, doctorAssignmentMapper, staffPort),
+        this(new OrderValidationGuard(patientPort, chargeMapper, objectMapper, wardRepository, doctorAssignmentMapper, staffPort),
                 new OrderExecutionMaterializer(itemMapper, planMapper, taskMapper, chargeMapper, insuranceSplit, sqlSession),
-                queries, orderMapper, itemMapper, planMapper, encounterMapper, notificationPort,
+                queries, orderMapper, itemMapper, planMapper, encounterRepository, notificationPort,
                 nursePolicy, idempotencyGuard, clock, transactionManager);
     }
     @Autowired
     public OrderCommandService(
             OrderValidationGuard validationGuard, OrderExecutionMaterializer materializer, OrderQueryService queries,
             InpatientOrderMapper orderMapper, OrderItemMapper itemMapper, OrderExecutionPlanMapper planMapper,
-            InpatientEncounterMapper encounterMapper, NotificationPort notificationPort, InpatientNursePolicy nursePolicy,
+            InpatientEncounterRepository encounterRepository, NotificationPort notificationPort, InpatientNursePolicy nursePolicy,
             IdempotencyGuard idempotencyGuard, Clock clock, PlatformTransactionManager transactionManager
     ) {
         this.validationGuard = validationGuard;
+        this.writer = new OrderCommandWriter(orderMapper, itemMapper, notificationPort,
+                validationGuard.staffPort, clock);
         this.materializer = materializer;
         this.queries = queries;
         this.orderMapper = orderMapper;
         this.itemMapper = itemMapper;
-        this.planMapper = planMapper;
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.notificationPort = notificationPort;
         this.nursePolicy = nursePolicy;
         this.idempotencyGuard = idempotencyGuard;
         this.clock = clock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
-        this.staffPort = validationGuard.staffPort;
         this.objectMapper = validationGuard.objectMapper;
         this.sqlSession = materializer.sqlSession;
-        this.nodeToken = AdmissionRules.nodeToken(new SecureRandom());
     }
+
+    /** 关键写操作审计（可选注入：手动构造的单测可缺省，生产由 Spring 注入；审计失败不阻断主流程）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditRecorder(com.carelink.inpatient.application.common.AuditRecorder auditRecorder) {
+        this.auditRecorder = auditRecorder;
+    }
+
     public Order create(String encounterId, String idempotencyKey, OrderCreateRequest command) {
         AuthenticatedActor actor = OrderValidationGuard.requireDoctor();
         if (command == null) { throw new DomainExceptions.ValidationException("请求体不能为空"); }
@@ -123,12 +128,14 @@ public class OrderCommandService {
             if (gated.dryRun()) {
                 return OrderViews.preview(OrderRules.text(encounter.getId()), doctor.doctorId(), doctor.doctorName(), gated, items);
             }
-            return write(() -> {
+            // 视图组装含远程查名，事务只返回医嘱 id，事务外再 load（事务内 Feign 清零）。
+            long createdId = write(() -> {
                 // 事务内复检门禁事实（欠费/住院状态可能已变化），以复检结论落库。
                 InpatientEncounterEntity fresh = requireEncounter(encounterKey);
                 PreparedOrder rechecked = validationGuard.evaluateGates(actor, fresh, prepared, command);
-                return insertOrder(actor, doctor, fresh, rechecked, items);
+                return writer.insertOrder(actor, doctor, fresh, rechecked, items);
             });
+            return queries.load(createdId);
         });
     }
     public Order submit(String orderId, String idempotencyKey, VersionedActionRequest command) {
@@ -145,19 +152,23 @@ public class OrderCommandService {
             OrderValidationGuard.assertStatus(order, OrderRules.DRAFT, "只有草稿可以提交校对");
             OrderRules.requireMatch(order.getVersion(), command.version());
             // D-15：提交时过敏预检（不等到护士校对才发现），核对时再复检。
-            validationGuard.assertAllergy(encounter, order, itemsOf(id), command.comment());
-            return write(() -> {
+            PatientPort.AllergyProfile allergyPrecheck =
+                    validationGuard.assertAllergy(encounter, order, itemsOf(id), command.comment());
+            write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
                 InpatientEncounterEntity liveEncounter = requireEncounter(current.getEncounterId());
                 OrderValidationGuard.assertStatus(current, OrderRules.DRAFT, "只有草稿可以提交校对");
                 OrderRules.requireMatch(current.getVersion(), command.version());
-                validationGuard.assertAllergy(liveEncounter, current, itemsOf(id), command.comment());
+                // 事务内本地过敏复检（本地档案优先，无档案回退预检），不在事务内调远程。
+                validationGuard.assertAllergyLocal(liveEncounter, current, itemsOf(id), command.comment(), allergyPrecheck);
                 current.setStatus(OrderRules.PENDING_VERIFY);
                 current.setSubmittedAt(AdmissionRules.utcNow(clock));
                 current.setUpdatedBy(OrderRules.actorId(actor));
-                touchOrder(current);
-                return queries.load(id);
+                writer.touchOrder(current);
+                return Boolean.TRUE;
             });
+            auditRecorder.record("ORDER_SUBMIT", "ORDER", id);
+            return queries.load(id);
         });
     }
     public Order verify(String orderId, String idempotencyKey, VersionedActionRequest command) {
@@ -179,9 +190,10 @@ public class OrderCommandService {
                 throw new DomainExceptions.StateConflictException("未分配病区，不能生成护理任务");
             }
             OrderValidationGuard.assertVerifyableItems(itemsOf(id));
-            validationGuard.assertAllergy(encounter, order, itemsOf(id), command.comment());
+            PatientPort.AllergyProfile allergyPrecheck =
+                    validationGuard.assertAllergy(encounter, order, itemsOf(id), command.comment());
             OrderValidationGuard.assertSkinTest(itemsOf(id));
-            Order saved = write(() -> {
+            write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
                 InpatientEncounterEntity liveEncounter = requireEncounter(current.getEncounterId());
                 List<OrderItemEntity> freshItems = itemsOf(id);
@@ -191,7 +203,7 @@ public class OrderCommandService {
                     throw new DomainExceptions.StateConflictException("未分配病区，不能生成护理任务");
                 }
                 OrderValidationGuard.assertVerifyableItems(freshItems);
-                validationGuard.assertAllergy(liveEncounter, current, freshItems, command.comment());
+                validationGuard.assertAllergyLocal(liveEncounter, current, freshItems, command.comment(), allergyPrecheck);
                 OrderValidationGuard.assertSkinTest(freshItems);
                 if (current.getStartTime() == null) {
                     // 存量种子/草稿开始时间为空时以校对时刻起算，避免先报开始时间掩盖过敏拦截结论。
@@ -201,11 +213,12 @@ public class OrderCommandService {
                 current.setVerifiedBy(nurseId);
                 current.setVerifiedAt(AdmissionRules.utcNow(clock));
                 current.setUpdatedBy(OrderRules.actorId(actor));
-                touchOrder(current);
+                writer.touchOrder(current);
                 materializer.materialize(current, liveEncounter, freshItems, actor);
-                return queries.load(id);
+                return Boolean.TRUE;
             });
-            notifyQuietly(List.of(actor.userId()), NotificationPort.TEMPLATE_NURSING_TASK,
+            Order saved = queries.load(id);
+            writer.notifyQuietly(List.of(actor.userId()), NotificationPort.TEMPLATE_NURSING_TASK,
                     Map.of("orderId", saved.orderId(), "status", saved.status()), saved.orderId());
             return saved;
         });
@@ -225,7 +238,7 @@ public class OrderCommandService {
             nursePolicy.requireEligibleInpatientNurse(nurse.nurseId(), OrderRules.text(encounter.getAdmittingDepartmentId()));
             validationGuard.assertNurseWardScope(actor, encounter);
             OrderValidationGuard.assertRejectable(order, command);
-            Order saved = write(() -> {
+            write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
                 OrderValidationGuard.assertRejectable(current, command);
                 current.setStatus(OrderRules.RETURNED);
@@ -233,10 +246,11 @@ public class OrderCommandService {
                 current.setRejectedAt(AdmissionRules.utcNow(clock));
                 current.setRejectReason(reason);
                 current.setUpdatedBy(OrderRules.actorId(actor));
-                touchOrder(current);
-                return queries.load(id);
+                writer.touchOrder(current);
+                return Boolean.TRUE;
             });
-            notifyOrderingDoctor(order, encounter, saved);
+            Order saved = queries.load(id);
+            writer.notifyOrderingDoctor(order, encounter, saved);
             return saved;
         });
     }
@@ -257,7 +271,7 @@ public class OrderCommandService {
             LocalDateTime effective = command.effectiveTime() == null
                     ? null
                     : OrderRules.utc(command.effectiveTime());
-            return write(() -> {
+            write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
                 OrderValidationGuard.assertStoppable(current);
                 OrderRules.requireMatch(current.getVersion(), command.version());
@@ -267,10 +281,11 @@ public class OrderCommandService {
                 current.setStoppedBy(Long.valueOf(doctor.doctorId()));
                 current.setStopReason(reason);
                 current.setUpdatedBy(OrderRules.actorId(actor));
-                touchOrder(current);
+                writer.touchOrder(current);
                 materializer.cancelOpenPlans(id, effective, OrderRules.actorId(actor));
-                return queries.load(id);
+                return Boolean.TRUE;
             });
+            return queries.load(id);
         });
     }
     public Order cancel(String orderId, String idempotencyKey, OrderCancelRequest command) {
@@ -287,7 +302,7 @@ public class OrderCommandService {
             validationGuard.assertAuthorOrSenior(actor, order, doctor);
             OrderValidationGuard.assertCancellable(order);
             OrderRules.requireMatch(order.getVersion(), command.version());
-            return write(() -> {
+            write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
                 OrderValidationGuard.assertCancellable(current);
                 OrderRules.requireMatch(current.getVersion(), command.version());
@@ -295,61 +310,12 @@ public class OrderCommandService {
                 current.setCancelReason(reason);
                 current.setCancelledAt(AdmissionRules.utcNow(clock));
                 current.setUpdatedBy(OrderRules.actorId(actor));
-                touchOrder(current);
+                writer.touchOrder(current);
                 materializer.cancelItems(id, reason, OrderRules.actorId(actor));
-                return queries.load(id);
+                return Boolean.TRUE;
             });
+            return queries.load(id);
         });
-    }
-    private Order insertOrder(AuthenticatedActor actor, StaffPort.DoctorBrief doctor,
-            InpatientEncounterEntity encounter, PreparedOrder prepared, List<PreparedItem> items) {
-        Long actorId = OrderRules.actorId(actor);
-        InpatientOrderEntity order = new InpatientOrderEntity();
-        order.setVersion(0);
-        order.setEncounterId(encounter.getId());
-        order.setDoctorId(Long.valueOf(doctor.doctorId()));
-        order.setOrderType(prepared.orderType());
-        order.setStatus(OrderRules.DRAFT);
-        order.setSource(prepared.source());
-        order.setRelatedIntentId(prepared.relatedIntentId());
-        order.setStartTime(OrderRules.utc(prepared.startTime()));
-        order.setDebtBypassFlag(prepared.debtBypassFlag());
-        order.setIsVerbal(prepared.isVerbal());
-        order.setBypassReason(prepared.bypassReason());
-        order.setCreatedBy(actorId);
-        order.setUpdatedBy(actorId);
-        AdmissionRules.insertRetryingNumber(() -> {
-                    order.setId(null);
-                    order.setOrderNo(OrderRules.orderNo(clock.instant(), nodeToken, sequences.incrementAndGet()));
-                }, () -> orderMapper.insert(order), order::getOrderNo, DUPLICATE_ORDER, DUPLICATE_ORDER);
-        for (PreparedItem item : items) {
-            OrderItemEntity row = new OrderItemEntity();
-            row.setVersion(0);
-            row.setOrderId(order.getId());
-            row.setItemType(item.itemType());
-            row.setItemCode(item.itemCode());
-            row.setItemName(item.itemName());
-            row.setExternalItemId(item.externalItemId());
-            row.setSpecification(item.specification());
-            row.setQuantity(item.quantity());
-            row.setUnit(item.unit());
-            row.setUnitPrice(item.unitPrice());
-            row.setAmount(item.amount());
-            row.setDosage(item.dosage());
-            row.setDosageUnit(item.dosageUnit());
-            row.setFrequencyCode(item.frequencyCode());
-            row.setRouteCode(item.routeCode());
-            row.setDurationDays(item.durationDays());
-            row.setDetailJson(item.detailJson());
-            row.setStatus(OrderRules.ACTIVE);
-            row.setHighRisk(item.highRisk());
-            row.setSkinTestRequired(item.skinTestRequired());
-            row.setSkinTestResult(item.skinTestResult());
-            row.setCreatedBy(actorId);
-            row.setUpdatedBy(actorId);
-            OrderExecutionMaterializer.insertRow(() -> itemMapper.insert(row), DUPLICATE_ITEM);
-        }
-        return queries.load(order.getId());
     }
     public Order recordSkinTest(String orderId, String itemId, String idempotencyKey, SkinTestResultRequest command) {
         AuthenticatedActor actor = OrderValidationGuard.requireNurseRole();
@@ -371,7 +337,7 @@ public class OrderCommandService {
             OrderItemEntity item = requireOrderItem(id, itemKey);
             OrderValidationGuard.assertSkinTestItem(item);
             OrderRules.optionalMatch(item.getVersion(), command.version());
-            return write(() -> {
+            write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
                 OrderValidationGuard.assertSkinTestRecordable(current);
                 OrderItemEntity fresh = requireOrderItem(id, itemKey);
@@ -382,10 +348,11 @@ public class OrderCommandService {
                 fresh.setSkinTestRecordedBy(OrderRules.actorId(actor));
                 fresh.setSkinTestRecordedAt(AdmissionRules.utcNow(clock));
                 fresh.setUpdatedBy(OrderRules.actorId(actor));
-                touchItem(fresh);
+                writer.touchItem(fresh);
                 log.warn("皮试结果录入审计 orderId={} itemId={} result={} actor={}", id, itemKey, result, actor.userId());
-                return queries.load(id);
+                return Boolean.TRUE;
             });
+            return queries.load(id);
         });
     }
     private OrderItemEntity requireOrderItem(long orderId, long itemId) {
@@ -399,7 +366,7 @@ public class OrderCommandService {
         if (id == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
@@ -416,46 +383,6 @@ public class OrderCommandService {
         return itemMapper.selectList(new LambdaQueryWrapper<OrderItemEntity>()
                 .eq(OrderItemEntity::getOrderId, orderId)
                 .orderByAsc(OrderItemEntity::getId));
-    }
-    private List<OrderExecutionPlanEntity> plansOf(long orderId) {
-        return planMapper.selectList(new LambdaQueryWrapper<OrderExecutionPlanEntity>()
-                .eq(OrderExecutionPlanEntity::getOrderId, orderId)
-                .orderByAsc(OrderExecutionPlanEntity::getPlanDate)
-                .orderByAsc(OrderExecutionPlanEntity::getSequenceNo)
-                .orderByAsc(OrderExecutionPlanEntity::getId));
-    }
-    private void notifyOrderingDoctor(InpatientOrderEntity order, InpatientEncounterEntity encounter, Order saved) {
-        try {
-            StaffPort.DoctorBrief doctor = staffPort.getDoctor(
-                    OrderRules.text(order.getDoctorId()),
-                    OrderRules.text(encounter.getAdmittingDepartmentId())
-            );
-            if (doctor.userId() == null || doctor.userId().isBlank()) {
-                log.warn("开立医生没有登录账号，驳回通知已跳过: orderId={}", saved.orderId());
-                return;
-            }
-            notifyQuietly(List.of(doctor.userId()), NotificationPort.TEMPLATE_NURSING_TASK,
-                    Map.of("orderId", saved.orderId(), "status", saved.status(), "action", "ORDER_RETURNED"), saved.orderId());
-        } catch (RuntimeException ex) {
-            log.warn("驳回通知失败，医嘱状态已保存: orderId={}, {}", saved.orderId(), ex.getMessage());
-        }
-    }
-    private void notifyQuietly(List<String> userIds, String template, Map<String, String> params, String orderId) {
-        try {
-            if (userIds == null || userIds.isEmpty() || orderId == null) {
-                log.warn("医嘱通知缺少收件人或医嘱编号: orderId={}", orderId);
-                return;
-            }
-            notificationPort.sendBatch(userIds, template, params, "ORDER", orderId);
-        } catch (RuntimeException ex) {
-            log.warn("医嘱通知失败，医嘱状态已保存: orderId={}, {}", orderId, ex.getMessage());
-        }
-    }
-    private void touchOrder(InpatientOrderEntity order) {
-        PersistenceFailures.update(() -> orderMapper.updateById(order), DUPLICATE_ORDER);
-    }
-    private void touchItem(OrderItemEntity item) {
-        PersistenceFailures.update(() -> itemMapper.updateById(item), DUPLICATE_ITEM);
     }
     private String canonical(Object body) {
         try {

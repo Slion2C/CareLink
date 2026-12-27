@@ -1,6 +1,9 @@
 package com.carelink.inpatient.infrastructure.config;
 
 import com.carelink.inpatient.domain.exception.ErrorCode;
+import com.carelink.inpatient.infrastructure.cache.CacheGateway;
+import com.carelink.inpatient.infrastructure.cache.RateLimitFilter;
+import com.carelink.inpatient.infrastructure.cache.RateLimitProperties;
 import com.carelink.inpatient.infrastructure.security.InternalServiceGuardFilter;
 import com.carelink.inpatient.infrastructure.security.InpatientAuthenticationFilter;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -14,6 +17,9 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.core.Authentication;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -23,13 +29,18 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.Supplier;
 
 import java.nio.charset.StandardCharsets;
 
@@ -50,9 +61,59 @@ public class SecurityConfig {
     public InpatientAuthenticationFilter inpatientAuthenticationFilter(
             JwtTokenService jwtTokenService,
             SecurityProperties securityProperties,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            @Value("${carelink.metrics-token:}") String metricsToken
     ) {
-        return new InpatientAuthenticationFilter(jwtTokenService, securityProperties, objectMapper);
+        return new InpatientAuthenticationFilter(jwtTokenService, securityProperties, objectMapper, metricsToken);
+    }
+
+    @Bean
+    public RateLimitFilter rateLimitFilter(
+            CacheGateway cacheGateway,
+            RateLimitProperties rateLimitProperties,
+            ObjectMapper objectMapper,
+            org.springframework.beans.factory.ObjectProvider<io.micrometer.core.instrument.MeterRegistry> meterRegistry
+    ) {
+        return new RateLimitFilter(cacheGateway, rateLimitProperties, objectMapper, meterRegistry.getIfAvailable());
+    }
+
+    @Bean
+    public FilterRegistrationBean<RateLimitFilter> rateLimitFilterRegistration(RateLimitFilter filter) {
+        FilterRegistrationBean<RateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    /**
+     * actuator 非 health 端点（metrics/prometheus/info）鉴权：ADMIN 角色 JWT、内部服务密钥头、
+     * 或 Prometheus 抓取令牌（Authorization: Bearer <CARELINK_METRICS_TOKEN>）三选一，不公开。
+     */
+    static AuthorizationDecision actuatorAccess(
+            Supplier<Authentication> authentication,
+            RequestAuthorizationContext context,
+            String serviceSecret,
+            String metricsToken
+    ) {
+        Authentication auth = authentication.get();
+        boolean admin = auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));
+        if (admin) {
+            return new AuthorizationDecision(true);
+        }
+        String expectedSecret = serviceSecret == null ? "" : serviceSecret.trim();
+        String providedSecret = context.getRequest().getHeader(InternalServiceGuardFilter.HEADER_SERVICE_SECRET);
+        if (!expectedSecret.isEmpty() && providedSecret != null && MessageDigest.isEqual(
+                expectedSecret.getBytes(StandardCharsets.UTF_8),
+                providedSecret.trim().getBytes(StandardCharsets.UTF_8))) {
+            return new AuthorizationDecision(true);
+        }
+        String expectedToken = metricsToken == null ? "" : metricsToken.trim();
+        String authorization = context.getRequest().getHeader("Authorization");
+        boolean tokenOk = !expectedToken.isEmpty() && authorization != null
+                && authorization.regionMatches(true, 0, "Bearer ", 0, 7)
+                && MessageDigest.isEqual(expectedToken.getBytes(StandardCharsets.UTF_8),
+                        authorization.substring(7).trim().getBytes(StandardCharsets.UTF_8));
+        return new AuthorizationDecision(tokenOk);
     }
 
     @Bean
@@ -81,10 +142,58 @@ public class SecurityConfig {
     @Bean
     public InternalServiceGuardFilter internalServiceGuardFilter(
             ObjectMapper objectMapper,
+            Environment environment,
             @Value("${carelink.integration.internal-service-secret:}") String serviceSecret,
-            @Value("${carelink.integration.ai-tool-enabled:false}") boolean aiToolEnabled
+            @Value("${carelink.integration.ai-tool-enabled:false}") boolean aiToolEnabled,
+            @Value("${carelink.integration.internal-hmac-enabled:false}") boolean hmacEnabled,
+            @Value("${carelink.integration.internal-hmac-window-seconds:300}") long hmacWindowSeconds
     ) {
-        return new InternalServiceGuardFilter(serviceSecret, aiToolEnabled, objectMapper);
+        return new InternalServiceGuardFilter(
+                serviceSecret, aiToolEnabled, allowInternalWithoutSecret(environment),
+                hmacEnabled, hmacWindowSeconds, java.time.Clock.systemUTC(), objectMapper);
+    }
+
+    /**
+     * 未配置内部密钥时仅两种本地组合允许内部端点无密钥头通过（下游仍校验 JWT/scope）：
+     * test profile；或 local/dev profile + 演示登录开启 + local-stub 本地演示。
+     * 其余（默认/公网 profile、joint、非演示）一律 fail-closed 401。
+     */
+    static boolean allowInternalWithoutSecret(Environment environment) {
+        Set<String> profiles = Arrays.stream(environment.getActiveProfiles())
+                .map(profile -> profile.trim().toLowerCase(Locale.ROOT))
+                .collect(java.util.stream.Collectors.toSet());
+        if (profiles.contains("test")) {
+            return true;
+        }
+        boolean localProfile = profiles.contains("local") || profiles.contains("dev");
+        boolean demoAuth = Boolean.parseBoolean(
+                environment.getProperty("carelink.security.demo-auth-enabled", "false").trim());
+        boolean localStub = "local-stub".equalsIgnoreCase(
+                environment.getProperty("carelink.integration.mode", "").trim());
+        return localProfile && demoAuth && localStub;
+    }
+
+    /**
+     * 演示 mock 端点（写/重置演示数据）鉴权：ADMIN 角色 JWT 或内部服务密钥头二选一。
+     * 未鉴权由入口点返回 401，已鉴权但非 ADMIN 且无有效密钥头返回 403。
+     */
+    static AuthorizationDecision demoMockAccess(
+            Supplier<Authentication> authentication,
+            RequestAuthorizationContext context,
+            String serviceSecret
+    ) {
+        Authentication auth = authentication.get();
+        boolean admin = auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));
+        if (admin) {
+            return new AuthorizationDecision(true);
+        }
+        String expected = serviceSecret == null ? "" : serviceSecret.trim();
+        String provided = context.getRequest().getHeader(InternalServiceGuardFilter.HEADER_SERVICE_SECRET);
+        boolean secretOk = !expected.isEmpty() && provided != null && MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                provided.trim().getBytes(StandardCharsets.UTF_8));
+        return new AuthorizationDecision(secretOk);
     }
 
     @Bean
@@ -132,8 +241,11 @@ public class SecurityConfig {
             InpatientAuthenticationFilter inpatientAuthenticationFilter,
             InternalServiceGuardFilter internalServiceGuardFilter,
             WorkstationIsolationFilter workstationIsolationFilter,
+            RateLimitFilter rateLimitFilter,
             CorsConfigurationSource corsConfigurationSource,
-            @Value("${carelink.security.demo-auth-enabled:false}") boolean demoAuthEnabled
+            @Value("${carelink.security.demo-auth-enabled:false}") boolean demoAuthEnabled,
+            @Value("${carelink.integration.internal-service-secret:}") String serviceSecret
+            , @Value("${carelink.metrics-token:}") String metricsToken
     ) throws Exception {
         http
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
@@ -143,16 +255,29 @@ public class SecurityConfig {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(internalServiceGuardFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(inpatientAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                // 限流在认证之后：actor 维度可读身份；未登录请求仍受 IP 维度约束。
+                .addFilterAfter(rateLimitFilter, InpatientAuthenticationFilter.class)
                 .addFilterAfter(workstationIsolationFilter, UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> {
+                    // Swagger/api-docs 默认关闭（carelink.swagger.enabled=false 时无处理器，返回 404）；
+                    // 仅显式开启开关时才暴露，故此处放行不构成默认暴露。
                     auth.requestMatchers(
                             "/api/inpatient/v1/health",
                             "/actuator/health",
                             "/v3/api-docs/**",
-                            "/swagger-ui/**"
+                            "/swagger-ui/**",
+                            "/swagger-ui.html"
                     ).permitAll();
+                    // metrics/prometheus/info 不公开：ADMIN / 内部密钥 / 抓取令牌三选一。
+                    auth.requestMatchers("/actuator/**")
+                            .access((authentication, context) ->
+                                    actuatorAccess(authentication, context, serviceSecret, metricsToken));
                     if (demoAuthEnabled) {
-                        auth.requestMatchers("/api/inpatient/v1/demo-auth/**").permitAll();
+                        // 仅演示登录签发端点免鉴权；mock 写/重置端点须 ADMIN 或内部密钥头。
+                        auth.requestMatchers("/api/inpatient/v1/demo-auth/token").permitAll();
+                        auth.requestMatchers("/api/inpatient/v1/demo-auth/mock/**")
+                                .access((authentication, context) ->
+                                        demoMockAccess(authentication, context, serviceSecret));
                     }
                     // SSE 异步派发时 JWT 过滤器不再执行，初始请求已完成认证
                     auth.requestMatchers(request ->

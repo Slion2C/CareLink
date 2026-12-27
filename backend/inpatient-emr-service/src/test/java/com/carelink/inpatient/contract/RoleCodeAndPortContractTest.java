@@ -1,7 +1,7 @@
 package com.carelink.inpatient.contract;
 
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.BillingPort;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

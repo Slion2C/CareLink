@@ -111,14 +111,16 @@ class ServiceChargeAndTempBedFeeTest {
                         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
                 """, roomId, wardId, roomTypeId);
         long appId = IdWorker.getId();
+        // 每夹具独立患者：V17 在院唯一键下同患者不能并存两条未出院记录。
+        long patientId = IdWorker.getId();
         jdbcTemplate.update("""
                 INSERT INTO inpatient_application
                     (id, apply_no, patient_id, source_type, applicant_doctor_id, applicant_department_id,
                      target_department_id, preliminary_diagnosis_name, admission_reason, status, severity,
                      created_at, updated_at, version)
-                VALUES (?, ?, 10001, 'INTERNAL', 2001, 1001, 1001, '2型糖尿病合并肺炎', '血糖控制不佳伴发热咳嗽',
+                VALUES (?, ?, ?, 'INTERNAL', 2001, 1001, 1001, '2型糖尿病合并肺炎', '血糖控制不佳伴发热咳嗽',
                         'ADMITTED', 'SERIOUS', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
-                """, appId, "SCF" + tag);
+                """, appId, "SCF" + tag, patientId);
         appIds.add(appId);
         long encounterId = IdWorker.getId();
         LocalDateTime admissionUtc = LocalDate.now(BUSINESS_ZONE).minusDays(2)
@@ -128,9 +130,9 @@ class ServiceChargeAndTempBedFeeTest {
                     (id, inpatient_no, application_id, patient_id, admitting_department_id, ward_id,
                      admission_diagnosis_name, status, admission_time, severity,
                      insurance_type, created_at, updated_at, version)
-                VALUES (?, ?, ?, 10001, 1001, ?, '2型糖尿病合并肺炎', 'IN_HOSPITAL', ?, 'SERIOUS',
+                VALUES (?, ?, ?, ?, 1001, ?, '2型糖尿病合并肺炎', 'IN_HOSPITAL', ?, 'SERIOUS',
                         'EMPLOYEE_MI', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0)
-                """, encounterId, "IPSCF" + tag, appId, wardId, admissionUtc);
+                """, encounterId, "IPSCF" + tag, appId, patientId, wardId, admissionUtc);
         encounterIds.add(encounterId);
         String nurse = token("2011", RoleCode.NURSE, wardId);
         String headNurse = token("2010", RoleCode.HEAD_NURSE, wardId);
@@ -193,20 +195,37 @@ class ServiceChargeAndTempBedFeeTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"患者外出检查\",\"version\":0}"))
                 .andReturn();
-        // 费用列表入口同步退费：跳过行 VOID 且保留，血糖行仍 UNBILLED。
+        // 费用 GET 只读投影：跳过行在响应中投影 VOID 且保留、血糖行仍 UNBILLED，
+        // 但 GET 不改账——DB 行仍 UNBILLED 且无作废原因（真退费落库在写路径）。
         MvcResult charges = mockMvc.perform(get(
                         "/api/inpatient/v1/encounters/" + f.encounterId() + "/charges")
                         .header("Authorization", f.headNurse()))
                 .andReturn();
         assertThat(charges.getResponse().getStatus()).isEqualTo(200);
-        assertThat(chargeStatus(f, "VITAL_SIGNS_MONITORING")).isEqualTo("VOID");
+        JsonNode chargeItems = objectMapper.readTree(charges.getResponse().getContentAsString())
+                .path("data").path("items");
+        JsonNode vitalItem = null;
+        JsonNode glucoseItem = null;
+        for (JsonNode item : chargeItems) {
+            if ("VITAL_SIGNS_MONITORING".equals(item.path("itemCode").asText())) {
+                vitalItem = item;
+            }
+            if ("GLUCOSE_MONITORING".equals(item.path("itemCode").asText())) {
+                glucoseItem = item;
+            }
+        }
+        assertThat(vitalItem).isNotNull();
+        assertThat(vitalItem.path("status").asText()).isEqualTo("VOID");
+        assertThat(vitalItem.path("voidReason").asText()).contains("跳过未执行");
+        assertThat(glucoseItem).isNotNull();
+        assertThat(glucoseItem.path("status").asText()).isEqualTo("UNBILLED");
+        assertThat(chargeStatus(f, "VITAL_SIGNS_MONITORING")).isEqualTo("UNBILLED");
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT void_reason FROM inpatient_charge_item
                 WHERE encounter_id = ? AND item_code = 'VITAL_SIGNS_MONITORING'
-                """, String.class, f.encounterId())).contains("跳过未执行");
+                """, String.class, f.encounterId())).isNull();
         assertThat(serviceChargeCount(f)).isEqualTo(2);
-        assertThat(chargeStatus(f, "GLUCOSE_MONITORING")).isEqualTo("UNBILLED");
-        // 账户汇总只计未作废的 ¥8。
+        // 账户汇总同样只读投影，只计未作废的 ¥8，且不落库改账。
         MvcResult account = mockMvc.perform(get(
                         "/api/inpatient/v1/encounters/" + f.encounterId() + "/account")
                         .header("Authorization", f.headNurse()))
@@ -214,6 +233,16 @@ class ServiceChargeAndTempBedFeeTest {
         JsonNode accountData = objectMapper.readTree(account.getResponse().getContentAsString()).path("data");
         assertThat(new BigDecimal(accountData.path("occurredAmount").asText()))
                 .isEqualByComparingTo("8.00");
+        assertThat(chargeStatus(f, "VITAL_SIGNS_MONITORING")).isEqualTo("UNBILLED");
+        // 写路径（费用生成）真退费落库：跳过行 VOID + 作废原因，不删行，血糖行保留。
+        generateToday(f, "idem-scf-skip-gen-" + f.tag());
+        assertThat(chargeStatus(f, "VITAL_SIGNS_MONITORING")).isEqualTo("VOID");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT void_reason FROM inpatient_charge_item
+                WHERE encounter_id = ? AND item_code = 'VITAL_SIGNS_MONITORING'
+                """, String.class, f.encounterId())).contains("跳过未执行");
+        assertThat(serviceChargeCount(f)).isEqualTo(2);
+        assertThat(chargeStatus(f, "GLUCOSE_MONITORING")).isEqualTo("UNBILLED");
     }
 
     @Test

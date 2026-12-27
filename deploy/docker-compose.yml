@@ -1,7 +1,15 @@
+# 日志轮转：json-file 单文件上限 10MB、保留 5 个，避免容器日志无限增长撑满磁盘。
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   mysql:
     image: mysql:8.0
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-inpatient_emr}
@@ -25,18 +33,21 @@ services:
     networks:
       - carelink
 
+  # Redis 只承载可重建的参考数据缓存与限流计数：关持久化、限内存 LRU 淘汰，
+  # 密码必填且仅绑定本机回环；后端对 Redis 故障降级直查，Redis 非启动硬依赖。
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 384m
+    cpus: 0.5
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
-    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    command: ["sh", "-c", "exec redis-server --save '' --appendonly no --protected-mode yes --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass \"$$REDIS_PASSWORD\""]
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -49,6 +60,7 @@ services:
       context: ..
       dockerfile: deploy/backend.Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     environment:
       SERVER_PORT: "8082"
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-default}
@@ -59,6 +71,13 @@ services:
       INPATIENT_REDIS_PORT: "6379"
       INPATIENT_REDIS_PASSWORD: ${REDIS_PASSWORD}
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-ip:}
+      CARELINK_CACHE_ENABLED: ${CARELINK_CACHE_ENABLED:-true}
+      # 限流：后端在 compose 内只经 nginx 暴露，信任 X-Forwarded-For 取真实客户端 IP；
+      # 若把 BACKEND_PORT 改为公网直连，必须改回 false 防伪造绕过 IP 限流。
+      CARELINK_RATE_LIMIT_ENABLED: ${CARELINK_RATE_LIMIT_ENABLED:-true}
+      CARELINK_RATE_LIMIT_TRUST_FORWARDED_FOR: ${CARELINK_RATE_LIMIT_TRUST_FORWARDED_FOR:-true}
+      # Prometheus 抓取令牌：留空则 /actuator/prometheus 仅 ADMIN/内部密钥可访问
+      CARELINK_METRICS_TOKEN: ${CARELINK_METRICS_TOKEN:-}
       NACOS_ENABLED: ${NACOS_ENABLED:-false}
       NACOS_SERVER_ADDR: ${NACOS_SERVER_ADDR:-localhost:8848}
       NACOS_NAMESPACE: ${NACOS_NAMESPACE:-carelink-dev}
@@ -70,8 +89,12 @@ services:
       CARELINK_GATEWAY_SECRET: ${CARELINK_GATEWAY_SECRET:-}
       CARELINK_TRUST_GATEWAY_HEADERS: ${CARELINK_TRUST_GATEWAY_HEADERS:-false}
       CARELINK_DEMO_AUTH_ENABLED: ${CARELINK_DEMO_AUTH_ENABLED:-false}
+      # Swagger/api-docs 默认关闭；仅本地调试显式设 true 才暴露
+      CARELINK_SWAGGER_ENABLED: ${CARELINK_SWAGGER_ENABLED:-false}
       CARELINK_SEED_ENABLED: ${CARELINK_SEED_ENABLED:-false}
       CARELINK_INTERNAL_AI_TOOL_ENABLED: ${CARELINK_INTERNAL_AI_TOOL_ENABLED:-false}
+      CARELINK_INTERNAL_HMAC_ENABLED: ${CARELINK_INTERNAL_HMAC_ENABLED:-false}
+      CARELINK_INTERNAL_HMAC_WINDOW_SECONDS: ${CARELINK_INTERNAL_HMAC_WINDOW_SECONDS:-300}
       CARELINK_CORS_ALLOWED_ORIGINS: ${CARELINK_CORS_ALLOWED_ORIGINS:-}
       CARELINK_EMR_SIGNATURE_SECRET: ${CARELINK_EMR_SIGNATURE_SECRET}
       CARELINK_COMMON_BASE_URL: ${CARELINK_COMMON_BASE_URL:-http://host.docker.internal:8081}
@@ -85,7 +108,9 @@ services:
       mysql:
         condition: service_healthy
       redis:
-        condition: service_healthy
+        # 缓存/限流可降级：Redis 未就绪不阻塞后端启动（降级直查，恢复后自动切回）
+        condition: service_started
+        required: false
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/actuator/health | grep -q '\"status\":\"UP\"'"]
       interval: 15s
@@ -100,6 +125,7 @@ services:
       context: ..
       dockerfile: deploy/frontend.Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-8080}:8080"
     depends_on:
@@ -116,7 +142,6 @@ services:
 
 volumes:
   mysql_data:
-  redis_data:
 
 networks:
   carelink:

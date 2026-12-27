@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.common;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 
 /**
  * 临床业务 ID / 必填文本解析公共工具。
@@ -38,5 +39,21 @@ public final class ClinicalIds {
         } catch (NumberFormatException ex) {
             throw new DomainExceptions.ValidationException(label + "格式错误");
         }
+    }
+
+    public static String text(Long id) {
+        return id == null ? null : Long.toString(id);
+    }
+
+    public static long actorId(AuthenticatedActor actor) {
+        return parseId(actor.userId(), "操作者编号");
+    }
+
+    public static String clip(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        return trimmed.length() <= max ? trimmed : trimmed.substring(0, max);
     }
 }

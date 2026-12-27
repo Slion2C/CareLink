@@ -440,6 +440,7 @@ class DemoInpatientBaseSeeder {
                 "ward_id", wardId,
                 "room_id", roomId,
                 "bed_no", bedNo,
+                "bed_no_sort_key", com.carelink.inpatient.application.common.NaturalOrder.sortKey(bedNo),
                 "bed_type", "STANDARD",
                 "status", status,
                 "is_added_bed", 0,

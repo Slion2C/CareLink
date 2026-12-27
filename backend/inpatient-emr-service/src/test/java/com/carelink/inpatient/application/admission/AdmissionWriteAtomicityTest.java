@@ -3,16 +3,16 @@ package com.carelink.inpatient.application.admission;
 import com.carelink.inpatient.application.admission.AdmissionModels.AcceptApplicationCommand;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -61,11 +61,11 @@ class AdmissionWriteAtomicityTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private InpatientApplicationMapper applicationMapper;
-    @Autowired private InpatientEncounterMapper encounterMapper;
+    @Autowired private InpatientEncounterRepository encounterRepository;
     @Autowired private CareLevelMapper careLevelMapper;
     @Autowired private RoomTypeMapper roomTypeMapper;
-    @Autowired private WardMapper wardMapper;
-    @Autowired private BedMapper bedMapper;
+    @Autowired private WardRepository wardRepository;
+    @Autowired private BedRepository bedRepository;
     @Autowired private StaffPort staffPort;
     @Autowired private PatientPort patientPort;
     @Autowired private OutpatientPort outpatientPort;
@@ -205,11 +205,11 @@ class AdmissionWriteAtomicityTest {
     private AdmissionApplicationService localService(InpatientApplicationMapper applications) {
         return new AdmissionApplicationService(
                 applications,
-                encounterMapper,
+                encounterRepository,
                 careLevelMapper,
                 roomTypeMapper,
-                wardMapper,
-                bedMapper,
+                wardRepository,
+                bedRepository,
                 staffPort,
                 patientPort,
                 outpatientPort,

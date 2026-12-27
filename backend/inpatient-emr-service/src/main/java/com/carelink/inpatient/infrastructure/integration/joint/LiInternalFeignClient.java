@@ -1,7 +1,7 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
-import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
+import com.carelink.inpatient.application.port.LiDrugPort;
+import com.carelink.inpatient.application.port.LiExamPort;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;

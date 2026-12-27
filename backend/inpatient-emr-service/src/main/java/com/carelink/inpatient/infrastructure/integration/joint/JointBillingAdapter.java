@@ -1,7 +1,7 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.IdempotencyKeys;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 

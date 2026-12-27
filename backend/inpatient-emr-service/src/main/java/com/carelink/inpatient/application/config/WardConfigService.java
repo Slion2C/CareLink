@@ -1,9 +1,12 @@
 package com.carelink.inpatient.application.config;
 
+import com.carelink.inpatient.application.common.PersistenceFailures;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.bed.BedModels;
 import com.carelink.inpatient.application.common.DisplayNameResolver;
 import com.carelink.inpatient.application.common.WardAccessGuard;
+import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.common.NaturalOrder;
 import com.carelink.inpatient.application.config.ConfigModels.BedLayoutCommand;
 import com.carelink.inpatient.application.config.ConfigModels.BedLayoutView;
@@ -16,15 +19,15 @@ import com.carelink.inpatient.application.config.ConfigModels.WardLayoutView;
 import com.carelink.inpatient.application.config.ConfigModels.WardView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -54,9 +57,9 @@ public class WardConfigService {
     private static final Set<String> PROTECTED = Set.of("OCCUPIED", "RESERVED");
     private static final Set<String> UNAVAILABLE = Set.of("DISABLED", "MAINTENANCE", "CLEANING");
 
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final RoomMapper roomMapper;
-    private final BedMapper bedMapper;
+    private final BedRepository bedRepository;
     private final RoomTypeMapper roomTypeMapper;
     private final StaffPort staffPort;
     private final IdempotencyGuard idempotencyGuard;
@@ -65,9 +68,9 @@ public class WardConfigService {
     private final TransactionTemplate transactionTemplate;
 
     public WardConfigService(
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             RoomMapper roomMapper,
-            BedMapper bedMapper,
+            BedRepository bedRepository,
             RoomTypeMapper roomTypeMapper,
             StaffPort staffPort,
             IdempotencyGuard idempotencyGuard,
@@ -75,9 +78,9 @@ public class WardConfigService {
             SqlSession sqlSession,
             PlatformTransactionManager transactionManager
     ) {
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.roomMapper = roomMapper;
-        this.bedMapper = bedMapper;
+        this.bedRepository = bedRepository;
         this.roomTypeMapper = roomTypeMapper;
         this.staffPort = staffPort;
         this.idempotencyGuard = idempotencyGuard;
@@ -97,7 +100,7 @@ public class WardConfigService {
         if (status != null && !status.isBlank()) {
             query.eq(WardEntity::getStatus, status.trim());
         }
-        List<WardEntity> wards = wardMapper.selectList(query);
+        List<WardEntity> wards = wardRepository.selectList(query);
         Map<String, String> departmentNames = new DisplayNameResolver(staffPort, null)
                 .departmentNames(wards.stream()
                         .map(ward -> ConfigChecks.idText(ward.getDepartmentId())).toList());
@@ -110,11 +113,12 @@ public class WardConfigService {
     public WardView createWard(String idempotencyKey, WardCommand command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.ADMIN);
         validateWardShape(command);
-        return idempotencyGuard.execute(actor.userId(), "I-13", idempotencyKey, ConfigChecks.canonical(objectMapper, command),
+        return idempotencyGuard.execute(actor.userId(), "I-13:" + command.wardCode(), idempotencyKey, ConfigChecks.canonical(objectMapper, command),
                 () -> {
                     requireDepartment(command);
                     ensureWardCode(command.wardCode(), null);
-                    return write(() -> insertWard(actor, command));
+                    // 科室名远程查名在事务外组装，事务只落库返回实体。
+                    return toWard(write(() -> insertWard(actor, command)));
                 });
     }
 
@@ -125,9 +129,9 @@ public class WardConfigService {
         return idempotencyGuard.execute(actor.userId(), "I-14:" + id, idempotencyKey, ConfigChecks.canonical(objectMapper, command),
                 () -> {
                     requireDepartment(command);
-                    WardEntity entity = WardAccessGuard.requireWard(wardMapper, id);
+                    WardEntity entity = WardAccessGuard.requireWard(wardRepository, id);
                     ensureWardCode(command.wardCode(), id);
-                    return write(() -> updateWard(actor, entity, command));
+                    return toWard(write(() -> updateWard(actor, entity, command)));
                 });
     }
 
@@ -142,9 +146,12 @@ public class WardConfigService {
     }
 
     public List<BedView> listBeds(String wardId, String status, String roomTypeId, String bedType) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         long id = ConfigChecks.requiredId(wardId, "病区编号");
-        WardAccessGuard.requireWard(wardMapper, id);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, id);
+        // 床位列表含占用住院编号：按病区/科室数据范围断言（ADMIN/QC 放行），
+        // 与 WardAdvancedConfigService 的病区断言及费用模块口径一致。
+        ClinicalAccess.assertCanRead(actor, ward.getDepartmentId(), ward.getId(), ward.getWardCode());
         Long typeFilter = roomTypeId == null || roomTypeId.isBlank() ? null : ConfigChecks.requiredId(roomTypeId, "房型编号");
         Map<Long, RoomEntity> rooms = roomsOf(id);
         Map<Long, RoomTypeEntity> types = roomTypes(rooms.values());
@@ -158,19 +165,19 @@ public class WardConfigService {
                 .toList();
     }
 
-    private WardView insertWard(AuthenticatedActor actor, WardCommand command) {
+    private WardEntity insertWard(AuthenticatedActor actor, WardCommand command) {
         WardEntity entity = new WardEntity();
         entity.setVersion(0);
         entity.setCreatedBy(ConfigChecks.actorId(actor));
         copyWard(entity, actor, command);
-        PersistenceFailures.insert(() -> wardMapper.insert(entity), "病区编码已存在");
-        return toWard(entity);
+        PersistenceFailures.insert(() -> wardRepository.insert(entity), "病区编码已存在");
+        return entity;
     }
 
-    private WardView updateWard(AuthenticatedActor actor, WardEntity entity, WardCommand command) {
+    private WardEntity updateWard(AuthenticatedActor actor, WardEntity entity, WardCommand command) {
         copyWard(entity, actor, command);
-        PersistenceFailures.update(() -> wardMapper.updateById(entity), "病区编码已存在");
-        return toWard(wardMapper.selectById(entity.getId()));
+        PersistenceFailures.update(() -> wardRepository.updateById(entity), "病区编码已存在");
+        return wardRepository.selectById(entity.getId());
     }
 
     private void copyWard(WardEntity entity, AuthenticatedActor actor, WardCommand command) {
@@ -206,7 +213,7 @@ public class WardConfigService {
     }
 
     private void ensureWardCode(String wardCode, Long excludeId) {
-        WardEntity existing = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
+        WardEntity existing = wardRepository.selectOne(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getWardCode, wardCode.trim()));
         if (existing != null && (excludeId == null || !existing.getId().equals(excludeId))) {
             throw new DomainExceptions.StateConflictException("病区编码已存在");
@@ -215,7 +222,7 @@ public class WardConfigService {
 
     private LayoutPlan prepareLayout(AuthenticatedActor actor, long wardId, WardLayoutCommand command) {
         sqlSession.clearCache();
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardId);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardId);
         if (command == null || command.rooms() == null) {
             throw new DomainExceptions.ValidationException("病房布局不能为空");
         }
@@ -272,7 +279,7 @@ public class WardConfigService {
     }
 
     private WardLayoutView applyLayout(AuthenticatedActor actor, LayoutPlan plan) {
-        PersistenceFailures.update(() -> wardMapper.updateById(plan.ward()), "病区布局保存冲突");
+        PersistenceFailures.update(() -> wardRepository.updateById(plan.ward()), "病区布局保存冲突");
         Set<String> requestedRoomNos = new HashSet<>();
         for (RoomLayoutCommand roomCommand : plan.rooms()) {
             String roomNo = roomCommand.roomNo().trim();
@@ -307,7 +314,7 @@ public class WardConfigService {
             existing.setUpdatedBy(ConfigChecks.actorId(actor));
             PersistenceFailures.update(() -> roomMapper.updateById(existing), "病房保存冲突");
         }
-        return layoutOf(wardMapper.selectById(plan.ward().getId()));
+        return layoutOf(wardRepository.selectById(plan.ward().getId()));
     }
 
     private RoomEntity upsertRoom(AuthenticatedActor actor, long wardId, RoomEntity existing, RoomLayoutCommand command) {
@@ -346,13 +353,14 @@ public class WardConfigService {
         bed.setWardId(wardId);
         bed.setRoomId(room.getId());
         bed.setBedNo(command.bedCode().trim());
+        bed.setBedNoSortKey(NaturalOrder.sortKey(command.bedCode()));
         bed.setBedType(command.bedType().trim());
         bed.setStatus(command.status().trim());
         bed.setUpdatedBy(ConfigChecks.actorId(actor));
         if (existing == null) {
-            PersistenceFailures.insert(() -> bedMapper.insert(bed), "床位号已存在");
+            PersistenceFailures.insert(() -> bedRepository.insert(bed), "床位号已存在");
         } else {
-            PersistenceFailures.update(() -> bedMapper.updateById(bed), "床位号已存在");
+            PersistenceFailures.update(() -> bedRepository.updateById(bed), "床位号已存在");
         }
     }
 
@@ -362,7 +370,7 @@ public class WardConfigService {
         }
         bed.setStatus("DISABLED");
         bed.setUpdatedBy(ConfigChecks.actorId(actor));
-        PersistenceFailures.update(() -> bedMapper.updateById(bed), "床位保存冲突");
+        PersistenceFailures.update(() -> bedRepository.updateById(bed), "床位保存冲突");
     }
 
     private BedEntity bedInRoom(List<BedEntity> beds, String bedNo) {
@@ -469,7 +477,7 @@ public class WardConfigService {
                             bedViews
                     ));
                 });
-        WardEntity fresh = wardMapper.selectById(ward.getId());
+        WardEntity fresh = wardRepository.selectById(ward.getId());
         WardEntity shown = fresh == null ? ward : fresh;
         return new WardLayoutView(
                 ConfigChecks.idText(shown.getId()),
@@ -533,7 +541,7 @@ public class WardConfigService {
     }
 
     private List<BedEntity> bedsOf(long wardId) {
-        return bedMapper.selectList(new LambdaQueryWrapper<BedEntity>().eq(BedEntity::getWardId, wardId));
+        return bedRepository.selectList(new LambdaQueryWrapper<BedEntity>().eq(BedEntity::getWardId, wardId));
     }
 
     private Map<Long, RoomTypeEntity> roomTypes(Iterable<RoomEntity> rooms) {

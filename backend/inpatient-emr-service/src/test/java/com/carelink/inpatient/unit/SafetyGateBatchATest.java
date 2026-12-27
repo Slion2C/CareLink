@@ -66,8 +66,19 @@ class SafetyGateBatchATest {
         return "A" + SEQ.incrementAndGet();
     }
 
-    /** 直插 ward/room/bed/application/encounter，返回 encounterId。 */
+    /** 直插 ward/room/bed/application/encounter，返回 encounterId。
+     *  V17 在院唯一键：同测试多例轮换桩目录已知患者（均无过敏拦截），避免未出院撞键。 */
+    private static final long[] PATIENT_POOL = {10001L, 10006L, 10007L};
+    private static final java.util.concurrent.atomic.AtomicInteger PATIENT_SEQ =
+            new java.util.concurrent.atomic.AtomicInteger();
+
     private long seedEncounter(String status, String admissionType, boolean isolation, String isolationType) {
+        long patientId = PATIENT_POOL[Math.floorMod(PATIENT_SEQ.getAndIncrement(), PATIENT_POOL.length)];
+        return seedEncounter(status, admissionType, isolation, isolationType, patientId);
+    }
+
+    private long seedEncounter(String status, String admissionType, boolean isolation, String isolationType,
+                               long patientId) {
         String t = tag();
         long roomTypeId = nextId();
         jdbcTemplate.update("INSERT INTO room_type (id,type_code,type_name,bed_count,daily_fee,status) VALUES (?,?,?,?,?,?)",
@@ -85,12 +96,12 @@ class SafetyGateBatchATest {
         jdbcTemplate.update("INSERT INTO inpatient_application (id,apply_no,patient_id,source_type,applicant_doctor_id,"
                         + "applicant_department_id,target_department_id,admission_reason,isolation_required,isolation_type,status) "
                         + "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                appId, "ZYSQ" + t, 10001, "INTERNAL", 3001, 1001, 1001, "批次A", isolation ? 1 : 0,
+                appId, "ZYSQ" + t, patientId, "INTERNAL", 3001, 1001, 1001, "批次A", isolation ? 1 : 0,
                 isolation ? isolationType : null, "ACCEPTED");
         long encounterId = nextId();
         jdbcTemplate.update("INSERT INTO inpatient_encounter (id,inpatient_no,application_id,patient_id,admitting_department_id,"
                         + "ward_id,room_id,bed_id,admission_type,status,severity) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                encounterId, "IP" + t, appId, 10001, 1001, wardId, roomId, bedId, admissionType, status, "STABLE");
+                encounterId, "IP" + t, appId, patientId, 1001, wardId, roomId, bedId, admissionType, status, "STABLE");
         return encounterId;
     }
 
@@ -333,7 +344,10 @@ class SafetyGateBatchATest {
         jdbcTemplate.update("INSERT INTO emr_record (id,record_no,encounter_id,patient_id,record_type,title,record_date,"
                         + "template_id,template_version,author_doctor_id,department_id,status,current_version_id,emr_category,review_stage) "
                         + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                recordId, "EMR" + tag(), encounterId, 10001, "DAILY_COURSE", "日常病程", java.sql.Date.valueOf("2026-12-26"),
+                recordId, "EMR" + tag(), encounterId,
+                jdbcTemplate.queryForObject("SELECT patient_id FROM inpatient_encounter WHERE id = ?",
+                        Long.class, encounterId),
+                "DAILY_COURSE", "日常病程", java.sql.Date.valueOf("2026-12-26"),
                 1, "1", 3001, 1001, "PENDING_SIGN", versionId, "INPATIENT", "ATTENDING_REVIEW");
         jdbcTemplate.update("INSERT INTO emr_record_version (id,record_id,version_no,content_json,plain_text,content_hash,source,version_status) "
                         + "VALUES (?,?,?,?,?,?,?,?)",
@@ -381,7 +395,7 @@ class SafetyGateBatchATest {
                         + "VALUES (?,?,?,?,?,?,?,?,?)",
                 nextId(), 10001, "DRUG", "阿莫西林", "皮疹", "SEVERE", "STAFF_RECORDED", "CONFIRMED", 2001);
 
-        long encounterId = seedEncounter("IN_HOSPITAL", "ELECTIVE", false, null);
+        long encounterId = seedEncounter("IN_HOSPITAL", "ELECTIVE", false, null, 10001);
         String resident = token("2001", RoleCode.RESIDENT);
         MvcResult created = createOrder(resident, encounterId,
                 orderBody("LONG", "XY-AMO111", "阿莫西林胶囊", ""), "a-alg-ord-" + tag());
@@ -410,7 +424,7 @@ class SafetyGateBatchATest {
     void handoverUnknownAllergyCodeNotLeaked() throws Exception {
         jdbcTemplate.update("INSERT INTO allergy_profile (patient_id,allergy_status,version) VALUES (?,?,0) "
                 + "ON DUPLICATE KEY UPDATE allergy_status = VALUES(allergy_status)", 10001, "WEIRD_CODE");
-        long encounterId = seedEncounter("IN_HOSPITAL", "ELECTIVE", false, null);
+        long encounterId = seedEncounter("IN_HOSPITAL", "ELECTIVE", false, null, 10001);
         long wardId = jdbcTemplate.queryForObject(
                 "SELECT ward_id FROM inpatient_encounter WHERE id = ?", Long.class, encounterId);
         String wardCode = jdbcTemplate.queryForObject(

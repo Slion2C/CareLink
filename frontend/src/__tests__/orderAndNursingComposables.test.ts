@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { http } from '../api/client'
+import { DEFAULT_TIMEOUT_MS, http } from '../api/client'
 import { createOrder, fetchOrders, submitOrder } from '../api/orders'
 import { assignNursingTask, completeNursingTask, fetchNursingTasks, fetchWorkload } from '../api/nursing'
 import { classifyVerifyFailure, useOrders, orderActionVisibility } from '../composables/useOrders'
@@ -79,6 +79,7 @@ describe('order and nursing composables', () => {
     )
     expect(get).toHaveBeenCalledWith('/encounters/enc-1/orders', {
       params: { status: 'ACTIVE', page: 1, size: 20 },
+      timeout: DEFAULT_TIMEOUT_MS,
     })
 
     post.mockResolvedValue(envelope({ taskId: 't1', status: 'ASSIGNED', version: 2 }) as never)
@@ -107,8 +108,9 @@ describe('order and nursing composables', () => {
     )
     expect(get).toHaveBeenCalledWith('/wards/ward-1/nursing-tasks', {
       params: { date: '2026-12-20', status: 'PENDING', page: 1, size: 50 },
+      timeout: DEFAULT_TIMEOUT_MS,
     })
-    expect(get).toHaveBeenCalledWith('/wards/ward-1/workload', { params: { date: '2026-12-20' } })
+    expect(get).toHaveBeenCalledWith('/wards/ward-1/workload', { params: { date: '2026-12-20' }, timeout: DEFAULT_TIMEOUT_MS })
   })
 
   it('reuses one idempotency key until the order create succeeds', async () => {

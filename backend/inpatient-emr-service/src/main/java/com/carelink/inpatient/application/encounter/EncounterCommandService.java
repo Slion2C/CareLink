@@ -9,8 +9,8 @@ import com.carelink.inpatient.application.encounter.EncounterModels.Encounter;
 import com.carelink.inpatient.application.encounter.EncounterModels.TransferEncounterRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.EncounterBlockingReferenceRepository;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
@@ -22,13 +22,13 @@ import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.config.BedProperties;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
@@ -54,12 +54,12 @@ public class EncounterCommandService {
     private final EncounterPlacementGuard guard;
     private final EncounterReissueService reissueService;
     private final TransactionTemplate transactionTemplate;
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final InpatientApplicationMapper applicationMapper;
-    private final BedMapper bedMapper;
+    private final BedRepository bedRepository;
     private final BedAssignmentMapper assignmentMapper;
     private final DoctorAssignmentMapper doctorMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final StaffPort staffPort;
     private final PatientPort patientPort;
     private final IdempotencyGuard idempotencyGuard;
@@ -67,13 +67,13 @@ public class EncounterCommandService {
     private final SqlSession sqlSession;
     private final Clock clock;
     private final AiRecommendationMapper recommendationMapper;
-    public EncounterCommandService( InpatientEncounterMapper encounterMapper, InpatientApplicationMapper applicationMapper, BedMapper bedMapper, BedAssignmentMapper assignmentMapper, DoctorAssignmentMapper doctorMapper, WardMapper wardMapper, RoomMapper roomMapper, CareLevelMapper careLevelMapper, StaffPort staffPort, PatientPort patientPort, IdempotencyGuard idempotencyGuard, ObjectMapper objectMapper, SqlSession sqlSession, Clock clock, PlatformTransactionManager transactionManager, JdbcTemplate jdbcTemplate, BedProperties bedProperties, AiRecommendationMapper recommendationMapper
+    public EncounterCommandService( InpatientEncounterRepository encounterRepository, InpatientApplicationMapper applicationMapper, BedRepository bedRepository, BedAssignmentMapper assignmentMapper, DoctorAssignmentMapper doctorMapper, WardRepository wardRepository, RoomMapper roomMapper, CareLevelMapper careLevelMapper, StaffPort staffPort, PatientPort patientPort, IdempotencyGuard idempotencyGuard, ObjectMapper objectMapper, SqlSession sqlSession, Clock clock, PlatformTransactionManager transactionManager, JdbcTemplate jdbcTemplate, BedProperties bedProperties, AiRecommendationMapper recommendationMapper
     ) {
-        this(assemble(encounterMapper, applicationMapper, bedMapper, assignmentMapper, doctorMapper, wardMapper, roomMapper, careLevelMapper, staffPort, patientPort, idempotencyGuard, objectMapper, sqlSession, clock, transactionManager, jdbcTemplate, bedProperties, recommendationMapper));
+        this(assemble(encounterRepository, applicationMapper, bedRepository, assignmentMapper, doctorMapper, wardRepository, roomMapper, careLevelMapper, staffPort, patientPort, idempotencyGuard, objectMapper, sqlSession, clock, transactionManager, jdbcTemplate, bedProperties, recommendationMapper));
     }
-    private static Components assemble( InpatientEncounterMapper encounterMapper, InpatientApplicationMapper applicationMapper, BedMapper bedMapper, BedAssignmentMapper assignmentMapper, DoctorAssignmentMapper doctorMapper, WardMapper wardMapper, RoomMapper roomMapper, CareLevelMapper careLevelMapper, StaffPort staffPort, PatientPort patientPort, IdempotencyGuard idempotencyGuard, ObjectMapper objectMapper, SqlSession sqlSession, Clock clock, PlatformTransactionManager transactionManager, JdbcTemplate jdbcTemplate, BedProperties bedProperties, AiRecommendationMapper recommendationMapper
+    private static Components assemble( InpatientEncounterRepository encounterRepository, InpatientApplicationMapper applicationMapper, BedRepository bedRepository, BedAssignmentMapper assignmentMapper, DoctorAssignmentMapper doctorMapper, WardRepository wardRepository, RoomMapper roomMapper, CareLevelMapper careLevelMapper, StaffPort staffPort, PatientPort patientPort, IdempotencyGuard idempotencyGuard, ObjectMapper objectMapper, SqlSession sqlSession, Clock clock, PlatformTransactionManager transactionManager, JdbcTemplate jdbcTemplate, BedProperties bedProperties, AiRecommendationMapper recommendationMapper
     ) {
-        EncounterPlacementGuard guard = new EncounterPlacementGuard( encounterMapper, applicationMapper, bedMapper, assignmentMapper, doctorMapper, wardMapper, roomMapper, careLevelMapper, staffPort, patientPort, idempotencyGuard, objectMapper, sqlSession, clock, bedProperties, recommendationMapper);
+        EncounterPlacementGuard guard = new EncounterPlacementGuard( encounterRepository, applicationMapper, bedRepository, assignmentMapper, doctorMapper, wardRepository, roomMapper, careLevelMapper, staffPort, patientPort, idempotencyGuard, objectMapper, sqlSession, clock, bedProperties, recommendationMapper);
         EncounterReissueService reissue = new EncounterReissueService( guard, new EncounterBlockingReferenceRepository(jdbcTemplate), transactionManager);
         return new Components(guard, reissue, transactionManager);
     }
@@ -88,12 +88,12 @@ public class EncounterCommandService {
         this.guard = guard;
         this.reissueService = reissueService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
-        this.encounterMapper = guard.encounterMapper;
+        this.encounterRepository = guard.encounterRepository;
         this.applicationMapper = guard.applicationMapper;
-        this.bedMapper = guard.bedMapper;
+        this.bedRepository = guard.bedRepository;
         this.assignmentMapper = guard.assignmentMapper;
         this.doctorMapper = guard.doctorMapper;
-        this.wardMapper = guard.wardMapper;
+        this.wardRepository = guard.wardRepository;
         this.staffPort = guard.staffPort;
         this.patientPort = guard.patientPort;
         this.idempotencyGuard = guard.idempotencyGuard;
@@ -122,15 +122,18 @@ public class EncounterCommandService {
             InpatientEncounterEntity encounter = guard.requireEncounter(id);
             if (!"PRE_ADMISSION".equals(encounter.getStatus())) { throw new DomainExceptions.StateConflictException("只有预住院记录可以办理正式入院"); }
             // 重复住院拦截：除本条预住院外患者不得另有未出院住院记录
-            ActiveEncounterGuard.requireNoActiveEncounter( guard.encounterMapper, guard.wardMapper, guard.bedMapper, encounter.getPatientId(), encounter.getId());
+            ActiveEncounterGuard.requireNoActiveEncounter( guard.encounterRepository, guard.wardRepository, guard.bedRepository, encounter.getPatientId(), encounter.getId());
             EncounterPlacementGuard.requireOptionalVersion(encounter.getVersion(), safe.version());
             if (attending != null) { guard.requireDoctor(attending, encounter.getAdmittingDepartmentId()); }
             if (resident != null) { guard.requireDoctor(resident, encounter.getAdmittingDepartmentId()); }
             if (careLevelId != null) { guard.requireActiveCareLevel(careLevelId); }
             BedAssignmentEntity reserved = guard.reservedMatch(id, bedId);
-            if (bedId != null && (reserved == null || !Objects.equals(reserved.getBedId(), bedId))) { guard.requireBedForAdmit(encounter, bedId, actor); } else if (reserved != null) { guard.requireReservedPlacement(encounter, guard.requireBed(reserved.getBedId()), actor); }
-            AdmitPlan plan = new AdmitPlan( id, actor.userId(), actorId, requestedTime, attending, resident, careLevelId, bedId, safe.version());
-            return write(() -> admitInTransaction(plan));
+            // 性别事实事务外预查（仅有床/预留路径），事务内只用预查结果复核本地床位。
+            String gender = bedId != null || reserved != null ? guard.patientGender(encounter) : null;
+            if (bedId != null && (reserved == null || !Objects.equals(reserved.getBedId(), bedId))) { guard.requireBedForAdmit(encounter, bedId, actor, gender); } else if (reserved != null) { guard.requireReservedPlacement(encounter, guard.requireBed(reserved.getBedId()), actor, gender); }
+            AdmitPlan plan = new AdmitPlan( id, actor.userId(), actorId, requestedTime, attending, resident, careLevelId, bedId, safe.version(), gender);
+            write(() -> admitInTransaction(plan));
+            return guard.reload(id);
         });
     }
     public Encounter transfer(String encounterId, String idempotencyKey, TransferEncounterRequest command) {
@@ -152,21 +155,24 @@ public class EncounterCommandService {
             if (!"IN_HOSPITAL".equals(encounter.getStatus())) { throw new DomainExceptions.StateConflictException("只有在院记录可以转科或转床"); }
             EncounterPlacementGuard.requireOptionalVersion(encounter.getVersion(), command.version());
             if (departmentId != null) { guard.requireActiveDepartment(departmentId); }
-            if (bedId != null) { guard.requireTransferBed(encounter, departmentId, wardId, roomId, bedId, actor); } else {
+            if (bedId != null) { guard.requireTransferBed(encounter, departmentId, wardId, roomId, bedId, actor, guard.patientGender(encounter)); } else {
                 if (wardId != null) { guard.requireWardForTransfer(wardId, departmentId, encounter.getAdmittingDepartmentId()); }
                 if (roomId != null) { guard.requireRoomForTransfer(roomId, wardId, encounter.getWardId()); }
             }
-            if (targetAttendingDoctorId != null) { guard.requireTransferDoctor(targetAttendingDoctorId, guard.targetDepartment(encounter, departmentId, wardId, bedId)); }
+            Long targetDepartmentId = guard.targetDepartment(encounter, departmentId, wardId, bedId);
+            if (targetAttendingDoctorId != null) { guard.requireTransferDoctor(targetAttendingDoctorId, targetDepartmentId); }
             if (recommendationId != null) { guard.requireUsableTransferRecommendation(recommendationId, id); }
-            TransferPlan plan = new TransferPlan( id, actor.userId(), actorId, departmentId, wardId, roomId, bedId, reason, command.version(), targetAttendingDoctorId, recommendationId);
-            return write(() -> transferInTransaction(plan));
+            String gender = bedId != null ? guard.patientGender(encounter) : null;
+            TransferPlan plan = new TransferPlan( id, actor.userId(), actorId, departmentId, wardId, roomId, bedId, reason, command.version(), targetAttendingDoctorId, recommendationId, gender, targetDepartmentId);
+            write(() -> transferInTransaction(plan));
+            return guard.reload(id);
         });
     }
-    private Encounter admitInTransaction(AdmitPlan plan) {
+    private Boolean admitInTransaction(AdmitPlan plan) {
         guard.sqlSession.clearCache();
         InpatientEncounterEntity encounter = guard.requireEncounter(plan.encounterId);
         if (!"PRE_ADMISSION".equals(encounter.getStatus())) { throw new DomainExceptions.StateConflictException("只有预住院记录可以办理正式入院"); }
-        ActiveEncounterGuard.requireNoActiveEncounter( guard.encounterMapper, guard.wardMapper, guard.bedMapper, encounter.getPatientId(), encounter.getId());
+        ActiveEncounterGuard.requireNoActiveEncounter( guard.encounterRepository, guard.wardRepository, guard.bedRepository, encounter.getPatientId(), encounter.getId());
         EncounterPlacementGuard.requireOptionalVersion(encounter.getVersion(), plan.version);
         LocalDateTime admissionTime = plan.admissionTime == null ? AdmissionRules.utcNow(guard.clock) : plan.admissionTime;
         Long wardId = encounter.getWardId();
@@ -175,8 +181,9 @@ public class EncounterCommandService {
         BedAssignmentEntity reserved = guard.reservedMatch(plan.encounterId, plan.bedId);
         boolean activateReserved = reserved != null && (plan.bedId == null || Objects.equals(reserved.getBedId(), plan.bedId));
         if (activateReserved) {
+            if (plan.gender == null) { throw new DomainExceptions.StateConflictException("床位预留已变化，请刷新后重试"); }
             BedEntity bed = guard.requireBed(reserved.getBedId());
-            guard.requireReservedPlacement(encounter, bed, currentActor(plan.actorUserId));
+            guard.requireReservedPlacement(encounter, bed, currentActor(plan.actorUserId), plan.gender);
             occupyFrom(bed, "RESERVED", encounter.getId(), plan.actorId, admissionTime);
             activateAssignment(reserved, plan.actorId, admissionTime);
             wardId = bed.getWardId();
@@ -188,7 +195,7 @@ public class EncounterCommandService {
             }
             guard.sqlSession.clearCache();
             encounter = guard.requireEncounter(plan.encounterId);
-            BedEntity target = guard.requireBedForAdmit(encounter, plan.bedId, currentActor(plan.actorUserId));
+            BedEntity target = guard.requireBedForAdmit(encounter, plan.bedId, currentActor(plan.actorUserId), plan.gender);
             boolean overflow = guard.overflowBed(target);
             if (overflow && !currentActor(plan.actorUserId).hasRole(RoleCode.CHIEF)) { throw new DomainExceptions.AccessDeniedForResourceException("超上限加床只有主任医师可以分配"); }
             occupyFrom(target, "AVAILABLE", encounter.getId(), plan.actorId, admissionTime);
@@ -201,21 +208,23 @@ public class EncounterCommandService {
         if (plan.residentDoctorId != null) { ensureDoctor(plan.encounterId, plan.residentDoctorId, "RESIDENT", plan.actorId, admissionTime); }
         updateAdmitted(encounter, plan, admissionTime, wardId, roomId, bedId);
         markApplicationAdmitted(encounter.getApplicationId(), plan.actorId);
-        return guard.reload(plan.encounterId);
+        return Boolean.TRUE;
     }
-    private Encounter transferInTransaction(TransferPlan plan) {
+    private Boolean transferInTransaction(TransferPlan plan) {
         guard.sqlSession.clearCache();
         InpatientEncounterEntity encounter = guard.requireEncounter(plan.encounterId);
         if (!"IN_HOSPITAL".equals(encounter.getStatus())) { throw new DomainExceptions.StateConflictException("只有在院记录可以转科或转床"); }
         EncounterPlacementGuard.requireOptionalVersion(encounter.getVersion(), plan.version);
         AuthenticatedActor actor = currentActor(plan.actorUserId);
-        if (plan.departmentId != null) { guard.requireActiveDepartment(plan.departmentId); }
+        // 科室启用/目标医生已在事务外远程校验；事务内只复核目标科室与预检一致（本地事实）。
+        if (!Objects.equals(guard.targetDepartment(encounter, plan.departmentId, plan.wardId, plan.bedId), plan.targetDepartmentId)) {
+            throw new DomainExceptions.StateConflictException("转科目标科室已变化，请刷新后重试");
+        }
         BedEntity target = null;
-        if (plan.bedId != null) { target = guard.requireTransferBed(encounter, plan.departmentId, plan.wardId, plan.roomId, plan.bedId, actor); } else {
+        if (plan.bedId != null) { target = guard.requireTransferBed(encounter, plan.departmentId, plan.wardId, plan.roomId, plan.bedId, actor, plan.gender); } else {
             if (plan.wardId != null) { guard.requireWardForTransfer(plan.wardId, plan.departmentId, encounter.getAdmittingDepartmentId()); }
             if (plan.roomId != null) { guard.requireRoomForTransfer(plan.roomId, plan.wardId, encounter.getWardId()); }
         }
-        if (plan.targetAttendingDoctorId != null) { guard.requireTransferDoctor(plan.targetAttendingDoctorId, guard.targetDepartment(encounter, plan.departmentId, plan.wardId, plan.bedId)); }
         if (plan.recommendationId != null) { guard.requireUsableTransferRecommendation(plan.recommendationId, plan.encounterId); }
         LocalDateTime now = AdmissionRules.utcNow(guard.clock);
         List<BedAssignmentEntity> active = guard.assignmentMapper.selectList(new LambdaQueryWrapper<BedAssignmentEntity>()
@@ -229,7 +238,7 @@ public class EncounterCommandService {
         encounter = guard.requireEncounter(plan.encounterId);
         Long departmentId = plan.departmentId;
         if (departmentId == null && target != null) {
-            WardEntity targetWard = guard.wardMapper.selectById(target.getWardId());
+            WardEntity targetWard = guard.wardRepository.selectById(target.getWardId());
             departmentId = targetWard == null ? null : targetWard.getDepartmentId();
         }
         if (departmentId == null) { departmentId = encounter.getAdmittingDepartmentId(); }
@@ -238,7 +247,7 @@ public class EncounterCommandService {
         Long bedId = encounter.getBedId();
         Long bedAssignmentId = null;
         if (target != null) {
-            target = guard.requireTransferBed(encounter, plan.departmentId, plan.wardId, plan.roomId, plan.bedId, actor);
+            target = guard.requireTransferBed(encounter, plan.departmentId, plan.wardId, plan.roomId, plan.bedId, actor, plan.gender);
             boolean overflow = guard.overflowBed(target);
             if (overflow && !actor.hasRole(RoleCode.CHIEF)) { throw new DomainExceptions.AccessDeniedForResourceException("超上限加床只有主任医师可以分配"); }
             occupyFrom(target, "AVAILABLE", encounter.getId(), plan.actorId, now);
@@ -258,7 +267,7 @@ public class EncounterCommandService {
         Long doctorAssignmentId = null;
         if (plan.targetAttendingDoctorId != null) { doctorAssignmentId = handoverAttendingDoctor(plan, now); }
         if (plan.recommendationId != null) { acceptTransferRecommendation(plan.recommendationId, plan.encounterId, doctorAssignmentId != null ? doctorAssignmentId : bedAssignmentId, plan.actorId, now); }
-        return guard.reload(plan.encounterId);
+        return Boolean.TRUE;
     }
     private void updateAdmitted(InpatientEncounterEntity encounter, AdmitPlan plan, LocalDateTime admissionTime, Long wardId, Long roomId, Long bedId) {
         LambdaUpdateWrapper<InpatientEncounterEntity> update = new LambdaUpdateWrapper<InpatientEncounterEntity>()
@@ -277,7 +286,7 @@ public class EncounterCommandService {
                     .set(InpatientEncounterEntity::getRoomId, roomId)
                     .set(InpatientEncounterEntity::getBedId, bedId);
         }
-        if (guard.encounterMapper.update(null, update) != 1) { throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录已被并发修改，请刷新后重试"); }
+        if (guard.encounterRepository.update(null, update) != 1) { throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录已被并发修改，请刷新后重试"); }
     }
     private void updateTransferred(InpatientEncounterEntity encounter, Long actorId, LocalDateTime now, Long departmentId, Long wardId, Long roomId, Long bedId, boolean clearBed, Long attendingDoctorId) {
         LambdaUpdateWrapper<InpatientEncounterEntity> update = new LambdaUpdateWrapper<InpatientEncounterEntity>()
@@ -304,7 +313,7 @@ public class EncounterCommandService {
             }
         }
         if (attendingDoctorId != null) { update.set(InpatientEncounterEntity::getAttendingDoctorId, attendingDoctorId); }
-        if (guard.encounterMapper.update(null, update) != 1) { throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录已被并发修改，请刷新后重试"); }
+        if (guard.encounterRepository.update(null, update) != 1) { throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录已被并发修改，请刷新后重试"); }
     }
     private void markApplicationAdmitted(Long applicationId, Long actorId) {
         if (applicationId == null) { return; }
@@ -323,7 +332,7 @@ public class EncounterCommandService {
         if (rows != 1) { throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院申请已被并发修改，请刷新后重试"); }
     }
     private void occupyFrom(BedEntity bed, String expectedStatus, long encounterId, Long actorId, LocalDateTime now) {
-        int rows = guard.bedMapper.update(null, new LambdaUpdateWrapper<BedEntity>()
+        int rows = guard.bedRepository.update(null, new LambdaUpdateWrapper<BedEntity>()
                 .eq(BedEntity::getId, bed.getId())
                 .eq(BedEntity::getVersion, bed.getVersion())
                 .eq(BedEntity::getStatus, expectedStatus)
@@ -342,7 +351,7 @@ public class EncounterCommandService {
         if (guard.assignmentMapper.updateById(assignment) != 1) { throw DomainExceptions.ConcurrencyConflictException.versionConflict("床位分配已被并发修改，请刷新后重试"); }
     }
     private void releaseReserved(BedAssignmentEntity assignment, Long actorId, LocalDateTime now) {
-        BedEntity bed = assignment.getBedId() == null ? null : guard.bedMapper.selectById(assignment.getBedId());
+        BedEntity bed = assignment.getBedId() == null ? null : guard.bedRepository.selectById(assignment.getBedId());
         assignment.setStatus("RELEASED");
         assignment.setEndedAt(now);
         assignment.setEndedBy(actorId);
@@ -352,7 +361,7 @@ public class EncounterCommandService {
         if (bed != null) { clearBed(bed, "AVAILABLE", null, actorId, now); }
     }
     private void releaseOccupied(BedAssignmentEntity assignment, Long actorId, LocalDateTime now, String reason) {
-        BedEntity bed = assignment.getBedId() == null ? null : guard.bedMapper.selectById(assignment.getBedId());
+        BedEntity bed = assignment.getBedId() == null ? null : guard.bedRepository.selectById(assignment.getBedId());
         assignment.setStatus("RELEASED");
         assignment.setEndedAt(now);
         assignment.setEndedBy(actorId);
@@ -373,7 +382,7 @@ public class EncounterCommandService {
         if (cleaningUntil == null) { update.setSql("cleaning_until = NULL"); } else {
             update.set(BedEntity::getCleaningUntil, cleaningUntil);
         }
-        if (guard.bedMapper.update(null, update) != 1) { throw DomainExceptions.ConcurrencyConflictException.bedConflict("床位已被并发修改，请刷新后重试"); }
+        if (guard.bedRepository.update(null, update) != 1) { throw DomainExceptions.ConcurrencyConflictException.bedConflict("床位已被并发修改，请刷新后重试"); }
     }
     private Long insertAssignment(long encounterId, BedEntity bed, String assignmentType, String status, String reason, Long actorId, LocalDateTime startedAt, boolean overflow) {
         return insertAssignment(encounterId, bed, assignmentType, status, reason, actorId, startedAt, overflow, null);
@@ -435,7 +444,7 @@ public class EncounterCommandService {
             previous.setUpdatedBy(plan.actorId);
             if (guard.doctorMapper.updateById(previous) != 1) { throw DomainExceptions.ConcurrencyConflictException.versionConflict( "医生分配已被并发修改，请刷新后重试"); }
         }
-        Long workload = guard.encounterMapper.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
+        Long workload = guard.encounterRepository.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .in(InpatientEncounterEntity::getStatus, "PRE_ADMISSION", "IN_HOSPITAL", "PENDING_DISCHARGE")
                 .and(query -> query.eq(InpatientEncounterEntity::getAttendingDoctorId, plan.targetAttendingDoctorId)
                         .or()
@@ -494,8 +503,8 @@ public class EncounterCommandService {
         if (userId != null && !userId.equals(actor.userId())) { throw new DomainExceptions.AccessDeniedForResourceException("操作者已变化"); }
         return actor;
     }
-    private record AdmitPlan(long encounterId, String actorUserId, Long actorId, LocalDateTime admissionTime, Long attendingDoctorId, Long residentDoctorId, Long careLevelId, Long bedId, Long version) {
+    private record AdmitPlan(long encounterId, String actorUserId, Long actorId, LocalDateTime admissionTime, Long attendingDoctorId, Long residentDoctorId, Long careLevelId, Long bedId, Long version, String gender) {
     }
-    private record TransferPlan(long encounterId, String actorUserId, Long actorId, Long departmentId, Long wardId, Long roomId, Long bedId, String reason, Long version, Long targetAttendingDoctorId, Long recommendationId) {
+    private record TransferPlan(long encounterId, String actorUserId, Long actorId, Long departmentId, Long wardId, Long roomId, Long bedId, String reason, Long version, Long targetAttendingDoctorId, Long recommendationId, String gender, Long targetDepartmentId) {
     }
 }

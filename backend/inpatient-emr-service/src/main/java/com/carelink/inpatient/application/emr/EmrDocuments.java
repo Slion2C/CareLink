@@ -1,6 +1,6 @@
 package com.carelink.inpatient.application.emr;
 
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.emr.EmrModels.EmrDiffChange;
 import com.carelink.inpatient.application.emr.EmrModels.SectionInput;
 import com.fasterxml.jackson.databind.JsonNode;

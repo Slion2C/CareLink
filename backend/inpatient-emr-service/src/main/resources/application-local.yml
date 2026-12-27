@@ -7,4 +7,6 @@ carelink:
   seed:
     enabled: true
   integration:
+    # 本地演示显式 local-stub；演示登录护栏要求 local profile + local-stub 组合。
+    mode: local-stub
     ai-tool-enabled: true

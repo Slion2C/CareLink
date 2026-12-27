@@ -1,7 +1,7 @@
 package com.carelink.inpatient.application.nursing;
 
 import com.carelink.inpatient.application.nursing.NursingModels.NurseWorkload;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.TraceContext;

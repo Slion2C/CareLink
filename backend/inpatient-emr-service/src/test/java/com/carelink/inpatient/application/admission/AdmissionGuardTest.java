@@ -1,7 +1,7 @@
 package com.carelink.inpatient.application.admission;
 
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubPatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubStaffPort;

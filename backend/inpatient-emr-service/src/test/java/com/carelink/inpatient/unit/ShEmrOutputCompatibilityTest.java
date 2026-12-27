@@ -12,12 +12,12 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.AllergyEventMapp
 import com.carelink.inpatient.infrastructure.persistence.mapper.AllergyProfileMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PatientAllergyMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -80,9 +80,9 @@ class ShEmrOutputCompatibilityTest {
 
         AllergyService service = new AllergyService(
                 profileMapper, allergyMapper, mock(AllergyEventMapper.class),
-                mock(InpatientEncounterMapper.class), mock(InpatientApplicationMapper.class),
-                mock(WardMapper.class), mock(com.carelink.inpatient.infrastructure.integration.port.PatientPort.class),
-                mock(com.carelink.inpatient.infrastructure.integration.port.StaffPort.class),
+                mock(InpatientEncounterRepository.class), mock(InpatientApplicationMapper.class),
+                mock(WardRepository.class), mock(com.carelink.inpatient.application.port.PatientPort.class),
+                mock(com.carelink.inpatient.application.port.StaffPort.class),
                 mock(com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard.class),
                 new ObjectMapper(), Clock.systemUTC(), mock(PlatformTransactionManager.class));
 
@@ -103,9 +103,9 @@ class ShEmrOutputCompatibilityTest {
         when(allergyMapper.selectList(any())).thenReturn(List.of());
         AllergyService service = new AllergyService(
                 profileMapper, allergyMapper, mock(AllergyEventMapper.class),
-                mock(InpatientEncounterMapper.class), mock(InpatientApplicationMapper.class),
-                mock(WardMapper.class), mock(com.carelink.inpatient.infrastructure.integration.port.PatientPort.class),
-                mock(com.carelink.inpatient.infrastructure.integration.port.StaffPort.class),
+                mock(InpatientEncounterRepository.class), mock(InpatientApplicationMapper.class),
+                mock(WardRepository.class), mock(com.carelink.inpatient.application.port.PatientPort.class),
+                mock(com.carelink.inpatient.application.port.StaffPort.class),
                 mock(com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard.class),
                 new ObjectMapper(), Clock.systemUTC(), mock(PlatformTransactionManager.class));
 
@@ -117,7 +117,7 @@ class ShEmrOutputCompatibilityTest {
 
     @Test
     void shEmr03ExposesDiagnosisAndMedicationSummaryAliases() {
-        EmrRecordMapper recordMapper = mock(EmrRecordMapper.class);
+        EmrRecordRepository emrRecordRepository = mock(EmrRecordRepository.class);
         EmrRecordVersionMapper versionMapper = mock(EmrRecordVersionMapper.class);
         EmrArchiveMapper archiveMapper = mock(EmrArchiveMapper.class);
         EmrRecordEntity record = new EmrRecordEntity();
@@ -138,12 +138,12 @@ class ShEmrOutputCompatibilityTest {
                   {"code":"treatment","title":"处理计划","content":"阿莫西林口服三日"}
                 ]}""");
         version.setPlainText("主诉咳嗽3天；初步诊断：急性支气管炎；处理计划：阿莫西林口服三日");
-        when(recordMapper.selectList(any())).thenReturn(List.of(record));
+        when(emrRecordRepository.selectList(any())).thenReturn(List.of(record));
         when(archiveMapper.selectList(any())).thenReturn(List.of());
         when(versionMapper.selectList(any())).thenReturn(List.of(version));
 
         InternalEmrShareService service = new InternalEmrShareService(
-                mock(ConsultationRecordMapper.class), recordMapper, versionMapper, archiveMapper,
+                mock(ConsultationRecordMapper.class), emrRecordRepository, versionMapper, archiveMapper,
                 new ObjectMapper(), mock(SqlSession.class));
 
         List<PatientEmrHistoryItem> items = service.patientHistory("10001", "EXAM_DIAGNOSIS", "60001", "5");

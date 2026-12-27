@@ -1,9 +1,9 @@
 package com.carelink.inpatient.application.consultation;
 
 import com.carelink.inpatient.application.ai.AiToolService;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredRequest;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.InpatientAiScene;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredRequest;
+import com.carelink.inpatient.application.port.AiPort.InpatientAiScene;
 import com.carelink.inpatient.application.consultation.ConsultationModels.ConsultationSaveRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;

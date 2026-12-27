@@ -3,8 +3,8 @@ package com.carelink.inpatient.application.nursing;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.admission.AdmissionRules;
 import com.carelink.inpatient.application.common.WardAccessGuard;
-import com.carelink.inpatient.application.config.ConfigJson;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.common.ConfigJson;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.discharge.ChargeVoidPolicy;
 import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
 import com.carelink.inpatient.application.nursing.NursingModels.TaskAssignRequest;
@@ -13,9 +13,9 @@ import com.carelink.inpatient.application.order.OrderDrugCatalog;
 import com.carelink.inpatient.application.order.OrderModels.ReasonRequest;
 import com.carelink.inpatient.application.order.OrderModels.VersionedActionRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.domain.service.InpatientNursePolicy;
+import com.carelink.inpatient.application.nursing.InpatientNursePolicy;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
@@ -31,7 +31,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.NurseZoneMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.NursingTaskReassignHistoryMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPlanMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderItemMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -65,7 +65,7 @@ public class NursingCommandService {
     private final OrderExecutionPlanMapper planMapper;
     private final InpatientOrderMapper orderMapper;
     private final InpatientChargeItemMapper chargeMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final NurseZoneMapper zoneMapper;
     private final NursingWorkloadService workload;
     private final StaffPort staffPort;
@@ -84,7 +84,7 @@ public class NursingCommandService {
             OrderExecutionPlanMapper planMapper,
             InpatientOrderMapper orderMapper,
             InpatientChargeItemMapper chargeMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             NurseZoneMapper zoneMapper,
             NursingWorkloadService workload,
             StaffPort staffPort,
@@ -101,7 +101,7 @@ public class NursingCommandService {
         this.planMapper = planMapper;
         this.orderMapper = orderMapper;
         this.chargeMapper = chargeMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.zoneMapper = zoneMapper;
         this.workload = workload;
         this.staffPort = staffPort;
@@ -121,7 +121,7 @@ public class NursingCommandService {
             OrderExecutionPlanMapper planMapper,
             InpatientOrderMapper orderMapper,
             InpatientChargeItemMapper chargeMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             NurseZoneMapper zoneMapper,
             NursingWorkloadService workload,
             StaffPort staffPort,
@@ -132,7 +132,7 @@ public class NursingCommandService {
             Clock clock,
             PlatformTransactionManager transactionManager
     ) {
-        this(taskMapper, planMapper, orderMapper, chargeMapper, wardMapper, zoneMapper, workload,
+        this(taskMapper, planMapper, orderMapper, chargeMapper, wardRepository, zoneMapper, workload,
                 staffPort, nursePolicy, idempotencyGuard, objectMapper, sqlSession, clock,
                 transactionManager, null, null);
     }
@@ -152,8 +152,8 @@ public class NursingCommandService {
             throw new DomainExceptions.ValidationException("改派原因不能超过 500 字");
         }
         return idempotencyGuard.execute(actor.userId(), "E-02:" + id, idempotencyKey, canonical(command), () -> {
-            previewAssign(actor, id, nurseId, command.version(), reason);
-            return named(write(() -> applyAssign(actor, id, nurseId, shift, command.version(), reason)));
+            String departmentId = previewAssign(actor, id, nurseId, command.version(), reason);
+            return named(write(() -> applyAssign(actor, id, nurseId, shift, command.version(), reason, departmentId)));
         });
     }
 
@@ -165,9 +165,9 @@ public class NursingCommandService {
         NursingRules.requireVersion(command.version());
         long id = NursingRules.parseId(taskId, "护理任务编号");
         return idempotencyGuard.execute(actor.userId(), "E-03:" + id, idempotencyKey, canonical(command), () -> {
-            previewExecutable(actor, id, command.version(), NursingRules.STARTABLE, "当前状态不能开始护理任务");
+            ExecutablePreview preview = previewExecutable(actor, id, command.version(), NursingRules.STARTABLE, "当前状态不能开始护理任务");
             assertSkinTestNegative(requireTask(id));
-            return named(write(() -> applyStart(actor, id, command.version())));
+            return named(write(() -> applyStart(actor, id, command.version(), preview)));
         });
     }
 
@@ -181,8 +181,8 @@ public class NursingCommandService {
         String note = resolveNote(outcome, command.note());
         long id = NursingRules.parseId(taskId, "护理任务编号");
         return idempotencyGuard.execute(actor.userId(), "E-04:" + id, idempotencyKey, canonical(command), () -> {
-            previewComplete(actor, id, command.version(), outcome, note, command.result());
-            return named(write(() -> applyComplete(actor, id, command.version(), outcome, note, command.result())));
+            CompletePreview preview = previewComplete(actor, id, command.version(), outcome, note, command.result());
+            return named(write(() -> applyComplete(actor, id, command.version(), outcome, note, command.result(), preview)));
         });
     }
 
@@ -195,9 +195,9 @@ public class NursingCommandService {
         String reason = AdmissionRules.reason(command.reason());
         long id = NursingRules.parseId(taskId, "护理任务编号");
         return idempotencyGuard.execute(actor.userId(), "E-05:" + id, idempotencyKey, canonical(command), () -> {
-            previewExecutable(actor, id, command.version(), NursingRules.SUBMITTABLE, "当前状态不能跳过护理任务");
+            ExecutablePreview preview = previewExecutable(actor, id, command.version(), NursingRules.SUBMITTABLE, "当前状态不能跳过护理任务");
             assertExpectedStatus(id, command.expectedStatus());
-            return named(write(() -> applySkip(actor, id, command.version(), reason, command.expectedStatus())));
+            return named(write(() -> applySkip(actor, id, command.version(), reason, command.expectedStatus(), preview)));
         });
     }
 
@@ -223,10 +223,19 @@ public class NursingCommandService {
         }
     }
 
-    private void previewAssign(AuthenticatedActor actor, long id, long nurseId, Long version, String reason) {
+    /** 事务外预检（护士资格远程校验），返回预检科室供事务内本地复核。 */
+    private String previewAssign(AuthenticatedActor actor, long id, long nurseId, Long version, String reason) {
         Loaded loaded = loadWritable(actor, id, version, NursingRules.ASSIGNABLE, "当前状态不能分派护理任务");
         nursePolicy.requireEligibleInpatientNurse(Long.toString(nurseId), departmentOf(loaded.ward()));
         assertReassignReason(loaded.task(), nurseId, reason);
+        return departmentOf(loaded.ward());
+    }
+
+    /** 事务内本地复核：病区科室与预检时一致才可用预检结论，变化则提示刷新（不调远程）。 */
+    private static void assertDepartmentUnchanged(Loaded loaded, String departmentId) {
+        if (!java.util.Objects.equals(departmentOf(loaded.ward()), departmentId)) {
+            throw new DomainExceptions.StateConflictException("护理任务所属科室已变化，请刷新后重试");
+        }
     }
 
     /** D-12 改派（已有执行人且换人）必须填写原因并落历史；首次分派原因可空。 */
@@ -237,9 +246,10 @@ public class NursingCommandService {
     }
 
     private ExecutionTask applyAssign(
-            AuthenticatedActor actor, long id, long nurseId, String shift, Long version, String reason) {
+            AuthenticatedActor actor, long id, long nurseId, String shift, Long version, String reason,
+            String departmentId) {
         Loaded loaded = loadWritable(actor, id, version, NursingRules.ASSIGNABLE, "当前状态不能分派护理任务");
-        nursePolicy.requireEligibleInpatientNurse(Long.toString(nurseId), departmentOf(loaded.ward()));
+        assertDepartmentUnchanged(loaded, departmentId);
         assertReassignReason(loaded.task(), nurseId, reason);
         workload.lockWard(loaded.task().getWardId());
         ExecutionTaskEntity task = loaded.task();
@@ -272,7 +282,11 @@ public class NursingCommandService {
         return present(task.getId());
     }
 
-    private void previewExecutable(
+    /** 事务外预检结果：执行护士（远程资格校验结论）+ 预检科室，事务内只本地复核。 */
+    private record ExecutablePreview(ActingNurse nurse, String departmentId) {
+    }
+
+    private ExecutablePreview previewExecutable(
             AuthenticatedActor actor,
             long id,
             Long version,
@@ -282,6 +296,7 @@ public class NursingCommandService {
         Loaded loaded = loadWritable(actor, id, version, allowed, message);
         ActingNurse nurse = actingNurse(actor, loaded.ward());
         assertCanExecute(loaded.task(), nurse);
+        return new ExecutablePreview(nurse, departmentOf(loaded.ward()));
     }
 
     /**
@@ -319,9 +334,10 @@ public class NursingCommandService {
         }
     }
 
-    private ExecutionTask applyStart(AuthenticatedActor actor, long id, Long version) {
+    private ExecutionTask applyStart(AuthenticatedActor actor, long id, Long version, ExecutablePreview preview) {
         Loaded loaded = loadWritable(actor, id, version, NursingRules.STARTABLE, "当前状态不能开始护理任务");
-        ActingNurse nurse = actingNurse(actor, loaded.ward());
+        assertDepartmentUnchanged(loaded, preview.departmentId());
+        ActingNurse nurse = preview.nurse();
         assertCanExecute(loaded.task(), nurse);
         assertSkinTestNegative(loaded.task());
         workload.lockWard(loaded.task().getWardId());
@@ -335,27 +351,11 @@ public class NursingCommandService {
         return present(task.getId());
     }
 
-    private void previewComplete(
-            AuthenticatedActor actor,
-            long id,
-            Long version,
-            String outcome,
-            String note,
-            JsonNode result
-    ) {
-        Loaded loaded = loadWritable(actor, id, version, NursingRules.SUBMITTABLE, "当前状态不能提交护理任务");
-        ActingNurse nurse = actingNurse(actor, loaded.ward());
-        assertCanExecute(loaded.task(), nurse);
-        if ("COMPLETED".equals(outcome) || "PARTIAL".equals(outcome)) {
-            assertSkinTestNegative(loaded.task());
-        }
-        resolveDoubleCheck(loaded.task(), outcome, result, nurse.id(), departmentOf(loaded.ward()));
-        if (("PATIENT_REFUSED".equals(outcome) || "DELAYED".equals(outcome)) && note == null) {
-            throw new DomainExceptions.ValidationException("该执行状态必须填写说明");
-        }
+    /** 事务外预检结果：执行护士 + 双核护士（远程资格校验结论）+ 预检科室。 */
+    private record CompletePreview(ActingNurse nurse, Long checker, String departmentId) {
     }
 
-    private ExecutionTask applyComplete(
+    private CompletePreview previewComplete(
             AuthenticatedActor actor,
             long id,
             Long version,
@@ -370,6 +370,41 @@ public class NursingCommandService {
             assertSkinTestNegative(loaded.task());
         }
         Long checker = resolveDoubleCheck(loaded.task(), outcome, result, nurse.id(), departmentOf(loaded.ward()));
+        if (("PATIENT_REFUSED".equals(outcome) || "DELAYED".equals(outcome)) && note == null) {
+            throw new DomainExceptions.ValidationException("该执行状态必须填写说明");
+        }
+        return new CompletePreview(nurse, checker, departmentOf(loaded.ward()));
+    }
+
+    private ExecutionTask applyComplete(
+            AuthenticatedActor actor,
+            long id,
+            Long version,
+            String outcome,
+            String note,
+            JsonNode result,
+            CompletePreview preview
+    ) {
+        Loaded loaded = loadWritable(actor, id, version, NursingRules.SUBMITTABLE, "当前状态不能提交护理任务");
+        assertDepartmentUnchanged(loaded, preview.departmentId());
+        ActingNurse nurse = preview.nurse();
+        assertCanExecute(loaded.task(), nurse);
+        if ("COMPLETED".equals(outcome) || "PARTIAL".equals(outcome)) {
+            assertSkinTestNegative(loaded.task());
+        }
+        // 双核结论用预检结果，事务内只本地复核高危/本人核对/单人例外（不调远程）。
+        Long checker = preview.checker();
+        boolean highRisk = loaded.task().getHighRisk() != null && loaded.task().getHighRisk() == 1;
+        if (highRisk && ("COMPLETED".equals(outcome) || "PARTIAL".equals(outcome))) {
+            if (checker == null && !soloAllowed(loaded.task().getWardId(), nurse.id())) {
+                throw new DomainExceptions.ValidationException("高危操作需要第二名护士核对");
+            }
+            if (checker != null && checker == nurse.id()) {
+                throw new DomainExceptions.ValidationException("高危操作不能由执行护士本人核对");
+            }
+        } else {
+            checker = null;
+        }
         workload.lockWard(loaded.task().getWardId());
         lockParentOrder(loaded.task());
         ExecutionTaskEntity task = reloadTask(id, version, NursingRules.SUBMITTABLE, "当前状态不能提交护理任务");
@@ -392,12 +427,14 @@ public class NursingCommandService {
         return present(task.getId());
     }
 
-    private ExecutionTask applySkip(AuthenticatedActor actor, long id, Long version, String reason, String expectedStatus) {
+    private ExecutionTask applySkip(AuthenticatedActor actor, long id, Long version, String reason,
+            String expectedStatus, ExecutablePreview preview) {
         Loaded loaded = loadWritable(actor, id, version, NursingRules.SUBMITTABLE, "当前状态不能跳过护理任务");
         if (expectedStatus != null && !expectedStatus.isBlank() && !expectedStatus.equals(loaded.task().getStatus())) {
             throw new DomainExceptions.StateConflictException("护理任务状态已变化");
         }
-        ActingNurse nurse = actingNurse(actor, loaded.ward());
+        assertDepartmentUnchanged(loaded, preview.departmentId());
+        ActingNurse nurse = preview.nurse();
         assertCanExecute(loaded.task(), nurse);
         workload.lockWard(loaded.task().getWardId());
         lockParentOrder(loaded.task());
@@ -426,7 +463,7 @@ public class NursingCommandService {
     ) {
         refreshSession();
         ExecutionTaskEntity task = requireTask(id);
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, task.getWardId());
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, task.getWardId());
         WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         NursingRules.assertStatus(task, allowed, message);
         NursingRules.requireMatch(task.getVersion(), version);

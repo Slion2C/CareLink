@@ -1,19 +1,21 @@
 package com.carelink.inpatient.application.nursing;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
 import com.carelink.inpatient.application.nursing.NursingModels.NurseWorkload;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
-import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.carelink.inpatient.application.common.PageResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.session.SqlSession;
 import org.springframework.stereotype.Service;
@@ -33,7 +35,7 @@ import java.util.Map;
 public class NursingQueryService {
 
     private final ExecutionTaskMapper taskMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final NursingWorkloadService workload;
     private final StaffPort staffPort;
     private final ObjectMapper objectMapper;
@@ -43,7 +45,7 @@ public class NursingQueryService {
 
     public NursingQueryService(
             ExecutionTaskMapper taskMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             NursingWorkloadService workload,
             StaffPort staffPort,
             ObjectMapper objectMapper,
@@ -52,7 +54,7 @@ public class NursingQueryService {
             PlatformTransactionManager transactionManager
     ) {
         this.taskMapper = taskMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.workload = workload;
         this.staffPort = staffPort;
         this.objectMapper = objectMapper;
@@ -80,25 +82,21 @@ public class NursingQueryService {
         int pageSize = NursingRules.size(size);
         sqlSession.flushStatements();
         sqlSession.clearCache();
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         Long selfNurse = selfOnlyNurseId(actor);
         Long nurse = selfNurse != null ? selfNurse : NursingRules.optionalNurseFilter(nurseId);
-        // 后端排序为准：状态权重（逾期→待执行→执行中→已完成沉底）+ 计划时间升序，
-        // 再分页截取，保证第一页先看到待执行/逾期，已完成不占满首页。
-        List<ExecutionTaskEntity> matched = new ArrayList<>(
-                taskMapper.selectList(taskQuery(wardKey, day, shift, taskStatus, nurse)));
-        matched.sort(NursingRules.taskOrder(LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC)));
-        int from = (pageNo - 1) * pageSize;
-        List<ExecutionTaskEntity> pageRows = from >= matched.size()
-                ? List.of()
-                : matched.subList(from, Math.min(from + pageSize, matched.size()));
+        // DB 分页：状态权重（逾期→待执行→执行中→已完成沉底）+ 计划时间升序
+        // 全部下推 SQL 排序分页，不再全量载入内存排序截页。
+        LocalDateTime nowUtc = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+        Page<ExecutionTaskEntity> result = taskMapper.selectPage(
+                new Page<>(pageNo, pageSize), taskQuery(wardKey, day, shift, taskStatus, nurse, nowUtc));
         Map<Long, String> names = new HashMap<>();
         List<ExecutionTask> items = new ArrayList<>();
-        for (ExecutionTaskEntity entity : pageRows) {
+        for (ExecutionTaskEntity entity : result.getRecords()) {
             items.add(NursingViews.task(entity, nurseName(entity.getAssignedNurseId(), names), objectMapper));
         }
-        return PageResult.of(items, pageNo, pageSize, matched.size());
+        return PageResult.of(items, pageNo, pageSize, result.getTotal());
     }
 
     public List<NurseWorkload> workload(String wardId, String date, String shiftCode) {
@@ -109,14 +107,11 @@ public class NursingQueryService {
         String shift = NursingRules.optionalOneOf(shiftCode, NursingRules.SHIFTS, "班次");
         sqlSession.flushStatements();
         sqlSession.clearCache();
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         Long selfNurse = selfOnlyNurseId(actor);
-        Long actorId = NursingRules.actorId(actor);
-        List<NurseWorkload> rows = transactionTemplate.execute(status -> workload.recompute(wardKey, day, shift, actorId));
-        if (rows == null) {
-            throw new IllegalStateException("工作量统计没有返回结果");
-        }
+        // GET 只读：内存聚合不锁行重算、不落库；落库统计由任务写路径 refreshBucket 维护。
+        List<NurseWorkload> rows = workload.preview(wardKey, day, shift);
         List<NurseWorkload> named = workload.withNurseNames(rows);
         if (selfNurse == null) {
             return named;
@@ -143,27 +138,34 @@ public class NursingQueryService {
         return NursingRules.nurseKey(identity.nurseId());
     }
 
-    private static LambdaQueryWrapper<ExecutionTaskEntity> taskQuery(
+    private static QueryWrapper<ExecutionTaskEntity> taskQuery(
             long wardId,
             LocalDate day,
             String shift,
             String status,
-            Long nurseId
+            Long nurseId,
+            LocalDateTime nowUtc
     ) {
-        LambdaQueryWrapper<ExecutionTaskEntity> query = new LambdaQueryWrapper<ExecutionTaskEntity>()
-                .eq(ExecutionTaskEntity::getWardId, wardId)
-                .ge(ExecutionTaskEntity::getPlannedAt, NursingRules.windowStart(day))
-                .lt(ExecutionTaskEntity::getPlannedAt, NursingRules.windowEnd(day))
-                .orderByAsc(ExecutionTaskEntity::getPlannedAt)
-                .orderByAsc(ExecutionTaskEntity::getId);
+        // 状态权重与 NursingRules.taskOrderWeight 同口径：逾期开放任务 0，
+        // 待执行 1，执行中 2，其余（已完成等）3 沉底；再计划时间、编号升序。
+        String nowText = nowUtc.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        QueryWrapper<ExecutionTaskEntity> query = new QueryWrapper<ExecutionTaskEntity>()
+                .eq("ward_id", wardId)
+                .ge("planned_at", NursingRules.windowStart(day))
+                .lt("planned_at", NursingRules.windowEnd(day))
+                .orderByAsc("CASE WHEN status IN ('PENDING','ASSIGNED','DELAYED','IN_PROGRESS')"
+                        + " AND planned_at < '" + nowText + "' THEN 0"
+                        + " WHEN status IN ('PENDING','ASSIGNED','DELAYED') THEN 1"
+                        + " WHEN status = 'IN_PROGRESS' THEN 2 ELSE 3 END")
+                .orderByAsc("(CASE WHEN planned_at IS NULL THEN 1 ELSE 0 END), planned_at, id");
         if (shift != null) {
-            query.eq(ExecutionTaskEntity::getShiftCode, shift);
+            query.eq("shift_code", shift);
         }
         if (status != null) {
-            query.eq(ExecutionTaskEntity::getStatus, status);
+            query.eq("status", status);
         }
         if (nurseId != null) {
-            query.eq(ExecutionTaskEntity::getAssignedNurseId, nurseId);
+            query.eq("assigned_nurse_id", nurseId);
         }
         return query;
     }

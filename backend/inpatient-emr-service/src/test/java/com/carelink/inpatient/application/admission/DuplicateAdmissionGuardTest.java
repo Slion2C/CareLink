@@ -172,24 +172,20 @@ class DuplicateAdmissionGuardTest {
     }
 
     @Test
-    @DisplayName("另有在院记录时预住院记录正式入院办理被拒")
-    void admitBlockedWhenAnotherEncounterInHospital() throws Exception {
+    @DisplayName("V17 在院唯一键：预住院与在院记录同患者并存被 DB 拒绝")
+    void admitBlockedWhenAnotherEncounterInHospital() {
         insertEncounter(989106L, 989206L, 10001L, "IP-DUP-PRE-002", "PRE_ADMISSION");
-        insertEncounter(989107L, 989207L, 10001L, "IP-DUP-IN-002", "IN_HOSPITAL");
-        String nurse = token("2010", RoleCode.HEAD_NURSE);
-
-        mockMvc.perform(post("/api/inpatient/v1/encounters/989106/admit")
-                        .header("Authorization", nurse)
-                        .header("Idempotency-Key", "idem-dup-admit")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message", containsString("已在院")))
-                .andExpect(jsonPath("$.message", containsString("IP-DUP-IN-002")))
-                .andExpect(jsonPath("$.message", containsString("不能重复收住院")));
+        // 并发重复收住院的竞态窗口由生成列唯一键 uk_encounter_active_patient 关闭：
+        // 第二条未出院记录根本落不了库，正式入院办理的重复校验只是纵深防御。
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        insertEncounter(989107L, 989207L, 10001L, "IP-DUP-IN-002", "IN_HOSPITAL"))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT status FROM inpatient_encounter WHERE id = 989106", String.class))
                 .isEqualTo("PRE_ADMISSION");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM inpatient_encounter WHERE patient_id = 10001", Long.class))
+                .isEqualTo(1L);
     }
 
     private void insertEncounter(long id, long applicationId, long patientId, String inpatientNo, String status) {

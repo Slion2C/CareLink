@@ -3,8 +3,10 @@ package com.carelink.inpatient.application.emr;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.carelink.inpatient.application.admission.AdmissionRules;
-import com.carelink.inpatient.application.config.ConfigJson;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.common.ConfirmTokenHasher;
+import com.carelink.inpatient.application.compensation.CompensationEnqueuer;
+import com.carelink.inpatient.application.common.ConfigJson;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveEmrRequest;
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveProposal;
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveResult;
@@ -15,10 +17,10 @@ import com.carelink.inpatient.application.emr.EmrTexts.SectionView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort.FileUpload;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.FilePort;
+import com.carelink.inpatient.application.port.FilePort.FileUpload;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiToolCallEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrEvidenceEntity;
@@ -30,11 +32,11 @@ import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrEvidenceMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrSignatureMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -75,14 +77,14 @@ public class EmrArchiveService {
     private static final String CLAIMED = "CLAIMED";
     private static final Pattern SHA256 = Pattern.compile("[0-9a-fA-F]{64}");
 
-    private final EmrRecordMapper recordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrRecordVersionMapper versionMapper;
     private final EmrSignatureMapper signatureMapper;
     private final EmrArchiveMapper archiveMapper;
     private final EmrEvidenceMapper evidenceMapper;
     private final AiToolCallMapper toolCallMapper;
-    private final InpatientEncounterMapper encounterMapper;
-    private final WardMapper wardMapper;
+    private final InpatientEncounterRepository encounterRepository;
+    private final WardRepository wardRepository;
     private final FilePort filePort;
     private final StaffPort staffPort;
     private final OutpatientPort outpatientPort;
@@ -92,16 +94,23 @@ public class EmrArchiveService {
     private final SqlSession sqlSession;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
+    private CompensationEnqueuer compensationEnqueuer;
+
+    /** 补偿落单（可选注入：手动构造的单测可缺省，生产由 Spring 注入）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCompensationEnqueuer(CompensationEnqueuer compensationEnqueuer) {
+        this.compensationEnqueuer = compensationEnqueuer;
+    }
 
     public EmrArchiveService(
-            EmrRecordMapper recordMapper,
+            EmrRecordRepository emrRecordRepository,
             EmrRecordVersionMapper versionMapper,
             EmrSignatureMapper signatureMapper,
             EmrArchiveMapper archiveMapper,
             EmrEvidenceMapper evidenceMapper,
             AiToolCallMapper toolCallMapper,
-            InpatientEncounterMapper encounterMapper,
-            WardMapper wardMapper,
+            InpatientEncounterRepository encounterRepository,
+            WardRepository wardRepository,
             FilePort filePort,
             StaffPort staffPort,
             OutpatientPort outpatientPort,
@@ -112,14 +121,14 @@ public class EmrArchiveService {
             PlatformTransactionManager transactionManager,
             Clock clock
     ) {
-        this.recordMapper = recordMapper;
+        this.emrRecordRepository = emrRecordRepository;
         this.versionMapper = versionMapper;
         this.signatureMapper = signatureMapper;
         this.archiveMapper = archiveMapper;
         this.evidenceMapper = evidenceMapper;
         this.toolCallMapper = toolCallMapper;
-        this.encounterMapper = encounterMapper;
-        this.wardMapper = wardMapper;
+        this.encounterRepository = encounterRepository;
+        this.wardRepository = wardRepository;
         this.filePort = filePort;
         this.staffPort = staffPort;
         this.outpatientPort = outpatientPort;
@@ -205,6 +214,95 @@ public class EmrArchiveService {
         return file;
     }
 
+    /**
+     * 归档补偿恢复（补偿扫描调用）：PENDING_UPLOAD 归档以原幂等键重传并激活。
+     * 确认令牌在首次归档时已校验，此处按归档行事实恢复，不再要求令牌（多半已过期）。
+     * 病历已作废或已有更新版本归档生效时，待上传行标 VOID 收尾，不覆盖新归档。
+     *
+     * @return 是否已收尾（激活或作废）；上传仍失败抛错由补偿退避重试
+     */
+    public boolean recoverPendingArchive(long archiveId, long actorId) {
+        EmrArchiveEntity archive = archiveMapper.selectById(archiveId);
+        if (archive == null || !PENDING.equals(archive.getStatus())) {
+            return true;
+        }
+        EmrRecordEntity record = requireRecord(archive.getRecordId());
+        EmrRecordVersionEntity version = requireVersion(record, archive.getVersionId());
+        if (EmrRules.VOID.equals(record.getStatus()) || staleAgainstActiveArchive(archive)) {
+            write(() -> {
+                EmrArchiveEntity locked = lockArchive(archiveId);
+                if (PENDING.equals(locked.getStatus())) {
+                    locked.setStatus("VOID");
+                    locked.setUpdatedBy(actorId);
+                    PersistenceFailures.update(() -> archiveMapper.updateById(locked), "归档状态冲突");
+                }
+                return Boolean.TRUE;
+            });
+            return true;
+        }
+        assertHashAndSignature(record, version);
+        String type = archive.getArchiveType() == null ? "PDF" : archive.getArchiveType();
+        byte[] payload = render(type, record, version, false);
+        String fileName = archive.getArchiveNo() + ("PDF".equals(type) ? ".pdf" : ".json");
+        String contentType = "PDF".equals(type) ? "application/pdf" : "application/json";
+        FilePort.FileMeta uploaded = upload(
+                new FileUpload(fileName, contentType, payload, FilePort.BIZ_EMR_ARCHIVE,
+                        Long.toString(archive.getId())),
+                "EMR_ARCHIVE:" + archive.getId());
+        long fileId = numericFileId(uploaded);
+        AuthenticatedActor system = new AuthenticatedActor(
+                Long.toString(actorId), "system-compensation",
+                Set.of(RoleCode.ADMIN), Set.of(), null, "SYSTEM");
+        write(() -> activateRecovered(system, archiveId, type, fileId));
+        return true;
+    }
+
+    /** 已有生效归档且版本不同（更新版本已归档）：本待上传行为过期残留。 */
+    private boolean staleAgainstActiveArchive(EmrArchiveEntity archive) {
+        List<EmrArchiveEntity> active = archiveMapper.selectList(new LambdaQueryWrapper<EmrArchiveEntity>()
+                .eq(EmrArchiveEntity::getRecordId, archive.getRecordId())
+                .eq(EmrArchiveEntity::getStatus, ACTIVE));
+        return active.stream().anyMatch(row -> !Objects.equals(row.getId(), archive.getId()));
+    }
+
+    private Boolean activateRecovered(AuthenticatedActor actor, long archiveId, String type, long fileId) {
+        refresh();
+        EmrArchiveEntity archive = lockArchive(archiveId);
+        if (!PENDING.equals(archive.getStatus())) {
+            return Boolean.TRUE;
+        }
+        EmrRecordEntity record = lockRecord(archive.getRecordId());
+        EmrRecordVersionEntity version = requireVersion(record, archive.getVersionId());
+        assertHashAndSignature(record, version);
+        LocalDateTime now = AdmissionRules.utcNow(clock);
+        long userId = EmrIds.actorId(actor);
+        AiToolCallEntity commit = newToolCall(actor, auditEncounter(record), COMMIT, "WRITE_COMMIT", "SUCCEEDED");
+        commit.setRequestArgsJson(binding(record, EmrIds.text(version.getId()), version.getContentHash(), type));
+        commit.setResponseSummaryJson("{\"status\":\"SUCCEEDED\",\"recovered\":true}");
+        commit.setFinishedAt(now);
+        commit.setDurationMs(0);
+        insert(() -> toolCallMapper.insert(commit), "归档工具调用已存在");
+        archive.setArchiveType(type);
+        archive.setContentHash(version.getContentHash());
+        archive.setFileId(fileId);
+        archive.setStatus(ACTIVE);
+        archive.setToolCallId(commit.getId());
+        archive.setArchivedAt(now);
+        archive.setQcRevisionNotice(0);
+        archive.setUpdatedBy(userId);
+        PersistenceFailures.update(() -> archiveMapper.updateById(archive), "归档状态冲突");
+        closePrevious(record.getId(), archive.getId(), userId);
+        version.setVersionStatus(EmrRules.ARCHIVED);
+        PersistenceFailures.update(() -> versionMapper.updateById(version), "病历版本冲突");
+        record.setStatus(EmrRules.ARCHIVED);
+        record.setQcStatus(EmrRules.qcStatus(EmrRules.ARCHIVED, record.getDueAt(), now));
+        record.setReviewStage(EmrRules.ARCHIVED);
+        record.setArchivedAt(now);
+        record.setUpdatedBy(userId);
+        PersistenceFailures.update(() -> emrRecordRepository.updateById(record), "病历状态冲突");
+        return Boolean.TRUE;
+    }
+
     private ArchiveResult archiveAfterGuard(
             AuthenticatedActor actor,
             long recordId,
@@ -242,6 +340,11 @@ public class EmrArchiveService {
             } catch (RuntimeException ex) {
                 if (auditUploadFailure) {
                     auditToolFailure(actor, record, versionId, version.getContentHash(), type, "50010");
+                }
+                // 归档补偿：PENDING_UPLOAD 已落库，上传失败落补偿单，
+                // 扫描以同幂等键重传并激活，不再等令牌过期后永久卡死。
+                if (compensationEnqueuer != null) {
+                    compensationEnqueuer.enqueueArchiveUpload(pending.getId(), EmrIds.actorId(actor));
                 }
                 throw ex;
             }
@@ -378,7 +481,7 @@ public class EmrArchiveService {
         record.setReviewStage(EmrRules.ARCHIVED);
         record.setArchivedAt(now);
         record.setUpdatedBy(userId);
-        PersistenceFailures.update(() -> recordMapper.updateById(record), "病历状态冲突");
+        PersistenceFailures.update(() -> emrRecordRepository.updateById(record), "病历状态冲突");
         token.setStatus(SUPERSEDED);
         token.setConfirmedBy(userId);
         token.setFinishedAt(now);
@@ -417,7 +520,8 @@ public class EmrArchiveService {
         String confirmationId = "c" + UUID.randomUUID().toString().replace("-", "");
         AiToolCallEntity call = newToolCall(actor, auditEncounter(record), PROPOSE, "WRITE_SUGGEST", "PENDING_CONFIRM");
         call.setStatus("PENDING_CONFIRM");
-        call.setConfirmationId(confirmationId);
+        // 令牌哈希存库：明文只经 ArchiveProposal 返回一次，库内只存 SHA-256。
+        call.setConfirmationId(ConfirmTokenHasher.hash(confirmationId));
         call.setRequestArgsJson(binding(record, EmrIds.text(version.getId()), version.getContentHash(), type));
         call.setResponseSummaryJson("{\"status\":\"PENDING_CONFIRM\"}");
         call.setFinishedAt(now);
@@ -451,10 +555,8 @@ public class EmrArchiveService {
         AiToolCallEntity blocked = newToolCall(actor, auditEncounter(record), COMMIT, "WRITE_COMMIT", "BLOCKED");
         blocked.setStatus("BLOCKED");
         String supplied = command.confirmationId() == null ? "" : command.confirmationId().trim();
-        if (supplied.length() > 64) {
-            supplied = supplied.substring(0, 64);
-        }
-        blocked.setConfirmationId(supplied.isEmpty() ? null : supplied);
+        // 拦截审计同样只存哈希，不把入参令牌明文落库。
+        blocked.setConfirmationId(supplied.isEmpty() ? null : ConfirmTokenHasher.hash(supplied));
         blocked.setRequestArgsJson(binding(record, safeVersion(command.versionId()), hash, type));
         blocked.setResponseSummaryJson("{\"status\":\"BLOCKED\"}");
         blocked.setErrorCode(Integer.toString(ErrorCode.CONFIRMATION_REQUIRED.getCode()));
@@ -576,12 +678,19 @@ public class EmrArchiveService {
         if (confirmationId == null || confirmationId.isBlank()) {
             return null;
         }
+        // 双读过渡：哈希优先、存量明文兜底（5 分钟 TTL 内自然失效）。
+        String supplied = confirmationId.trim();
         List<AiToolCallEntity> rows = toolCallMapper.selectList(new LambdaQueryWrapper<AiToolCallEntity>()
-                .eq(AiToolCallEntity::getConfirmationId, confirmationId.trim())
+                .in(AiToolCallEntity::getConfirmationId, ConfirmTokenHasher.hash(supplied), supplied)
                 .eq(AiToolCallEntity::getToolName, PROPOSE)
                 .orderByDesc(AiToolCallEntity::getId)
-                .last("LIMIT 1"));
-        return rows.isEmpty() ? null : rows.get(0);
+                .last("LIMIT 2"));
+        if (rows.isEmpty()) {
+            return null;
+        }
+        return rows.stream()
+                .filter(row -> ConfirmTokenHasher.hash(supplied).equals(row.getConfirmationId()))
+                .findFirst().orElse(rows.get(0));
     }
 
     private Prepared prepare(AuthenticatedActor actor, EmrRecordEntity record, long versionId, String type) {
@@ -659,13 +768,13 @@ public class EmrArchiveService {
             assertOutpatientScope(actor, record);
             return;
         }
-        InpatientEncounterEntity encounter = encounterMapper.selectById(record.getEncounterId());
+        InpatientEncounterEntity encounter = encounterRepository.selectById(record.getEncounterId());
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
         String wardCode = null;
         if (encounter.getWardId() != null) {
-            WardEntity ward = wardMapper.selectById(encounter.getWardId());
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
         ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
@@ -827,7 +936,7 @@ public class EmrArchiveService {
     }
 
     private EmrRecordEntity lockRecord(long id) {
-        List<EmrRecordEntity> rows = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+        List<EmrRecordEntity> rows = emrRecordRepository.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getId, id)
                 .last("FOR UPDATE"));
         if (rows.isEmpty()) {
@@ -857,7 +966,7 @@ public class EmrArchiveService {
     }
 
     private EmrRecordEntity requireRecord(long id) {
-        EmrRecordEntity record = recordMapper.selectById(id);
+        EmrRecordEntity record = emrRecordRepository.selectById(id);
         if (record == null) {
             throw new DomainExceptions.ResourceNotFoundException("病历不存在");
         }

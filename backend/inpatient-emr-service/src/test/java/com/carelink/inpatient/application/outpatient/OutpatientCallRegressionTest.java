@@ -1,7 +1,7 @@
 package com.carelink.inpatient.application.outpatient;
 
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -93,13 +93,14 @@ class OutpatientCallRegressionTest {
                         .content("{\"visitDate\":\"" + date + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.registrationId", is("60001")));
+        // 幂等键空间含目标实体（医生+日期队列）：同键换日期是另一队列，
+        // 独立执行不重放昨日结果、也不冲突（同队列同键异体仍冲突，见单测）。
         mockMvc.perform(post("/api/inpatient/v1/outpatient-visits/call-next")
                         .header("Authorization", doctor)
                         .header("Idempotency-Key", "reg-next-body")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"visitDate\":\"2026-12-20\"}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code", is(ErrorCode.IDEMPOTENCY_CONFLICT.getCode())));
+                .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/inpatient/v1/outpatient-visits/60001/skip")
                         .header("Authorization", doctor)

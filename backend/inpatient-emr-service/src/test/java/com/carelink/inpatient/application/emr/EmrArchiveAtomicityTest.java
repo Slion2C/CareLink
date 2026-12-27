@@ -4,17 +4,17 @@ import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveEmrRequest
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveResult;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.FilePort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrEvidenceMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrSignatureMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -61,14 +61,14 @@ class EmrArchiveAtomicityTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private EmrArchiveService archives;
-    @Autowired private EmrRecordMapper recordMapper;
+    @Autowired private EmrRecordRepository emrRecordRepository;
     @Autowired private EmrRecordVersionMapper versionMapper;
     @Autowired private EmrSignatureMapper signatureMapper;
     @Autowired private EmrArchiveMapper archiveMapper;
     @Autowired private EmrEvidenceMapper evidenceMapper;
     @Autowired private AiToolCallMapper toolCallMapper;
-    @Autowired private InpatientEncounterMapper encounterMapper;
-    @Autowired private WardMapper wardMapper;
+    @Autowired private InpatientEncounterRepository encounterRepository;
+    @Autowired private WardRepository wardRepository;
     @Autowired private FilePort filePort;
     @Autowired private StaffPort staffPort;
     @Autowired private OutpatientPort outpatientPort;
@@ -115,7 +115,7 @@ class EmrArchiveAtomicityTest {
                     Long.parseLong(signed.recordId)
             )).isZero();
 
-            EmrArchiveService failing = service(throwingUpdate(recordMapper));
+            EmrArchiveService failing = service(throwingUpdate(emrRecordRepository));
             assertThatThrownBy(() -> failing.archive(
                     signed.recordId,
                     "grok-arc-rollback-" + nonce,
@@ -129,7 +129,7 @@ class EmrArchiveAtomicityTest {
             assertThat(text("SELECT status FROM emr_record WHERE id = ?", Long.parseLong(signed.recordId))).isEqualTo("SIGNED");
             assertThat(text(
                     "SELECT status FROM ai_tool_call WHERE confirmation_id = ?",
-                    proposal.confirmationId()
+                    com.carelink.inpatient.application.common.ConfirmTokenHasher.hash(proposal.confirmationId())
             )).isEqualTo("PENDING_CONFIRM");
 
             ArchiveResult archived = archives.archive(
@@ -145,7 +145,7 @@ class EmrArchiveAtomicityTest {
         });
     }
 
-    private EmrArchiveService service(EmrRecordMapper records) {
+    private EmrArchiveService service(EmrRecordRepository records) {
         return new EmrArchiveService(
                 records,
                 versionMapper,
@@ -153,8 +153,8 @@ class EmrArchiveAtomicityTest {
                 archiveMapper,
                 evidenceMapper,
                 toolCallMapper,
-                encounterMapper,
-                wardMapper,
+                encounterRepository,
+                wardRepository,
                 filePort,
                 staffPort,
                 outpatientPort,
@@ -167,10 +167,10 @@ class EmrArchiveAtomicityTest {
         );
     }
 
-    private static EmrRecordMapper throwingUpdate(EmrRecordMapper delegate) {
-        return (EmrRecordMapper) Proxy.newProxyInstance(
-                EmrRecordMapper.class.getClassLoader(),
-                new Class<?>[]{EmrRecordMapper.class},
+    private static EmrRecordRepository throwingUpdate(EmrRecordRepository delegate) {
+        return (EmrRecordRepository) Proxy.newProxyInstance(
+                EmrRecordRepository.class.getClassLoader(),
+                new Class<?>[]{EmrRecordRepository.class},
                 (proxy, method, args) -> {
                     if ("updateById".equals(method.getName())) {
                         throw new IllegalStateException("模拟归档激活写入失败");

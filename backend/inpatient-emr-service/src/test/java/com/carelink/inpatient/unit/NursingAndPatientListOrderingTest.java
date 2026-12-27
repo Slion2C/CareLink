@@ -5,22 +5,22 @@ import com.carelink.inpatient.application.encounter.EncounterQueryService;
 import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
 import com.carelink.inpatient.application.nursing.NursingQueryService;
 import com.carelink.inpatient.application.nursing.NursingWorkloadService;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
-import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.carelink.inpatient.application.common.PageResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.ibatis.session.SqlSession;
 import org.junit.jupiter.api.AfterEach;
@@ -56,21 +56,21 @@ class NursingAndPatientListOrderingTest {
 
     private ExecutionTaskMapper taskMapper;
     private NursingQueryService nursingService;
-    private InpatientEncounterMapper encounterMapper;
-    private BedMapper bedMapper;
+    private InpatientEncounterRepository encounterRepository;
+    private BedRepository bedRepository;
     private EncounterQueryService encounterService;
 
     @BeforeEach
     void setUp() {
         taskMapper = mock(ExecutionTaskMapper.class);
-        WardMapper wardMapper = mock(WardMapper.class);
+        WardRepository wardRepository = mock(WardRepository.class);
         WardEntity ward = new WardEntity();
         ward.setId(1L);
         ward.setWardCode("W1");
-        when(wardMapper.selectById(1L)).thenReturn(ward);
+        when(wardRepository.selectById(1L)).thenReturn(ward);
         nursingService = new NursingQueryService(
                 taskMapper,
-                wardMapper,
+                wardRepository,
                 mock(NursingWorkloadService.class),
                 mock(StaffPort.class),
                 new ObjectMapper().findAndRegisterModules(),
@@ -78,14 +78,14 @@ class NursingAndPatientListOrderingTest {
                 Clock.fixed(Instant.parse("2026-12-25T04:00:00Z"), ZoneOffset.UTC),
                 mock(PlatformTransactionManager.class));
 
-        encounterMapper = mock(InpatientEncounterMapper.class);
-        bedMapper = mock(BedMapper.class);
+        encounterRepository = mock(InpatientEncounterRepository.class);
+        bedRepository = mock(BedRepository.class);
         encounterService = new EncounterQueryService(
-                encounterMapper,
+                encounterRepository,
                 mock(InpatientApplicationMapper.class),
                 mock(BedAssignmentMapper.class),
                 mock(DoctorAssignmentMapper.class),
-                bedMapper);
+                bedRepository);
 
         AuthenticatedActor actor = new AuthenticatedActor(
                 "3001", "head-nurse", Set.of(RoleCode.HEAD_NURSE), Set.of("1"), null, "test", Set.of());
@@ -111,7 +111,7 @@ class NursingAndPatientListOrderingTest {
     @DisplayName("护理任务：逾期→待执行→执行中→已完成沉底，组内计划时间升序")
     void nursingTasksOrderByStatusWeightThenPlannedAt() {
         // 故意乱序：已完成计划时间最早，也不得排到待执行/逾期前面。
-        when(taskMapper.selectList(any())).thenReturn(List.of(
+        mockDbPage(List.of(
                 task(1, "COMPLETED", NOW.minusHours(4)),
                 task(2, "PENDING", NOW.plusHours(2)),
                 task(3, "ASSIGNED", NOW.minusHours(2)),
@@ -138,7 +138,7 @@ class NursingAndPatientListOrderingTest {
         }
         rows.add(task(99, "PENDING", NOW.plusHours(1)));
         rows.add(task(100, "PENDING", NOW.minusMinutes(30)));
-        when(taskMapper.selectList(any())).thenReturn(rows);
+        mockDbPage(rows);
 
         PageResult<ExecutionTask> first = nursingService.list("1", "2026-12-25", null, null, null, 1, 50);
 
@@ -147,6 +147,43 @@ class NursingAndPatientListOrderingTest {
         // 逾期 100 置顶、待执行 99 次之，已完成沉底补满本页
         assertThat(first.items().get(0).taskId()).isEqualTo("100");
         assertThat(first.items().get(1).taskId()).isEqualTo("99");
+    }
+
+
+    /** 模拟 DB 分页：断言排序下推 SQL（CASE 权重），并按同口径返回分页结果。 */
+    private void mockDbPage(List<ExecutionTaskEntity> rows) {
+        when(taskMapper.selectPage(any(), any())).thenAnswer(invocation -> {
+            com.baomidou.mybatisplus.extension.plugins.pagination.Page<ExecutionTaskEntity> page =
+                    invocation.getArgument(0);
+            com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<ExecutionTaskEntity> query =
+                    invocation.getArgument(1);
+            assertThat(query.getSqlSegment()).contains("CASE WHEN status IN");
+            List<ExecutionTaskEntity> sorted = new ArrayList<>(rows);
+            sorted.sort(java.util.Comparator
+                    .comparingInt((ExecutionTaskEntity row) -> weight(row))
+                    .thenComparing(ExecutionTaskEntity::getPlannedAt,
+                            java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                    .thenComparing(ExecutionTaskEntity::getId));
+            int from = (int) ((page.getCurrent() - 1) * page.getSize());
+            List<ExecutionTaskEntity> records = from >= sorted.size() ? List.of()
+                    : sorted.subList(from, Math.min(from + (int) page.getSize(), sorted.size()));
+            page.setRecords(new ArrayList<>(records));
+            page.setTotal(sorted.size());
+            return page;
+        });
+    }
+
+    private static int weight(ExecutionTaskEntity row) {
+        java.util.Set<String> open = java.util.Set.of("PENDING", "ASSIGNED", "DELAYED", "IN_PROGRESS");
+        if (open.contains(row.getStatus()) && row.getPlannedAt() != null
+                && row.getPlannedAt().isBefore(NOW)) {
+            return 0;
+        }
+        return switch (row.getStatus()) {
+            case "PENDING", "ASSIGNED", "DELAYED" -> 1;
+            case "IN_PROGRESS" -> 2;
+            default -> 3;
+        };
     }
 
     private InpatientEncounterEntity encounter(
@@ -173,20 +210,29 @@ class NursingAndPatientListOrderingTest {
     }
 
     @Test
-    @DisplayName("患者列表：床号自然序（2床<10床、501-2<501-10），无床沉底按入院最久在前")
+    @DisplayName("患者列表：DB 分页透传（床号自然序 SQL 排序由集成测试验证）")
     void patientsOrderByBedNaturalThenNoBedByAdmission() {
         LocalDateTime base = LocalDateTime.of(2026, 12, 20, 0, 0);
-        // 故意乱序且创建时间与床位序相反：入院最久者创建时间最早，不得被倒序截掉/沉底。
-        when(encounterMapper.selectList(any())).thenReturn(List.of(
+        // DB 已按床号自然序（2床<10床、501-2<501-10）+无床沉底排序分页，
+        // 本单测只验证服务透传分页与 total；真实 SQL 排序见
+        // IdempotencyConcurrencyCompensationDbTest。
+        List<InpatientEncounterEntity> dbOrdered = List.of(
+                encounter(2, 12L, base, base),                           // 2床
                 encounter(1, 11L, base.plusDays(4), base.plusDays(4)),   // 10床
-                encounter(2, 12L, base, base),                           // 2床，入院最久
-                encounter(3, 13L, base.plusDays(3), base.plusDays(3)),   // 501-10
                 encounter(4, 14L, base.plusDays(2), base.plusDays(2)),   // 501-2
-                encounter(5, null, base.plusDays(1), base.plusDays(1)),  // 无床，入院较久
-                encounter(6, null, base.plusDays(5), base.plusDays(5)),  // 无床，入院最新
-                encounter(7, 99L, base.plusHours(12), base.plusHours(12)))); // bedId 查不到床号→无床兜底
-        when(bedMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
-                bed(11, "10床"), bed(12, "2床"), bed(13, "501-10"), bed(14, "501-2")));
+                encounter(3, 13L, base.plusDays(3), base.plusDays(3)),   // 501-10
+                encounter(7, 99L, base.plusHours(12), base.plusHours(12)), // 无床兜底
+                encounter(5, null, base.plusDays(1), base.plusDays(1)),
+                encounter(6, null, base.plusDays(5), base.plusDays(5)));
+        when(encounterRepository.selectPage(any(), any())).thenAnswer(invocation -> {
+            com.baomidou.mybatisplus.extension.plugins.pagination.Page<InpatientEncounterEntity> page =
+                    invocation.getArgument(0);
+            int from = (int) ((page.getCurrent() - 1) * page.getSize());
+            int to = (int) Math.min(from + page.getSize(), dbOrdered.size());
+            page.setRecords(from >= dbOrdered.size() ? List.of() : dbOrdered.subList(from, to));
+            page.setTotal(dbOrdered.size());
+            return page;
+        });
 
         PageResult<Encounter> page = encounterService.list(
                 "IN_HOSPITAL", null, null, null, null, 1, 50);

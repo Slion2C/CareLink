@@ -1,6 +1,6 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
         name = "carelink-ai-internal",
         contextId = "aiInternal",
         url = "${carelink.ai-base-url}",
-        configuration = JointFeignConfig.class
+        configuration = JointAiFeignConfig.class
 )
 public interface AiInternalFeignClient {
 

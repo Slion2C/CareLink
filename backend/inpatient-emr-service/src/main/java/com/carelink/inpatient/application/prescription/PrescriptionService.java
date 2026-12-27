@@ -2,7 +2,7 @@ package com.carelink.inpatient.application.prescription;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.carelink.inpatient.application.allergy.AllergyStatusText;
+import com.carelink.inpatient.application.allergy.LocalAllergyLookup;
 import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.emr.TreatmentPlanSyncService;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.ArchivePrescriptionEmrView;
@@ -11,15 +11,15 @@ import com.carelink.inpatient.application.prescription.PrescriptionModels.Create
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CreatePrescriptionRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyStatusRequest;
+import com.carelink.inpatient.application.prescription.PrescriptionDrugSafetyChecker.PricedItem;
+import com.carelink.inpatient.application.prescription.PrescriptionDrugSafetyChecker.PricedResult;
+import com.carelink.inpatient.application.prescription.PrescriptionDrugSafetyChecker.ValidatedItem;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort.InteractionWarning;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.PrescriptionEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.PrescriptionItemEntity;
@@ -31,12 +31,9 @@ import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -48,31 +45,34 @@ import java.util.concurrent.locks.ReentrantLock;
 public class PrescriptionService {
 
     private final PrescriptionDomainSupport support;
+    private final PrescriptionDrugSafetyChecker drugSafety;
     private final PrescriptionArchiveService archiveService;
     private final PrescriptionPharmacyCallbackService pharmacyCallbackService;
     private final PrescriptionMapper prescriptionMapper;
     private final PrescriptionItemMapper prescriptionItemMapper;
     private final ExamOrderMapper examOrderMapper;
-    private final LiDrugPort liDrugPort;
     private final OutpatientPort outpatientPort;
     private final StaffPort staffPort;
-    private final PatientPort patientPort;
     private final IdempotencyGuard idempotencyGuard;
     private final TransactionTemplate transactionTemplate;
     private final TreatmentPlanSyncService treatmentPlanSync;
 
+    /** 事务内过敏复检走本地档案（见 LocalAllergyLookup#recheck）；手工构造的测试可为空，回退预检结论。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LocalAllergyLookup localAllergies;
+
     public PrescriptionService(PrescriptionDomainSupport support, PrescriptionArchiveService archiveService,
             PrescriptionPharmacyCallbackService pharmacyCallbackService) {
         this.support = support;
+        this.drugSafety = new PrescriptionDrugSafetyChecker(
+                support.liDrugPort, support.patientPort, () -> localAllergies);
         this.archiveService = archiveService;
         this.pharmacyCallbackService = pharmacyCallbackService;
         this.prescriptionMapper = support.prescriptionMapper;
         this.prescriptionItemMapper = support.prescriptionItemMapper;
         this.examOrderMapper = support.examOrderMapper;
-        this.liDrugPort = support.liDrugPort;
         this.outpatientPort = support.outpatientPort;
         this.staffPort = support.staffPort;
-        this.patientPort = support.patientPort;
         this.idempotencyGuard = support.idempotencyGuard;
         this.transactionTemplate = support.transactionTemplate;
         this.treatmentPlanSync = support.treatmentPlanSync;
@@ -107,7 +107,7 @@ public class PrescriptionService {
         AuthenticatedActor actor = ActorContext.requireRole(PrescriptionDomainSupport.DOCTOR_ROLES);
         String doctorId = support.requireCurrentDoctorId(actor);
         String body = support.idempotentBody("SH-RX-01|" + PrescriptionDomainSupport.safeTrim(registrationId), command);
-        return idempotencyGuard.execute(actor.userId(), "SH-RX-01", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "SH-RX-01:" + registrationId, idempotencyKey, body, () -> {
             long regId = ClinicalIds.parsePositiveId(registrationId, "挂号单编号");
             ValidatedCreate valid = validateCreate(command);
             OutpatientPort.RegistrationSummary summary =
@@ -133,17 +133,24 @@ public class PrescriptionService {
                     throw new DomainExceptions.StateConflictException("检查申请不属于当前挂号");
                 }
             }
-            PricedResult priced = priceAndCheckDrugs(valid.items());
-            checkAllergySafety(Long.toString(patientId), Long.toString(regId), priced.items());
+            PricedResult priced = drugSafety.priceAndCheckDrugs(valid.items());
+            PatientPort.AllergyProfile allergyPrecheck =
+                    drugSafety.checkAllergySafety(Long.toString(patientId), Long.toString(regId), priced.items());
             long doctorKey = Long.parseLong(doctorId);
             ReentrantLock lock = support.lockForRegistration(regId);
             lock.lock();
             try {
+                StringBuilder line = new StringBuilder("处方：");
+                for (PricedItem item : priced.items()) {
+                    line.append(item.drugName()).append(" ").append(item.drugUsage())
+                            .append(" ×").append(item.drugNumber()).append("；");
+                }
+                long actorId = Long.parseLong(actor.userId());
                 PrescriptionView created = transactionTemplate.execute(status -> {
-                    // D-06：过敏校验移入事务内复检（事务外预检后过敏事实可能已变化，
-                    // 以事务内复检结论为准才落处方）。
-                    checkAllergySafety(Long.toString(patientId), Long.toString(regId), priced.items());
-                    return createInTx(
+                    // D-06 事务内复检（事务内 Feign 清零）：本地过敏档案最新事实为准，
+                    // 无本地档案回退事务外远程预检结论，不在事务内调远程 Port。
+                    drugSafety.checkAllergySafetyLocal(Long.toString(patientId), allergyPrecheck, priced.items());
+                    PrescriptionView view = createInTx(
                         regId,
                         patientId,
                         doctorKey,
@@ -151,174 +158,16 @@ public class PrescriptionService {
                         valid,
                         priced
                     );
+                    // 处理计划同步补偿任务与开方同事务落单，同步失败不重复开方。
+                    treatmentPlanSync.enqueue("RX:" + view.prescriptionId(), regId, line.toString(), actorId);
+                    return view;
                 });
-                StringBuilder line = new StringBuilder("处方：");
-                for (PricedItem item : priced.items()) {
-                    line.append(item.drugName()).append(" ").append(item.drugUsage())
-                            .append(" ×").append(item.drugNumber()).append("；");
-                }
-                treatmentPlanSync.appendToDraft(regId, line.toString(), Long.parseLong(actor.userId()));
+                treatmentPlanSync.attempt("RX:" + created.prescriptionId());
                 return created;
             } finally {
                 lock.unlock();
             }
         });
-    }
-
-    private PricedResult priceAndCheckDrugs(List<ValidatedItem> items) {
-        List<PricedItem> priced = new ArrayList<>();
-        BigDecimal total = BigDecimal.ZERO.setScale(2);
-        List<LiDrugPort.StockCheckItem> stockItems = new ArrayList<>();
-        List<LiDrugPort.InteractionCheckItem> interactionItems = new ArrayList<>();
-        for (ValidatedItem item : items) {
-            LiDrugPort.LiDrugItem drug;
-            try {
-                drug = liDrugPort.getDrug(item.drugId());
-            } catch (InpatientException ex) {
-                throw ex;
-            } catch (RuntimeException ex) {
-                throw new DomainExceptions.ExternalServiceException("药品服务暂不可用", ex);
-            }
-            if (drug == null) {
-                throw new DomainExceptions.ExternalServiceException("药品目录返回为空");
-            }
-            // LI-DRUG-02 enabled 缺失（07 文档无此字段）按启用，仅明确 false 拒绝开方。
-            if (!drug.isEnabled()) {
-                throw new DomainExceptions.StateConflictException("药品已停用");
-            }
-            if (drug.drugName() == null || drug.drugName().isBlank()) {
-                throw new DomainExceptions.ValidationException("药品名称缺失");
-            }
-            if (drug.drugPrice() == null || drug.drugPrice().signum() < 0) {
-                throw new DomainExceptions.ValidationException("药品价格异常");
-            }
-            BigDecimal unitPrice = drug.drugPrice().setScale(2, RoundingMode.HALF_UP);
-            BigDecimal amount = unitPrice.multiply(item.drugNumber()).setScale(2, RoundingMode.HALF_UP);
-            total = total.add(amount);
-            priced.add(new PricedItem(
-                    item.drugId(),
-                    drug.drugName().trim(),
-                    drug.substituteGroup(),
-                    item.drugUsage(),
-                    item.drugNumber(),
-                    unitPrice,
-                    amount
-            ));
-            stockItems.add(new LiDrugPort.StockCheckItem(item.drugId(), item.drugNumber()));
-            interactionItems.add(new LiDrugPort.InteractionCheckItem(item.drugId(), drug.drugName().trim()));
-        }
-        LiDrugPort.StockCheckResult stock;
-        try {
-            stock = liDrugPort.checkStock(stockItems);
-        } catch (InpatientException ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
-            throw new DomainExceptions.ExternalServiceException("库存预检失败", ex);
-        }
-        if (stock == null) {
-            throw new DomainExceptions.ExternalServiceException("库存预检返回为空");
-        }
-        if (!stock.enough()) {
-            throw new DomainExceptions.StateConflictException("药品库存不足，不能开立处方");
-        }
-        LiDrugPort.InteractionCheckResult interactions;
-        try {
-            interactions = liDrugPort.checkInteractions(interactionItems);
-        } catch (InpatientException ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
-            throw new DomainExceptions.ExternalServiceException("相互作用检查失败", ex);
-        }
-        if (interactions == null) {
-            throw new DomainExceptions.ExternalServiceException("相互作用检查返回为空");
-        }
-        // blocked 缺失已按 HIGH 等阻断级警告推导；unchecked 缺失默认 true 透传标记。
-        if (interactions.isBlocked()) {
-            throw new DomainExceptions.StateConflictException("存在禁忌药物相互作用，禁止开方");
-        }
-        return new PricedResult(
-                List.copyOf(priced),
-                total,
-                interactions.isUnchecked(),
-                interactions.warnings()
-        );
-    }
-
-    private void checkAllergySafety(String patientId, String registrationId, List<PricedItem> pricedItems) {
-        PatientPort.AllergyProfile profile;
-        try {
-            profile = patientPort.getAllergies(
-                    patientId,
-                    new PatientPort.PatientAccessContext(
-                            PatientPort.PatientAccessContext.PURPOSE_OUTPATIENT,
-                            null,
-                            null,
-                            registrationId
-                    )
-            );
-        } catch (DomainExceptions.ExternalServiceException ex) {
-            throw ex;
-        } catch (DomainExceptions.AccessDeniedForResourceException ex) {
-            throw ex;
-        } catch (RuntimeException ex) {
-            throw new DomainExceptions.ExternalServiceException("患者过敏史查询失败", ex);
-        }
-        // D-06 条目事实优先：状态非 HAS_ALLERGY 但有确诊条目也拦截；
-        // 状态异常/未知/仅待核条目按 UNKNOWN 拦截，绝不因状态码异常放行。
-        AllergyStatusText.Conclusion conclusion = AllergyStatusText.conclude(
-                profile == null ? null : profile.allergyStatus(),
-                profile == null || profile.items() == null ? List.of() : profile.items().stream()
-                        .filter(java.util.Objects::nonNull)
-                        .map(item -> new AllergyStatusText.Item(item.allergenName(), item.status()))
-                        .toList());
-        if (conclusion.state() == AllergyStatusText.ConclusionState.UNKNOWN_PENDING) {
-            throw new DomainExceptions.StateConflictException("患者过敏史未知，禁止开立处方");
-        }
-        if (conclusion.state() == AllergyStatusText.ConclusionState.VERIFIED_NO_ALLERGY) {
-            return;
-        }
-        for (PatientPort.AllergyItem allergy : profile.items()) {
-            if (allergy == null || allergy.allergenName() == null || allergy.allergenName().isBlank()) {
-                continue;
-            }
-            String itemStatus = allergy.status();
-            if (itemStatus == null
-                    || (!"CONFIRMED".equalsIgnoreCase(itemStatus) && !"ACTIVE".equalsIgnoreCase(itemStatus))) {
-                continue;
-            }
-            for (PricedItem drug : pricedItems) {
-                if (allergenConflicts(allergy.allergenName(), drug)) {
-                    throw new DomainExceptions.StateConflictException(
-                            "患者过敏史命中禁用药: " + allergy.allergenName());
-                }
-            }
-        }
-    }
-
-    private static boolean allergenConflicts(String allergenName, PricedItem drug) {
-        String allergen = allergenName.trim().toLowerCase(Locale.ROOT);
-        String name = drug.drugName().trim().toLowerCase(Locale.ROOT);
-        String group = drug.substituteGroup() == null
-                ? ""
-                : drug.substituteGroup().trim().toLowerCase(Locale.ROOT);
-        if (name.contains(allergen) || allergen.contains(name)) {
-            return true;
-        }
-        boolean penicillinAllergen = allergen.contains("青霉素")
-                || allergen.contains("penicillin")
-                || allergen.contains("阿莫西林");
-        if (penicillinAllergen) {
-            if ("beta_lactam".equals(group)
-                    || name.contains("阿莫西林")
-                    || name.contains("青霉素")
-                    || name.contains("氨苄西林")) {
-                return true;
-            }
-        }
-        boolean nsaidAllergen = allergen.contains("阿司匹林")
-                || allergen.contains("布洛芬")
-                || allergen.contains("nsaid");
-        return nsaidAllergen && "nsaid".equals(group);
     }
 
     private PrescriptionView createInTx(long registrationId, long patientId, long doctorId,
@@ -429,7 +278,7 @@ public class PrescriptionService {
         AuthenticatedActor actor = ActorContext.requireRole(PrescriptionDomainSupport.DOCTOR_ROLES);
         String doctorId = support.requireCurrentDoctorId(actor);
         String body = support.idempotentBody("SH-RX-04|" + PrescriptionDomainSupport.safeTrim(prescriptionId), command);
-        return idempotencyGuard.execute(actor.userId(), "SH-RX-04", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "SH-RX-04:" + PrescriptionDomainSupport.safeTrim(prescriptionId), idempotencyKey, body, () -> {
             long rxId = ClinicalIds.parsePositiveId(prescriptionId, "处方编号");
             ValidatedCancel valid = validateCancel(command);
             PrescriptionEntity snapshot = prescriptionMapper.selectById(rxId);
@@ -537,17 +386,6 @@ public class PrescriptionService {
 
     private record ValidatedCreate(String diagnosis, Long examOrderId, String previousPrescriptionNo,
             List<ValidatedItem> items) {
-    }
-
-    private record ValidatedItem(String drugId, String drugUsage, BigDecimal drugNumber) {
-    }
-
-    private record PricedItem(String drugId, String drugName, String substituteGroup, String drugUsage,
-            BigDecimal drugNumber, BigDecimal drugPrice, BigDecimal amount) {
-    }
-
-    private record PricedResult(List<PricedItem> items, BigDecimal totalAmount,
-            boolean interactionUnchecked, List<InteractionWarning> warnings) {
     }
 
     private record ValidatedCancel(Long version, String reason) {

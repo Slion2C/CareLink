@@ -1,7 +1,6 @@
 package com.carelink.inpatient.application.discharge;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.carelink.inpatient.application.bed.BedModels;
 import com.carelink.inpatient.application.discharge.DischargeModels.ChargeGenerateResult;
 import com.carelink.inpatient.application.discharge.DischargeModels.ChargeItem;
 import com.carelink.inpatient.application.discharge.DischargeModels.GenerateChargeRequest;
@@ -9,14 +8,10 @@ import com.carelink.inpatient.application.nursing.CareLevelAssessmentService;
 import com.carelink.inpatient.application.nursing.NursingServiceCatalog;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
-import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelAssessmentEntity;
-import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
-import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
-import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -35,9 +30,11 @@ import java.util.Map;
 public class ChargeDailyGenerationService {
 
     private final ChargeDomainSupport support;
+    private final ChargeDailyFeeResolver fees;
 
     public ChargeDailyGenerationService(ChargeDomainSupport support) {
         this.support = support;
+        this.fees = new ChargeDailyFeeResolver(support);
     }
 
     public ChargeGenerateResult generate(String encounterId, String idempotencyKey, GenerateChargeRequest request) {
@@ -46,7 +43,7 @@ public class ChargeDailyGenerationService {
         DischargeRules.requireDateRange(body.fromDate(), body.toDate());
         InpatientEncounterEntity encounter = support.requireEncounter(encounterId);
         support.assertWard(actor, encounter);
-        return support.idempotencyGuard.execute(actor.userId(), "charge.generate", idempotencyKey, support.json(body), () -> {
+        return support.idempotencyGuard.execute(actor.userId(), "charge.generate:" + encounter.getId(), idempotencyKey, support.json(body), () -> {
             support.requireInHospital(encounterId);
             return support.transactionTemplate.execute(status -> generateLocked(encounter.getId(), actor, body));
         });
@@ -54,7 +51,7 @@ public class ChargeDailyGenerationService {
 
     private ChargeGenerateResult generateLocked(long encounterId, AuthenticatedActor actor, GenerateChargeRequest body) {
         support.sqlSession.clearCache();
-        InpatientEncounterEntity preview = support.encounterMapper.selectById(encounterId);
+        InpatientEncounterEntity preview = support.encounterRepository.selectById(encounterId);
         if (preview != null && preview.getWardId() != null) {
             support.lockWard(preview.getWardId());
         }
@@ -86,7 +83,7 @@ public class ChargeDailyGenerationService {
                 && !effectiveNow.getCareLevelId().equals(encounter.getCareLevelId())) {
             encounter.setCareLevelId(effectiveNow.getCareLevelId());
             encounter.setUpdatedBy(support.actorIdOrNull(actor));
-            if (support.encounterMapper.updateById(encounter) != 1) {
+            if (support.encounterRepository.updateById(encounter) != 1) {
                 throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录版本已变化");
             }
         }
@@ -97,7 +94,7 @@ public class ChargeDailyGenerationService {
         LocalDateTime now = support.now();
         long actorId = support.actorId(actor);
         for (LocalDate day = body.fromDate(); !day.isAfter(body.toDate()); day = day.plusDays(1)) {
-            BedFee bedFee = bedFeeForDay(assignments, day);
+            ChargeDailyFeeResolver.BedFee bedFee = fees.bedFeeForDay(assignments, day);
             if (bedFee != null) {
                 ChargeTouch touch = touchDaily(encounter, actorId, now, day, force,
                         DischargeRules.bedChargeKey(encounterId, day), DischargeRules.BED_DAILY, bedFee.bedId(),
@@ -108,9 +105,9 @@ public class ChargeDailyGenerationService {
                     items.add(support.toItem(touch.row(), encounter.getInsuranceType()));
                 }
             }
-            Long dayCareLevelId = careLevelForDay(assessments, day, encounter.getCareLevelId());
+            Long dayCareLevelId = fees.careLevelForDay(assessments, day, encounter.getCareLevelId());
             BigDecimal careFee = dayCareLevelId == null ? null
-                    : careFeeByLevel.computeIfAbsent(dayCareLevelId, this::lookupCareFee);
+                    : careFeeByLevel.computeIfAbsent(dayCareLevelId, fees::lookupCareFee);
             if (careFee != null) {
                 ChargeTouch touch = touchDaily(encounter, actorId, now, day, force,
                         DischargeRules.careChargeKey(encounterId, day), DischargeRules.CARE_DAILY, dayCareLevelId,
@@ -159,18 +156,62 @@ public class ChargeDailyGenerationService {
             statusByTask.put(task.getId(), task.getStatus());
         }
         for (InpatientChargeItemEntity charge : charges) {
-            String taskStatus = statusByTask.get(charge.getSourceId());
-            String reason = switch (taskStatus == null ? "" : taskStatus) {
-                case "SKIPPED" -> "护理任务跳过未执行，作废该次服务费用";
-                case "CANCELLED" -> "护理任务已取消，作废该次服务费用";
-                case "PATIENT_REFUSED" -> "患者拒绝该次服务，作废该次服务费用";
-                default -> null;
-            };
+            String reason = refundReason(statusByTask.get(charge.getSourceId()));
             if (reason == null) {
                 continue;
             }
             if (ChargeVoidPolicy.apply(charge, reason, actorId) != ChargeVoidPolicy.Outcome.UNCHANGED) {
                 support.touch(charge);
+            }
+        }
+    }
+
+    private static String refundReason(String taskStatus) {
+        return switch (taskStatus == null ? "" : taskStatus) {
+            case "SKIPPED" -> "护理任务跳过未执行，作废该次服务费用";
+            case "CANCELLED" -> "护理任务已取消，作废该次服务费用";
+            case "PATIENT_REFUSED" -> "患者拒绝该次服务，作废该次服务费用";
+            default -> null;
+        };
+    }
+
+    /**
+     * 费用 GET 只读投影：服务任务已跳过/取消/拒绝的费用在内存中按退费口径呈现
+     * （UNBILLED 显示作废、已提交/已结算显示待人工处理），不锁行、不写库、不开
+     * 写事务。真正的退费落库由写路径 syncServiceTaskRefunds 在 generate/submit
+     * 事务内完成；调用方不得把投影后的实体再 updateById。
+     */
+    void applyRefundProjection(List<InpatientChargeItemEntity> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        List<InpatientChargeItemEntity> serviceCharges = rows.stream()
+                .filter(row -> NursingServiceCatalog.CHARGE_SOURCE_TYPE.equals(row.getSourceType())
+                        && !DischargeRules.VOID.equals(row.getStatus())
+                        && row.getSourceId() != null)
+                .toList();
+        if (serviceCharges.isEmpty()) {
+            return;
+        }
+        List<Long> taskIds = serviceCharges.stream()
+                .map(InpatientChargeItemEntity::getSourceId)
+                .distinct()
+                .toList();
+        List<ExecutionTaskEntity> tasks = support.taskMapper.selectList(
+                new LambdaQueryWrapper<ExecutionTaskEntity>()
+                        .select(ExecutionTaskEntity::getId, ExecutionTaskEntity::getStatus)
+                        .in(ExecutionTaskEntity::getId, taskIds));
+        if (tasks == null || tasks.isEmpty()) {
+            return;
+        }
+        Map<Long, String> statusByTask = new java.util.HashMap<>();
+        for (ExecutionTaskEntity task : tasks) {
+            statusByTask.put(task.getId(), task.getStatus());
+        }
+        for (InpatientChargeItemEntity charge : serviceCharges) {
+            String reason = refundReason(statusByTask.get(charge.getSourceId()));
+            if (reason != null) {
+                ChargeVoidPolicy.apply(charge, reason, null);
             }
         }
     }
@@ -245,94 +286,6 @@ public class ChargeDailyGenerationService {
         // version 乐观锁：updateById 带 @Version 条件，冲突抛版本冲突。
         support.touch(existing);
         return new ChargeTouch(true, price, existing);
-    }
-
-    private BedFee bedFeeForDay(List<BedAssignmentEntity> assignments, LocalDate day) {
-        LocalDateTime dayStart = day.atStartOfDay(DischargeRules.BUSINESS_ZONE).toInstant().atZone(ZoneOffset.UTC).toLocalDateTime();
-        LocalDateTime dayEnd = day.plusDays(1).atStartOfDay(DischargeRules.BUSINESS_ZONE).toInstant().atZone(ZoneOffset.UTC).toLocalDateTime();
-        BedAssignmentEntity chosen = null;
-        for (BedAssignmentEntity assignment : assignments) {
-            LocalDateTime start = assignment.getStartedAt() != null ? assignment.getStartedAt() : assignment.getCreatedAt();
-            LocalDateTime end = assignment.getEndedAt();
-            boolean overlaps = (start == null || start.isBefore(dayEnd)) && (end == null || end.isAfter(dayStart));
-            if (!overlaps) {
-                continue;
-            }
-            if (chosen == null || laterAssignment(assignment, chosen)) {
-                chosen = assignment;
-            }
-        }
-        if (chosen == null || chosen.getBedId() == null) {
-            return null;
-        }
-        BedEntity bed = support.bedMapper.selectById(chosen.getBedId());
-        if (bed == null) {
-            return null;
-        }
-        // 床位费取价（问题 5）：临时加床优先按创建时定价 dailyFee 计费，
-        // 不再一律取所在病房房型标准价（如单人间 ¥200/日）；dailyFee 为空
-        // （无标记）或正式床回退房型标准价。口径见 BedModels.TemporaryBedFee。
-        boolean addedBed = bed.getAddedBed() != null && bed.getAddedBed() != 0;
-        BigDecimal temporaryFee = addedBed
-                ? BedModels.TemporaryBedFee.feeOf(bed.getRemark()) : null;
-        if (temporaryFee != null) {
-            return new BedFee(bed.getId(), temporaryFee);
-        }
-        if (bed.getRoomId() == null) {
-            return null;
-        }
-        RoomEntity room = support.roomMapper.selectById(bed.getRoomId());
-        if (room == null || room.getRoomTypeId() == null) {
-            return null;
-        }
-        RoomTypeEntity roomType = support.roomTypeMapper.selectById(room.getRoomTypeId());
-        if (roomType == null || roomType.getDailyFee() == null) {
-            return null;
-        }
-        return new BedFee(bed.getId(), roomType.getDailyFee());
-    }
-
-    private static boolean laterAssignment(BedAssignmentEntity candidate, BedAssignmentEntity current) {
-        LocalDateTime candidateStart = candidate.getStartedAt() != null ? candidate.getStartedAt() : candidate.getCreatedAt();
-        LocalDateTime currentStart = current.getStartedAt() != null ? current.getStartedAt() : current.getCreatedAt();
-        if (candidateStart == null) {
-            return false;
-        }
-        if (currentStart == null || candidateStart.isAfter(currentStart)) {
-            return true;
-        }
-        if (candidateStart.isBefore(currentStart)) {
-            return false;
-        }
-        return candidate.getId() != null && current.getId() != null && candidate.getId() > current.getId();
-    }
-
-    /** 当日生效护理级别：评估按 effectiveDate/assessedAt/id 升序，取 effectiveDate <= day 的最后一条。 */
-    private static Long careLevelForDay(
-            List<CareLevelAssessmentEntity> assessments,
-            LocalDate day,
-            Long fallbackCareLevelId
-    ) {
-        Long chosen = null;
-        for (CareLevelAssessmentEntity assessment : assessments) {
-            if (assessment.getEffectiveDate() != null && !assessment.getEffectiveDate().isAfter(day)) {
-                chosen = assessment.getCareLevelId();
-            } else {
-                break;
-            }
-        }
-        return chosen == null ? fallbackCareLevelId : chosen;
-    }
-
-    private BigDecimal lookupCareFee(Long careLevelId) {
-        if (careLevelId == null) {
-            return null;
-        }
-        CareLevelEntity level = support.careLevelMapper.selectById(careLevelId);
-        return level == null ? null : level.getDailyFee();
-    }
-
-    private record BedFee(Long bedId, BigDecimal dailyFee) {
     }
 
     private record ChargeTouch(boolean changed, BigDecimal amount, InpatientChargeItemEntity row) {

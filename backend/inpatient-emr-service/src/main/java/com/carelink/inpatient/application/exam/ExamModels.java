@@ -1,5 +1,11 @@
 package com.carelink.inpatient.application.exam;
 
+import jakarta.validation.constraints.DecimalMax;
+
+import jakarta.validation.Valid;
+
+import jakarta.validation.constraints.Size;
+
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -13,8 +19,8 @@ public final class ExamModels {
     }
 
     public record ExamOrderCreateRequest(
-            String clinicalDiagnosis,
-            List<ExamItemCreate> items
+            @Size(max = 1000, message = "临床诊断不能超过1000字") String clinicalDiagnosis,
+            @Valid @Size(max = 50, message = "检查明细不能超过50条") List<ExamItemCreate> items
     ) {
     }
 
@@ -22,7 +28,7 @@ public final class ExamModels {
             String medicalTechnologyId,
             String examType,
             String requestInfo,
-            BigDecimal quantity
+            @DecimalMax(value = "1000", message = "数量超出上限") BigDecimal quantity
     ) {
     }
 
@@ -56,7 +62,7 @@ public final class ExamModels {
             String patientId,
             String doctorId,
             String departmentId,
-            String clinicalDiagnosis,
+            @Size(max = 1000, message = "临床诊断不能超过1000字") String clinicalDiagnosis,
             String payOrderNo,
             String payStatus,
             String payerUserId,
@@ -82,7 +88,7 @@ public final class ExamModels {
             String requestInfo,
             String itemName,
             BigDecimal itemPrice,
-            BigDecimal quantity,
+            @DecimalMax(value = "1000", message = "数量超出上限") BigDecimal quantity,
             String examState,
             String checkInStatus,
             String equipmentId,

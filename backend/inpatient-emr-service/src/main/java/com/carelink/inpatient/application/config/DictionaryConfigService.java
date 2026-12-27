@@ -1,5 +1,9 @@
 package com.carelink.inpatient.application.config;
 
+import com.carelink.inpatient.application.common.PersistenceFailures;
+
+import com.carelink.inpatient.application.common.ConfigJson;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.config.ConfigModels.CareLevelCommand;
 import com.carelink.inpatient.application.config.ConfigModels.CareLevelView;
@@ -13,7 +17,7 @@ import com.carelink.inpatient.application.config.ConfigModels.RoomTypeCommand;
 import com.carelink.inpatient.application.config.ConfigModels.RoomTypeView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ClinicalPathwayEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrTemplateEntity;
@@ -98,7 +102,7 @@ public class DictionaryConfigService {
     public RoomTypeView createRoomType(String idempotencyKey, RoomTypeCommand command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.ADMIN);
         validateRoomType(command);
-        return idempotencyGuard.execute(actor.userId(), "I-08", idempotencyKey, ConfigChecks.canonical(objectMapper, command),
+        return idempotencyGuard.execute(actor.userId(), "I-08:" + command.typeCode(), idempotencyKey, ConfigChecks.canonical(objectMapper, command),
                 () -> {
                     ensureRoomTypeCode(command.typeCode(), null);
                     return write(() -> insertRoomType(actor, command));
@@ -131,7 +135,7 @@ public class DictionaryConfigService {
     public CareLevelView createCareLevel(String idempotencyKey, CareLevelCommand command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.ADMIN);
         validateCareLevel(command);
-        return idempotencyGuard.execute(actor.userId(), "I-11", idempotencyKey, ConfigChecks.canonical(objectMapper, command),
+        return idempotencyGuard.execute(actor.userId(), "I-11:" + command.levelCode(), idempotencyKey, ConfigChecks.canonical(objectMapper, command),
                 () -> {
                     ensureCareLevelCode(command.levelCode(), null);
                     return write(() -> insertCareLevel(actor, command));
@@ -167,7 +171,7 @@ public class DictionaryConfigService {
     public EmrTemplateView createTemplate(String idempotencyKey, EmrTemplateCommand command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.ADMIN);
         validateTemplate(command);
-        return idempotencyGuard.execute(actor.userId(), "I-02", idempotencyKey, ConfigChecks.canonical(objectMapper, command),
+        return idempotencyGuard.execute(actor.userId(), "I-02:" + command.code() + ":" + command.templateVersion(), idempotencyKey, ConfigChecks.canonical(objectMapper, command),
                 () -> {
                     ensureTemplateCode(command.code(), command.templateVersion(), null);
                     return write(() -> insertTemplate(actor, command));
@@ -205,7 +209,7 @@ public class DictionaryConfigService {
     public ClinicalPathwayView createPathway(String idempotencyKey, ClinicalPathwayCommand command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.ADMIN);
         validatePathway(command);
-        return idempotencyGuard.execute(actor.userId(), "I-05", idempotencyKey, ConfigChecks.canonical(objectMapper, command),
+        return idempotencyGuard.execute(actor.userId(), "I-05:" + command.code() + ":" + command.pathwayVersion(), idempotencyKey, ConfigChecks.canonical(objectMapper, command),
                 () -> {
                     requirePathwayDepartment(command);
                     ensurePathwayCode(command.code(), command.pathwayVersion(), null);

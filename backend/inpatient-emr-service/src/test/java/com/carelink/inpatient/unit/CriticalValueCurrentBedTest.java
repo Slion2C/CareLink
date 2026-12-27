@@ -3,19 +3,19 @@ package com.carelink.inpatient.unit;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.CriticalValueAlert;
 import com.carelink.inpatient.application.safety.CriticalValueService;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CriticalValueAlertEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CriticalValueAlertMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrTemplateMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -49,8 +49,8 @@ import static org.mockito.Mockito.when;
 class CriticalValueCurrentBedTest {
 
     private CriticalValueAlertMapper alertMapper;
-    private InpatientEncounterMapper encounterMapper;
-    private BedMapper bedMapper;
+    private InpatientEncounterRepository encounterRepository;
+    private BedRepository bedRepository;
     private CriticalValueService service;
     private InpatientEncounterEntity encounter;
     private CriticalValueAlertEntity alert;
@@ -58,17 +58,17 @@ class CriticalValueCurrentBedTest {
     @BeforeEach
     void setUp() {
         alertMapper = mock(CriticalValueAlertMapper.class);
-        WardMapper wardMapper = mock(WardMapper.class);
-        encounterMapper = mock(InpatientEncounterMapper.class);
-        bedMapper = mock(BedMapper.class);
+        WardRepository wardRepository = mock(WardRepository.class);
+        encounterRepository = mock(InpatientEncounterRepository.class);
+        bedRepository = mock(BedRepository.class);
         PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
         when(txManager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
         service = new CriticalValueService(
                 alertMapper,
-                wardMapper,
-                encounterMapper,
-                bedMapper,
-                mock(EmrRecordMapper.class),
+                wardRepository,
+                encounterRepository,
+                bedRepository,
+                mock(EmrRecordRepository.class),
                 mock(EmrRecordVersionMapper.class),
                 mock(EmrTemplateMapper.class),
                 mock(StaffPort.class),
@@ -82,13 +82,13 @@ class CriticalValueCurrentBedTest {
         WardEntity ward = new WardEntity();
         ward.setId(1L);
         ward.setWardCode("W1");
-        when(wardMapper.selectById(1L)).thenReturn(ward);
+        when(wardRepository.selectById(1L)).thenReturn(ward);
 
         encounter = new InpatientEncounterEntity();
         encounter.setId(1L);
         encounter.setWardId(1L);
         encounter.setBedId(22L);
-        when(encounterMapper.selectList(any())).thenReturn(List.of(encounter));
+        when(encounterRepository.selectList(any())).thenReturn(List.of(encounter));
 
         alert = new CriticalValueAlertEntity();
         alert.setId(9L);
@@ -123,7 +123,7 @@ class CriticalValueCurrentBedTest {
         BedEntity currentBed = new BedEntity();
         currentBed.setId(22L);
         currentBed.setBedNo("502-02");
-        when(bedMapper.selectBatchIds(anyCollection())).thenReturn(List.of(currentBed));
+        when(bedRepository.selectBatchIds(anyCollection())).thenReturn(List.of(currentBed));
 
         List<CriticalValueAlert> alerts = service.list("1", null, null, null);
 

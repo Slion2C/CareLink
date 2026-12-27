@@ -1,9 +1,15 @@
 package com.carelink.inpatient.application.encounter;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.carelink.inpatient.application.bed.BedModels.BedAssignment;
 import com.carelink.inpatient.application.common.DisplayNameResolver;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.application.emr.ClinicalAccess;
+import com.carelink.inpatient.application.port.StaffPort;
+import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.application.port.WardRepository;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
+import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.application.encounter.EncounterModels.Encounter;
 import com.carelink.inpatient.application.encounter.EncounterModels.InpatientSummary;
 import com.carelink.inpatient.application.encounter.EncounterModels.TimelineEvent;
@@ -14,13 +20,13 @@ import com.carelink.inpatient.infrastructure.persistence.entity.DoctorAssignment
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
-import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.carelink.inpatient.application.common.PageResult;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -43,44 +49,65 @@ public class EncounterQueryService {
     static final Set<String> STATUSES = Set.of(
             "PRE_ADMISSION", "IN_HOSPITAL", "PENDING_DISCHARGE", "DISCHARGED", "CANCELLED");
 
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final InpatientApplicationMapper applicationMapper;
     private final BedAssignmentMapper assignmentMapper;
     private final DoctorAssignmentMapper doctorMapper;
-    private final BedMapper bedMapper;
+    private final BedRepository bedRepository;
     private final DisplayNameResolver displayNames;
+    private final WardRepository wardRepository;
+    private final StaffPort staffPort;
 
     @Autowired
     public EncounterQueryService(
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             InpatientApplicationMapper applicationMapper,
             BedAssignmentMapper assignmentMapper,
             DoctorAssignmentMapper doctorMapper,
-            BedMapper bedMapper,
-            DisplayNameResolver displayNames
+            BedRepository bedRepository,
+            DisplayNameResolver displayNames,
+            WardRepository wardRepository,
+            StaffPort staffPort
     ) {
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.applicationMapper = applicationMapper;
         this.assignmentMapper = assignmentMapper;
         this.doctorMapper = doctorMapper;
-        this.bedMapper = bedMapper;
+        this.bedRepository = bedRepository;
         this.displayNames = displayNames;
+        this.wardRepository = wardRepository;
+        this.staffPort = staffPort;
+    }
+
+    /** 兼容既有构造：无病区/员工端口时住院读范围只按科室与数字病区编号判。 */
+    public EncounterQueryService(
+            InpatientEncounterRepository encounterRepository,
+            InpatientApplicationMapper applicationMapper,
+            BedAssignmentMapper assignmentMapper,
+            DoctorAssignmentMapper doctorMapper,
+            BedRepository bedRepository,
+            DisplayNameResolver displayNames
+    ) {
+        this(encounterRepository, applicationMapper, assignmentMapper, doctorMapper, bedRepository,
+                displayNames, null, null);
     }
 
     /** 兼容既有单元测试直接构造：无姓名解析器时展示姓名为空，前端以编号副行兜底。 */
     public EncounterQueryService(
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             InpatientApplicationMapper applicationMapper,
             BedAssignmentMapper assignmentMapper,
             DoctorAssignmentMapper doctorMapper,
-            BedMapper bedMapper
+            BedRepository bedRepository
     ) {
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.applicationMapper = applicationMapper;
         this.assignmentMapper = assignmentMapper;
         this.doctorMapper = doctorMapper;
-        this.bedMapper = bedMapper;
+        this.bedRepository = bedRepository;
         this.displayNames = null;
+        this.wardRepository = null;
+        this.staffPort = null;
     }
 
     public PageResult<Encounter> list(
@@ -92,7 +119,7 @@ public class EncounterQueryService {
             int page,
             int size
     ) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         requirePage(page, size);
         String normalizedStatus = normalizeStatus(status);
         Long ward = optionalId(wardId, "病区编号");
@@ -103,6 +130,7 @@ public class EncounterQueryService {
                 .eq(ward != null, InpatientEncounterEntity::getWardId, ward)
                 .eq(department != null, InpatientEncounterEntity::getAdmittingDepartmentId, department)
                 .eq(doctor != null, InpatientEncounterEntity::getAttendingDoctorId, doctor);
+        applyReadScope(query, actor);
         if (keyword != null && !keyword.isBlank()) {
             String pattern = likePattern(keyword);
             query.and(nested -> nested
@@ -110,16 +138,22 @@ public class EncounterQueryService {
                     .or()
                     .apply("admission_diagnosis_name LIKE {0} ESCAPE '!'", pattern));
         }
-        // 后端排序为准：床位序（床号自然序，2 床在 10 床前）为主排序，再分页截取；
-        // 不再按创建时间倒序把入院最久的患者截掉。各页统一上限时可见集合一致。
-        List<InpatientEncounterEntity> matched = new ArrayList<>(encounterMapper.selectList(query));
-        matched.sort(patientOrder(bedNosOf(matched)));
-        int from = (page - 1) * size;
-        List<InpatientEncounterEntity> pageRows = from >= matched.size()
-                ? List.of()
-                : matched.subList(from, Math.min(from + size, matched.size()));
-        List<Encounter> items = enrich(pageRows);
-        return PageResult.of(items, page, size, matched.size());
+        // DB 分页（不再全量载入内存排序截页）：床位序（床号自然序排序键
+        // bed.bed_no_sort_key，2 床在 10 床前）为主排序，无床沉底按入院最久在前，
+        // 与 patientOrder 口径一致；排序键缺失的存量床回退床号字符串序。
+        query.last("ORDER BY "
+                + "(CASE WHEN (SELECT b.bed_no_sort_key FROM bed b WHERE b.id = inpatient_encounter.bed_id) IS NULL"
+                + " AND (SELECT NULLIF(TRIM(b.bed_no), '') FROM bed b WHERE b.id = inpatient_encounter.bed_id) IS NULL THEN 1 ELSE 0 END), "
+                + "COALESCE((SELECT b.bed_no_sort_key FROM bed b WHERE b.id = inpatient_encounter.bed_id),"
+                + " (SELECT NULLIF(TRIM(b.bed_no), '') FROM bed b WHERE b.id = inpatient_encounter.bed_id)), "
+                + "(SELECT NULLIF(TRIM(b.bed_no), '') FROM bed b WHERE b.id = inpatient_encounter.bed_id), "
+                + "(CASE WHEN ward_id IS NULL THEN 1 ELSE 0 END), ward_id, "
+                + "(CASE WHEN room_id IS NULL THEN 1 ELSE 0 END), room_id, "
+                + "(CASE WHEN admission_time IS NULL THEN 1 ELSE 0 END), admission_time, "
+                + "(CASE WHEN created_at IS NULL THEN 1 ELSE 0 END), created_at, id");
+        Page<InpatientEncounterEntity> result = encounterRepository.selectPage(new Page<>(page, size), query);
+        List<Encounter> items = enrich(result.getRecords());
+        return PageResult.of(items, page, size, result.getTotal());
     }
 
     /** 批量取床号（bedId → bedNo）；无床位/床号为空者不入表，排序时按无床位兜底。 */
@@ -131,7 +165,7 @@ public class EncounterQueryService {
                 .toList();
         Map<Long, String> bedNos = new HashMap<>();
         if (!bedIds.isEmpty()) {
-            for (BedEntity bed : bedMapper.selectBatchIds(bedIds)) {
+            for (BedEntity bed : bedRepository.selectBatchIds(bedIds)) {
                 if (bed.getId() != null && bed.getBedNo() != null && !bed.getBedNo().isBlank()) {
                     bedNos.put(bed.getId(), bed.getBedNo().trim());
                 }
@@ -169,8 +203,10 @@ public class EncounterQueryService {
     }
 
     public Encounter get(String encounterId) {
-        ActorContext.requireStaff();
-        return enrich(List.of(requireEncounter(requiredId(encounterId, "住院记录编号")))).get(0);
+        AuthenticatedActor actor = ActorContext.requireStaff();
+        InpatientEncounterEntity encounter = requireEncounter(requiredId(encounterId, "住院记录编号"));
+        assertEncounterRead(actor, encounter);
+        return enrich(List.of(encounter)).get(0);
     }
 
     /** 批量补展示姓名（患者/责任医生/住院医师/责任护士）；解析失败保留 null，不阻断查询。 */
@@ -199,9 +235,9 @@ public class EncounterQueryService {
     }
 
     public List<BedAssignment> bedAssignments(String encounterId) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         long id = requiredId(encounterId, "住院记录编号");
-        requireEncounter(id);
+        assertEncounterRead(actor, requireEncounter(id));
         List<BedAssignmentEntity> rows = assignmentMapper.selectList(new LambdaQueryWrapper<BedAssignmentEntity>()
                 .eq(BedAssignmentEntity::getEncounterId, id)
                 .orderByDesc(BedAssignmentEntity::getCreatedAt)
@@ -217,10 +253,13 @@ public class EncounterQueryService {
             int page,
             int size
     ) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         requirePage(page, size);
         long id = requiredId(encounterId, "住院记录编号");
         InpatientEncounterEntity encounter = requireEncounter(id);
+        // 数据范围断言与 get/bedAssignments 一致：病区/科室/责任人，ADMIN/QC 放行；
+        // OpenShare summary 已先做病区断言，内部调用不受影响。
+        assertEncounterRead(actor, encounter);
         OffsetDateTime fromTime = parseTime(from, "开始时间");
         OffsetDateTime toTime = parseTime(to, "结束时间");
         String type = eventType == null || eventType.isBlank() ? null : eventType.trim();
@@ -444,8 +483,102 @@ public class EncounterQueryService {
         );
     }
 
+    /** 住院读范围断言：病区/科室/责任范围，管理员与质控跨病区放行（与费用模块口径一致）。 */
+    private void assertEncounterRead(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        String wardCode = null;
+        if (encounter.getWardId() != null && wardRepository != null
+                && !actor.canAccessWard(Long.toString(encounter.getWardId()))) {
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
+            wardCode = ward == null ? null : ward.getWardCode();
+        }
+        ClinicalAccess.assertEncounterRead(actor, encounter, wardCode, staffPort, "无权查看该住院记录");
+    }
+
+    /**
+     * 住院列表数据范围过滤（SQL 层）：管理员/质控不限；其余只看本病区（wardIds 数字
+     * 编号或病区编码解析出的病区）、本科室收治、或本人责任（主治/住院医师/责任护士）
+     * 的住院记录，跨病区跨科室记录不出现在列表中。
+     */
+    private void applyReadScope(
+            LambdaQueryWrapper<InpatientEncounterEntity> query, AuthenticatedActor actor) {
+        if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+            return;
+        }
+        Set<Long> wardIds = actorWardIds(actor);
+        Long departmentId = parseLongOrNull(actor.departmentId());
+        Long doctorId = ClinicalAccess.resolveDoctorId(actor, staffPort);
+        Long nurseId = doctorId == null ? ClinicalAccess.resolveNurseId(actor, staffPort) : null;
+        query.and(wrapper -> {
+            boolean started = false;
+            if (!wardIds.isEmpty()) {
+                wrapper.in(InpatientEncounterEntity::getWardId, wardIds);
+                started = true;
+            }
+            if (departmentId != null) {
+                if (started) {
+                    wrapper.or();
+                }
+                wrapper.eq(InpatientEncounterEntity::getAdmittingDepartmentId, departmentId);
+                started = true;
+            }
+            if (doctorId != null) {
+                if (started) {
+                    wrapper.or();
+                }
+                wrapper.eq(InpatientEncounterEntity::getAttendingDoctorId, doctorId)
+                        .or()
+                        .eq(InpatientEncounterEntity::getResidentDoctorId, doctorId);
+                started = true;
+            }
+            if (nurseId != null) {
+                if (started) {
+                    wrapper.or();
+                }
+                wrapper.eq(InpatientEncounterEntity::getPrimaryNurseId, nurseId);
+                started = true;
+            }
+            if (!started) {
+                wrapper.eq(InpatientEncounterEntity::getId, -1L);
+            }
+        });
+    }
+
+    /** actor.wardIds 可能是数字病区 ID 或病区编码（如 W01），统一解析为数字病区 ID 集合。 */
+    private Set<Long> actorWardIds(AuthenticatedActor actor) {
+        Set<Long> wardIds = new java.util.LinkedHashSet<>();
+        List<String> codes = new ArrayList<>();
+        for (String wardId : actor.wardIds()) {
+            Long numeric = parseLongOrNull(wardId);
+            if (numeric != null) {
+                wardIds.add(numeric);
+            } else if (wardId != null && !wardId.isBlank()) {
+                codes.add(wardId.trim());
+            }
+        }
+        if (!codes.isEmpty() && wardRepository != null) {
+            for (WardEntity ward : wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
+                    .in(WardEntity::getWardCode, codes))) {
+                if (ward.getId() != null) {
+                    wardIds.add(ward.getId());
+                }
+            }
+        }
+        return wardIds;
+    }
+
+    private static Long parseLongOrNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.valueOf(value.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
     private InpatientEncounterEntity requireEncounter(long id) {
-        InpatientEncounterEntity entity = encounterMapper.selectById(id);
+        InpatientEncounterEntity entity = encounterRepository.selectById(id);
         if (entity == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }

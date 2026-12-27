@@ -12,7 +12,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
@@ -65,7 +65,7 @@ public class InternalEmrShareService {
                     "用药", "用药摘要", "处理计划", "treatmentplan", "treatment_plan"));
 
     private final ConsultationRecordMapper consultationMapper;
-    private final EmrRecordMapper recordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrRecordVersionMapper versionMapper;
     private final EmrArchiveMapper archiveMapper;
     private final ObjectMapper objectMapper;
@@ -73,14 +73,14 @@ public class InternalEmrShareService {
 
     public InternalEmrShareService(
             ConsultationRecordMapper consultationMapper,
-            EmrRecordMapper recordMapper,
+            EmrRecordRepository emrRecordRepository,
             EmrRecordVersionMapper versionMapper,
             EmrArchiveMapper archiveMapper,
             ObjectMapper objectMapper,
             SqlSession sqlSession
     ) {
         this.consultationMapper = consultationMapper;
-        this.recordMapper = recordMapper;
+        this.emrRecordRepository = emrRecordRepository;
         this.versionMapper = versionMapper;
         this.archiveMapper = archiveMapper;
         this.objectMapper = objectMapper;
@@ -96,7 +96,7 @@ public class InternalEmrShareService {
                 new LambdaQueryWrapper<ConsultationRecordEntity>()
                         .eq(ConsultationRecordEntity::getRegistrationId, regId)
                         .last("LIMIT 1"));
-        EmrRecordEntity record = recordMapper.selectOne(new LambdaQueryWrapper<EmrRecordEntity>()
+        EmrRecordEntity record = emrRecordRepository.selectOne(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getRegistrationId, regId)
                 .eq(EmrRecordEntity::getEmrCategory, OUTPATIENT)
                 .ne(EmrRecordEntity::getStatus, VOID)
@@ -154,7 +154,7 @@ public class InternalEmrShareService {
         parsePositiveId(registrationId, "挂号单编号");
         int safeLimit = parseLimit(limit);
         flush();
-        List<EmrRecordEntity> records = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+        List<EmrRecordEntity> records = emrRecordRepository.selectList(EmrRecordOrdering.applyOrder(
                         new QueryWrapper<EmrRecordEntity>()
                                 .eq("patient_id", pid)
                                 .in("status", List.of("SIGNED", "ARCHIVED")))

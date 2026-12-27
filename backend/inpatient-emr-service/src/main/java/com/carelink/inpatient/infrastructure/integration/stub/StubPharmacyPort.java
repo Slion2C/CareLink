@@ -1,7 +1,7 @@
 package com.carelink.inpatient.infrastructure.integration.stub;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.PharmacyPort;
+import com.carelink.inpatient.application.port.PharmacyPort;
 import org.springframework.stereotype.Component;
 
 import java.util.List;

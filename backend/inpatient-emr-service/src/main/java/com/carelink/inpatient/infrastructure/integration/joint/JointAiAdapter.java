@@ -1,7 +1,9 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
+import com.carelink.inpatient.infrastructure.integration.OutboundCallBudget;
+
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -52,7 +54,7 @@ public class JointAiAdapter implements AiPort {
             @Value("${carelink.integration.internal-service-id:}") String serviceId,
             @Value("${carelink.integration.internal-service-secret:}") String serviceSecret,
             @Value("${carelink.integration.ai.connect-timeout-ms:2000}") long connectTimeoutMs,
-            @Value("${carelink.integration.ai.response-timeout-ms:120000}") long responseTimeoutMs
+            @Value("${carelink.integration.ai.response-timeout-ms:60000}") long responseTimeoutMs
     ) {
         this(ai, objectMapper, webClient(aiBaseUrl, connectTimeoutMs, responseTimeoutMs), serviceId, serviceSecret);
     }
@@ -73,6 +75,8 @@ public class JointAiAdapter implements AiPort {
 
     @Override
     public Flux<AiStreamEvent> chatStream(AiChatRequest request) {
+        // 流式调用在响应式线程执行，ThreadLocal 预算只做发起门禁；单次上限仍由 WebClient 60s 收敛。
+        OutboundCallBudget.checkOrThrow("AI 流式调用");
         String traceId = TraceContext.currentTraceId();
         AiChatRequest outbound = request == null ? null : new AiChatRequest(
                 newRequestId(), request.sceneCode(), request.messages(), request.promptVersion());
@@ -114,11 +118,16 @@ public class JointAiAdapter implements AiPort {
         }
     }
 
-    /** AI WebClient 显式连接/响应超时：流式响应上限默认 120s，可经配置调整。 */
+    /**
+     * AI WebClient 显式连接/响应超时：单次模型调用预算上限 60s（配置超过上限时收敛），
+     * 与前端 AI 同步 75s、助手总预算约 150s 对齐，避免后端单次调用吃掉全部预算。
+     */
     private static WebClient webClient(String baseUrl, long connectTimeoutMs, long responseTimeoutMs) {
+        long cappedResponseTimeoutMs = Math.min(
+                Math.max(1000, responseTimeoutMs), JointAiFeignConfig.MAX_AI_CALL_TIMEOUT_MS);
         HttpClient httpClient = HttpClient.create()
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) Math.max(100, connectTimeoutMs))
-                .responseTimeout(Duration.ofMillis(Math.max(1000, responseTimeoutMs)));
+                .responseTimeout(Duration.ofMillis(cappedResponseTimeoutMs));
         return WebClient.builder()
                 .baseUrl(baseUrl)
                 .clientConnector(new ReactorClientHttpConnector(httpClient))

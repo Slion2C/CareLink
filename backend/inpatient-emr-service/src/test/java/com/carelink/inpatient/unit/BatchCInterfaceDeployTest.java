@@ -144,16 +144,24 @@ class BatchCInterfaceDeployTest {
     }
 
     @Test
-    void nurseWardScopeEnforcedOnlyWhenConfigured() {
+    void nurseWardScopeFailClosedWhenWardIdsEmpty() {
         AuthenticatedActor nurseW01 = new AuthenticatedActor(
                 "90005", "nurse", Set.of(RoleCode.NURSE), Set.of("W01"), "1001", "JWT");
         ClinicalAccess.assertNurseWardScope(nurseW01, 11L, "W01", 1001L);
         assertThatThrownBy(() -> ClinicalAccess.assertNurseWardScope(nurseW01, 12L, "W02", 1002L))
                 .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
 
+        // wardIds 为空 fail-closed：不再视为不限范围，病区与科室皆不命中拒绝；
+        // 科室命中（病区所属科室=登录科室）仍放行，与读范围口径一致。
         AuthenticatedActor nurseNoScope = new AuthenticatedActor(
                 "90005", "nurse", Set.of(RoleCode.NURSE), Set.of(), "1001", "JWT");
-        ClinicalAccess.assertNurseWardScope(nurseNoScope, 12L, "W02", 1002L);
+        assertThatThrownBy(() -> ClinicalAccess.assertNurseWardScope(nurseNoScope, 12L, "W02", 1002L))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+        ClinicalAccess.assertNurseWardScope(nurseNoScope, 11L, "W01", 1001L);
+        // 目标病区未知时同样只认科室命中
+        assertThatThrownBy(() -> ClinicalAccess.assertNurseWardScope(nurseNoScope, null, null, 1002L))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+        ClinicalAccess.assertNurseWardScope(nurseNoScope, null, null, 1001L);
 
         AuthenticatedActor chief = new AuthenticatedActor(
                 "90004", "chief", Set.of(RoleCode.DOCTOR, RoleCode.CHIEF), Set.of("W01"), "1001", "JWT");

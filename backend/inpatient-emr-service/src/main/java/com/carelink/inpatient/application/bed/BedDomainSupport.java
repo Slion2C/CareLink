@@ -3,12 +3,12 @@ package com.carelink.inpatient.application.bed;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.application.config.BedApprovalMarks;
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.config.ConfigModels.BedView;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.config.BedProperties;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
@@ -20,13 +20,13 @@ import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -60,12 +60,12 @@ public class BedDomainSupport {
     static final Set<String> ISOLATION_LEVELS = Set.of("NONE", "CONTACT", "DROPLET", "AIRBORNE");
     static final Set<String> UNAVAILABLE = Set.of("DISABLED", "MAINTENANCE", "CLEANING");
 
-    final BedMapper bedMapper;
+    final BedRepository bedRepository;
     final RoomMapper roomMapper;
-    final WardMapper wardMapper;
+    final WardRepository wardRepository;
     final RoomTypeMapper roomTypeMapper;
     final CareLevelMapper careLevelMapper;
-    final InpatientEncounterMapper encounterMapper;
+    final InpatientEncounterRepository encounterRepository;
     final BedAssignmentMapper assignmentMapper;
     final AiRecommendationMapper recommendationMapper;
     final PatientPort patientPort;
@@ -77,12 +77,12 @@ public class BedDomainSupport {
     final InpatientApplicationMapper applicationMapper;
 
     public BedDomainSupport(
-            BedMapper bedMapper,
+            BedRepository bedRepository,
             RoomMapper roomMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             RoomTypeMapper roomTypeMapper,
             CareLevelMapper careLevelMapper,
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             BedAssignmentMapper assignmentMapper,
             AiRecommendationMapper recommendationMapper,
             PatientPort patientPort,
@@ -93,12 +93,12 @@ public class BedDomainSupport {
             BedProperties bedProperties,
             InpatientApplicationMapper applicationMapper
     ) {
-        this.bedMapper = bedMapper;
+        this.bedRepository = bedRepository;
         this.roomMapper = roomMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.roomTypeMapper = roomTypeMapper;
         this.careLevelMapper = careLevelMapper;
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.assignmentMapper = assignmentMapper;
         this.recommendationMapper = recommendationMapper;
         this.patientPort = patientPort;
@@ -253,7 +253,7 @@ public class BedDomainSupport {
         String wardCode = null;
         Long wardDepartmentId = null;
         if (wardId != null) {
-            WardEntity ward = wardMapper.selectById(wardId);
+            WardEntity ward = wardRepository.selectById(wardId);
             if (ward != null) {
                 wardCode = ward.getWardCode();
                 wardDepartmentId = ward.getDepartmentId();
@@ -265,7 +265,7 @@ public class BedDomainSupport {
     void lockWardThenEncounter(Collection<Long> wardIds, long encounterId) {
         // 并发转床由随后的 encounter 行锁串行化兜底，持有该锁后不再补锁 ward。
         lockWards(wardIds);
-        InpatientEncounterEntity encounter = encounterMapper.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
+        InpatientEncounterEntity encounter = encounterRepository.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getId, encounterId)
                 .last("FOR UPDATE"));
         if (encounter == null) {
@@ -275,7 +275,7 @@ public class BedDomainSupport {
 
     void lockWards(Collection<Long> wardIds) {
         for (Long wardId : new TreeSet<>(wardIds)) {
-            WardEntity ward = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
+            WardEntity ward = wardRepository.selectOne(new LambdaQueryWrapper<WardEntity>()
                     .eq(WardEntity::getId, wardId)
                     .last("FOR UPDATE"));
             if (ward == null) {
@@ -302,7 +302,7 @@ public class BedDomainSupport {
             if (assignment.getBedId() == null) {
                 continue;
             }
-            BedEntity assignedBed = bedMapper.selectById(assignment.getBedId());
+            BedEntity assignedBed = bedRepository.selectById(assignment.getBedId());
             if (assignedBed != null && assignedBed.getWardId() != null) {
                 ids.add(assignedBed.getWardId());
             }
@@ -320,7 +320,7 @@ public class BedDomainSupport {
 
     InpatientEncounterEntity requireEncounter(long id) {
         sqlSession.clearCache();
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }

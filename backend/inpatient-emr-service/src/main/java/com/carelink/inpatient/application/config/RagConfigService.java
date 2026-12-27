@@ -1,5 +1,9 @@
 package com.carelink.inpatient.application.config;
 
+import com.carelink.inpatient.application.common.PersistenceFailures;
+
+import com.carelink.inpatient.application.common.ConfigJson;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.carelink.inpatient.application.config.AdvancedConfigModels.RagKnowledgeDocRequest;
@@ -9,7 +13,7 @@ import com.carelink.inpatient.application.config.AdvancedConfigModels.RagSkillVi
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
+import com.carelink.inpatient.application.port.FilePort;
 import com.carelink.inpatient.infrastructure.persistence.entity.RagKnowledgeDocEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RagSkillEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RagKnowledgeDocMapper;
@@ -99,7 +103,7 @@ public class RagConfigService {
         DocSpec spec = validateDocRequest(command);
         return idempotencyGuard.execute(
                 actor.userId(),
-                "I-22",
+                "I-22:" + spec.docCode() + ":" + spec.version(),
                 idempotencyKey,
                 ConfigChecks.canonical(objectMapper, command),
                 () -> {
@@ -145,7 +149,7 @@ public class RagConfigService {
         SkillSpec spec = validateSkillRequest(command);
         return idempotencyGuard.execute(
                 actor.userId(),
-                "I-25",
+                "I-25:" + spec.skillCode(),
                 idempotencyKey,
                 ConfigChecks.canonical(objectMapper, command),
                 () -> write(() -> insertSkill(actor, spec))

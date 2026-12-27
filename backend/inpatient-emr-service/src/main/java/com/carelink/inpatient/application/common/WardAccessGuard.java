@@ -2,7 +2,7 @@ package com.carelink.inpatient.application.common;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 
 /**
@@ -13,11 +13,11 @@ public final class WardAccessGuard {
     private WardAccessGuard() {
     }
 
-    public static WardEntity requireWard(WardMapper wardMapper, Long wardId) {
-        if (wardMapper == null || wardId == null) {
+    public static WardEntity requireWard(WardRepository wardRepository, Long wardId) {
+        if (wardRepository == null || wardId == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
-        WardEntity ward = wardMapper.selectById(wardId);
+        WardEntity ward = wardRepository.selectById(wardId);
         if (ward == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }

@@ -1,6 +1,6 @@
 package com.carelink.inpatient.application.emr;
 
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 

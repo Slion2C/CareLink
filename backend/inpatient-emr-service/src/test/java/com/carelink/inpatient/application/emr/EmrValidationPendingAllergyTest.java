@@ -1,6 +1,6 @@
 package com.carelink.inpatient.application.emr;
 
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrTemplateEntity;

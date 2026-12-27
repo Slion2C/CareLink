@@ -1,5 +1,7 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import com.carelink.inpatient.application.common.PageResult;
+
 import com.carelink.inpatient.application.allergy.AllergyModels.AllergyCreateRequest;
 import com.carelink.inpatient.application.allergy.AllergyModels.AllergyCreateView;
 import com.carelink.inpatient.application.allergy.AllergyModels.AllergyEventView;

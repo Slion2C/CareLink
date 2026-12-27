@@ -1,12 +1,14 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import feign.Client;
 import feign.Request;
 import feign.RequestInterceptor;
 import feign.Retryer;
 import feign.codec.ErrorDecoder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
 
 import java.util.concurrent.TimeUnit;
 
@@ -47,5 +49,14 @@ public class JointFeignConfig {
             @Value("${carelink.integration.feign.retry-backoff-ms:200}") long backoffMs
     ) {
         return new JointFeignRetryer(maxAttempts, backoffMs);
+    }
+
+    /**
+     * 出站收敛客户端：熔断（每 Feign 客户端子上下文一份，实例互不共享）
+     * + 单请求总预算（串行调用共享截止时间）。
+     */
+    @Bean
+    public Client budgetedFeignClient(Environment environment) {
+        return new BudgetedFeignClient(FeignCircuitBreaker.fromEnvironment(environment));
     }
 }

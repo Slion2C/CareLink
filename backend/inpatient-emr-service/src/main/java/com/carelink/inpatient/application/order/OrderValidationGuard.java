@@ -2,9 +2,8 @@ package com.carelink.inpatient.application.order;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.ai.OrderDraftTextParser;
-import com.carelink.inpatient.application.allergy.AllergyCrossCheck;
-import com.carelink.inpatient.application.allergy.AllergyStatusText;
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.allergy.LocalAllergyLookup;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.order.OrderFrequencyPlanner.Slot;
 import com.carelink.inpatient.application.order.OrderModels.OrderCreateRequest;
@@ -13,11 +12,9 @@ import com.carelink.inpatient.application.order.OrderModels.ReasonRequest;
 import com.carelink.inpatient.application.order.OrderViews.PreparedItem;
 import com.carelink.inpatient.application.order.OrderViews.PreparedOrder;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.AllergyItem;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.AllergyProfile;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.AllergyProfile;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.DoctorAssignmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
@@ -26,7 +23,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.OrderItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -41,34 +38,34 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Set;
 
 @Component
 public class OrderValidationGuard {
 
     private static final Logger log = LoggerFactory.getLogger(OrderValidationGuard.class);
-    private static final Set<String> IGNORED_ALLERGEN_STATUSES = Set.of(
-            "EXCLUDED", "REFUTED", "INACTIVE", "REVOKED");
-
-    private final PatientPort patientPort;
+    private final OrderAllergyChecker allergyChecker;
     private final InpatientChargeItemMapper chargeMapper;
     final ObjectMapper objectMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final DoctorAssignmentMapper doctorAssignmentMapper;
     final StaffPort staffPort;
+
+    /** 事务内过敏复检走本地档案（见 LocalAllergyLookup#recheck）；手工构造的测试可为空，回退预检结论。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LocalAllergyLookup localAllergies;
 
     public OrderValidationGuard(
             PatientPort patientPort,
             InpatientChargeItemMapper chargeMapper,
             ObjectMapper objectMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             DoctorAssignmentMapper doctorAssignmentMapper,
             StaffPort staffPort
     ) {
-        this.patientPort = patientPort;
+        this.allergyChecker = new OrderAllergyChecker(patientPort, () -> localAllergies);
         this.chargeMapper = chargeMapper;
         this.objectMapper = objectMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.doctorAssignmentMapper = doctorAssignmentMapper;
         this.staffPort = staffPort;
     }
@@ -94,86 +91,25 @@ public class OrderValidationGuard {
         }
     }
 
-    void assertAllergy(
+    /** 事务外远程预检，返回过敏档案（无药品明细返回 null）供事务内本地复检回退使用。 */
+    AllergyProfile assertAllergy(
             InpatientEncounterEntity encounter,
             InpatientOrderEntity order,
             List<OrderItemEntity> items,
             String confirmationReason
     ) {
-        boolean drug = false;
-        for (OrderItemEntity item : items) {
-            if ("DRUG".equals(item.getItemType())) {
-                drug = true;
-                break;
-            }
-        }
-        if (!drug) {
-            return;
-        }
-        AllergyProfile profile = patientPort.getAllergies(
-                OrderRules.text(encounter.getPatientId()),
-                new PatientAccessContext(
-                        PatientAccessContext.PURPOSE_INPATIENT_RECORD,
-                        null,
-                        OrderRules.text(encounter.getId()),
-                        null
-                )
-        );
-        if (profile == null) {
-            throw new DomainExceptions.ExternalServiceException("过敏查询返回空响应");
-        }
-        // D-01/D-06：过敏结论以条目事实为准（AllergyStatusText.conclude）——
-        // 状态非 HAS_ALLERGY 但有确诊条目仍拦截；状态异常/未知/仅待核按 UNKNOWN 拦截；
-        // UNKNOWN 永不因欠费绕过（debtBypassFlag 与过敏门禁解耦）放行。
-        AllergyStatusText.Conclusion conclusion = AllergyStatusText.conclude(
-                profile.allergyStatus(),
-                profile.items() == null ? List.of() : profile.items().stream()
-                        .filter(java.util.Objects::nonNull)
-                        .map(item -> new AllergyStatusText.Item(item.allergenName(), item.status()))
-                        .toList());
-        if (conclusion.state() == AllergyStatusText.ConclusionState.UNKNOWN_PENDING) {
-            throw new DomainExceptions.StateConflictException("过敏史未核实，禁止发药");
-        }
-        if (conclusion.state() == AllergyStatusText.ConclusionState.VERIFIED_NO_ALLERGY) {
-            return;
-        }
-        // 与 AI 预审共用过敏交叉规则（β-内酰胺交叉）：预审 HOLD 的医嘱校对同样拦截。
-        // 重度+交叉硬拦截不可校对通过；中/轻/未分级警告，须传确认理由（comment）才放行。
-        String warning = null;
-        for (OrderItemEntity item : items) {
-            if (!"DRUG".equals(item.getItemType()) || item.getItemName() == null) {
-                continue;
-            }
-            for (AllergyItem allergen : profile.items()) {
-                if (!blockingAllergen(allergen)) {
-                    continue;
-                }
-                AllergyCrossCheck.Kind kind = AllergyCrossCheck.check(
-                        item.getItemName(), allergen.allergenName());
-                if (kind == AllergyCrossCheck.Kind.NONE
-                        && item.getItemCode() != null) {
-                    kind = AllergyCrossCheck.check(item.getItemCode(), allergen.allergenName());
-                }
-                if (kind == AllergyCrossCheck.Kind.NONE) {
-                    continue;
-                }
-                String detail = "患者" + AllergyCrossCheck.severityLabel(allergen.severity())
-                        + "过敏原「" + allergen.allergenName() + "」与医嘱药品「" + item.getItemName() + "」"
-                        + (kind == AllergyCrossCheck.Kind.BETA_LACTAM_CROSS
-                                ? "存在β-内酰胺类交叉过敏风险" : "直接冲突");
-                if (AllergyCrossCheck.isSevere(allergen.severity())) {
-                    throw new DomainExceptions.StateConflictException(
-                            "过敏硬拦截：" + detail + "，禁止校对通过，请驳回并更换药品");
-                }
-                if (warning == null) {
-                    warning = detail;
-                }
-            }
-        }
-        if (warning != null && (confirmationReason == null || confirmationReason.isBlank())) {
-            throw new DomainExceptions.StateConflictException(
-                    "过敏交叉警告：存在中/轻度过敏交叉风险（" + warning + "），如确认继续，请填写确认理由后重试");
-        }
+        return allergyChecker.assertAllergy(encounter, order, items, confirmationReason);
+    }
+
+    /** 事务内本地复检：本地档案最新事实优先，无档案回退预检结论（不在事务内调远程 Port）。 */
+    void assertAllergyLocal(
+            InpatientEncounterEntity encounter,
+            InpatientOrderEntity order,
+            List<OrderItemEntity> items,
+            String confirmationReason,
+            AllergyProfile prechecked
+    ) {
+        allergyChecker.assertAllergyLocal(encounter, order, items, confirmationReason, prechecked);
     }
 
     PreparedOrder prepare(OrderCreateRequest command) {
@@ -266,8 +202,8 @@ public class OrderValidationGuard {
     void assertNurseWardScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         String wardCode = null;
         Long wardDepartmentId = encounter.getAdmittingDepartmentId();
-        if (encounter.getWardId() != null && wardMapper != null) {
-            WardEntity ward = wardMapper.selectById(encounter.getWardId());
+        if (encounter.getWardId() != null && wardRepository != null) {
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
             if (ward != null) {
                 wardCode = ward.getWardCode();
                 wardDepartmentId = ward.getDepartmentId();
@@ -485,16 +421,6 @@ public class OrderValidationGuard {
         if (!required || OrderRules.CANCELLED.equals(item.getStatus())) {
             throw new DomainExceptions.StateConflictException("该医嘱明细不需要皮试，不能录入皮试结果");
         }
-    }
-
-    static boolean blockingAllergen(AllergyItem item) {
-        if (item == null || item.allergenName() == null || item.allergenName().isBlank()) {
-            return false;
-        }
-        if (item.status() == null || item.status().isBlank()) {
-            return true;
-        }
-        return !IGNORED_ALLERGEN_STATUSES.contains(item.status().trim().toUpperCase(Locale.ROOT));
     }
 
     static long numericNurseId(StaffPort.NurseIdentity nurse) {

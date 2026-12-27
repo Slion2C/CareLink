@@ -1,8 +1,8 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
-import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
+import com.carelink.inpatient.application.port.FilePort;
+import com.carelink.inpatient.application.port.IdempotencyKeys;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import feign.Response;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;

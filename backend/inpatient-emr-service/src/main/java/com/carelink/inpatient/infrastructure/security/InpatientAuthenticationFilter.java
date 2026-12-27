@@ -39,15 +39,26 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
     private final JwtTokenService jwtTokenService;
     private final SecurityProperties properties;
     private final ObjectMapper objectMapper;
+    private final String metricsToken;
 
     public InpatientAuthenticationFilter(
             JwtTokenService jwtTokenService,
             SecurityProperties properties,
             ObjectMapper objectMapper
     ) {
+        this(jwtTokenService, properties, objectMapper, "");
+    }
+
+    public InpatientAuthenticationFilter(
+            JwtTokenService jwtTokenService,
+            SecurityProperties properties,
+            ObjectMapper objectMapper,
+            String metricsToken
+    ) {
         this.jwtTokenService = jwtTokenService;
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.metricsToken = metricsToken == null ? "" : metricsToken.trim();
     }
 
     @Override
@@ -59,6 +70,12 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
         String authorization = request.getHeader(HEADER_AUTHORIZATION);
         if (hasBearer(authorization)) {
             String token = authorization.substring(authorization.indexOf(' ') + 1).trim();
+            if (isMetricsScrape(request, token)) {
+                // Prometheus 抓取令牌不是 JWT：仅 /actuator/** 且与配置令牌恒定时间相等时跳过 JWT 解析，
+                // 是否放行由 SecurityConfig 的 actuator 鉴权规则复核同一令牌。
+                filterChain.doFilter(request, response);
+                return;
+            }
             try {
                 AuthenticatedActor actor = jwtTokenService.parseToken(token);
                 SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(actor));
@@ -79,6 +96,13 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
             }
         }
         filterChain.doFilter(request, response);
+    }
+
+    private boolean isMetricsScrape(HttpServletRequest request, String token) {
+        return !metricsToken.isEmpty()
+                && request.getRequestURI().startsWith("/actuator/")
+                && MessageDigest.isEqual(metricsToken.getBytes(StandardCharsets.UTF_8),
+                        token.getBytes(StandardCharsets.UTF_8));
     }
 
     private AuthenticatedActor actorFromGateway(HttpServletRequest request) {

@@ -1,7 +1,7 @@
 package com.carelink.inpatient.unit;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
 import org.junit.jupiter.api.Test;
 

@@ -2,13 +2,14 @@ package com.carelink.inpatient.application.exam;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.carelink.inpatient.application.common.ClinicalIds;
+import com.carelink.inpatient.application.compensation.CompensationEnqueuer;
 import com.carelink.inpatient.application.exam.ExamModels.ExamCancelRequest;
 import com.carelink.inpatient.application.exam.ExamModels.ExamOrderView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
-import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.IdempotencyKeys;
+import com.carelink.inpatient.application.port.LiExamPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamRequestEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExamOrderMapper;
@@ -34,6 +35,24 @@ public class ExamCancelService {
     private final LiExamPort liExamPort;
     private final IdempotencyGuard idempotencyGuard;
     private final TransactionTemplate transactionTemplate;
+    private final ExamRefundRecoverySupport refundRecovery;
+
+    /** 补偿落单（可选注入，生产由 Spring 注入，转交退款恢复辅助类）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCompensationEnqueuer(CompensationEnqueuer compensationEnqueuer) {
+        refundRecovery.setCompensationEnqueuer(compensationEnqueuer);
+    }
+
+    /**
+     * 检查退款补偿恢复（补偿扫描调用）：cancelState=STOPPED（已停执行、退款未确认）
+     * 以原幂等键重试退款并收尾；已取消视为完成。
+     */
+    public boolean recoverStoppedRefund(long orderId, String reason) {
+        return refundRecovery.recoverStoppedRefund(orderId, reason,
+                (fresh, normalizedReason) -> refundAndFinalize(orderId, fresh.getExamOrderNo(),
+                        fresh.getPayOrderNo(), normalizedReason,
+                        fresh.getVersion() == null ? 0 : fresh.getVersion(), fresh.getTotalAmount()));
+    }
 
     public ExamCancelService(ExamDomainSupport support) {
         this.support = support;
@@ -43,6 +62,7 @@ public class ExamCancelService {
         this.liExamPort = support.liExamPort;
         this.idempotencyGuard = support.idempotencyGuard;
         this.transactionTemplate = support.transactionTemplate;
+        this.refundRecovery = new ExamRefundRecoverySupport(support);
     }
 
     public ExamOrderView cancelExamOrder(String examOrderId, String idempotencyKey, ExamCancelRequest command) {
@@ -50,7 +70,7 @@ public class ExamCancelService {
         String doctorId = support.requireCurrentDoctorId(actor);
         long orderId = ClinicalIds.parsePositiveId(examOrderId, "检查申请单编号");
         String body = support.idempotentBody("SH-EXAM-06|" + orderId, command);
-        return idempotencyGuard.execute(actor.userId(), "SH-EXAM-06", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "SH-EXAM-06:" + orderId, idempotencyKey, body, () -> {
             ValidatedCancel valid = validateCancel(command);
             ReentrantLock lock = support.orderLock(orderId);
             lock.lock();
@@ -385,36 +405,7 @@ public class ExamCancelService {
 
     private ExamOrderView refundAndFinalize(long orderId, String examOrderNo, String payOrderNo,
             String reason, int expectedVersion, BigDecimal totalAmount) {
-        try {
-            BillingPort.RefundView refund = billingPort.refundPayOrder(
-                    new BillingPort.RefundRequest(
-                            payOrderNo,
-                            BillingPort.BIZ_TYPE_EXAM_ORDER,
-                            examOrderNo,
-                            BillingPort.REFUND_REASON_EXAM_CANCEL,
-                            reason
-                    ),
-                    IdempotencyKeys.fit("pay-refund:" + examOrderNo)
-            );
-            boolean valid = refund != null
-                    && "SUCCESS".equals(refund.status())
-                    && refund.payOrderNo() != null
-                    && payOrderNo.equals(refund.payOrderNo())
-                    && refund.refundNo() != null
-                    && !refund.refundNo().isBlank()
-                    && refund.refundAmount() != null
-                    && totalAmount != null
-                    && refund.refundAmount().compareTo(totalAmount) == 0;
-            if (!valid) {
-                throw new DomainExceptions.ExternalServiceException("退款响应校验失败，保留撤销停止状态");
-            }
-        } catch (RuntimeException ex) {
-            // 退款失败或响应不合法保留 cancelState=STOPPED，允许后续重试。
-            if (ex instanceof DomainExceptions.ExternalServiceException external) {
-                throw external;
-            }
-            throw new DomainExceptions.ExternalServiceException("退款失败，可重试撤销", ex);
-        }
+        refundRecovery.refundOrEnqueue(orderId, examOrderNo, payOrderNo, reason, totalAmount);
         return finalizeCancel(orderId, expectedVersion, true, "REFUNDED");
     }
 

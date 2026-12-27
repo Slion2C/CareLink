@@ -208,6 +208,7 @@ public class DemoSeedRunner implements ApplicationRunner {
             bed.setWardId(ward.getId());
             bed.setRoomId(room.getId());
             bed.setBedNo(bedCode);
+            bed.setBedNoSortKey(com.carelink.inpatient.application.common.NaturalOrder.sortKey(bedCode));
             bed.setBedType("STANDARD");
             bed.setStatus("AVAILABLE");
             bed.setAddedBed(0);

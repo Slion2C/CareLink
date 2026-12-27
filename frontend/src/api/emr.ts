@@ -51,6 +51,8 @@ export interface EmrPatientBox {
   inpatientNo: string
   wardId: string | null
   bedId: string | null
+  wardName?: string | null
+  bedNo?: string | null
   admissionDiagnosisName: string | null
   admissionTime: string | null
   status: string

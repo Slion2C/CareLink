@@ -2,8 +2,9 @@ package com.carelink.inpatient.application.emr;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
-import com.carelink.inpatient.application.config.ConfigJson;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.allergy.LocalAllergyLookup;
+import com.carelink.inpatient.application.common.ConfigJson;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.emr.EmrDocuments.Stored;
 import com.carelink.inpatient.application.emr.EmrModels.AmendEmrRequest;
 import com.carelink.inpatient.application.emr.EmrModels.ConflictResolveRequest;
@@ -23,10 +24,10 @@ import com.carelink.inpatient.application.emr.EmrValidation.Draft;
 import com.carelink.inpatient.application.emr.EmrValidation.Outcome;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort.RegistrationSummary;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.OutpatientPort.RegistrationSummary;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
@@ -38,12 +39,12 @@ import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncount
 import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrConflictMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrSignatureMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrTemplateMapper;
 import com.carelink.inpatient.infrastructure.config.EmrProperties;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -79,13 +80,13 @@ public class EmrCommandService {
 
     private static final String DUPLICATE_RECORD = "同一文书在该日期和序号下已存在";
 
-    private final EmrRecordMapper recordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrRecordVersionMapper versionMapper;
     private final EmrSignatureMapper signatureMapper;
     private final EmrConflictMapper conflictMapper;
     private final EmrArchiveMapper archiveMapper;
     private final EmrTemplateMapper templateMapper;
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final ConsultationRecordMapper consultationMapper;
     private final StaffPort staffPort;
     private final OutpatientPort outpatientPort;
@@ -96,15 +97,21 @@ public class EmrCommandService {
     private final TransactionTemplate transactionTemplate;
     private final EmrValidation validation;
     private final byte[] signatureKey;
+    private com.carelink.inpatient.application.common.AuditRecorder auditRecorder =
+            com.carelink.inpatient.application.common.AuditRecorder.noop();
+
+    /** 签名事务内过敏复检走本地档案；手工构造的测试可为空，回退事务外预检结论。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LocalAllergyLookup localAllergies;
 
     public EmrCommandService(
-            EmrRecordMapper recordMapper,
+            EmrRecordRepository emrRecordRepository,
             EmrRecordVersionMapper versionMapper,
             EmrSignatureMapper signatureMapper,
             EmrConflictMapper conflictMapper,
             EmrArchiveMapper archiveMapper,
             EmrTemplateMapper templateMapper,
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             StaffPort staffPort,
             PatientPort patientPort,
             OutpatientPort outpatientPort,
@@ -117,13 +124,13 @@ public class EmrCommandService {
             SecurityProperties securityProperties,
             ConsultationRecordMapper consultationMapper
     ) {
-        this.recordMapper = recordMapper;
+        this.emrRecordRepository = emrRecordRepository;
         this.versionMapper = versionMapper;
         this.signatureMapper = signatureMapper;
         this.conflictMapper = conflictMapper;
         this.archiveMapper = archiveMapper;
         this.templateMapper = templateMapper;
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.consultationMapper = consultationMapper;
         this.staffPort = staffPort;
         this.outpatientPort = outpatientPort;
@@ -137,6 +144,13 @@ public class EmrCommandService {
                 emrProperties.getSignatureSecret(),
                 securityProperties.getJwtSecret()
         );
+    }
+
+
+    /** 关键写操作审计（可选注入：手动构造的单测可缺省，生产由 Spring 注入；审计失败不阻断主流程）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditRecorder(com.carelink.inpatient.application.common.AuditRecorder auditRecorder) {
+        this.auditRecorder = auditRecorder;
     }
 
     public EmrRecord createInpatient(String encounterId, String idempotencyKey, EmrRecordCreateRequest command) {
@@ -244,7 +258,7 @@ public class EmrCommandService {
             EmrRecordEntity record = requireRecord(id);
             WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
             assertEditable(record);
-            assertAuthorOrResponsible(actor, record);
+            AuthorScope scope = assertAuthorOrResponsible(actor, record);
             EmrRecordVersionEntity latest = requireCurrent(record);
             if (!Objects.equals(latest.getVersionNo(), command.baseVersionNo())) {
                 throw versionConflict();
@@ -254,7 +268,7 @@ public class EmrCommandService {
                 EmrRecordEntity fresh = requireRecord(id);
                 WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 assertEditable(fresh);
-                assertAuthorOrResponsible(actor, fresh);
+                assertAuthorOrResponsibleLocal(actor, fresh, scope);
                 EmrRecordVersionEntity freshLatest = requireCurrent(fresh);
                 if (!Objects.equals(freshLatest.getVersionNo(), command.baseVersionNo())) {
                     throw versionConflict();
@@ -290,7 +304,7 @@ public class EmrCommandService {
             EmrRecordEntity record = requireRecord(id);
             WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
             assertAmendable(record);
-            assertAuthorOrResponsible(actor, record);
+            AuthorScope scope = assertAuthorOrResponsible(actor, record);
             EmrRecordVersionEntity latest = requireCurrent(record);
             if (!Objects.equals(latest.getVersionNo(), command.baseVersionNo())) {
                 throw versionConflict();
@@ -302,7 +316,7 @@ public class EmrCommandService {
                 EmrRecordEntity fresh = requireRecord(id);
                 WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 assertAmendable(fresh);
-                assertAuthorOrResponsible(actor, fresh);
+                assertAuthorOrResponsibleLocal(actor, fresh, scope);
                 EmrRecordVersionEntity freshLatest = requireCurrent(fresh);
                 if (!Objects.equals(freshLatest.getVersionNo(), command.baseVersionNo())) {
                     throw versionConflict();
@@ -336,7 +350,7 @@ public class EmrCommandService {
             if (!EmrRules.DRAFT.equals(record.getStatus())) {
                 throw new DomainExceptions.StateConflictException("只有草稿可以提交审签");
             }
-            assertAuthorOrResponsible(actor, record);
+            AuthorScope scope = assertAuthorOrResponsible(actor, record);
             EmrRules.requireVersion(record.getVersion(), command.version());
             assertDraftVersion(requireCurrent(record));
             return write(() -> {
@@ -346,7 +360,7 @@ public class EmrCommandService {
                 if (!EmrRules.DRAFT.equals(fresh.getStatus())) {
                     throw new DomainExceptions.StateConflictException("只有草稿可以提交审签");
                 }
-                assertAuthorOrResponsible(actor, fresh);
+                assertAuthorOrResponsibleLocal(actor, fresh, scope);
                 EmrRules.requireVersion(fresh.getVersion(), command.version());
                 assertDraftVersion(requireCurrent(fresh));
                 fresh.setStatus(EmrRules.PENDING_SIGN);
@@ -375,13 +389,13 @@ public class EmrCommandService {
             flush();
             EmrRecordEntity record = requireRecord(id);
             WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
-            assertWithdrawable(actor, record);
+            long withdrawDoctorId = assertWithdrawable(actor, record);
             EmrRules.requireVersion(record.getVersion(), command.version());
             return write(() -> {
                 flush();
                 EmrRecordEntity fresh = requireRecord(id);
                 WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
-                assertWithdrawable(actor, fresh);
+                assertWithdrawableLocal(fresh, withdrawDoctorId);
                 EmrRules.requireVersion(fresh.getVersion(), command.version());
                 fresh.setStatus(EmrRules.DRAFT);
                 fresh.setReviewStage(EmrRules.RESIDENT_DRAFT);
@@ -392,12 +406,18 @@ public class EmrCommandService {
         });
     }
 
-    private void assertWithdrawable(AuthenticatedActor actor, EmrRecordEntity record) {
+    private long assertWithdrawable(AuthenticatedActor actor, EmrRecordEntity record) {
+        StaffPort.DoctorBrief doctor = requireDoctor(actor, record.getDepartmentId());
+        long doctorId = EmrRules.parseId(doctor.doctorId(), "医生编号");
+        assertWithdrawableLocal(record, doctorId);
+        return doctorId;
+    }
+
+    /** 事务内本地复核：状态与作者关系以本地最新行判定，不再远程校验医生。 */
+    private void assertWithdrawableLocal(EmrRecordEntity record, long doctorId) {
         if (!EmrRules.PENDING_SIGN.equals(record.getStatus())) {
             throw new DomainExceptions.StateConflictException("只有待审签病历可以撤回");
         }
-        StaffPort.DoctorBrief doctor = requireDoctor(actor, record.getDepartmentId());
-        long doctorId = EmrRules.parseId(doctor.doctorId(), "医生编号");
         if (!Objects.equals(record.getAuthorDoctorId(), doctorId)) {
             throw new DomainExceptions.AccessDeniedForResourceException("只有病历作者本人可以撤回审签");
         }
@@ -430,9 +450,10 @@ public class EmrCommandService {
             assertSignState(actor, record, doctorId);
             EmrRecordVersionEntity version = requireCurrent(record);
             assertDraftVersion(version);
-            Outcome outcome = inspect(record, version);
+            EmrValidation.AllergyCheck allergyPrecheck = validation.fetchAllergy(record);
+            Outcome outcome = inspect(record, version, allergyPrecheck);
             rejectSignOutcome(outcome, command.overrideReason());
-            return write(() -> {
+            SignResult signResult = write(() -> {
                 flush();
                 EmrRecordEntity fresh = requireRecord(id);
                 WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
@@ -446,7 +467,7 @@ public class EmrCommandService {
                 assertSignState(actor, fresh, doctorId);
                 EmrRecordVersionEntity freshVersion = requireCurrent(fresh);
                 assertDraftVersion(freshVersion);
-                rejectSignOutcome(inspect(fresh, freshVersion), command.overrideReason());
+                rejectSignOutcome(inspectInTransaction(fresh, freshVersion, allergyPrecheck), command.overrideReason());
                 LocalDateTime signedAt = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
                 String signatureValue = hmac(freshVersion.getContentHash() + "\n" + doctorId + "\n" + signedAt);
                 EmrSignatureEntity signature = new EmrSignatureEntity();
@@ -482,6 +503,8 @@ public class EmrCommandService {
                         freshVersion.getContentHash()
                 );
             });
+            auditRecorder.record("EMR_SIGN", "EMR_RECORD", id);
+            return signResult;
         });
     }
 
@@ -568,10 +591,8 @@ public class EmrCommandService {
             }
             EmrRecordEntity record = requireRecord(conflict.getRecordId());
             WorkstationGuard.assertEmrCategoryAllowed(actor, record.getEmrCategory());
-            if (command.applySuggestedFix()) {
-                assertEditable(record);
-                assertAuthorOrResponsible(actor, record);
-            }
+            AuthorScope scope = command.applySuggestedFix()
+                    ? assertAuthorOrResponsibleAfterEditable(actor, record) : null;
             EmrRules.requireVersion(record.getVersion(), command.version());
             StaffPort.DoctorBrief doctor = requireDoctor(actor, record.getDepartmentId());
             long doctorId = EmrRules.parseId(doctor.doctorId(), "医生编号");
@@ -592,7 +613,7 @@ public class EmrCommandService {
                 WorkstationGuard.assertEmrCategoryAllowed(actor, fresh.getEmrCategory());
                 if (command.applySuggestedFix()) {
                     assertEditable(fresh);
-                    assertAuthorOrResponsible(actor, fresh);
+                    assertAuthorOrResponsibleLocal(actor, fresh, scope);
                 }
                 EmrRules.requireVersion(fresh.getVersion(), command.version());
                 if (command.applySuggestedFix()) {
@@ -643,10 +664,35 @@ public class EmrCommandService {
     }
 
     private Outcome inspect(EmrRecordEntity record, EmrRecordVersionEntity version) {
+        return inspect(record, version, validation.fetchAllergy(record));
+    }
+
+    private Outcome inspect(EmrRecordEntity record, EmrRecordVersionEntity version,
+            EmrValidation.AllergyCheck allergy) {
         EmrTemplateEntity template = templateMapper.selectById(record.getTemplateId());
         List<EmrConflictEntity> existing = conflictsOf(version.getId());
-        Outcome outcome = validation.evaluate(record, version, template, existing);
+        Outcome outcome = validation.evaluate(record, version, template, existing, allergy);
         persistDrafts(record, version, outcome.drafts());
+        return outcome;
+    }
+
+    /**
+     * 签名事务内复检（事务内 Feign 清零）：过敏结论以本地档案最新事实为准，
+     * 无本地档案回退事务外预检；章节/冲突/时限以本地最新行复核，草稿冲突同事务落库。
+     */
+    private Outcome inspectInTransaction(EmrRecordEntity record, EmrRecordVersionEntity version,
+            EmrValidation.AllergyCheck prechecked) {
+        EmrValidation.AllergyCheck allergy = prechecked;
+        if (localAllergies != null) {
+            PatientPort.AllergyProfile local = localAllergies.lookup(EmrRules.text(record.getPatientId()));
+            if (local != null) {
+                allergy = new EmrValidation.AllergyCheck(local, false);
+            }
+        }
+        EmrTemplateEntity template = templateMapper.selectById(record.getTemplateId());
+        List<EmrConflictEntity> existing = conflictsOf(version.getId());
+        Outcome outcome = validation.evaluate(record, version, template, existing, allergy);
+        persistDraftsLocked(record, version, outcome.drafts());
         return outcome;
     }
 
@@ -656,6 +702,16 @@ public class EmrCommandService {
         }
         write(() -> {
             flush();
+            persistDraftsLocked(record, version, drafts);
+            return Boolean.TRUE;
+        });
+    }
+
+    private void persistDraftsLocked(EmrRecordEntity record, EmrRecordVersionEntity version, List<Draft> drafts) {
+        if (drafts == null || drafts.isEmpty()) {
+            return;
+        }
+        {
             List<EmrConflictEntity> existing = conflictsOf(version.getId());
             for (Draft draft : drafts) {
                 boolean tracked = existing.stream().anyMatch(conflict ->
@@ -674,8 +730,7 @@ public class EmrCommandService {
                 row.setResolved(0);
                 insertRow(() -> conflictMapper.insert(row), "冲突记录已存在");
             }
-            return Boolean.TRUE;
-        });
+        }
     }
 
     private EmrRecord insertNew(
@@ -721,7 +776,7 @@ public class EmrCommandService {
         record.setQcStatus(EmrRules.ON_TIME);
         record.setCreatedBy(actorId);
         record.setUpdatedBy(actorId);
-        insertRow(() -> recordMapper.insert(record), DUPLICATE_RECORD);
+        insertRow(() -> emrRecordRepository.insert(record), DUPLICATE_RECORD);
         EmrRecordVersionEntity version = appendVersion(record, null, stored, EmrRules.MANUAL_EDIT, null, actorId);
         record.setCurrentVersionId(version.getId());
         touch(record);
@@ -787,21 +842,43 @@ public class EmrCommandService {
      * （encounter 主治/住院医师）及同科室主治/主任可保存；门诊病历仅接诊作者本人。
      * 无关医生即使同有书写角色也不能改他人病历。
      */
-    private void assertAuthorOrResponsible(AuthenticatedActor actor, EmrRecordEntity record) {
+    /** 事务外预查的作者/责任范围：医生 id + 科室范围，事务内只用它复核本地关系。 */
+    private record AuthorScope(long doctorId, Long departmentId, Set<Long> departmentIds) {
+    }
+
+    private AuthorScope assertAuthorOrResponsibleAfterEditable(AuthenticatedActor actor, EmrRecordEntity record) {
+        assertEditable(record);
+        return assertAuthorOrResponsible(actor, record);
+    }
+
+    private AuthorScope assertAuthorOrResponsible(AuthenticatedActor actor, EmrRecordEntity record) {
         StaffPort.DoctorBrief doctor = requireDoctor(actor, record.getDepartmentId());
         long doctorId = EmrRules.parseId(doctor.doctorId(), "医生编号");
-        if (Objects.equals(record.getAuthorDoctorId(), doctorId)) {
+        AuthorScope scope = new AuthorScope(doctorId, record.getDepartmentId(),
+                EmrPatientScope.departmentIds(actor, doctorId, staffPort));
+        assertAuthorOrResponsibleLocal(actor, record, scope);
+        return scope;
+    }
+
+    /** 事务内本地复核（不调远程）：作者/责任医生/同科室主治主任关系以本地最新行判定。 */
+    private void assertAuthorOrResponsibleLocal(AuthenticatedActor actor, EmrRecordEntity record, AuthorScope scope) {
+        if (!Objects.equals(record.getDepartmentId(), scope.departmentId())) {
+            throw new DomainExceptions.StateConflictException("病历科室已变化，请刷新后重试");
+        }
+        if (Objects.equals(record.getAuthorDoctorId(), scope.doctorId())) {
             return;
         }
         if (EmrRules.INPATIENT.equals(record.getEmrCategory()) && record.getEncounterId() != null) {
-            InpatientEncounterEntity encounter = encounterMapper.selectById(record.getEncounterId());
+            InpatientEncounterEntity encounter = encounterRepository.selectById(record.getEncounterId());
             if (encounter != null
-                    && (Objects.equals(encounter.getAttendingDoctorId(), doctorId)
-                            || Objects.equals(encounter.getResidentDoctorId(), doctorId))) {
+                    && (Objects.equals(encounter.getAttendingDoctorId(), scope.doctorId())
+                            || Objects.equals(encounter.getResidentDoctorId(), scope.doctorId()))) {
                 return;
             }
             if ((actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF))
-                    && EmrPatientScope.doctorCanAccess(actor, doctorId, encounter, staffPort)) {
+                    && encounter != null
+                    && encounter.getAdmittingDepartmentId() != null
+                    && scope.departmentIds().contains(encounter.getAdmittingDepartmentId())) {
                 return;
             }
         }
@@ -898,7 +975,7 @@ public class EmrCommandService {
     }
 
     private InpatientEncounterEntity requireOpenEncounter(long id) {
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
@@ -926,7 +1003,7 @@ public class EmrCommandService {
     }
 
     private EmrRecordEntity requireRecord(long id) {
-        EmrRecordEntity entity = recordMapper.selectById(id);
+        EmrRecordEntity entity = emrRecordRepository.selectById(id);
         if (entity == null) {
             throw new DomainExceptions.ResourceNotFoundException("病历不存在");
         }
@@ -987,7 +1064,7 @@ public class EmrCommandService {
     }
 
     private void touch(EmrRecordEntity record) {
-        PersistenceFailures.update(() -> recordMapper.updateById(record), DUPLICATE_RECORD);
+        PersistenceFailures.update(() -> emrRecordRepository.updateById(record), DUPLICATE_RECORD);
     }
 
     private static void insertRow(IntSupplier action, String duplicateMessage) {

@@ -1,23 +1,24 @@
 package com.carelink.inpatient.application.order;
 
+import com.carelink.inpatient.application.allergy.LocalAllergyLookup;
 import com.carelink.inpatient.application.order.OrderModels.Order;
 import com.carelink.inpatient.application.order.OrderModels.ReasonRequest;
 import com.carelink.inpatient.application.order.OrderModels.VersionedActionRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.domain.exception.InpatientException;
-import com.carelink.inpatient.domain.service.InpatientNursePolicy;
+import com.carelink.inpatient.application.nursing.InpatientNursePolicy;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.AllergyItem;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.AllergyProfile;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.AllergyItem;
+import com.carelink.inpatient.application.port.PatientPort.AllergyProfile;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPlanMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderItemMapper;
@@ -37,6 +38,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -44,6 +46,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -72,7 +75,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OrderReviewFixesTest {
 
     @Autowired private MockMvc mockMvc;
-    @Autowired private WardMapper wardMapper;
+    @Autowired private WardRepository wardRepository;
     @Autowired private DoctorAssignmentMapper doctorAssignmentMapper;
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private ObjectMapper objectMapper;
@@ -82,7 +85,7 @@ class OrderReviewFixesTest {
     @Autowired private OrderExecutionPlanMapper planMapper;
     @Autowired private ExecutionTaskMapper taskMapper;
     @Autowired private InpatientChargeItemMapper chargeMapper;
-    @Autowired private InpatientEncounterMapper encounterMapper;
+    @Autowired private InpatientEncounterRepository encounterRepository;
     @Autowired private OrderQueryService queries;
     @Autowired private StaffPort staffPort;
     @Autowired private PatientPort patientPort;
@@ -92,6 +95,7 @@ class OrderReviewFixesTest {
     @Autowired private org.apache.ibatis.session.SqlSession sqlSession;
     @Autowired private Clock clock;
     @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private LocalAllergyLookup localAllergyLookup;
 
     @AfterEach
     void cleanup() {
@@ -219,25 +223,66 @@ class OrderReviewFixesTest {
     }
 
     @Test
-    @DisplayName("写事务内再次核对过敏，窗口内新增冲突会回滚校对")
+    @DisplayName("写事务内以本地档案复检过敏，预检后新增冲突会回滚校对且不重复调远程")
     void allergyRecheckInsideWriteRollsBack() throws Exception {
         Prepared prepared = prepare("R2RE", "825", "复核用阿司匹林", "idem-t3a-r2-re");
-        AtomicInteger calls = new AtomicInteger();
+        // 患者 10001 的本地档案为共享种子数据，记录原状以便用例后恢复。
+        List<String> previousStatus = jdbcTemplate.queryForList(
+                "SELECT allergy_status FROM allergy_profile WHERE patient_id = ?", String.class, 10001L);
+        List<Integer> previousVersion = jdbcTemplate.queryForList(
+                "SELECT version FROM allergy_profile WHERE patient_id = ?", Integer.class, 10001L);
+        List<Timestamp> previousUpdatedAt = jdbcTemplate.queryForList(
+                "SELECT updated_at FROM allergy_profile WHERE patient_id = ?", Timestamp.class, 10001L);
+        long localAllergyId = 9_300_000_000_000L + Math.abs(System.nanoTime() % 1_000_000_000L);
+        AtomicInteger remoteCalls = new AtomicInteger();
         PatientPort patients = allergies((proxy, method, args) -> {
             if (!"getAllergies".equals(method.getName())) {
                 return null;
             }
-            if (calls.incrementAndGet() == 1) {
-                return profile("NONE_KNOWN");
-            }
-            return profile("HAS_ALLERGY", allergen("阿司匹林", "PENDING"));
+            remoteCalls.incrementAndGet();
+            // 远程预检快照为无过敏；预检窗口内、写事务复检前，本地档案新登记待核阿司匹林过敏。
+            // 事务内复检须以本地最新事实为准拦截，且不得在事务内再次调远程 Port。
+            jdbcTemplate.update(
+                    "INSERT INTO allergy_profile (patient_id, allergy_status, version) VALUES (?, ?, 0) "
+                            + "ON DUPLICATE KEY UPDATE allergy_status = VALUES(allergy_status)",
+                    10001L, "HAS_ALLERGY");
+            jdbcTemplate.update(
+                    "INSERT INTO patient_allergy "
+                            + "(id, patient_id, allergy_type, allergen_name, reaction, severity, source_type, status, recorded_by) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    localAllergyId, 10001L, "DRUG", "阿司匹林", "皮疹", "MODERATE",
+                    "STAFF_RECORDED", "PENDING", 2001L);
+            return profile("NONE_KNOWN");
         });
-        OrderCommandService local = service(patients, staffPort, notificationPort);
+        OrderCommandService local = serviceWithLocalAllergyLookup(patients);
 
-        InpatientException error = assertVerifyRejected(local, prepared, "idem-t3a-r2-re-ver");
-        assertThat(calls).hasValue(2);
-        assertThat(error.getErrorCode().getCode()).isEqualTo(50005);
-        assertStillPending(prepared);
+        try {
+            InpatientException error = assertVerifyRejected(local, prepared, "idem-t3a-r2-re-ver");
+            assertThat(remoteCalls).hasValue(1);
+            assertThat(error.getErrorCode().getCode()).isEqualTo(50005);
+            assertThat(error.getMessage()).contains("过敏史未核实");
+            AllergyProfile localProfile = localAllergyLookup.lookup("10001");
+            assertThat(localProfile).isNotNull();
+            assertThat(localProfile.items())
+                    .anySatisfy(item -> {
+                        assertThat(item.allergenName()).isEqualTo("阿司匹林");
+                        assertThat(item.status()).isEqualTo("PENDING");
+                    });
+            assertStillPending(prepared);
+            assertThat(versionOf(prepared.orderKey)).isEqualTo(prepared.version);
+            assertThat(count(
+                    "SELECT COUNT(*) FROM inpatient_charge_item WHERE encounter_id = ? AND source_type = 'ORDER_ITEM'",
+                    prepared.encounterKey)).isZero();
+        } finally {
+            jdbcTemplate.update("DELETE FROM patient_allergy WHERE id = ?", localAllergyId);
+            if (previousStatus.isEmpty()) {
+                jdbcTemplate.update("DELETE FROM allergy_profile WHERE patient_id = ?", 10001L);
+            } else {
+                jdbcTemplate.update(
+                        "UPDATE allergy_profile SET allergy_status = ?, version = ?, updated_at = ? WHERE patient_id = ?",
+                        previousStatus.get(0), previousVersion.get(0), previousUpdatedAt.get(0), 10001L);
+            }
+        }
     }
 
     @Test
@@ -569,7 +614,7 @@ class OrderReviewFixesTest {
                 planMapper,
                 taskMapper,
                 chargeMapper,
-                encounterMapper,
+                encounterRepository,
                 queries,
                 staff,
                 patients,
@@ -581,8 +626,35 @@ class OrderReviewFixesTest {
                 clock,
                 com.carelink.inpatient.application.discharge.InsuranceSplitService.withDefaults(),
                 transactionManager,
-                wardMapper,
+                wardRepository,
                 doctorAssignmentMapper
+        );
+    }
+
+    /**
+     * 手工组装与 Spring 相同的 Guard，并注入真实 LocalAllergyLookup，
+     * 使事务内复检走本地档案（旧兼容构造器手工组装时该字段为空、回退预检结论）。
+     */
+    private OrderCommandService serviceWithLocalAllergyLookup(PatientPort patients) {
+        OrderValidationGuard guard = new OrderValidationGuard(
+                patients, chargeMapper, objectMapper, wardRepository, doctorAssignmentMapper, staffPort);
+        ReflectionTestUtils.setField(guard, "localAllergies", localAllergyLookup);
+        return new OrderCommandService(
+                guard,
+                new OrderExecutionMaterializer(
+                        itemMapper, planMapper, taskMapper, chargeMapper,
+                        com.carelink.inpatient.application.discharge.InsuranceSplitService.withDefaults(),
+                        sqlSession),
+                queries,
+                orderMapper,
+                itemMapper,
+                planMapper,
+                encounterRepository,
+                notificationPort,
+                nursePolicy,
+                idempotencyGuard,
+                clock,
+                transactionManager
         );
     }
 

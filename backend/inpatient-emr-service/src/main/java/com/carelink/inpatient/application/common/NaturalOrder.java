@@ -55,6 +55,37 @@ public final class NaturalOrder {
         return remaining != 0 ? remaining : left.compareTo(right);
     }
 
+    /**
+     * 自然序排序键（落库 bed.bed_no_sort_key，V17）：每个数字段补零至 16 位，
+     * 字符串序即自然序（2床&lt;10床、501-2&lt;501-10），供 DB 分页 ORDER BY 使用。
+     * 与 {@link #compare} 口径一致；数值相等而写法不同（01 与 1）排序键相同，
+     * 调用方以原床号作次序兜底。null/空返回 null（排序沉底）。
+     */
+    public static String sortKey(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String trimmed = value.trim();
+        StringBuilder key = new StringBuilder(trimmed.length() + 16);
+        int i = 0;
+        while (i < trimmed.length()) {
+            char c = trimmed.charAt(i);
+            if (Character.isDigit(c)) {
+                int end = i;
+                while (end < trimmed.length() && Character.isDigit(trimmed.charAt(end))) {
+                    end++;
+                }
+                String digits = stripLeadingZeros(trimmed.substring(i, end));
+                key.append("0".repeat(Math.max(0, 16 - digits.length()))).append(digits);
+                i = end;
+            } else {
+                key.append(c);
+                i++;
+            }
+        }
+        return key.toString();
+    }
+
     private static String stripLeadingZeros(String digits) {
         int index = 0;
         while (index < digits.length() - 1 && digits.charAt(index) == '0') {

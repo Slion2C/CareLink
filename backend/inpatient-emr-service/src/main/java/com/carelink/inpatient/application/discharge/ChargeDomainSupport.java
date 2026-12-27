@@ -6,24 +6,24 @@ import com.carelink.inpatient.application.discharge.DischargeModels.ChargeItem;
 import com.carelink.inpatient.application.discharge.DischargeModels.GenerateChargeRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientDischargeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelAssessmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientDischargeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -47,12 +47,12 @@ public class ChargeDomainSupport {
 
     private static final DateTimeFormatter BATCH_DAY = DateTimeFormatter.BASIC_ISO_DATE;
 
-    final InpatientEncounterMapper encounterMapper;
+    final InpatientEncounterRepository encounterRepository;
     final InpatientDischargeMapper dischargeMapper;
     final InpatientChargeItemMapper chargeMapper;
-    final WardMapper wardMapper;
+    final WardRepository wardRepository;
     final BedAssignmentMapper assignmentMapper;
-    final BedMapper bedMapper;
+    final BedRepository bedRepository;
     final RoomMapper roomMapper;
     final RoomTypeMapper roomTypeMapper;
     final CareLevelMapper careLevelMapper;
@@ -69,12 +69,12 @@ public class ChargeDomainSupport {
     final TransactionTemplate transactionTemplate;
 
     public ChargeDomainSupport(
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             InpatientDischargeMapper dischargeMapper,
             InpatientChargeItemMapper chargeMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             BedAssignmentMapper assignmentMapper,
-            BedMapper bedMapper,
+            BedRepository bedRepository,
             RoomMapper roomMapper,
             RoomTypeMapper roomTypeMapper,
             CareLevelMapper careLevelMapper,
@@ -90,12 +90,12 @@ public class ChargeDomainSupport {
             InsuranceSplitService insuranceSplit,
             PlatformTransactionManager transactionManager
     ) {
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.dischargeMapper = dischargeMapper;
         this.chargeMapper = chargeMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.assignmentMapper = assignmentMapper;
-        this.bedMapper = bedMapper;
+        this.bedRepository = bedRepository;
         this.roomMapper = roomMapper;
         this.roomTypeMapper = roomTypeMapper;
         this.careLevelMapper = careLevelMapper;
@@ -114,7 +114,7 @@ public class ChargeDomainSupport {
 
     InpatientEncounterEntity requireEncounter(String encounterId) {
         long id = parse(encounterId, "住院编号");
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
@@ -130,7 +130,7 @@ public class ChargeDomainSupport {
     }
 
     void lockWard(long wardId) {
-        wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
+        wardRepository.selectOne(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getId, wardId)
                 .last("FOR UPDATE"));
     }
@@ -146,7 +146,7 @@ public class ChargeDomainSupport {
     }
 
     InpatientEncounterEntity lockEncounter(long encounterId) {
-        InpatientEncounterEntity encounter = encounterMapper.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
+        InpatientEncounterEntity encounter = encounterRepository.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getId, encounterId)
                 .last("FOR UPDATE"));
         if (encounter == null) {
@@ -176,7 +176,7 @@ public class ChargeDomainSupport {
     }
 
     void assertWard(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
-        WardEntity ward = encounter.getWardId() == null ? null : wardMapper.selectById(encounter.getWardId());
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
         String wardCode = ward == null ? null : ward.getWardCode();
         String wardId = encounter.getWardId() == null ? null : Long.toString(encounter.getWardId());
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {

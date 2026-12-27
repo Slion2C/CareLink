@@ -1,5 +1,7 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import jakarta.validation.Valid;
+
 import com.carelink.inpatient.application.ai.AiGenerationService;
 import com.carelink.inpatient.application.ai.AssistantChatService;
 import com.carelink.inpatient.application.ai.AiModels.ConfirmIntentRequest;
@@ -72,10 +74,11 @@ public class AiController {
     @PostMapping("/ai/assistant/chat")
     public ApiResponse<AssistantChatService.ChatReply> assistantChat(
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) AssistantChatService.ChatRequest command
+            @Valid @RequestBody(required = false) AssistantChatService.ChatRequest command
     ) {
         return ApiResponse.ok(
-                idempotent("AI-ASSISTANT-CHAT", idempotencyKey, command, () -> assistantChat.chat(command)),
+                idempotent("AI-ASSISTANT-CHAT:" + (command == null ? "" : command.sessionId())
+                        + ":" + (command == null ? "" : command.encounterId()), idempotencyKey, command, () -> assistantChat.chat(command)),
                 TraceContext.currentTraceId());
     }
 
@@ -84,9 +87,10 @@ public class AiController {
             produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
     public org.springframework.web.servlet.mvc.method.annotation.SseEmitter assistantChatStream(
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) AssistantChatService.ChatRequest command
+            @Valid @RequestBody(required = false) AssistantChatService.ChatRequest command
     ) {
-        var emitter = new org.springframework.web.servlet.mvc.method.annotation.SseEmitter(120_000L);
+        // 助手总预算约 150s（AssistantChatService），emitter 165s 兜底，前端 180s 最后 abort，不先掐断。
+        var emitter = new org.springframework.web.servlet.mvc.method.annotation.SseEmitter(165_000L);
         var authentication = org.springframework.security.core.context.SecurityContextHolder
                 .getContext().getAuthentication();
         String traceId = TraceContext.currentTraceId();
@@ -210,7 +214,7 @@ public class AiController {
     public ResponseEntity<ApiResponse<GenerationTask>> generate(
             @PathVariable String encounterId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) GenerateEmrRequest command
+            @Valid @RequestBody(required = false) GenerateEmrRequest command
     ) {
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(ApiResponse.ok(generations.start(encounterId, idempotencyKey, command), TraceContext.currentTraceId()));
@@ -220,7 +224,7 @@ public class AiController {
     public ResponseEntity<ApiResponse<GenerationTask>> generateFromConsultation(
             @PathVariable String consultationId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) GenerateEmrRequest command
+            @Valid @RequestBody(required = false) GenerateEmrRequest command
     ) {
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(ApiResponse.ok(
@@ -246,7 +250,7 @@ public class AiController {
     public ApiResponse<IntentResult> parseIntent(
             @PathVariable String encounterId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) ParseIntentRequest command
+            @Valid @RequestBody(required = false) ParseIntentRequest command
     ) {
         return ok(intents.parse(encounterId, idempotencyKey, command));
     }
@@ -260,7 +264,7 @@ public class AiController {
     public ApiResponse<IntentResult> confirm(
             @PathVariable String intentId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) ConfirmIntentRequest command
+            @Valid @RequestBody(required = false) ConfirmIntentRequest command
     ) {
         return ok(intents.confirm(intentId, idempotencyKey, command));
     }

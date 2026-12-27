@@ -1,5 +1,7 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import jakarta.validation.Valid;
+
 import com.carelink.inpatient.application.exam.ExamModels.ExamCancelRequest;
 import com.carelink.inpatient.application.exam.ExamModels.ExamCatalogPageView;
 import com.carelink.inpatient.application.exam.ExamModels.ExamCheckInView;
@@ -49,7 +51,7 @@ public class OutpatientExamController {
     public ResponseEntity<ApiResponse<ExamOrderView>> create(
             @PathVariable String registrationId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) ExamOrderCreateRequest command
+            @Valid @RequestBody(required = false) ExamOrderCreateRequest command
     ) {
         ExamOrderView view = exams.createExamOrder(registrationId, idempotencyKey, command);
         return ResponseEntity.status(HttpStatus.CREATED)

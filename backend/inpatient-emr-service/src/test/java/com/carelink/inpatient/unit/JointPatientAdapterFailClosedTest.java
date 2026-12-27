@@ -5,7 +5,7 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.joint.CommonInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.JointPatientAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

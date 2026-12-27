@@ -1,7 +1,7 @@
 package com.carelink.inpatient.application.ai;
 
-import com.carelink.inpatient.application.admission.AdmissionRules;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.common.UtcTimes;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,7 +31,7 @@ class AiWrites {
     }
 
     LocalDateTime now() {
-        return AdmissionRules.utcNow(clock);
+        return UtcTimes.now(clock);
     }
 
     String json(Object body) {

@@ -3,7 +3,7 @@ package com.carelink.inpatient.unit;
 import com.carelink.inpatient.infrastructure.integration.joint.JointOutpatientAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.RegistrationInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;

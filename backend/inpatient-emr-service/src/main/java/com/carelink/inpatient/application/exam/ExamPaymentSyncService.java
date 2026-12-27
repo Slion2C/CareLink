@@ -7,10 +7,10 @@ import com.carelink.inpatient.application.exam.ExamModels.ExamRequestView;
 import com.carelink.inpatient.application.exam.ExamModels.ExamSubmitRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
-import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.IdempotencyKeys;
+import com.carelink.inpatient.application.port.LiExamPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamRequestEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExamOrderMapper;
@@ -64,7 +64,7 @@ public class ExamPaymentSyncService {
         String doctorId = support.requireCurrentDoctorId(actor);
         long orderId = ClinicalIds.parsePositiveId(examOrderId, "检查申请单编号");
         String body = support.idempotentBody("SH-EXAM-02|" + orderId, command);
-        return idempotencyGuard.execute(actor.userId(), "SH-EXAM-02", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "SH-EXAM-02:" + orderId, idempotencyKey, body, () -> {
             ValidatedSubmit valid = validateSubmit(command);
             ExamOrderEntity snapshot = orderMapper.selectById(orderId);
             if (snapshot == null) {
@@ -279,7 +279,7 @@ public class ExamPaymentSyncService {
         String doctorId = support.requireCurrentDoctorId(actor);
         long orderId = ClinicalIds.parsePositiveId(examOrderId, "检查申请单编号");
         String body = "SH-EXAM-03|" + orderId;
-        return idempotencyGuard.execute(actor.userId(), "SH-EXAM-03", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "SH-EXAM-03:" + orderId, idempotencyKey, body, () -> {
             ReentrantLock lock = support.orderLock(orderId);
             lock.lock();
             try {
@@ -303,7 +303,10 @@ public class ExamPaymentSyncService {
                     return support.readOrderView(orderId);
                 }
                 verifyPaidOrder(snapshot, payStatus);
-                transactionTemplate.execute(status -> markPaidInTx(orderId, actor, doctorId));
+                // 授权已在事务外远程校验；事务内只复核开单医生/科室未变（事务内 Feign 清零）。
+                Long authorizedDoctorId = snapshot.getDoctorId();
+                Long authorizedDepartmentId = snapshot.getDepartmentId();
+                transactionTemplate.execute(status -> markPaidInTx(orderId, authorizedDoctorId, authorizedDepartmentId));
                 // 推送前从 DB 复核，已进入撤销或非 PAID 立即中止不推送。
                 ExamOrderEntity beforePush = orderMapper.selectById(orderId);
                 if (beforePush == null
@@ -325,12 +328,15 @@ public class ExamPaymentSyncService {
         });
     }
 
-    private ExamOrderView markPaidInTx(long orderId, AuthenticatedActor actor, String doctorId) {
+    private ExamOrderView markPaidInTx(long orderId, Long authorizedDoctorId, Long authorizedDepartmentId) {
         ExamOrderEntity order = orderMapper.selectForUpdate(orderId);
         if (order == null) {
             throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
-        support.assertSyncAuthorized(actor, order, doctorId);
+        if (!java.util.Objects.equals(order.getDoctorId(), authorizedDoctorId)
+                || !java.util.Objects.equals(order.getDepartmentId(), authorizedDepartmentId)) {
+            throw new DomainExceptions.StateConflictException("检查申请归属已变化，请刷新后重试");
+        }
         if (!"NONE".equals(order.getCancelState())) {
             throw new DomainExceptions.StateConflictException("检查申请撤销中或已取消，不能同步缴费");
         }

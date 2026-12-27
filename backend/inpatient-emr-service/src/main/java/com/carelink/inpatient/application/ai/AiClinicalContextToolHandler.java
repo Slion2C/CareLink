@@ -4,14 +4,14 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.carelink.inpatient.application.ai.AiModels.ToolExecuteRequest;
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
-import com.carelink.inpatient.application.emr.EmrIds;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.emr.EmrRecordOrdering;
 import com.carelink.inpatient.application.emr.EmrRedactor;
 import com.carelink.inpatient.application.nursing.CareLevelAssessmentService;
 import com.carelink.inpatient.application.safety.CriticalValueOrdering;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.*;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.*;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.infrastructure.persistence.entity.*;
 import com.carelink.inpatient.infrastructure.persistence.mapper.*;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
@@ -25,13 +25,13 @@ public class AiClinicalContextToolHandler {
 
     private final AiToolAuditSupport auditSupport;
     private final AiEmrHistoryToolHandler emrHistoryHandler;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final RoomMapper roomMapper;
-    private final BedMapper bedMapper;
+    private final BedRepository bedRepository;
     private final InpatientOrderMapper orderMapper;
     private final OrderItemMapper orderItemMapper;
     private final OrderExecutionPlanMapper planMapper;
-    private final EmrRecordMapper recordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrRecordVersionMapper versionMapper;
     private final CriticalValueAlertMapper criticalValueAlertMapper;
     private final CareLevelMapper careLevelMapper;
@@ -45,13 +45,13 @@ public class AiClinicalContextToolHandler {
     public AiClinicalContextToolHandler(
             AiToolAuditSupport auditSupport,
             AiEmrHistoryToolHandler emrHistoryHandler,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             RoomMapper roomMapper,
-            BedMapper bedMapper,
+            BedRepository bedRepository,
             InpatientOrderMapper orderMapper,
             OrderItemMapper orderItemMapper,
             OrderExecutionPlanMapper planMapper,
-            EmrRecordMapper recordMapper,
+            EmrRecordRepository emrRecordRepository,
             EmrRecordVersionMapper versionMapper,
             CriticalValueAlertMapper criticalValueAlertMapper,
             CareLevelMapper careLevelMapper,
@@ -64,13 +64,13 @@ public class AiClinicalContextToolHandler {
     ) {
         this.auditSupport = auditSupport;
         this.emrHistoryHandler = emrHistoryHandler;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.roomMapper = roomMapper;
-        this.bedMapper = bedMapper;
+        this.bedRepository = bedRepository;
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.planMapper = planMapper;
-        this.recordMapper = recordMapper;
+        this.emrRecordRepository = emrRecordRepository;
         this.versionMapper = versionMapper;
         this.criticalValueAlertMapper = criticalValueAlertMapper;
         this.careLevelMapper = careLevelMapper;
@@ -84,9 +84,9 @@ public class AiClinicalContextToolHandler {
 
     public Map<String, Object> patientContext(AuthenticatedActor actor, ToolExecuteRequest command) {
         InpatientEncounterEntity encounter = auditSupport.scoped(actor, AiToolAuditSupport.encounterId(command, command.args()));
-        String patientId = EmrIds.text(encounter.getPatientId());
+        String patientId = ClinicalIds.text(encounter.getPatientId());
         PatientAccessContext access = new PatientAccessContext(
-                PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null);
+                PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
         PatientPort.PatientBasic patient;
         try {
             patient = patientPort.getPatientBasic(patientId, access);
@@ -105,7 +105,7 @@ public class AiClinicalContextToolHandler {
         }
         List<String> secrets = List.of(patient.patientName() == null ? "" : patient.patientName());
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("encounterId", EmrIds.text(encounter.getId()));
+        body.put("encounterId", ClinicalIds.text(encounter.getId()));
         body.put("patientId", patientId);
         body.put("gender", patient.gender());
         body.put("age", patient.age());
@@ -130,7 +130,7 @@ public class AiClinicalContextToolHandler {
                         .toList());
         body.put("allergyConclusion", allergyConclusion.headline());
         body.put("allergyConclusionState", allergyConclusion.state().name());
-        body.put("departmentId", EmrIds.text(encounter.getAdmittingDepartmentId()));
+        body.put("departmentId", ClinicalIds.text(encounter.getAdmittingDepartmentId()));
         body.put("inpatientNo", AiToolAuditSupport.redactOrNull(encounter.getInpatientNo(), secrets));
         body.put("status", encounter.getStatus());
         body.put("admissionDiagnosisCode", encounter.getAdmissionDiagnosisCode());
@@ -138,19 +138,19 @@ public class AiClinicalContextToolHandler {
         body.put("admissionTime", encounter.getAdmissionTime() == null
                 ? null
                 : encounter.getAdmissionTime().atOffset(java.time.ZoneOffset.UTC).toString());
-        WardEntity ward = encounter.getWardId() == null ? null : wardMapper.selectById(encounter.getWardId());
-        body.put("wardId", EmrIds.text(encounter.getWardId()));
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
+        body.put("wardId", ClinicalIds.text(encounter.getWardId()));
         body.put("wardCode", ward == null ? null : ward.getWardCode());
         body.put("wardName", ward == null ? null : AiToolAuditSupport.redactOrNull(ward.getWardName(), secrets));
         RoomEntity room = encounter.getRoomId() == null ? null : roomMapper.selectById(encounter.getRoomId());
-        body.put("roomId", EmrIds.text(encounter.getRoomId()));
+        body.put("roomId", ClinicalIds.text(encounter.getRoomId()));
         body.put("roomNo", room == null ? null : AiToolAuditSupport.redactOrNull(room.getRoomNo(), secrets));
-        BedEntity bed = encounter.getBedId() == null ? null : bedMapper.selectById(encounter.getBedId());
-        body.put("bedId", EmrIds.text(encounter.getBedId()));
+        BedEntity bed = encounter.getBedId() == null ? null : bedRepository.selectById(encounter.getBedId());
+        body.put("bedId", ClinicalIds.text(encounter.getBedId()));
         body.put("bedCode", bed == null ? null : AiToolAuditSupport.redactOrNull(bed.getBedNo(), secrets));
         body.put("bedStatus", bed == null ? null : bed.getStatus());
-        body.put("attendingDoctorId", EmrIds.text(encounter.getAttendingDoctorId()));
-        body.put("primaryNurseId", EmrIds.text(encounter.getPrimaryNurseId()));
+        body.put("attendingDoctorId", ClinicalIds.text(encounter.getAttendingDoctorId()));
+        body.put("primaryNurseId", ClinicalIds.text(encounter.getPrimaryNurseId()));
         // 主管医护姓名供助手回答展示（内部编号不进回答）；解析失败返回 null 不阻断
         body.put("attendingDoctorName", attendingDoctorName(encounter));
         body.put("primaryNurseName", primaryNurseName(encounter));
@@ -166,8 +166,8 @@ public class AiClinicalContextToolHandler {
         }
         try {
             StaffPort.DoctorBrief doctor = staffPort.getDoctor(
-                    EmrIds.text(encounter.getAttendingDoctorId()),
-                    EmrIds.text(encounter.getAdmittingDepartmentId()));
+                    ClinicalIds.text(encounter.getAttendingDoctorId()),
+                    ClinicalIds.text(encounter.getAdmittingDepartmentId()));
             return doctor == null || doctor.doctorName() == null || doctor.doctorName().isBlank()
                     ? null : doctor.doctorName();
         } catch (RuntimeException ex) {
@@ -181,7 +181,7 @@ public class AiClinicalContextToolHandler {
             return null;
         }
         try {
-            StaffPort.NurseBrief nurse = staffPort.getNurse(EmrIds.text(encounter.getPrimaryNurseId()));
+            StaffPort.NurseBrief nurse = staffPort.getNurse(ClinicalIds.text(encounter.getPrimaryNurseId()));
             return nurse == null || nurse.nurseName() == null || nurse.nurseName().isBlank()
                     ? null : nurse.nurseName();
         } catch (RuntimeException ex) {
@@ -211,17 +211,17 @@ public class AiClinicalContextToolHandler {
                 CareLevelAssessmentService.nextPending(history, today);
         if (latest != null) {
             careLevel.put("assessed", true);
-            careLevel.put("careLevelId", EmrIds.text(latest.getCareLevelId()));
+            careLevel.put("careLevelId", ClinicalIds.text(latest.getCareLevelId()));
             careLevel.put("careLevelName", careLevelName(latest.getCareLevelId()));
             careLevel.put("stage", latest.getStage());
             careLevel.put("stageLabel", careStageLabel(latest.getStage()));
             careLevel.put("effectiveDate",
                     latest.getEffectiveDate() == null ? null : latest.getEffectiveDate().toString());
-            careLevel.put("assessorId", EmrIds.text(latest.getAssessorId()));
+            careLevel.put("assessorId", ClinicalIds.text(latest.getAssessorId()));
             careLevel.put("assessorName", assessorName(latest.getAssessorId()));
         } else {
             careLevel.put("assessed", false);
-            careLevel.put("careLevelId", EmrIds.text(encounter.getCareLevelId()));
+            careLevel.put("careLevelId", ClinicalIds.text(encounter.getCareLevelId()));
             careLevel.put("careLevelName", careLevelName(encounter.getCareLevelId()));
             careLevel.put("stage", null);
             careLevel.put("stageLabel", null);
@@ -287,7 +287,7 @@ public class AiClinicalContextToolHandler {
             List<String> secrets
     ) {
         Map<String, Object> overview = new LinkedHashMap<>();
-        String encounterText = EmrIds.text(encounter.getId());
+        String encounterText = ClinicalIds.text(encounter.getId());
         Map<String, Object> overviewArgs = new LinkedHashMap<>();
         overviewArgs.put("encounterId", encounterText);
         ToolExecuteRequest overviewCommand = new ToolExecuteRequest(encounterText, overviewArgs, null);
@@ -302,7 +302,7 @@ public class AiClinicalContextToolHandler {
             }
             // 最近病历/最新病历与病历书同序：同日出院小结在入院记录之前。
             EmrRecordOrdering.applyOrder(recordQuery).last("LIMIT 5");
-            records = recordMapper.selectList(recordQuery);
+            records = emrRecordRepository.selectList(recordQuery);
         } catch (RuntimeException ex) {
             records = List.of();
         }
@@ -348,7 +348,7 @@ public class AiClinicalContextToolHandler {
             String summary = AiToolAuditSupport.clip(EmrRedactor.redact(rawSummary == null ? "" : rawSummary, secrets), 220);
 
             Map<String, Object> recent = new LinkedHashMap<>();
-            recent.put("recordId", EmrIds.text(record.getId()));
+            recent.put("recordId", ClinicalIds.text(record.getId()));
             recent.put("recordType", record.getRecordType());
             recent.put("title", titleText);
             recent.put("recordDate", dateText);
@@ -359,7 +359,7 @@ public class AiClinicalContextToolHandler {
 
             if (index == 0) {
                 latestRecord = new LinkedHashMap<>();
-                latestRecord.put("recordId", EmrIds.text(record.getId()));
+                latestRecord.put("recordId", ClinicalIds.text(record.getId()));
                 latestRecord.put("recordType", record.getRecordType());
                 latestRecord.put("title", titleText);
                 latestRecord.put("recordDate", dateText);
@@ -535,7 +535,7 @@ public class AiClinicalContextToolHandler {
             return Map.of("called", false, "items", List.of());
         }
         OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(
-                EmrIds.text(encounter.getSourceRegistrationId()), EmrIds.text(encounter.getPatientId()));
+                ClinicalIds.text(encounter.getSourceRegistrationId()), ClinicalIds.text(encounter.getPatientId()));
         return Map.of(
                 "called", true,
                 "registrationId", summary.registrationId(),
@@ -564,7 +564,7 @@ public class AiClinicalContextToolHandler {
                 byStatus.merge(status, 1, Integer::sum);
             }
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("orderId", EmrIds.text(order.getId()));
+            row.put("orderId", ClinicalIds.text(order.getId()));
             row.put("orderType", order.getOrderType());
             row.put("items", names);
             row.put("executionPlans", Map.of("total", plans.size(), "byStatus", byStatus));
@@ -612,18 +612,18 @@ public class AiClinicalContextToolHandler {
         InpatientEncounterEntity encounter = auditSupport.scoped(actor, AiToolAuditSupport.encounterId(command, command.args()));
         List<WardEntity> wards = new ArrayList<>();
         if (encounter.getWardId() != null) {
-            WardEntity ward = wardMapper.selectById(encounter.getWardId());
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
             if (ward != null) {
                 wards.add(ward);
             }
         } else if (encounter.getAdmittingDepartmentId() != null) {
-            wards.addAll(wardMapper.selectList(new LambdaQueryWrapper<WardEntity>()
+            wards.addAll(wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
                     .eq(WardEntity::getDepartmentId, encounter.getAdmittingDepartmentId())
                     .eq(WardEntity::getStatus, "ACTIVE")));
         }
         List<Map<String, Object>> candidates = new ArrayList<>();
         for (WardEntity ward : wards) {
-            List<BedEntity> beds = bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
+            List<BedEntity> beds = bedRepository.selectList(new LambdaQueryWrapper<BedEntity>()
                     .eq(BedEntity::getWardId, ward.getId())
                     .eq(BedEntity::getStatus, "AVAILABLE"));
             for (BedEntity bed : beds) {
@@ -634,7 +634,7 @@ public class AiClinicalContextToolHandler {
                     continue;
                 }
                 candidates.add(Map.of(
-                        "bedId", EmrIds.text(bed.getId()),
+                        "bedId", ClinicalIds.text(bed.getId()),
                         "bedNo", bed.getBedNo(),
                         "wardCode", ward.getWardCode(),
                         "score", 1,

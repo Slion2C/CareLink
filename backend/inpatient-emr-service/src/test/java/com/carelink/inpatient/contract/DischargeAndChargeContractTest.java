@@ -2,7 +2,7 @@ package com.carelink.inpatient.contract;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
+import com.carelink.inpatient.application.port.BillingPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubBillingPort;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;

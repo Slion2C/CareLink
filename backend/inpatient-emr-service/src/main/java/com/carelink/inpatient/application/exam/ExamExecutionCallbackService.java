@@ -8,7 +8,7 @@ import com.carelink.inpatient.application.exam.ExamModels.ExamExecutionRequest;
 import com.carelink.inpatient.application.exam.ExamModels.ExamRequestView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
+import com.carelink.inpatient.application.port.LiExamPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamCheckInEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamRequestEntity;
@@ -54,7 +54,7 @@ public class ExamExecutionCallbackService {
         AuthenticatedActor actor = ActorContext.requireActor();
         long requestId = ClinicalIds.parsePositiveId(examRequestId, "检查分项编号");
         String body = "SH-CHK-01|" + requestId;
-        return idempotencyGuard.execute(actor.userId(), "SH-CHK-01", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "SH-CHK-01:" + requestId, idempotencyKey, body, () -> {
             ExamRequestEntity preRequest = requestMapper.selectById(requestId);
             if (preRequest == null) {
                 throw new DomainExceptions.ResourceNotFoundException("检查分项不存在");
@@ -168,7 +168,7 @@ public class ExamExecutionCallbackService {
         ExamDomainSupport.requireInternalScope(actor, Set.of(ExamDomainSupport.SCOPE_SHEN_EXAM_WRITE));
         long requestId = ClinicalIds.parsePositiveId(examRequestId, "检查分项编号");
         String body = support.idempotentBody("SH-EXAM-05|" + requestId, command);
-        return idempotencyGuard.execute(actor.userId(), "SH-EXAM-05", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "SH-EXAM-05:" + requestId, idempotencyKey, body, () -> {
             ValidatedExecution valid = validateExecution(command);
             ExamRequestEntity preRequest = requestMapper.selectById(requestId);
             if (preRequest == null) {

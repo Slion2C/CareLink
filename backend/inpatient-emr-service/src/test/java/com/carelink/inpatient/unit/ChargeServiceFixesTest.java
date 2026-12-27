@@ -8,23 +8,23 @@ import com.carelink.inpatient.application.discharge.DischargeModels.GenerateChar
 import com.carelink.inpatient.application.discharge.InsuranceSplitService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelAssessmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientDischargeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -64,7 +64,7 @@ class ChargeServiceFixesTest {
 
     private static final LocalDate DAY = LocalDate.of(2026, 12, 24);
 
-    private InpatientEncounterMapper encounterMapper;
+    private InpatientEncounterRepository encounterRepository;
     private InpatientChargeItemMapper chargeMapper;
     private BedAssignmentMapper assignmentMapper;
     private CareLevelMapper careLevelMapper;
@@ -73,7 +73,7 @@ class ChargeServiceFixesTest {
 
     @BeforeEach
     void setUp() {
-        encounterMapper = mock(InpatientEncounterMapper.class);
+        encounterRepository = mock(InpatientEncounterRepository.class);
         chargeMapper = mock(InpatientChargeItemMapper.class);
         assignmentMapper = mock(BedAssignmentMapper.class);
         careLevelMapper = mock(CareLevelMapper.class);
@@ -91,12 +91,12 @@ class ChargeServiceFixesTest {
             return 1;
         });
         service = new ChargeService(
-                encounterMapper,
+                encounterRepository,
                 mock(InpatientDischargeMapper.class),
                 chargeMapper,
-                mock(WardMapper.class),
+                mock(WardRepository.class),
                 assignmentMapper,
-                mock(BedMapper.class),
+                mock(BedRepository.class),
                 mock(RoomMapper.class),
                 mock(RoomTypeMapper.class),
                 careLevelMapper,
@@ -119,8 +119,8 @@ class ChargeServiceFixesTest {
         encounter.setCareLevelId(9L);
         encounter.setStatus("IN_HOSPITAL");
         encounter.setInsuranceType("EMPLOYEE_MI");
-        when(encounterMapper.selectById(1L)).thenReturn(encounter);
-        when(encounterMapper.selectOne(any())).thenReturn(encounter);
+        when(encounterRepository.selectById(1L)).thenReturn(encounter);
+        when(encounterRepository.selectOne(any())).thenReturn(encounter);
         when(assignmentMapper.selectList(any())).thenReturn(List.of());
         CareLevelEntity careLevel = new CareLevelEntity();
         careLevel.setId(9L);

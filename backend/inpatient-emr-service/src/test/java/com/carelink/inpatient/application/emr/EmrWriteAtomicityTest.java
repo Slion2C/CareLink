@@ -6,18 +6,18 @@ import com.carelink.inpatient.application.emr.EmrModels.SignEmrRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.config.EmrProperties;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrConflictEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrConflictMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrSignatureMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrTemplateMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -70,13 +70,13 @@ class EmrWriteAtomicityTest {
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
-    @Autowired private EmrRecordMapper recordMapper;
+    @Autowired private EmrRecordRepository emrRecordRepository;
     @Autowired private EmrRecordVersionMapper versionMapper;
     @Autowired private EmrSignatureMapper signatureMapper;
     @Autowired private EmrConflictMapper conflictMapper;
     @Autowired private EmrArchiveMapper archiveMapper;
     @Autowired private EmrTemplateMapper templateMapper;
-    @Autowired private InpatientEncounterMapper encounterMapper;
+    @Autowired private InpatientEncounterRepository encounterRepository;
     @Autowired private ConsultationRecordMapper consultationMapper;
     @Autowired private StaffPort staffPort;
     @Autowired private PatientPort patientPort;
@@ -106,7 +106,7 @@ class EmrWriteAtomicityTest {
         String headNurse = token("2010", RoleCode.HEAD_NURSE);
         String admin = token("9001", RoleCode.ADMIN);
         Prepared prepared = prepareSignedDraft(admin, resident, headNurse, attending, "S10", "10001", false);
-        EmrCommandService local = service(throwingUpdate(recordMapper, "模拟签名写入失败"));
+        EmrCommandService local = service(throwingUpdate(emrRecordRepository, "模拟签名写入失败"));
         runAs("2003", RoleCode.ATTENDING, () -> assertThatThrownBy(() -> local.sign(
                 prepared.recordId,
                 "idem-t4a-s10-fail",
@@ -155,7 +155,7 @@ class EmrWriteAtomicityTest {
         int recordVersion = jdbcTemplate.queryForObject(
                 "SELECT version FROM emr_record WHERE id = ?", Integer.class, prepared.recordKey);
 
-        EmrCommandService local = service(throwingUpdate(recordMapper, "模拟质控退回写入失败"));
+        EmrCommandService local = service(throwingUpdate(emrRecordRepository, "模拟质控退回写入失败"));
         runAs("8001", RoleCode.QC_OFFICER, () -> assertThatThrownBy(() -> local.qcReturn(
                 prepared.recordId,
                 "idem-t4a-s15-fail",
@@ -216,7 +216,7 @@ class EmrWriteAtomicityTest {
         int recordVersion = jdbcTemplate.queryForObject(
                 "SELECT version FROM emr_record WHERE id = ?", Integer.class, prepared.recordKey);
 
-        EmrCommandService local = service(throwingUpdate(recordMapper, "模拟冲突解决写入失败"));
+        EmrCommandService local = service(throwingUpdate(emrRecordRepository, "模拟冲突解决写入失败"));
         runAs("2003", RoleCode.ATTENDING, () -> assertThatThrownBy(() -> local.resolve(
                 conflictId,
                 "idem-t4a-s17-fail",
@@ -255,7 +255,7 @@ class EmrWriteAtomicityTest {
         planted.setSectionCode("chiefComplaint");
         planted.setResolved(0);
         AtomicInteger selects = new AtomicInteger();
-        EmrCommandService local = service(recordMapper, conflictListAfterFirst(conflictMapper, selects, List.of(planted)));
+        EmrCommandService local = service(emrRecordRepository, conflictListAfterFirst(conflictMapper, selects, List.of(planted)));
         runAs("2003", RoleCode.ATTENDING, () -> assertThatThrownBy(() -> local.sign(
                 prepared.recordId,
                 "idem-t4a-sr-fail",
@@ -381,7 +381,7 @@ class EmrWriteAtomicityTest {
         return text(result, "templateId");
     }
 
-    private EmrCommandService service(EmrRecordMapper records) {
+    private EmrCommandService service(EmrRecordRepository records) {
         return new EmrCommandService(
                 records,
                 versionMapper,
@@ -389,7 +389,7 @@ class EmrWriteAtomicityTest {
                 conflictMapper,
                 archiveMapper,
                 templateMapper,
-                encounterMapper,
+                encounterRepository,
                 staffPort,
                 patientPort,
                 outpatientPort,
@@ -404,7 +404,7 @@ class EmrWriteAtomicityTest {
         );
     }
 
-    private EmrCommandService service(EmrRecordMapper records, EmrConflictMapper conflicts) {
+    private EmrCommandService service(EmrRecordRepository records, EmrConflictMapper conflicts) {
         return new EmrCommandService(
                 records,
                 versionMapper,
@@ -412,7 +412,7 @@ class EmrWriteAtomicityTest {
                 conflicts,
                 archiveMapper,
                 templateMapper,
-                encounterMapper,
+                encounterRepository,
                 staffPort,
                 patientPort,
                 outpatientPort,
@@ -455,10 +455,10 @@ class EmrWriteAtomicityTest {
         );
     }
 
-    private static EmrRecordMapper throwingUpdate(EmrRecordMapper delegate, String message) {
-        return (EmrRecordMapper) Proxy.newProxyInstance(
-                EmrRecordMapper.class.getClassLoader(),
-                new Class<?>[]{EmrRecordMapper.class},
+    private static EmrRecordRepository throwingUpdate(EmrRecordRepository delegate, String message) {
+        return (EmrRecordRepository) Proxy.newProxyInstance(
+                EmrRecordRepository.class.getClassLoader(),
+                new Class<?>[]{EmrRecordRepository.class},
                 (proxy, method, args) -> {
                     if ("updateById".equals(method.getName())) {
                         throw new IllegalStateException(message);

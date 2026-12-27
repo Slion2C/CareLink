@@ -3,14 +3,14 @@ package com.carelink.inpatient.application.ai;
 import com.carelink.inpatient.application.ai.AiModels.GenerationTask;
 import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
 import com.carelink.inpatient.application.ai.RagRanking.Retrieval;
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.consultation.ConsultationRules;
-import com.carelink.inpatient.application.emr.EmrIds;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.emr.EmrRedactor;
 import com.carelink.inpatient.application.emr.EmrTexts;
 import com.carelink.inpatient.application.emr.EmrTexts.SectionView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredResponse;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredResponse;
 import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrAiGenerationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrTemplateEntity;
@@ -349,15 +349,15 @@ public class AiGenerationSectionBuilder {
 
     static GenerationTask toTask(EmrAiGenerationEntity row) {
         return new GenerationTask(
-                EmrIds.text(row.getId()),
+                ClinicalIds.text(row.getId()),
                 row.getGenerationNo(),
-                EmrIds.text(row.getEncounterId()),
-                EmrIds.text(row.getRecordId()),
+                ClinicalIds.text(row.getEncounterId()),
+                ClinicalIds.text(row.getRecordId()),
                 row.getRecordType(),
                 row.getStatus(),
                 row.getProgressStage(),
                 row.getProgressPercent(),
-                EmrIds.text(row.getResultVersionId()),
+                ClinicalIds.text(row.getResultVersionId()),
                 row.getTokenIn(),
                 row.getTokenOut(),
                 row.getDurationMs(),
@@ -367,11 +367,11 @@ public class AiGenerationSectionBuilder {
                 offset(row.getStartedAt()),
                 offset(row.getFinishedAt()),
                 offset(row.getCreatedAt()),
-                EmrIds.text(row.getConsultationId()),
+                ClinicalIds.text(row.getConsultationId()),
                 row.getEmrCategory() == null || row.getEmrCategory().isBlank()
                         ? ConsultationRules.INPATIENT
                         : row.getEmrCategory(),
-                EmrIds.text(row.getRegistrationId())
+                ClinicalIds.text(row.getRegistrationId())
         );
     }
 
@@ -416,8 +416,23 @@ record Job(
         Long registrationId,
         String emrCategory,
         Long patientId,
-        Long departmentId
+        Long departmentId,
+        String ownerToken
 ) {
+    /** 兼容旧构造：无令牌 Job 在派发时 claim 生成令牌，恢复重建的 Job 直接携带 claim 令牌。 */
+    Job(long generationId, Long encounterId, long templateId, String recordType, LocalDate recordDate,
+            String instruction, Long existingRecordId, List<String> additionalSourceIds, ActorSnapshot actor,
+            Long consultationId, Long registrationId, String emrCategory, Long patientId, Long departmentId) {
+        this(generationId, encounterId, templateId, recordType, recordDate, instruction, existingRecordId,
+                additionalSourceIds, actor, consultationId, registrationId, emrCategory, patientId, departmentId,
+                null);
+    }
+
+    Job withOwnerToken(String token) {
+        return new Job(generationId, encounterId, templateId, recordType, recordDate, instruction,
+                existingRecordId, additionalSourceIds, actor, consultationId, registrationId, emrCategory,
+                patientId, departmentId, token);
+    }
 }
 record DraftContext(
         List<SectionView> sections,

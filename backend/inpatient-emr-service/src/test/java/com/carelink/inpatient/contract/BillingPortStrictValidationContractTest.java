@@ -1,7 +1,7 @@
 package com.carelink.inpatient.contract;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
+import com.carelink.inpatient.application.port.BillingPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

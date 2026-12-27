@@ -7,12 +7,12 @@ import com.carelink.inpatient.application.ai.RagRanking.GuidelineHit;
 import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
 import com.carelink.inpatient.application.ai.RagRanking.Retrieval;
 import com.carelink.inpatient.application.allergy.AllergyStatusText;
-import com.carelink.inpatient.application.config.ConfigJson;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.common.ConfigJson;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.consultation.ConsultationAccess;
 import com.carelink.inpatient.application.consultation.ConsultationRules;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
-import com.carelink.inpatient.application.emr.EmrIds;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.emr.EmrRedactor;
 import com.carelink.inpatient.application.emr.EmrTexts;
 import com.carelink.inpatient.application.emr.EmrTexts.SectionView;
@@ -20,14 +20,14 @@ import com.carelink.inpatient.application.emr.EmrTexts.StoredView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredRequest;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredResponse;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.InpatientAiScene;
-import com.carelink.inpatient.infrastructure.integration.port.DiagnosticPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredRequest;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredResponse;
+import com.carelink.inpatient.application.port.AiPort.InpatientAiScene;
+import com.carelink.inpatient.application.port.DiagnosticPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiContextSnapshotEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrAiGenerationEntity;
@@ -40,11 +40,11 @@ import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiContextSnapshotMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrAiGenerationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrEvidenceMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrTemplateMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -73,12 +73,12 @@ public class AiGenerationService {
     private static final Set<String> CANCELABLE = Set.of("QUEUED", "RUNNING");
     private final EmrAiGenerationMapper generationMapper;
     private final AiContextSnapshotMapper snapshotMapper;
-    private final EmrRecordMapper recordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrRecordVersionMapper versionMapper;
     private final EmrEvidenceMapper evidenceMapper;
     private final EmrTemplateMapper templateMapper;
-    private final InpatientEncounterMapper encounterMapper;
-    private final WardMapper wardMapper;
+    private final InpatientEncounterRepository encounterRepository;
+    private final WardRepository wardRepository;
     private final PatientPort patientPort;
     private final StaffPort staffPort;
     private final DiagnosticPort diagnosticPort;
@@ -90,15 +90,16 @@ public class AiGenerationService {
     private final ConsultationAccess consultationAccess;
     private final AiGenerationSectionBuilder sectionBuilder;
     private final AiConsultationGenerationService consultationGenerationService;
-    public AiGenerationService( AiGenerationSectionBuilder sectionBuilder, AiConsultationGenerationService consultationGenerationService, @Qualifier("aiGenerationExecutor") Executor executor, InpatientEncounterMapper encounterMapper, WardMapper wardMapper ) {
+    private final AiGenerationQueueSupport queue;
+    public AiGenerationService( AiGenerationSectionBuilder sectionBuilder, AiConsultationGenerationService consultationGenerationService, @Qualifier("aiGenerationExecutor") Executor executor, InpatientEncounterRepository encounterRepository, WardRepository wardRepository ) {
         this.sectionBuilder = sectionBuilder;
         this.consultationGenerationService = consultationGenerationService;
         this.executor = executor;
-        this.encounterMapper = encounterMapper;
-        this.wardMapper = wardMapper;
+        this.encounterRepository = encounterRepository;
+        this.wardRepository = wardRepository;
         this.generationMapper = consultationGenerationService.generationMapper;
         this.snapshotMapper = consultationGenerationService.snapshotMapper;
-        this.recordMapper = consultationGenerationService.recordMapper;
+        this.emrRecordRepository = consultationGenerationService.emrRecordRepository;
         this.versionMapper = consultationGenerationService.versionMapper;
         this.evidenceMapper = consultationGenerationService.evidenceMapper;
         this.templateMapper = consultationGenerationService.templateMapper;
@@ -110,6 +111,8 @@ public class AiGenerationService {
         this.consultationAccess = consultationGenerationService.consultationAccess;
         this.idempotencyGuard = consultationGenerationService.idempotencyGuard;
         this.writes = consultationGenerationService.writes;
+        this.queue = new AiGenerationQueueSupport(generationMapper, encounterRepository,
+                consultationGenerationService.consultationMapper, writes);
     }
     public GenerationTask startFromConsultation(String consultationId, String idempotencyKey, GenerateEmrRequest command) {
         ConsultationPreparation prepared = consultationGenerationService.prepareQueuedConsultation( consultationId, idempotencyKey, command);
@@ -121,7 +124,7 @@ public class AiGenerationService {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
         WorkstationGuard.assertEmrCategoryAllowed(actor, ConsultationRules.INPATIENT);
         if (command == null) { throw new DomainExceptions.ValidationException("请求体不能为空"); }
-        long encounterIdValue = EmrIds.parse(encounterId, "住院编号");
+        long encounterIdValue = ClinicalIds.parseId(encounterId, "住院编号");
         String recordType = AiGenerationSectionBuilder.oneOf(command.recordType(), AiGenerationSectionBuilder.TYPES, "文书类型");
         if (command.templateCode() == null || command.templateCode().isBlank()) { throw new DomainExceptions.ValidationException("模板编码不能为空"); }
         if (command.recordDate() == null) { throw new DomainExceptions.ValidationException("病历日期不能为空"); }
@@ -129,7 +132,7 @@ public class AiGenerationService {
         assertOpen(encounter);
         assertScope(actor, encounter);
         StaffPort.DoctorBrief doctor = requireDoctor(actor, encounter.getAdmittingDepartmentId());
-        long doctorId = EmrIds.parse(doctor.doctorId(), "医生编号");
+        long doctorId = ClinicalIds.parseId(doctor.doctorId(), "医生编号");
         List<String> secrets = generationSecrets(encounter, doctor);
         String instruction = EmrRedactor.redact(command.instruction(), secrets);
         List<String> additionalSourceIds = new ArrayList<>();
@@ -141,73 +144,109 @@ public class AiGenerationService {
         EmrTemplateEntity template = requireTemplate(command.templateCode().trim(), recordType);
         Long existing = command.existingRecordId() == null || command.existingRecordId().isBlank()
                 ? null
-                : EmrIds.parse(command.existingRecordId(), "病历编号");
+                : ClinicalIds.parseId(command.existingRecordId(), "病历编号");
         ActorSnapshot snapshot = ActorSnapshot.from(actor, doctorId, TraceContext.currentTraceId());
         AtomicBoolean created = new AtomicBoolean(false);
         GenerationTask queued = idempotencyGuard.execute( actor.userId(), "G-01:" + encounterIdValue, idempotencyKey, writes.json(command), () -> {
-                    GenerationTask task = writes.write(() -> insertQueued( snapshot, encounter, template, recordType, command.recordDate(), instruction, idempotencyKey));
+                    GenerationTask task = writes.write(() -> queue.insertQueued( snapshot, encounter, template, recordType, command.recordDate(), instruction, idempotencyKey, existing, additionalSourceIds));
                     created.set(true);
                     return task;
                 });
         if (created.get()) {
-            long generationId = EmrIds.parse(queued.generationId(), "生成任务编号");
+            long generationId = ClinicalIds.parseId(queued.generationId(), "生成任务编号");
             dispatch(new Job( generationId, encounterIdValue, template.getId(), recordType, command.recordDate(), instruction, existing, List.copyOf(additionalSourceIds), snapshot, null, null, ConsultationRules.INPATIENT, encounter.getPatientId(), encounter.getAdmittingDepartmentId()));
         }
         return queued;
     }
     public GenerationTask get(String generationId) {
         AuthenticatedActor actor = ActorContext.requireRole( RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER, RoleCode.ADMIN);
-        EmrAiGenerationEntity row = requireGeneration(EmrIds.parse(generationId, "生成任务编号"));
+        EmrAiGenerationEntity row = requireGeneration(ClinicalIds.parseId(generationId, "生成任务编号"));
         authorize(actor, row);
         return AiGenerationSectionBuilder.toTask(row);
     }
     public GenerationTask cancel(String generationId, String idempotencyKey, AiModels.VersionedActionRequest command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
         if (command == null || command.version() == null) { throw new DomainExceptions.ValidationException("version 不能为空"); }
-        long id = EmrIds.parse(generationId, "生成任务编号");
+        long id = ClinicalIds.parseId(generationId, "生成任务编号");
+        // 事务外预查授权（问诊类含远程校验）；事务内只复核任务归属字段未变，不在事务内调远程 Port。
+        EmrAiGenerationEntity preview = requireGeneration(id);
+        authorize(actor, preview);
         return idempotencyGuard.execute(actor.userId(), "G-03:" + id, idempotencyKey, writes.json(command), () ->
                 writes.write(() -> {
                     writes.refresh();
                     EmrAiGenerationEntity row = lockGeneration(id);
-                    authorize(actor, row);
+                    if (!Objects.equals(row.getEncounterId(), preview.getEncounterId())
+                            || !Objects.equals(row.getConsultationId(), preview.getConsultationId())
+                            || !Objects.equals(row.getRegistrationId(), preview.getRegistrationId())
+                            || !Objects.equals(row.getRequestedBy(), preview.getRequestedBy())) {
+                        throw new DomainExceptions.StateConflictException("生成任务归属已变化，请刷新后重试");
+                    }
                     if (!Objects.equals(row.getVersion(), command.version().intValue())) { throw DomainExceptions.ConcurrencyConflictException.versionConflict(PersistenceFailures.VERSION_CONFLICT_MESSAGE); }
                     if (!CANCELABLE.contains(row.getStatus())) { throw new DomainExceptions.StateConflictException("生成任务已结束，不能取消"); }
                     row.setStatus("CANCELLED");
                     row.setFinishedAt(writes.now());
                     row.setErrorMessage(AiGenerationSectionBuilder.clip(command.comment(), 500));
-                    row.setUpdatedBy(EmrIds.actorId(actor));
+                    row.setUpdatedBy(ClinicalIds.actorId(actor));
                     PersistenceFailures.update(() -> generationMapper.updateById(row), "生成任务冲突");
+                    queue.clearOwner(row.getId());
                     return AiGenerationSectionBuilder.toTask(row);
                 }));
     }
+    /** AI 生成队列重启恢复扫描，见 {@link AiGenerationQueueSupport#recoverStale}。 */
+    public int recoverStaleGenerations(java.time.Duration queuedTimeout, java.time.Duration runningTimeout, int limit) {
+        return queue.recoverStale(queuedTimeout, runningTimeout, limit, this::dispatch);
+    }
+
     private void dispatch(Job job) {
-        // 测试或外层事务中异步线程无法看到未提交的生成任务，同步执行确保同一事务可见；生产无外层事务时保持异步。
-        if (TransactionSynchronizationManager.isActualTransactionActive()) { run(job); } else {
+        // 事务内 Feign 清零：生成执行含远程收集与模型调用，绝不在调用方事务内同步 run；
+        // 外层事务活跃时等提交后（afterCommit）再异步派发，任务行已落库可见；无事务直接异步。
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            executor.execute(() -> run(job));
+                        }
+                    });
+        } else {
             executor.execute(() -> run(job));
         }
     }
     private void run(Job job) {
         long started = System.nanoTime();
+        // 所有权 claim：恢复重建的 Job 已带令牌；正常派发的 Job 在此 CAS 认领，
+        // 认领失败说明已有其他实例持有（或任务已终态），放弃执行防双跑。
+        Job owned = job;
+        if (owned.ownerToken() == null) {
+            String token = queue.claimForDispatch(owned.generationId());
+            if (token == null) { return; }
+            owned = owned.withOwnerToken(token);
+        }
         try {
-            if (!markRunning(job.generationId())) { return; }
-            DraftContext context = job.consultationId() == null ? collect(job) : consultationGenerationService.collectConsultation(job);
-            if (job.consultationId() == null) { writes.write(() -> save(job, context, started)); } else {
-                writes.write(() -> consultationGenerationService.saveConsultation(job, context, started));
+            if (!markRunning(owned)) { return; }
+            DraftContext context = owned.consultationId() == null ? collect(owned) : consultationGenerationService.collectConsultation(owned);
+            Job executing = owned;
+            if (executing.consultationId() == null) { writes.write(() -> save(executing, context, started)); } else {
+                writes.write(() -> consultationGenerationService.saveConsultation(executing, context, started));
             }
         } catch (RuntimeException ex) {
-            markFailed(job.generationId(), ex);
+            queue.markFailed(owned.generationId(), owned.ownerToken(), ex);
         }
     }
-    private boolean markRunning(long generationId) {
+    private boolean markRunning(Job job) {
         return Boolean.TRUE.equals(writes.write(() -> {
             writes.refresh();
-            EmrAiGenerationEntity row = lockGeneration(generationId);
+            EmrAiGenerationEntity row = lockGeneration(job.generationId());
             if ("CANCELLED".equals(row.getStatus())) { return Boolean.FALSE; }
             if (!"QUEUED".equals(row.getStatus()) && !"RUNNING".equals(row.getStatus())) { return Boolean.FALSE; }
+            // 令牌不匹配说明已被其他实例接管，本执行放弃（租约过期但令牌仍为自己时续租继续）。
+            if (!AiGenerationQueueSupport.owns(row, job.ownerToken())) { return Boolean.FALSE; }
             row.setStatus("RUNNING");
             row.setProgressStage("MODEL");
             row.setProgressPercent(40);
             row.setStartedAt(writes.now());
+            row.setLeaseExpiresAt(writes.now().plus(AiGenerationQueueSupport.OWNER_LEASE));
             row.setUpdatedBy(AiGenerationSectionBuilder.userId(row));
             PersistenceFailures.update(() -> generationMapper.updateById(row), "生成任务冲突");
             return Boolean.TRUE;
@@ -215,23 +254,23 @@ public class AiGenerationService {
     }
     private DraftContext collect(Job job) {
         InpatientEncounterEntity encounter = requireEncounter(job.encounterId());
-        String patientId = EmrIds.text(encounter.getPatientId());
-        PatientAccessContext access = new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null);
+        String patientId = ClinicalIds.text(encounter.getPatientId());
+        PatientAccessContext access = new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
         PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
         PatientPort.AllergyProfile allergies = patientPort.getAllergies(patientId, access);
         List<String> secrets = new ArrayList<>();
         if (patient.patientName() != null) { secrets.add(patient.patientName()); }
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), EmrIds.text(encounter.getAdmittingDepartmentId()));
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), ClinicalIds.text(encounter.getAdmittingDepartmentId()));
         if (doctor.doctorName() != null) { secrets.add(doctor.doctorName()); }
         if (doctor.employeeNo() != null) { secrets.add(doctor.employeeNo()); }
         String instruction = EmrRedactor.redact(job.instruction(), secrets);
         String diagnosis = EmrRedactor.redact(encounter.getAdmissionDiagnosisName(), secrets);
         Retrieval retrieval = ragKnowledgeService.retrieve(instruction, encounter.getPatientId(), encounter.getId());
         List<HistoryHit> history = AiGenerationSectionBuilder.redactHistory(retrieval.history(), secrets);
-        List<DiagnosticPort.LabResult> labs = diagnosticPort.getLabResults(EmrIds.text(encounter.getId()));
-        List<DiagnosticPort.ExamReport> exams = diagnosticPort.getExamReports(EmrIds.text(encounter.getId()));
+        List<DiagnosticPort.LabResult> labs = diagnosticPort.getLabResults(ClinicalIds.text(encounter.getId()));
+        List<DiagnosticPort.ExamReport> exams = diagnosticPort.getExamReports(ClinicalIds.text(encounter.getId()));
         ObjectNode input = writes.objectMapper.createObjectNode();
-        input.put("encounterId", EmrIds.text(encounter.getId()));
+        input.put("encounterId", ClinicalIds.text(encounter.getId()));
         input.put("recordType", job.recordType());
         input.put("diagnosis", diagnosis);
         input.put("instruction", instruction);
@@ -344,6 +383,8 @@ public class AiGenerationService {
         writes.refresh();
         EmrAiGenerationEntity generation = lockGeneration(job.generationId());
         if ("CANCELLED".equals(generation.getStatus())) { return Boolean.TRUE; }
+        // 写回校验所有权令牌：已被接管的旧执行不落草稿、不覆盖新所有者结果。
+        if (!AiGenerationQueueSupport.owns(generation, job.ownerToken())) { return Boolean.FALSE; }
         InpatientEncounterEntity encounter = requireEncounter(job.encounterId());
         assertOpen(encounter);
         EmrTemplateEntity template = templateMapper.selectById(job.templateId());
@@ -380,7 +421,7 @@ public class AiGenerationService {
         AiWrites.insert(() -> versionMapper.insert(version), "病历版本已存在");
         record.setCurrentVersionId(version.getId());
         record.setUpdatedBy(userId);
-        PersistenceFailures.update(() -> recordMapper.updateById(record), "病历状态冲突");
+        PersistenceFailures.update(() -> emrRecordRepository.updateById(record), "病历状态冲突");
         insertEvidence(version.getId(), context, userId);
         AiContextSnapshotEntity snapshot = new AiContextSnapshotEntity();
         snapshot.setGenerationId(generation.getId());
@@ -407,6 +448,7 @@ public class AiGenerationService {
         generation.setFinishedAt(writes.now());
         generation.setUpdatedBy(userId);
         PersistenceFailures.update(() -> generationMapper.updateById(generation), "生成任务冲突");
+        queue.clearOwner(generation.getId());
         return Boolean.TRUE;
     }
     private void insertEvidence(long versionId, DraftContext context, long userId) {
@@ -431,7 +473,7 @@ public class AiGenerationService {
         return row;
     }
     private EmrRecordEntity newRecord(Job job, InpatientEncounterEntity encounter, EmrTemplateEntity template, long userId) {
-        Long existing = recordMapper.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
+        Long existing = emrRecordRepository.selectCount(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getEncounterId, encounter.getId())
                 .eq(EmrRecordEntity::getRecordType, job.recordType())
                 .eq(EmrRecordEntity::getRecordDate, job.recordDate()));
@@ -456,13 +498,13 @@ public class AiGenerationService {
         record.setQcStatus("ON_TIME");
         record.setCreatedBy(userId);
         record.setUpdatedBy(userId);
-        AiWrites.insert(() -> recordMapper.insert(record), "病历已存在");
+        AiWrites.insert(() -> emrRecordRepository.insert(record), "病历已存在");
         return record;
     }
     private List<String> generationSecrets(InpatientEncounterEntity encounter, StaffPort.DoctorBrief doctor) {
         List<String> secrets = new ArrayList<>();
-        PatientAccessContext access = new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null);
-        PatientPort.PatientBasic patient = patientPort.getPatientBasic(EmrIds.text(encounter.getPatientId()), access);
+        PatientAccessContext access = new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
+        PatientPort.PatientBasic patient = patientPort.getPatientBasic(ClinicalIds.text(encounter.getPatientId()), access);
         if (patient != null && patient.patientName() != null) { secrets.add(patient.patientName()); }
         if (doctor.doctorName() != null) { secrets.add(doctor.doctorName()); }
         if (doctor.employeeNo() != null) { secrets.add(doctor.employeeNo()); }
@@ -476,55 +518,16 @@ public class AiGenerationService {
         }
         consultationAccess.assertGenerationVisible(actor, row.getRegistrationId(), row.getRequestedBy());
     }
-    private GenerationTask insertQueued( ActorSnapshot actor, InpatientEncounterEntity encounter, EmrTemplateEntity template, String recordType, LocalDate recordDate, String instruction, String idempotencyKey ) {
-        EmrAiGenerationEntity row = new EmrAiGenerationEntity();
-        row.setVersion(0);
-        row.setGenerationNo("G" + IdWorker.getIdStr());
-        row.setEncounterId(encounter.getId());
-        row.setEmrCategory(ConsultationRules.INPATIENT);
-        row.setTemplateId(template.getId());
-        row.setRecordType(recordType);
-        row.setInstruction(AiGenerationSectionBuilder.clip(instruction, 4000));
-        row.setRequestedBy(actor.doctorId());
-        row.setPromptVersion("1");
-        row.setModelName(null); // 排队中模型未定，完成后以响应 modelVersion 回填，不预标模拟
-        row.setStatus("QUEUED");
-        row.setProgressStage("CONTEXT");
-        row.setProgressPercent(10);
-        row.setIdempotencyKey(idempotencyKey);
-        row.setCreatedBy(EmrIds.parse(actor.userId(), "操作者编号"));
-        row.setUpdatedBy(row.getCreatedBy());
-        AiWrites.insert(() -> generationMapper.insert(row), "生成任务已存在");
-        return AiGenerationSectionBuilder.toTask(row);
-    }
-    private void markFailed(long generationId, RuntimeException ex) {
-        try {
-            writes.write(() -> {
-                writes.refresh();
-                EmrAiGenerationEntity row = lockGeneration(generationId);
-                if ("SUCCEEDED".equals(row.getStatus()) || "CANCELLED".equals(row.getStatus())) { return Boolean.TRUE; }
-                row.setStatus("FAILED");
-                row.setErrorCode(ex instanceof InpatientException inpatient ? Integer.toString(inpatient.getErrorCode().getCode()) : "GENERATION_FAILED");
-                row.setErrorMessage(AiGenerationSectionBuilder.clip(ex.getMessage(), 500));
-                row.setFinishedAt(writes.now());
-                row.setUpdatedBy(AiGenerationSectionBuilder.userId(row));
-                PersistenceFailures.update(() -> generationMapper.updateById(row), "生成任务冲突");
-                return Boolean.TRUE;
-            });
-        } catch (RuntimeException ignored) {
-            // 失败回写不能覆盖已成功的任务，也不再向外抛。
-        }
-    }
     private void assertScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         String wardCode = null;
         if (encounter.getWardId() != null) {
-            WardEntity ward = wardMapper.selectById(encounter.getWardId());
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
         ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
     }
     private InpatientEncounterEntity requireEncounter(long id) {
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) { throw new DomainExceptions.ResourceNotFoundException("住院记录不存在"); }
         return encounter;
     }
@@ -533,15 +536,9 @@ public class AiGenerationService {
         if (row == null) { throw new DomainExceptions.ResourceNotFoundException("生成任务不存在"); }
         return row;
     }
-    private EmrAiGenerationEntity lockGeneration(long id) {
-        List<EmrAiGenerationEntity> rows = generationMapper.selectList(new LambdaQueryWrapper<EmrAiGenerationEntity>()
-                .eq(EmrAiGenerationEntity::getId, id)
-                .last("FOR UPDATE"));
-        if (rows.isEmpty()) { throw new DomainExceptions.ResourceNotFoundException("生成任务不存在"); }
-        return rows.get(0);
-    }
+    private EmrAiGenerationEntity lockGeneration(long id) { return queue.lockGeneration(id); }
     private EmrRecordEntity lockRecord(long id) {
-        List<EmrRecordEntity> rows = recordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+        List<EmrRecordEntity> rows = emrRecordRepository.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
                 .eq(EmrRecordEntity::getId, id)
                 .last("FOR UPDATE"));
         if (rows.isEmpty()) { throw new DomainExceptions.ResourceNotFoundException("病历不存在"); }

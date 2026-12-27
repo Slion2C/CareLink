@@ -3,18 +3,18 @@ package com.carelink.inpatient.unit;
 import com.carelink.inpatient.application.safety.ClinicalSafetyModels.CriticalValueAlert;
 import com.carelink.inpatient.application.safety.CriticalValueService;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.CriticalValueAlertEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CriticalValueAlertMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrTemplateMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -54,16 +54,16 @@ class CriticalValueQueueOrderingTest {
     @BeforeEach
     void setUp() {
         alertMapper = mock(CriticalValueAlertMapper.class);
-        WardMapper wardMapper = mock(WardMapper.class);
-        InpatientEncounterMapper encounterMapper = mock(InpatientEncounterMapper.class);
+        WardRepository wardRepository = mock(WardRepository.class);
+        InpatientEncounterRepository encounterRepository = mock(InpatientEncounterRepository.class);
         PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
         when(txManager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
         service = new CriticalValueService(
                 alertMapper,
-                wardMapper,
-                encounterMapper,
-                mock(BedMapper.class),
-                mock(EmrRecordMapper.class),
+                wardRepository,
+                encounterRepository,
+                mock(BedRepository.class),
+                mock(EmrRecordRepository.class),
                 mock(EmrRecordVersionMapper.class),
                 mock(EmrTemplateMapper.class),
                 mock(StaffPort.class),
@@ -77,12 +77,12 @@ class CriticalValueQueueOrderingTest {
         WardEntity ward = new WardEntity();
         ward.setId(1L);
         ward.setWardCode("W1");
-        when(wardMapper.selectById(1L)).thenReturn(ward);
+        when(wardRepository.selectById(1L)).thenReturn(ward);
 
         InpatientEncounterEntity encounter = new InpatientEncounterEntity();
         encounter.setId(1L);
         encounter.setWardId(1L);
-        when(encounterMapper.selectList(any())).thenReturn(List.of(encounter));
+        when(encounterRepository.selectList(any())).thenReturn(List.of(encounter));
 
         AuthenticatedActor actor = new AuthenticatedActor(
                 "3001", "nurse", Set.of(RoleCode.NURSE), Set.of("1"), null, "test", Set.of());

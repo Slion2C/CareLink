@@ -1,6 +1,6 @@
 package com.carelink.inpatient.application.nursing;
 
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
 import com.carelink.inpatient.application.nursing.NursingModels.NurseWorkload;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;

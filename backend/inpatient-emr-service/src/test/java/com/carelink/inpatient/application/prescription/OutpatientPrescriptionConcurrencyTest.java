@@ -1,8 +1,8 @@
 package com.carelink.inpatient.application.prescription;
 
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import com.carelink.inpatient.application.port.LiDrugPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubLiDrugPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;

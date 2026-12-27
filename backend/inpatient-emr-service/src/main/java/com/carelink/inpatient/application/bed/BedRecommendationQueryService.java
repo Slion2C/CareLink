@@ -1,6 +1,8 @@
 package com.carelink.inpatient.application.bed;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.carelink.inpatient.application.admission.AdmissionModels.TemporaryBedOptions;
 import com.carelink.inpatient.application.bed.BedModels.BedCandidate;
 import com.carelink.inpatient.application.bed.BedModels.BedRecommendation;
@@ -8,10 +10,11 @@ import com.carelink.inpatient.application.bed.BedModels.BedRecommendationRequest
 import com.carelink.inpatient.application.common.NaturalOrder;
 import com.carelink.inpatient.application.config.BedApprovalMarks;
 import com.carelink.inpatient.application.config.ConfigModels.BedView;
+import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
@@ -21,17 +24,17 @@ import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
-import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.carelink.inpatient.application.common.PageResult;
 import org.apache.ibatis.session.SqlSession;
 import org.springframework.stereotype.Service;
 
@@ -56,16 +59,17 @@ public class BedRecommendationQueryService {
     private final BedDomainSupport support;
     private final TemporaryBedService temporaryBedService;
     private final IdempotencyGuard idempotencyGuard;
-    private final BedMapper bedMapper;
+    private final BedRepository bedRepository;
     private final RoomMapper roomMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final RoomTypeMapper roomTypeMapper;
     private final CareLevelMapper careLevelMapper;
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final InpatientApplicationMapper applicationMapper;
     private final PatientPort patientPort;
     private final AiRecommendationMapper recommendationMapper;
     private final SqlSession sqlSession;
+    private final BedOccupantGenderSupport occupantGenders;
 
     public BedRecommendationQueryService(
             BedDomainSupport support,
@@ -75,16 +79,17 @@ public class BedRecommendationQueryService {
         this.support = support;
         this.temporaryBedService = temporaryBedService;
         this.idempotencyGuard = idempotencyGuard;
-        this.bedMapper = support.bedMapper;
+        this.bedRepository = support.bedRepository;
         this.roomMapper = support.roomMapper;
-        this.wardMapper = support.wardMapper;
+        this.wardRepository = support.wardRepository;
         this.roomTypeMapper = support.roomTypeMapper;
         this.careLevelMapper = support.careLevelMapper;
-        this.encounterMapper = support.encounterMapper;
+        this.encounterRepository = support.encounterRepository;
         this.applicationMapper = support.applicationMapper;
         this.patientPort = support.patientPort;
         this.recommendationMapper = support.recommendationMapper;
         this.sqlSession = support.sqlSession;
+        this.occupantGenders = new BedOccupantGenderSupport(bedRepository, encounterRepository, patientPort);
     }
 
     public PageResult<BedView> availability(
@@ -96,7 +101,7 @@ public class BedRecommendationQueryService {
             int page,
             int size
     ) {
-        ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireStaff();
         if (page < 1 || size < 1 || size > 100) {
             throw new DomainExceptions.ValidationException("分页参数必须满足 page>=1 且 1<=size<=100");
         }
@@ -104,15 +109,75 @@ public class BedRecommendationQueryService {
         Long ward = BedDomainSupport.optionalId(wardId, "病区编号");
         Long roomType = BedDomainSupport.optionalId(roomTypeId, "房型编号");
         requireActiveCareLevel(BedDomainSupport.optionalId(careLevelId, "护理级别编号"));
-        List<BedView> matched = new ArrayList<>();
-        for (BedEntity bed : availableBeds(department, ward, roomType, Boolean.TRUE.equals(isolationRequired))) {
-            matched.add(toBed(bed));
+        // DB 分页：病区维度（小表）先按科室/病区/数据范围/隔离支持收敛，
+        // 病房按房型/隔离等级收敛，床位 selectPage 按床号自然序排序键分页，
+        // 不再全量载入空床内存过滤排序截页。
+        boolean isolation = Boolean.TRUE.equals(isolationRequired);
+        List<WardEntity> wards = wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
+                .eq(WardEntity::getStatus, "ACTIVE")
+                .eq(department != null, WardEntity::getDepartmentId, department)
+                .eq(ward != null, WardEntity::getId, ward));
+        // 数据范围：只返回本人病区/本科室病区的空床（ADMIN/QC 不限）。
+        List<Long> allowedWardIds = wards.stream()
+                .filter(candidate -> ClinicalAccess.canReadWard(
+                        actor, candidate.getDepartmentId(), candidate.getId(), candidate.getWardCode()))
+                .filter(candidate -> !isolation
+                        || (candidate.getIsolationSupported() != null
+                        && candidate.getIsolationSupported() != 0))
+                .map(WardEntity::getId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (allowedWardIds.isEmpty()) {
+            return PageResult.of(List.of(), page, size, 0);
         }
-        matched.sort(Comparator.comparing(BedView::bedCode, NaturalOrder.comparator())
-                .thenComparing(BedView::bedId, Comparator.nullsLast(String::compareTo)));
-        int from = (page - 1) * size;
-        List<BedView> pageItems = from >= matched.size() ? List.of() : matched.subList(from, Math.min(from + size, matched.size()));
-        return PageResult.of(pageItems, page, size, matched.size());
+        QueryWrapper<RoomEntity> roomQuery = new QueryWrapper<RoomEntity>()
+                .in("ward_id", allowedWardIds)
+                .eq("status", "ACTIVE")
+                .eq(roomType != null, "room_type_id", roomType);
+        if (isolation) {
+            roomQuery.isNotNull("isolation_level").ne("isolation_level", "NONE");
+        }
+        List<RoomEntity> rooms = roomMapper.selectList(roomQuery);
+        if (rooms.isEmpty()) {
+            return PageResult.of(List.of(), page, size, 0);
+        }
+        Map<Long, RoomEntity> roomById = new HashMap<>();
+        rooms.forEach(room -> roomById.put(room.getId(), room));
+        String allowedWardIdList = allowedWardIds.stream()
+                .map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+        Page<BedEntity> result = bedRepository.selectPage(new Page<>(page, size),
+                new QueryWrapper<BedEntity>()
+                        .in("room_id", roomById.keySet())
+                        .eq("status", "AVAILABLE")
+                        .isNull("archived_at")
+                        .and(wrapper -> wrapper.isNull("is_locked")
+                                .or().eq("is_locked", 0))
+                        .and(wrapper -> wrapper.isNull("ward_id")
+                                .or().apply("ward_id IN (" + allowedWardIdList + ")"))
+                        .orderByAsc("(CASE WHEN bed_no_sort_key IS NULL THEN 1 ELSE 0 END),"
+                                + " bed_no_sort_key, bed_no, id"));
+        List<Long> roomTypeIds = result.getRecords().stream()
+                .map(bed -> roomById.get(bed.getRoomId()))
+                .filter(Objects::nonNull)
+                .map(RoomEntity::getRoomTypeId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, RoomTypeEntity> roomTypes = new HashMap<>();
+        if (!roomTypeIds.isEmpty()) {
+            roomTypeMapper.selectBatchIds(roomTypeIds).forEach(type -> {
+                if (type.getId() != null) {
+                    roomTypes.put(type.getId(), type);
+                }
+            });
+        }
+        List<BedView> pageItems = new ArrayList<>();
+        for (BedEntity bed : result.getRecords()) {
+            RoomEntity room = roomById.get(bed.getRoomId());
+            pageItems.add(toBed(bed, room,
+                    room == null ? null : roomTypes.get(room.getRoomTypeId())));
+        }
+        return PageResult.of(pageItems, page, size, result.getTotal());
     }
 
     public BedRecommendation recommend(String encounterId, String idempotencyKey, BedRecommendationRequest command) {
@@ -187,7 +252,7 @@ public class BedRecommendationQueryService {
         if (departmentId == null) {
             return new TemporaryBedOptions(false, false);
         }
-        List<WardEntity> wards = wardMapper.selectList(new LambdaQueryWrapper<WardEntity>()
+        List<WardEntity> wards = wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getStatus, "ACTIVE")
                 .eq(WardEntity::getDepartmentId, departmentId));
         if (wards.isEmpty()) {
@@ -232,13 +297,26 @@ public class BedRecommendationQueryService {
         limit(command.expectedAdmissionTime(), 40, "预计入院时间");
     }
 
-    private List<BedEntity> availableBeds(Long departmentId, Long wardId, Long roomTypeId, boolean isolationRequired) {
-        List<WardEntity> wards = wardMapper.selectList(new LambdaQueryWrapper<WardEntity>()
+    /** 可用床位及批量预加载的病房/病区/房型，避免评分与列表逐床查房、查病区、查房型的 N+1。 */
+    private record BedContext(
+            List<BedEntity> beds,
+            Map<Long, RoomEntity> rooms,
+            Map<Long, WardEntity> wards,
+            Map<Long, RoomTypeEntity> roomTypes
+    ) {
+        private static BedContext empty() {
+            return new BedContext(List.of(), Map.of(), Map.of(), Map.of());
+        }
+    }
+
+    private BedContext availableBedContext(
+            Long departmentId, Long wardId, Long roomTypeId, boolean isolationRequired) {
+        List<WardEntity> wards = wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getStatus, "ACTIVE")
                 .eq(departmentId != null, WardEntity::getDepartmentId, departmentId)
                 .eq(wardId != null, WardEntity::getId, wardId));
         if (wards.isEmpty()) {
-            return List.of();
+            return BedContext.empty();
         }
         Map<Long, WardEntity> wardById = new HashMap<>();
         for (WardEntity ward : wards) {
@@ -259,9 +337,9 @@ public class BedRecommendationQueryService {
             roomById.put(room.getId(), room);
         }
         if (roomById.isEmpty()) {
-            return List.of();
+            return BedContext.empty();
         }
-        List<BedEntity> beds = bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
+        List<BedEntity> beds = bedRepository.selectList(new LambdaQueryWrapper<BedEntity>()
                 .in(BedEntity::getRoomId, roomById.keySet())
                 .eq(BedEntity::getStatus, "AVAILABLE")
                 .isNull(BedEntity::getArchivedAt));
@@ -271,7 +349,20 @@ public class BedRecommendationQueryService {
                 open.add(bed);
             }
         }
-        return open;
+        List<Long> roomTypeIds = roomById.values().stream()
+                .map(RoomEntity::getRoomTypeId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, RoomTypeEntity> roomTypes = new HashMap<>();
+        if (!roomTypeIds.isEmpty()) {
+            for (RoomTypeEntity type : roomTypeMapper.selectBatchIds(roomTypeIds)) {
+                if (type.getId() != null) {
+                    roomTypes.put(type.getId(), type);
+                }
+            }
+        }
+        return new BedContext(open, roomById, wardById, roomTypes);
     }
 
     private record ScoreContext(
@@ -290,10 +381,11 @@ public class BedRecommendationQueryService {
             Long preferredType
     ) {
         Map<Long, String> occupantGender = occupantGenderByRoom(context.excludeEncounterId());
+        BedContext beds = availableBedContext(context.departmentId(), null, null, false);
         List<DraftBed> drafts = new ArrayList<>();
-        for (BedEntity bed : availableBeds(context.departmentId(), null, null, false)) {
-            RoomEntity room = roomMapper.selectById(bed.getRoomId());
-            WardEntity ward = room == null ? null : wardMapper.selectById(room.getWardId());
+        for (BedEntity bed : beds.beds()) {
+            RoomEntity room = beds.rooms().get(bed.getRoomId());
+            WardEntity ward = room == null ? null : beds.wards().get(room.getWardId());
             if (room == null || ward == null || !"ACTIVE".equals(room.getStatus()) || !"ACTIVE".equals(ward.getStatus())) {
                 continue;
             }
@@ -306,8 +398,9 @@ public class BedRecommendationQueryService {
             if (isolationRequired && !isolationRoom(ward, room, isolationType)) {
                 continue;
             }
-            RoomTypeEntity type = room.getRoomTypeId() == null ? null : roomTypeMapper.selectById(room.getRoomTypeId());
-            drafts.add(scoreOne(context, bed, room, type, preferredType, preferCost));
+            RoomTypeEntity type = room.getRoomTypeId() == null
+                    ? null : beds.roomTypes().get(room.getRoomTypeId());
+            drafts.add(scoreOne(context, bed, room, type, ward.getWardName(), preferredType, preferCost));
         }
         drafts.sort(Comparator.comparingInt(DraftBed::score).reversed()
                 .thenComparing(draft -> draft.bed.getBedNo(), Comparator.nullsLast(String::compareTo)));
@@ -324,10 +417,11 @@ public class BedRecommendationQueryService {
             BedEntity bed,
             RoomEntity room,
             RoomTypeEntity type,
+            String wardName,
             Long preferredType,
             boolean preferCost
     ) {
-        DraftBed draft = new DraftBed(bed, room, type);
+        DraftBed draft = new DraftBed(bed, room, type, wardName);
         draft.hard.add("BED_AVAILABLE");
         draft.hard.add("SAME_DEPARTMENT");
         draft.hard.add(room.getGenderRestriction() == null ? "GENDER_MIXED" : "GENDER_" + room.getGenderRestriction());
@@ -442,7 +536,7 @@ public class BedRecommendationQueryService {
         );
     }
 
-    private String applicationGender(InpatientApplicationEntity application) {
+    String applicationGender(InpatientApplicationEntity application) {
         PatientPort.PatientBasic patient = patientPort.getPatientBasic(
                 BedDomainSupport.text(application.getPatientId()),
                 new PatientAccessContext(
@@ -484,9 +578,7 @@ public class BedRecommendationQueryService {
         }
     }
 
-    private BedView toBed(BedEntity bed) {
-        RoomEntity room = bed.getRoomId() == null ? null : roomMapper.selectById(bed.getRoomId());
-        RoomTypeEntity type = room == null || room.getRoomTypeId() == null ? null : roomTypeMapper.selectById(room.getRoomTypeId());
+    private BedView toBed(BedEntity bed, RoomEntity room, RoomTypeEntity type) {
         return new BedView(
                 BedDomainSupport.text(bed.getId()),
                 BedDomainSupport.text(bed.getWardId()),
@@ -545,30 +637,20 @@ public class BedRecommendationQueryService {
     ) {
     }
 
-    private String wardNameOf(Long wardId) {
-        if (wardId == null) {
-            return null;
-        }
-        try {
-            WardEntity ward = wardMapper.selectById(wardId);
-            return ward == null ? null : ward.getWardName();
-        } catch (RuntimeException ignored) {
-            return null;
-        }
-    }
-
     private final class DraftBed {
         private final BedEntity bed;
         private final RoomEntity room;
         private final RoomTypeEntity type;
+        private final String wardName;
         private int score;
         private final List<String> reasons = new ArrayList<>();
         private final List<String> hard = new ArrayList<>();
 
-        private DraftBed(BedEntity bed, RoomEntity room, RoomTypeEntity type) {
+        private DraftBed(BedEntity bed, RoomEntity room, RoomTypeEntity type, String wardName) {
             this.bed = bed;
             this.room = room;
             this.type = type;
+            this.wardName = wardName;
         }
 
         private int score() {
@@ -591,67 +673,22 @@ public class BedRecommendationQueryService {
                     BedModels.TemporaryBedFee.resolveDailyFee(
                             BedDomainSupport.flag(bed.getAddedBed()), bed.getRemark(),
                             type == null ? null : type.getDailyFee()),
-                    wardNameOf(bed.getWardId())
+                    wardName
             );
         }
     }
 
     Map<Long, String> occupantGenderByRoom(Long currentEncounterId) {
-        List<BedEntity> occupied = bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
-                .isNotNull(BedEntity::getCurrentEncounterId)
-                .ne(currentEncounterId != null, BedEntity::getCurrentEncounterId, currentEncounterId));
-        Map<Long, String> genders = new HashMap<>();
-        Map<Long, String> patientGender = new HashMap<>();
-        for (BedEntity bed : occupied) {
-            InpatientEncounterEntity encounter = encounterMapper.selectById(bed.getCurrentEncounterId());
-            if (encounter == null || !BedDomainSupport.OCCUPANT_STATUS.contains(encounter.getStatus()) || bed.getRoomId() == null) {
-                continue;
-            }
-            String gender = patientGender.computeIfAbsent(encounter.getPatientId(), id -> {
-                PatientPort.PatientBasic basic = patientPort.getPatientBasic(
-                        BedDomainSupport.text(id),
-                        new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, BedDomainSupport.text(encounter.getId()), null)
-                );
-                return basic == null ? null : basic.gender();
-            });
-            if (gender != null) {
-                genders.putIfAbsent(bed.getRoomId(), gender);
-            }
-        }
-        return genders;
+        return occupantGenders.occupantGenderByRoom(currentEncounterId);
     }
-
 
     boolean genderAllows(String patientGender, RoomEntity room, Map<Long, String> occupantGender) {
-        String restriction = room.getGenderRestriction();
-        if ("M".equals(patientGender) && "FEMALE".equals(restriction)) {
-            return false;
-        }
-        if ("F".equals(patientGender) && "MALE".equals(restriction)) {
-            return false;
-        }
-        if (restriction != null && !"MIXED".equals(restriction)) {
-            String occupant = occupantGender.get(room.getId());
-            if (occupant != null && patientGender != null && !patientGender.equals(occupant)
-                    && ("M".equals(patientGender) || "F".equals(patientGender))
-                    && ("M".equals(occupant) || "F".equals(occupant))) {
-                return false;
-            }
-        }
-        return true;
+        return BedOccupantGenderSupport.genderAllows(patientGender, room, occupantGender);
     }
-
 
     boolean isolationRoom(WardEntity ward, RoomEntity room, String isolationType) {
-        if (ward == null || ward.getIsolationSupported() == null || ward.getIsolationSupported() == 0) {
-            return false;
-        }
-        if (room.getIsolationLevel() == null || "NONE".equals(room.getIsolationLevel())) {
-            return false;
-        }
-        return isolationType == null || isolationType.isBlank() || isolationType.equals(room.getIsolationLevel());
+        return BedOccupantGenderSupport.isolationRoom(ward, room, isolationType);
     }
-
 
     String patientGender(InpatientEncounterEntity encounter) {
         PatientPort.PatientBasic patient = patientPort.getPatientBasic(

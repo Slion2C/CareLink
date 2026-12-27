@@ -1,15 +1,15 @@
 package com.carelink.inpatient.application.nursing;
 
 import com.carelink.inpatient.application.nursing.NursingModels.TaskCompleteRequest;
-import com.carelink.inpatient.domain.service.InpatientNursePolicy;
+import com.carelink.inpatient.application.nursing.InpatientNursePolicy;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.NurseZoneMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPlanMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -67,7 +67,7 @@ class NursingCommandRulesTest {
     @Autowired private OrderExecutionPlanMapper planMapper;
     @Autowired private InpatientOrderMapper orderMapper;
     @Autowired private InpatientChargeItemMapper chargeMapper;
-    @Autowired private WardMapper wardMapper;
+    @Autowired private WardRepository wardRepository;
     @Autowired private NurseZoneMapper zoneMapper;
     @Autowired private NursingWorkloadService workload;
     @Autowired private StaffPort staffPort;
@@ -241,7 +241,7 @@ class NursingCommandRulesTest {
     }
 
     @Test
-    @DisplayName("并发查询同一天工作量不会插入重复行")
+    @DisplayName("并发查询同一天工作量只读预览不写库且计数一致")
     void concurrentWorkloadReadsDoNotDuplicateRows() throws Exception {
         Prepared prepared = prepare("RACE", false, false);
         jdbcTemplate.update("DELETE FROM nurse_workload_daily WHERE ward_id = ?", prepared.wardKey);
@@ -254,15 +254,22 @@ class NursingCommandRulesTest {
             Future<MvcResult> right = pool.submit(() -> raceWorkload(nurse, prepared.wardId, ready, start));
             ready.await();
             start.countDown();
-            assertOk(left.get());
-            assertOk(right.get());
+            MvcResult leftResult = left.get();
+            MvcResult rightResult = right.get();
+            assertOk(leftResult);
+            assertOk(rightResult);
+            // GET 只读预览：响应计数正确（待办 1 / 总计 1），并发读不落库、不产生重复行。
+            for (MvcResult result : List.of(leftResult, rightResult)) {
+                var rows = objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
+                assertThat(rows.size()).isEqualTo(1);
+                assertThat(rows.get(0).path("nurseId").asText()).isEqualTo("4011");
+                assertThat(rows.get(0).path("taskPending").asInt()).isEqualTo(1);
+                assertThat(rows.get(0).path("taskTotal").asInt()).isEqualTo(1);
+            }
         } finally {
             pool.shutdownNow();
         }
-        assertThat(count("SELECT COUNT(*) FROM nurse_workload_daily WHERE ward_id = ?", prepared.wardKey)).isEqualTo(1L);
-        WorkloadRow row = workloadRow(prepared.wardKey, 4011L, "DAY");
-        assertThat(row.pending()).isEqualTo(1);
-        assertThat(row.total()).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM nurse_workload_daily WHERE ward_id = ?", prepared.wardKey)).isZero();
     }
 
     @Test
@@ -574,7 +581,7 @@ class NursingCommandRulesTest {
                 plans,
                 orderMapper,
                 chargeMapper,
-                wardMapper,
+                wardRepository,
                 zoneMapper,
                 workload,
                 staffPort,

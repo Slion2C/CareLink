@@ -70,7 +70,7 @@ class BackendArchWave1ContractTest {
             for (Path file : walk.filter(p -> p.toString().endsWith(".java")).toList()) {
                 String rel = root.relativize(file).toString().replace('\\', '/');
                 String content = Files.readString(file, StandardCharsets.UTF_8);
-                if (content.contains("new ObjectMapper(") && !rel.equals("application/common/JsonTextSupport.java")) {
+                if (content.contains("new ObjectMapper(") && !rel.equals("infrastructure/json/SharedObjectMapper.java")) {
                     violations.add(rel + " contains new ObjectMapper(");
                 }
                 if (content.contains("System.out.") || content.contains("System.err.")) {

@@ -1,6 +1,6 @@
 package com.carelink.inpatient.application.outpatient;
 
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;

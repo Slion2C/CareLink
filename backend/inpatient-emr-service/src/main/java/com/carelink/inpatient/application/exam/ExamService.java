@@ -16,9 +16,9 @@ import com.carelink.inpatient.application.exam.ExamModels.ExamSubmitRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.LiExamPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamRequestEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExamOrderMapper;
@@ -183,7 +183,7 @@ public class ExamService {
         String doctorId = support.requireCurrentDoctorId(actor);
         long regId = ClinicalIds.parsePositiveId(registrationId, "挂号单编号");
         String body = support.idempotentBody("SH-EXAM-01|" + regId, command);
-        return idempotencyGuard.execute(actor.userId(), "SH-EXAM-01", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "SH-EXAM-01:" + regId, idempotencyKey, body, () -> {
             ValidatedCreate valid = validateCreate(command);
             OutpatientPort.RegistrationSummary summary =
                     outpatientPort.getRegistrationSummary(Long.toString(regId), support.knownPatientId(regId));
@@ -205,20 +205,26 @@ public class ExamService {
                 totalAmount = totalAmount.add(item.amount());
             }
             BigDecimal finalTotal = totalAmount;
-            ExamOrderView created = transactionTemplate.execute(status -> createOrderInTx(
-                    regId,
-                    patientId,
-                    Long.parseLong(doctorId),
-                    departmentId,
-                    valid.clinicalDiagnosis(),
-                    priced,
-                    finalTotal
-            ));
             StringBuilder line = new StringBuilder("检查检验：");
             for (PricedItem item : priced) {
                 line.append(item.itemName()).append("（").append(item.requestInfo()).append("）；");
             }
-            treatmentPlanSync.appendToDraft(regId, line.toString(), Long.parseLong(actor.userId()));
+            long actorId = Long.parseLong(actor.userId());
+            ExamOrderView created = transactionTemplate.execute(status -> {
+                ExamOrderView view = createOrderInTx(
+                        regId,
+                        patientId,
+                        Long.parseLong(doctorId),
+                        departmentId,
+                        valid.clinicalDiagnosis(),
+                        priced,
+                        finalTotal
+                );
+                // 处理计划同步补偿任务与开立同事务落单，同步失败不重复开单。
+                treatmentPlanSync.enqueue("EXAM:" + view.examOrderId(), regId, line.toString(), actorId);
+                return view;
+            });
+            treatmentPlanSync.attempt("EXAM:" + created.examOrderId());
             return created;
         });
     }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CareLink 后端日志：默认 text 与既有 logging.pattern.console 完全一致；
+     CARELINK_LOG_FORMAT=json 切换为每行一条 JSON（timestamp/level/logger/
+     thread/message/traceId/MDC/堆栈），供日志采集解析。未知值回落 text。
+     仅控制台输出：Docker 用 compose json-file 轮转，裸机落盘见
+     deploy/logrotate/ 示例（二选一，避免重复轮转）。 -->
+<configuration>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="com.carelink.inpatient.infrastructure.logging.SwitchableLogEncoder">
+            <format>${CARELINK_LOG_FORMAT:-text}</format>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{traceId:-}] %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

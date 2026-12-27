@@ -19,6 +19,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * 有界 LRU 会话内存缓存 + 原子冷加载 + 持久化。
  * 单用户最多缓存 30 个活跃会话，全局最多 500 个用户；DB 仍持久保留，淘汰后再次访问经 compute 恢复。
  */
+@org.springframework.stereotype.Component
 public class AssistantSessionStore {
 
     private static final int MAX_SESSIONS_PER_USER = 30;
@@ -120,31 +121,98 @@ public class AssistantSessionStore {
                 .toList();
     }
 
+    /**
+     * 历史会话列表查 DB（assistant_session）为准：重启/多实例/缓存淘汰后仍可见，
+     * 不再单机内存语义。内存中刚创建尚未落库的会话合并展示（同 id 取更新时间较新者）；
+     * DB 查询失败（纯单测 mock）时降级内存列表，不阻断聊天。
+     */
     public List<AssistantChatService.SessionInfo> listSessions(AuthenticatedActor actor) {
+        Map<String, AssistantChatService.SessionInfo> byId = new java.util.LinkedHashMap<>();
+        Map<String, Long> updatedById = new java.util.HashMap<>();
+        for (AssistantChatService.SessionInfo info : listSessionsFromDb(actor.userId())) {
+            byId.put(info.sessionId(), info);
+            updatedById.put(info.sessionId(), epochMillis(info.updatedAt()));
+        }
         Map<String, Session> mine = sessions.get(actor.userId());
-        if (mine == null || mine.isEmpty()) {
+        if (mine != null) {
+            for (Session session : mine.values()) {
+                Long dbUpdated = updatedById.get(session.id);
+                if (dbUpdated != null && dbUpdated >= session.updatedAtMillis) {
+                    continue;
+                }
+                synchronized (session.turns) {
+                    String firstUser = session.turns.stream()
+                            .filter(turn -> "user".equals(turn.role()))
+                            .map(AssistantChatService.Turn::text)
+                            .findFirst().orElse(null);
+                    byId.put(session.id, new AssistantChatService.SessionInfo(
+                            session.id, AssistantSessionTitles.displayTitle(session.title, firstUser),
+                            session.turns.size() / 2, session.encounterId,
+                            java.time.Instant.ofEpochMilli(session.updatedAtMillis).toString()));
+                    updatedById.put(session.id, session.updatedAtMillis);
+                }
+            }
+        }
+        List<AssistantChatService.SessionInfo> result = new ArrayList<>(byId.values());
+        result.sort(Comparator
+                .comparingLong((AssistantChatService.SessionInfo info) ->
+                        updatedById.getOrDefault(info.sessionId(), 0L)).reversed()
+                .thenComparing(AssistantChatService.SessionInfo::sessionId));
+        return result;
+    }
+
+    private List<AssistantChatService.SessionInfo> listSessionsFromDb(String userId) {
+        try {
+            var rows = jdbc.queryForList(
+                    "SELECT id,title,turns_json,updated_at FROM assistant_session "
+                            + "WHERE user_id=? ORDER BY updated_at DESC, id ASC LIMIT 200", userId);
+            if (rows == null || rows.isEmpty()) {
+                return List.of();
+            }
+            List<AssistantChatService.SessionInfo> result = new ArrayList<>();
+            for (Map<String, Object> row : rows) {
+                String id = String.valueOf(row.get("id"));
+                String title = row.get("title") == null ? "新会话" : String.valueOf(row.get("title"));
+                int turnPairs = 0;
+                String firstUser = null;
+                Object turnsJson = row.get("turns_json");
+                if (turnsJson != null) {
+                    try {
+                        var node = objectMapper.readTree(String.valueOf(turnsJson));
+                        if (node.isArray()) {
+                            turnPairs = node.size() / 2;
+                            for (var item : node) {
+                                if ("user".equals(item.path("role").asText(""))) {
+                                    firstUser = item.path("text").asText(null);
+                                    break;
+                                }
+                            }
+                        }
+                    } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException ignored) {
+                        // 单行 turns 解析失败不阻断整表列表
+                    }
+                }
+                long updatedMillis = updatedAtMillisOf(row.get("updated_at"), null);
+                result.add(new AssistantChatService.SessionInfo(
+                        id, AssistantSessionTitles.displayTitle(title, firstUser),
+                        turnPairs, encounterIdFromSessionId(id),
+                        java.time.Instant.ofEpochMilli(updatedMillis).toString()));
+            }
+            return result;
+        } catch (RuntimeException ex) {
             return List.of();
         }
-        // 历史会话按更新时间降序（最近对话在前），不再是 ConcurrentHashMap 任意序；
-        // 同毫秒以 sessionId 稳定排序。
-        List<Session> ordered = new ArrayList<>(mine.values());
-        ordered.sort(Comparator.comparingLong((Session session) -> session.updatedAtMillis).reversed()
-                .thenComparing(session -> session.id));
-        List<AssistantChatService.SessionInfo> result = new ArrayList<>();
-        ordered.forEach(session -> {
-            synchronized (session.turns) {
-                // 展示标题按首条用户问题提炼主题，存量编号/原文标题不直接展示
-                String firstUser = session.turns.stream()
-                        .filter(turn -> "user".equals(turn.role()))
-                        .map(AssistantChatService.Turn::text)
-                        .findFirst().orElse(null);
-                result.add(new AssistantChatService.SessionInfo(
-                        session.id, AssistantSessionTitles.displayTitle(session.title, firstUser),
-                        session.turns.size() / 2, session.encounterId,
-                        java.time.Instant.ofEpochMilli(session.updatedAtMillis).toString()));
-            }
-        });
-        return result;
+    }
+
+    private static long epochMillis(String instantText) {
+        if (instantText == null || instantText.isBlank()) {
+            return 0L;
+        }
+        try {
+            return java.time.Instant.parse(instantText.trim()).toEpochMilli();
+        } catch (RuntimeException ex) {
+            return 0L;
+        }
     }
 
     public List<AssistantChatService.Turn> historyOf(Session session) {
@@ -270,6 +338,9 @@ public class AssistantSessionStore {
             } catch (RuntimeException ignored) {
                 // 落到最后一轮时间兜底
             }
+        }
+        if (session == null) {
+            return 0L;
         }
         synchronized (session.turns) {
             var last = session.turns.peekLast();

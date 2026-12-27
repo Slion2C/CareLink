@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CareLink 后端日志落盘+轮转示例（默认不启用）。
+     启用方式（二选一）：
+     1. 复制为 backend/inpatient-emr-service/src/main/resources/logback-spring.xml 后重新打包；
+     2. 启动时指定 -Dlogging.config=file:/opt/carelink/logback-spring.xml。
+     日志目录经 CARELINK_LOG_DIR 环境变量注入，默认 ./logs。
+     Docker 部署优先用 compose 的 json-file 轮转（见 docker-compose.yml），
+     本文件适用于裸机/systemd 部署；与 logrotate/carelink.conf 二选一即可。 -->
+<configuration>
+    <springProperty scope="context" name="LOG_DIR" source="carelink.log-dir" defaultValue="${CARELINK_LOG_DIR:-./logs}"/>
+    <property name="LOG_PATTERN" value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{traceId:-}] %logger{36} - %msg%n"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/inpatient-emr-service.log</file>
+        <encoder>
+            <pattern>${LOG_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/inpatient-emr-service.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>20MB</maxFileSize>
+            <maxHistory>14</maxHistory>
+            <totalSizeCap>500MB</totalSizeCap>
+        </rollingPolicy>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
+    </root>
+</configuration>

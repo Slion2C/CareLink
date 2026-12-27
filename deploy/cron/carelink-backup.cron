@@ -1,0 +1,11 @@
+# CareLink 住院域数据库定时备份（cron 版，与 deploy/systemd/ 二选一，不要同时启用）。
+# 安装（/etc/cron.d 格式，含用户列；路径按实际部署调整，默认 /opt/carelink）：
+#   sudo cp deploy/cron/carelink-backup.cron /etc/cron.d/carelink-backup
+#   sudo chmod 644 /etc/cron.d/carelink-backup
+# 每天 03:17 执行；备份模式/口令放 /opt/carelink/deploy/backup.env（chmod 600，勿入仓库），
+# 内容示例：BACKUP_MODE=compose（或 mysql 直连的 MYSQL_HOST/MYSQL_USER/MYSQL_PWD/MYSQL_DATABASE）。
+# 日志追加到 backups/backup.log（logrotate 示例已覆盖该文件轮转）。
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+17 3 * * * root cd /opt/carelink/deploy && set -a && [ -f backup.env ] && . ./backup.env; set +a; BACKUP_MODE="${BACKUP_MODE:-compose}" ./scripts/backup-db.sh >> backups/backup.log 2>&1

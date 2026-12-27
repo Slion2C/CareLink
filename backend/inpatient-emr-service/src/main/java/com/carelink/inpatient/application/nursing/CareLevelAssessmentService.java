@@ -6,15 +6,15 @@ import com.carelink.inpatient.application.nursing.CareLevelModels.CareLevelAsses
 import com.carelink.inpatient.application.nursing.CareLevelModels.CareLevelAssessmentView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelAssessmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelAssessmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -56,10 +56,10 @@ public class CareLevelAssessmentService {
     public static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     private static final Set<String> ASSESSABLE_STATUSES = Set.of("IN_HOSPITAL", "PENDING_DISCHARGE");
 
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final CareLevelMapper careLevelMapper;
     private final CareLevelAssessmentMapper assessmentMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final StaffPort staffPort;
     private final IdempotencyGuard idempotencyGuard;
     private final ObjectMapper objectMapper;
@@ -68,10 +68,10 @@ public class CareLevelAssessmentService {
     private final TransactionTemplate transactionTemplate;
 
     public CareLevelAssessmentService(
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             CareLevelMapper careLevelMapper,
             CareLevelAssessmentMapper assessmentMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             StaffPort staffPort,
             IdempotencyGuard idempotencyGuard,
             ObjectMapper objectMapper,
@@ -79,10 +79,10 @@ public class CareLevelAssessmentService {
             Clock clock,
             PlatformTransactionManager transactionManager
     ) {
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.careLevelMapper = careLevelMapper;
         this.assessmentMapper = assessmentMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.staffPort = staffPort;
         this.idempotencyGuard = idempotencyGuard;
         this.objectMapper = objectMapper;
@@ -108,8 +108,12 @@ public class CareLevelAssessmentService {
             throw new DomainExceptions.ValidationException("生效日期不能为空");
         }
         return idempotencyGuard.execute(actor.userId(), "CARE-LEVEL-ASSESS:" + id, idempotencyKey,
-                canonical(command), () -> write(() -> createLocked(
-                        actor, id, careLevelId, stage, basis, command.effectiveDate())));
+                canonical(command), () -> {
+                    // 评估人姓名远程解析在事务外，事务只落库返回行（事务内 Feign 清零）。
+                    CareLevelAssessmentEntity row = write(() -> createLocked(
+                            actor, id, careLevelId, stage, basis, command.effectiveDate()));
+                    return toView(row, new HashMap<>(), new HashMap<>());
+                });
     }
 
     public CareLevelAssessmentSummary summary(String encounterId) {
@@ -118,35 +122,49 @@ public class CareLevelAssessmentService {
                 RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF);
         long id = requiredId(encounterId, "住院记录编号");
         // 查询即到期生效点：待生效评估到期后在此把 encounter 级别同步到已生效最新评估，
-        // 未来评估仍只标注待生效。同步写与读取同事务，避免展示当前与 encounter 不一致。
-        return transactionTemplate.execute(status -> summaryLocked(actor, id));
+        // 未来评估仍只标注待生效。同步写在短事务内，评估人姓名远程解析移到事务外组装。
+        SummaryData data = transactionTemplate.execute(status -> summaryLocked(actor, id));
+        Map<Long, String> levelNames = new HashMap<>();
+        Map<Long, String> assessorNames = new HashMap<>();
+        List<CareLevelAssessmentView> views = data.history().stream()
+                .map(row -> toView(row, levelNames, assessorNames))
+                .toList();
+        return new CareLevelAssessmentSummary(
+                data.current() == null ? null : toView(data.current(), levelNames, assessorNames),
+                data.suggestedStage(),
+                data.suggestedCareLevelId(),
+                views,
+                data.pending() == null ? null : toView(data.pending(), levelNames, assessorNames)
+        );
     }
 
-    private CareLevelAssessmentSummary summaryLocked(AuthenticatedActor actor, long id) {
+    private record SummaryData(
+            List<CareLevelAssessmentEntity> history,
+            CareLevelAssessmentEntity current,
+            CareLevelAssessmentEntity pending,
+            String suggestedStage,
+            String suggestedCareLevelId
+    ) {
+    }
+
+    private SummaryData summaryLocked(AuthenticatedActor actor, long id) {
         sqlSession.clearCache();
         InpatientEncounterEntity encounter = requireEncounter(id);
         assertWardScope(actor, encounter);
         List<CareLevelAssessmentEntity> history = historyOf(id);
         LocalDate today = businessToday();
         syncEncounterCareLevel(encounter, history, today, actorIdOrNull(actor));
-        Map<Long, String> levelNames = new HashMap<>();
-        Map<Long, String> assessorNames = new HashMap<>();
-        List<CareLevelAssessmentView> views = history.stream()
-                .map(row -> toView(row, levelNames, assessorNames))
-                .toList();
-        CareLevelAssessmentEntity current = latestEffectiveOnOrBefore(history, today);
-        CareLevelAssessmentEntity pending = nextPending(history, today);
         String suggestedStage = suggestedStage(encounter, clock);
-        return new CareLevelAssessmentSummary(
-                current == null ? null : toView(current, levelNames, assessorNames),
+        return new SummaryData(
+                history,
+                latestEffectiveOnOrBefore(history, today),
+                nextPending(history, today),
                 suggestedStage,
-                suggestedCareLevelId(encounter, suggestedStage),
-                views,
-                pending == null ? null : toView(pending, levelNames, assessorNames)
+                suggestedCareLevelId(encounter, suggestedStage)
         );
     }
 
-    private CareLevelAssessmentView createLocked(
+    private CareLevelAssessmentEntity createLocked(
             AuthenticatedActor actor,
             long encounterId,
             long careLevelId,
@@ -183,7 +201,7 @@ public class CareLevelAssessmentService {
         // 标注待生效、不提前变更当前级别（到期后评估查询/计费时同步）；
         // 补录较早生效日的评估不回退当前级别（历史分段计费仍按各自生效日取）。
         syncEncounterCareLevel(encounter, historyOf(encounterId), businessToday(), actorId);
-        return toView(row, new HashMap<>(), new HashMap<>());
+        return row;
     }
 
     /**
@@ -204,7 +222,7 @@ public class CareLevelAssessmentService {
         }
         encounter.setCareLevelId(current.getCareLevelId());
         encounter.setUpdatedBy(actorId);
-        if (encounterMapper.updateById(encounter) != 1) {
+        if (encounterRepository.updateById(encounter) != 1) {
             throw DomainExceptions.ConcurrencyConflictException.versionConflict("住院记录版本已变化");
         }
     }
@@ -375,7 +393,7 @@ public class CareLevelAssessmentService {
     }
 
     private void assertWardScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
-        WardEntity ward = encounter.getWardId() == null ? null : wardMapper.selectById(encounter.getWardId());
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
         String wardId = text(encounter.getWardId());
         String wardCode = ward == null ? null : ward.getWardCode();
         if ((wardId != null && actor.canAccessWard(wardId))
@@ -386,7 +404,7 @@ public class CareLevelAssessmentService {
     }
 
     private InpatientEncounterEntity requireEncounter(long id) {
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }
@@ -394,7 +412,7 @@ public class CareLevelAssessmentService {
     }
 
     private InpatientEncounterEntity lockEncounter(long id) {
-        InpatientEncounterEntity encounter = encounterMapper.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
+        InpatientEncounterEntity encounter = encounterRepository.selectOne(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getId, id)
                 .last("FOR UPDATE"));
         if (encounter == null) {

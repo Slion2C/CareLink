@@ -4,16 +4,16 @@ import com.carelink.inpatient.application.admission.AdmissionModels.AcceptApplic
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -67,11 +67,11 @@ class AdmissionPlacementTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private InpatientApplicationMapper applicationMapper;
-    @Autowired private InpatientEncounterMapper encounterMapper;
+    @Autowired private InpatientEncounterRepository encounterRepository;
     @Autowired private CareLevelMapper careLevelMapper;
     @Autowired private RoomTypeMapper roomTypeMapper;
-    @Autowired private WardMapper wardMapper;
-    @Autowired private BedMapper bedMapper;
+    @Autowired private WardRepository wardRepository;
+    @Autowired private BedRepository bedRepository;
     @Autowired private StaffPort staffPort;
     @Autowired private PatientPort patientPort;
     @Autowired private OutpatientPort outpatientPort;
@@ -253,11 +253,11 @@ class AdmissionPlacementTest {
         AtomicInteger reads = new AtomicInteger();
         TransactionTemplate requiresNew = new TransactionTemplate(transactionManager);
         requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        BedMapper racing = (BedMapper) Proxy.newProxyInstance(
-                BedMapper.class.getClassLoader(),
-                new Class<?>[]{BedMapper.class},
+        BedRepository racing = (BedRepository) Proxy.newProxyInstance(
+                BedRepository.class.getClassLoader(),
+                new Class<?>[]{BedRepository.class},
                 (proxy, method, args) -> {
-                    Object result = invoke(bedMapper, method, args);
+                    Object result = invoke(bedRepository, method, args);
                     if ("selectById".equals(method.getName())
                             && result instanceof BedEntity bed
                             && Long.valueOf(AVAILABLE_BED).equals(bed.getId())
@@ -269,7 +269,7 @@ class AdmissionPlacementTest {
                 }
         );
         AdmissionApplicationService local = new AdmissionApplicationService(
-                applicationMapper, encounterMapper, careLevelMapper, roomTypeMapper, wardMapper, racing,
+                applicationMapper, encounterRepository, careLevelMapper, roomTypeMapper, wardRepository, racing,
                 staffPort, patientPort, outpatientPort, idempotencyGuard, objectMapper, sqlSession, clock,
                 transactionManager);
 

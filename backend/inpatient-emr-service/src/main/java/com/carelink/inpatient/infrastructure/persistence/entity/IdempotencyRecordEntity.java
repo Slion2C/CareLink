@@ -7,7 +7,7 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 
-/** 写操作幂等快照（Flyway V15）：24 小时内同 (actor, operation, key) 重放原结果。 */
+/** 写操作幂等占位/快照（Flyway V15/V17）：PENDING 占位执行、COMPLETED 快照 24 小时内重放。 */
 @Data
 @TableName("idempotency_record")
 public class IdempotencyRecordEntity {
@@ -22,6 +22,12 @@ public class IdempotencyRecordEntity {
     private String idempotencyKey;
 
     private String requestHash;
+
+    /** PENDING（占位执行中）/ COMPLETED（结果快照可重放）。 */
+    private String status;
+
+    /** 占位令牌：仅持有者可转完成/释放，接管过期占位时更换。 */
+    private String claimToken;
 
     private String resultType;
 

@@ -1,5 +1,9 @@
 package com.carelink.inpatient.application.config;
 
+import com.carelink.inpatient.application.common.PersistenceFailures;
+
+import com.carelink.inpatient.application.common.ConfigJson;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.carelink.inpatient.application.config.AdvancedConfigModels.NurseZoneRequest;
@@ -11,7 +15,7 @@ import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.NurseZoneEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.NurseZoneRoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
@@ -21,7 +25,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.NurseZoneMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.NurseZoneRoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.WardFloorLayoutMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -54,7 +58,7 @@ public class WardAdvancedConfigService {
     private static final Set<String> ZONE_STATUS = Set.of("ACTIVE", "INACTIVE");
     private static final Set<String> INPATIENT_NURSE_TYPES = Set.of("INPATIENT", "BOTH");
 
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final RoomMapper roomMapper;
     private final WardFloorLayoutMapper layoutMapper;
     private final NurseZoneMapper zoneMapper;
@@ -67,7 +71,7 @@ public class WardAdvancedConfigService {
     private final TransactionTemplate transactionTemplate;
 
     public WardAdvancedConfigService(
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             RoomMapper roomMapper,
             WardFloorLayoutMapper layoutMapper,
             NurseZoneMapper zoneMapper,
@@ -79,7 +83,7 @@ public class WardAdvancedConfigService {
             Clock clock,
             PlatformTransactionManager transactionManager
     ) {
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.roomMapper = roomMapper;
         this.layoutMapper = layoutMapper;
         this.zoneMapper = zoneMapper;
@@ -99,7 +103,7 @@ public class WardAdvancedConfigService {
         if (floor != null && floor.length() > 16) {
             throw new DomainExceptions.ValidationException("楼层编码不能超过 16 个字符");
         }
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         flush();
         LambdaQueryWrapper<WardFloorLayoutEntity> query = new LambdaQueryWrapper<WardFloorLayoutEntity>()
@@ -126,7 +130,7 @@ public class WardAdvancedConfigService {
             throw new DomainExceptions.ValidationException("楼层编码不能超过 16 个字符");
         }
         validateFloorLayout(command);
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         requireWardWriter(actor, ward);
         return idempotencyGuard.execute(
                 actor.userId(),
@@ -140,7 +144,7 @@ public class WardAdvancedConfigService {
     public List<NurseZoneView> listNurseZones(String wardId) {
         AuthenticatedActor actor = ActorContext.requireStaff();
         long wardKey = ConfigChecks.requiredId(wardId, "病区编号");
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         flush();
         List<NurseZoneEntity> zones = zoneMapper.selectList(new LambdaQueryWrapper<NurseZoneEntity>()
@@ -167,7 +171,7 @@ public class WardAdvancedConfigService {
     public NurseZoneView createNurseZone(String wardId, String idempotencyKey, NurseZoneRequest command) {
         AuthenticatedActor actor = ActorContext.requireRole(RoleCode.ADMIN, RoleCode.HEAD_NURSE);
         long wardKey = ConfigChecks.requiredId(wardId, "病区编号");
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, wardKey);
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         requireWardWriter(actor, ward);
         ZoneSpec spec = validateZoneRequest(command);
         return idempotencyGuard.execute(
@@ -193,7 +197,7 @@ public class WardAdvancedConfigService {
         if (existing.getWardId() == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
-        WardEntity ward = WardAccessGuard.requireWard(wardMapper, existing.getWardId());
+        WardEntity ward = WardAccessGuard.requireWard(wardRepository, existing.getWardId());
         requireWardWriter(actor, ward);
         return idempotencyGuard.execute(
                 actor.userId(),
@@ -463,7 +467,7 @@ public class WardAdvancedConfigService {
     }
 
     private WardEntity lockWard(long wardId) {
-        WardEntity ward = wardMapper.selectOne(new LambdaQueryWrapper<WardEntity>()
+        WardEntity ward = wardRepository.selectOne(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getId, wardId)
                 .last("FOR UPDATE"));
         if (ward == null) {

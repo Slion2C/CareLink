@@ -11,9 +11,9 @@ import com.carelink.inpatient.application.nursing.NurseAssignmentRecommendServic
 import com.carelink.inpatient.application.nursing.NursingCommandService;
 import com.carelink.inpatient.application.nursing.NursingModels;
 import com.carelink.inpatient.application.nursing.NursingQueryService;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -63,7 +63,7 @@ class AssistantDurationModelConfirmTest {
                 aiPort,
                 new ObjectMapper(),
                 mock(JdbcTemplate.class),
-                mock(WardMapper.class),
+                mock(WardRepository.class),
                 mock(AiToolCallMapper.class),
                 mock(EmrQueryService.class),
                 mock(NursingQueryService.class),

@@ -1,5 +1,9 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import jakarta.validation.Valid;
+
+import com.carelink.inpatient.application.common.PageResult;
+
 import com.carelink.inpatient.application.order.OrderCommandService;
 import com.carelink.inpatient.application.order.OrderModels.Order;
 import com.carelink.inpatient.application.order.OrderModels.OrderCancelRequest;
@@ -37,7 +41,7 @@ public class OrderController {
     public ResponseEntity<ApiResponse<Order>> create(
             @PathVariable String encounterId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) OrderCreateRequest command
+            @Valid @RequestBody(required = false) OrderCreateRequest command
     ) {
         return created(commands.create(encounterId, idempotencyKey, command));
     }

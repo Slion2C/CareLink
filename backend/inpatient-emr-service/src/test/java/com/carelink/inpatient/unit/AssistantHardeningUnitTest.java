@@ -13,9 +13,9 @@ import com.carelink.inpatient.application.nursing.NurseAssignmentRecommendServic
 import com.carelink.inpatient.application.nursing.NursingCommandService;
 import com.carelink.inpatient.application.nursing.NursingQueryService;
 import com.carelink.inpatient.infrastructure.config.MyBatisPlusConfig;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -69,7 +69,7 @@ class AssistantHardeningUnitTest {
                 aiPort,
                 new ObjectMapper(),
                 jdbc,
-                mock(WardMapper.class),
+                mock(WardRepository.class),
                 mock(AiToolCallMapper.class),
                 emrQueries,
                 mock(NursingQueryService.class),
@@ -140,7 +140,8 @@ class AssistantHardeningUnitTest {
     @Test
     @DisplayName("MyBatisPlusConfig 注册 JVM 级单例雪花生成器：与 IdWorker 交替高频生成 2000 个 ID 零重复")
     void myBatisPlusConfigUsesSingletonSnowflakeGeneratorWithoutCollisions() {
-        IdentifierGenerator generator = new MyBatisPlusConfig().identifierGenerator();
+        IdentifierGenerator generator = new MyBatisPlusConfig().identifierGenerator(
+                new com.carelink.inpatient.infrastructure.config.SnowflakeProperties());
         assertThat(generator).isSameAs(DefaultIdentifierGenerator.getInstance());
         assertThat(DefaultIdentifierGenerator.getInstance().nextId(null)).isPositive();
 

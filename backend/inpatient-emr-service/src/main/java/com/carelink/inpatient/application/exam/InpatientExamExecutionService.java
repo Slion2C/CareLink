@@ -2,7 +2,7 @@ package com.carelink.inpatient.application.exam;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.common.ClinicalIds;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.exam.ExamModels.ExamExecutionRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
@@ -12,7 +12,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEn
 import com.carelink.inpatient.infrastructure.persistence.entity.OrderExecutionPlanEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.OrderItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderExecutionPlanMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderItemMapper;
@@ -54,7 +54,7 @@ public class InpatientExamExecutionService {
     private final OrderItemMapper itemMapper;
     private final InpatientOrderMapper orderMapper;
     private final ExecutionTaskMapper taskMapper;
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final IdempotencyGuard idempotencyGuard;
     private final ObjectMapper objectMapper;
     private final SqlSession sqlSession;
@@ -66,7 +66,7 @@ public class InpatientExamExecutionService {
             OrderItemMapper itemMapper,
             InpatientOrderMapper orderMapper,
             ExecutionTaskMapper taskMapper,
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             IdempotencyGuard idempotencyGuard,
             ObjectMapper objectMapper,
             SqlSession sqlSession,
@@ -77,7 +77,7 @@ public class InpatientExamExecutionService {
         this.itemMapper = itemMapper;
         this.orderMapper = orderMapper;
         this.taskMapper = taskMapper;
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.idempotencyGuard = idempotencyGuard;
         this.objectMapper = objectMapper;
         this.sqlSession = sqlSession;
@@ -132,7 +132,7 @@ public class InpatientExamExecutionService {
             throw new DomainExceptions.StateConflictException("医嘱未在执行中，不能回写医技结果");
         }
         InpatientEncounterEntity encounter = order.getEncounterId() == null
-                ? null : encounterMapper.selectById(order.getEncounterId());
+                ? null : encounterRepository.selectById(order.getEncounterId());
         if (encounter == null || !OPEN_ENCOUNTER_STATUSES.contains(encounter.getStatus())) {
             throw new DomainExceptions.StateConflictException("住院记录不在院，不能回写医技结果");
         }

@@ -5,7 +5,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -49,7 +49,7 @@ class InternalEmrShareRegressionTest {
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
-    @Autowired private EmrRecordMapper emrRecordMapper;
+    @Autowired private EmrRecordRepository emrRecordRepository;
     @Autowired private EmrRecordVersionMapper emrRecordVersionMapper;
     @Autowired private EmrArchiveMapper emrArchiveMapper;
 
@@ -295,7 +295,7 @@ class InternalEmrShareRegressionTest {
         if ("ARCHIVED".equals(status)) {
             record.setArchivedAt(LocalDateTime.now());
         }
-        emrRecordMapper.insert(record);
+        emrRecordRepository.insert(record);
         recordIds.add(record.getId());
         EmrRecordVersionEntity version = insertVersion(
                 record.getId(), 1, contentJson, plainText, versionStatus);

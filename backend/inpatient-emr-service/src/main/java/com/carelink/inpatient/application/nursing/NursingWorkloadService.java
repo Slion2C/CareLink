@@ -2,16 +2,16 @@ package com.carelink.inpatient.application.nursing;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.admission.AdmissionRules;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.nursing.NursingModels.NurseWorkload;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.NurseWorkloadDailyEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.NurseWorkloadDailyMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import org.apache.ibatis.session.SqlSession;
 import org.springframework.stereotype.Service;
 
@@ -38,7 +38,7 @@ public class NursingWorkloadService {
 
     private final ExecutionTaskMapper taskMapper;
     private final NurseWorkloadDailyMapper workloadMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final StaffPort staffPort;
     private final SqlSession sqlSession;
     private final Clock clock;
@@ -46,14 +46,14 @@ public class NursingWorkloadService {
     public NursingWorkloadService(
             ExecutionTaskMapper taskMapper,
             NurseWorkloadDailyMapper workloadMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             StaffPort staffPort,
             SqlSession sqlSession,
             Clock clock
     ) {
         this.taskMapper = taskMapper;
         this.workloadMapper = workloadMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.staffPort = staffPort;
         this.sqlSession = sqlSession;
         this.clock = clock;
@@ -62,7 +62,7 @@ public class NursingWorkloadService {
     public void lockWard(long wardId) {
         sqlSession.flushStatements();
         sqlSession.clearCache();
-        List<WardEntity> rows = wardMapper.selectList(new LambdaQueryWrapper<WardEntity>()
+        List<WardEntity> rows = wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
                 .eq(WardEntity::getId, wardId)
                 .last("FOR UPDATE"));
         if (rows.isEmpty()) {
@@ -73,6 +73,38 @@ public class NursingWorkloadService {
     public List<NurseWorkload> recompute(long wardId, LocalDate date, String shiftCode, Long actorId) {
         upsert(wardId, date, shiftCode, null, actorId);
         return present(wardId, date, shiftCode);
+    }
+
+    /**
+     * 只读工作量预览（GET 路径）：内存聚合当前任务计数，不锁病区/任务行、不写
+     * nurse_workload_daily。落库统计仍由任务写路径 refreshBucket 维护，数字口径
+     * 与 recompute 一致（同一 aggregate），generatedAt 为本次计算时刻。
+     */
+    public List<NurseWorkload> preview(long wardId, LocalDate date, String shiftCode) {
+        Map<String, Bucket> groups = aggregate(wardId, date, shiftCode, null, false);
+        java.time.OffsetDateTime generatedAt = java.time.OffsetDateTime.ofInstant(
+                clock.instant(), java.time.ZoneOffset.UTC);
+        List<NurseWorkload> views = new ArrayList<>();
+        for (Bucket bucket : groups.values()) {
+            if (bucket.total() <= 0) {
+                continue;
+            }
+            views.add(new NurseWorkload(
+                    Long.toString(wardId),
+                    Long.toString(bucket.nurseId),
+                    null,
+                    date,
+                    bucket.shiftCode,
+                    bucket.total(),
+                    bucket.completed,
+                    bucket.skipped,
+                    bucket.pending,
+                    scaled(bucket),
+                    generatedAt));
+        }
+        views.sort(Comparator.comparing(NurseWorkload::nurseId, Comparator.nullsLast(String::compareTo))
+                .thenComparing(NurseWorkload::shiftCode, Comparator.nullsLast(String::compareTo)));
+        return List.copyOf(views);
     }
 
     public void refreshBucket(long wardId, LocalDate date, Long nurseId, String shiftCode, Long actorId) {
@@ -86,7 +118,7 @@ public class NursingWorkloadService {
         lockWard(wardId);
         sqlSession.flushStatements();
         sqlSession.clearCache();
-        Map<String, Bucket> groups = aggregate(wardId, date, shiftCode, nurseId);
+        Map<String, Bucket> groups = aggregate(wardId, date, shiftCode, nurseId, true);
         Map<String, NurseWorkloadDailyEntity> existing = loadExisting(wardId, date, shiftCode, nurseId);
         for (Bucket bucket : groups.values()) {
             if (bucket.total() <= 0) {
@@ -104,7 +136,8 @@ public class NursingWorkloadService {
         }
     }
 
-    private Map<String, Bucket> aggregate(long wardId, LocalDate date, String shiftCode, Long nurseId) {
+    private Map<String, Bucket> aggregate(
+            long wardId, LocalDate date, String shiftCode, Long nurseId, boolean lockRows) {
         LambdaQueryWrapper<ExecutionTaskEntity> query = new LambdaQueryWrapper<ExecutionTaskEntity>()
                 .eq(ExecutionTaskEntity::getWardId, wardId)
                 .ge(ExecutionTaskEntity::getPlannedAt, NursingRules.windowStart(date))
@@ -118,7 +151,9 @@ public class NursingWorkloadService {
         if (nurseId != null) {
             query.eq(ExecutionTaskEntity::getAssignedNurseId, nurseId);
         }
-        query.last("FOR UPDATE");
+        if (lockRows) {
+            query.last("FOR UPDATE");
+        }
         Map<String, Bucket> groups = new HashMap<>();
         for (ExecutionTaskEntity task : taskMapper.selectList(query)) {
             if (task.getAssignedNurseId() == null || task.getShiftCode() == null || task.getShiftCode().isBlank()) {

@@ -1,5 +1,6 @@
 package com.carelink.inpatient.contract;
 
+import com.carelink.inpatient.infrastructure.security.InternalServiceGuardFilter;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -33,12 +34,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "carelink.security.demo-auth-enabled=true",
         "carelink.seed.enabled=true",
-        "carelink.integration.mode=local-stub"
+        "carelink.integration.mode=local-stub",
+        // mock 端点现须 ADMIN 或内部密钥头：契约测试以内部密钥头调用，
+        // complete 仍带医生 token 验证归属（密钥头只过安全层，不替代医生身份）。
+        "carelink.integration.internal-service-secret=demo-mock-contract-secret-0123456789"
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Transactional
 class DemoMockSandboxContractTest {
+
+    private static final String MOCK_SECRET = "demo-mock-contract-secret-0123456789";
 
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
@@ -69,7 +75,8 @@ class DemoMockSandboxContractTest {
         assertThat(tplBody).contains("OUTPATIENT_FOLLOWUP");
 
         // 2. 场景总览接口返回今日队列与常用检查/药品速查
-        mockMvc.perform(get("/api/inpatient/v1/demo-auth/mock/scenarios"))
+        mockMvc.perform(get("/api/inpatient/v1/demo-auth/mock/scenarios")
+                        .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code", is(200)))
                 .andExpect(jsonPath("$.data.outpatientQueue.length()", greaterThanOrEqualTo(5)))
@@ -93,6 +100,7 @@ class DemoMockSandboxContractTest {
 
         // 4. 模拟余组患者到院新挂号并自动签到
         MvcResult arrivalRes = mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/outpatient-visits/simulate-arrival")
+                        .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"doctorId\":\"3001\",\"patientId\":\"10001\",\"autoCheckIn\":true}"))
                 .andExpect(status().isOk())
@@ -166,7 +174,8 @@ class DemoMockSandboxContractTest {
         assertThat(payOrderNo).isNotBlank();
 
         // 3. 虚拟模拟余组患者支付
-        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/pay-orders/" + payOrderNo + "/pay"))
+        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/pay-orders/" + payOrderNo + "/pay")
+                        .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code", is(200)))
                 .andExpect(jsonPath("$.data.status", is("PAID")));
@@ -186,6 +195,7 @@ class DemoMockSandboxContractTest {
 
         // 5. 虚拟模拟李组完成检查并回调 SH-EXAM-05
         mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/exam-requests/" + examRequestId + "/complete")
+                        .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"examResult\":\"白细胞计数 11.2×10^9/L，轻度升高\"}"))
                 .andExpect(status().isOk())
@@ -223,6 +233,7 @@ class DemoMockSandboxContractTest {
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/prescriptions/" + prescriptionNo + "/pharmacy-event")
+                        .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"pharmacyStatus\":\"RETURNED\",\"returnReason\":\"演示模拟缺药退回\"}"))
                 .andExpect(status().isOk())
@@ -230,7 +241,8 @@ class DemoMockSandboxContractTest {
                 .andExpect(jsonPath("$.data.pharmacyStatus", is("RETURNED")));
 
         // 7. 重置演示队列接口可用
-        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
+        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset")
+                        .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code", is(200)));
     }
@@ -243,7 +255,8 @@ class DemoMockSandboxContractTest {
 
         // 重置当日演示队列：开诊时段 60001/60002 处于 CHECKED_IN；
         // 非开诊时段队列自洽为空候诊（晚间已就诊/清晨预约未签到），叫号无候诊可呼
-        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
+        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset")
+                        .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET))
                 .andExpect(status().isOk());
 
         if (!clinicOpen()) {
@@ -272,26 +285,30 @@ class DemoMockSandboxContractTest {
 
             // 3. 尚未叫号的 CHECKED_IN 挂号 60002 不允许直接完成接诊 -> 409
             mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/outpatient-visits/60002/complete")
-                            .header("Authorization", attendingOp))
+                            .header("Authorization", attendingOp)
+                            .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET))
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.code", is(50005)));
 
             // 4. 非本人医生（3004 主任医师）尝试结束 60001 -> 403
             mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/outpatient-visits/60001/complete")
-                            .header("Authorization", chiefOp))
+                            .header("Authorization", chiefOp)
+                            .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code", is(50003)));
 
             // 5. 本人主治医师完成 60001 接诊 -> VISITED，且重复调用幂等
             mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/outpatient-visits/60001/complete")
-                            .header("Authorization", attendingOp))
+                            .header("Authorization", attendingOp)
+                            .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.code", is(200)))
                     .andExpect(jsonPath("$.data.registrationId", is("60001")))
                     .andExpect(jsonPath("$.data.status", is("VISITED")));
 
             mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/outpatient-visits/60001/complete")
-                            .header("Authorization", attendingOp))
+                            .header("Authorization", attendingOp)
+                            .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.status", is("VISITED")));
 
@@ -303,7 +320,8 @@ class DemoMockSandboxContractTest {
                     .andExpect(jsonPath("$.data.registrationId", is("60002")))
                     .andExpect(jsonPath("$.data.status", is("IN_PROGRESS")));
         } finally {
-            mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
+            mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset")
+                        .header(InternalServiceGuardFilter.HEADER_SERVICE_SECRET, MOCK_SECRET))
                     .andExpect(status().isOk());
         }
     }

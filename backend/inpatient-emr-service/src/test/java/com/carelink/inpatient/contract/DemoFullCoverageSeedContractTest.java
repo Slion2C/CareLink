@@ -73,7 +73,9 @@ class DemoFullCoverageSeedContractTest {
     }
 
     private void reset() throws Exception {
-        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
+        // mock 端点须 ADMIN 鉴权（未鉴权 401、业务角色 403）。
+        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset")
+                        .header("Authorization", login("ADMIN")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
     }

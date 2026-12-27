@@ -1,5 +1,7 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import com.carelink.inpatient.application.common.PageResult;
+
 import com.carelink.inpatient.application.nursing.NursingCommandService;
 import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
 import com.carelink.inpatient.application.nursing.NursingModels.NurseWorkload;

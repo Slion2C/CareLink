@@ -14,10 +14,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * AGY 数据库迁移契约测试（严禁 Grok 删改断言）：
- * 验证 Flyway V1~V15 在测试库完整创建全部 54 张沈组业务表（含 v1.3/v1.4 既有 39 张表、
- * v2.0 三组联合设计新增 9 张表 S1~S10，以及 V6~V15 增量新增 6 张表：assistant_session、
+ * 验证 Flyway V1~V17 在测试库完整创建全部 55 张沈组业务表（含 v1.3/v1.4 既有 39 张表、
+ * v2.0 三组联合设计新增 9 张表 S1~S10，以及 V6~V17 增量新增 7 张表：assistant_session、
  * assistant_memory、outpatient_call_queue、care_level_assessment、nursing_task_reassign_history、
- * idempotency_record），并包含关键字段、可空规则与默认值约束。
+ * idempotency_record、treatment_plan_sync_task），并包含关键字段、可空规则与默认值约束。
+ * V16 仅加索引、V17 另加列与唯一键，均不新增业务端点（端点口径不变，文档同步另行处理）。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -27,14 +28,14 @@ class FlywaySchemaMigrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("Flyway V1~V15 迁移后应存在全部 54 张沈组业务表（不含 flyway_schema_history）")
+    @DisplayName("Flyway V1~V20 迁移后应存在全部 58 张沈组业务表（不含 flyway_schema_history）")
     void shouldCreateAll48InpatientTables() {
         List<String> tables = jdbcTemplate.queryForList(
                 "SELECT LOWER(TABLE_NAME) FROM INFORMATION_SCHEMA.TABLES " +
                         "WHERE TABLE_SCHEMA = SCHEMA() AND LOWER(TABLE_NAME) <> 'flyway_schema_history'",
                 String.class
         );
-        assertThat(tables).hasSize(54); // v2.0 基线 48 + V7(2) + V9(1) + V11(1) + V14(1) + V15(1) = 54
+        assertThat(tables).hasSize(58); // v2.0 基线 48 + V7(2) + V9(1) + V11(1) + V14(1) + V15(1) + V17(1) + V19(2) + V20(1 audit_log) = 58
         assertThat(tables).contains(
                 "ward", "room_type", "room", "bed", "care_level",
                 "inpatient_application", "inpatient_encounter", "bed_assignment", "doctor_assignment", "ai_recommendation",
@@ -47,7 +48,8 @@ class FlywaySchemaMigrationTest {
                 "exam_order", "exam_request", "exam_check_in", "pharmacy_check_in", "outpatient_call_queue",
                 "prescription", "prescription_item", "allergy_profile", "patient_allergy", "allergy_event",
                 "assistant_session", "assistant_memory", "care_level_assessment",
-                "nursing_task_reassign_history", "idempotency_record"
+                "nursing_task_reassign_history", "idempotency_record", "treatment_plan_sync_task",
+                "emr_export_file", "compensation_task", "audit_log"
         );
     }
 

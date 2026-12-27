@@ -8,9 +8,9 @@ import com.carelink.inpatient.application.encounter.EncounterModels.Encounter;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.config.BedProperties;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
@@ -22,13 +22,13 @@ import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -44,12 +44,12 @@ import java.util.Objects;
 @Component
 public class EncounterPlacementGuard {
 
-    final InpatientEncounterMapper encounterMapper;
+    final InpatientEncounterRepository encounterRepository;
     final InpatientApplicationMapper applicationMapper;
-    final BedMapper bedMapper;
+    final BedRepository bedRepository;
     final BedAssignmentMapper assignmentMapper;
     final DoctorAssignmentMapper doctorMapper;
-    final WardMapper wardMapper;
+    final WardRepository wardRepository;
     final RoomMapper roomMapper;
     final CareLevelMapper careLevelMapper;
     final StaffPort staffPort;
@@ -62,12 +62,12 @@ public class EncounterPlacementGuard {
     final AiRecommendationMapper recommendationMapper;
 
     public EncounterPlacementGuard(
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             InpatientApplicationMapper applicationMapper,
-            BedMapper bedMapper,
+            BedRepository bedRepository,
             BedAssignmentMapper assignmentMapper,
             DoctorAssignmentMapper doctorMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             RoomMapper roomMapper,
             CareLevelMapper careLevelMapper,
             StaffPort staffPort,
@@ -79,12 +79,12 @@ public class EncounterPlacementGuard {
             BedProperties bedProperties,
             AiRecommendationMapper recommendationMapper
     ) {
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.applicationMapper = applicationMapper;
-        this.bedMapper = bedMapper;
+        this.bedRepository = bedRepository;
         this.assignmentMapper = assignmentMapper;
         this.doctorMapper = doctorMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.roomMapper = roomMapper;
         this.careLevelMapper = careLevelMapper;
         this.staffPort = staffPort;
@@ -118,6 +118,12 @@ public class EncounterPlacementGuard {
     }
 
     void requireReservedPlacement(InpatientEncounterEntity encounter, BedEntity bed, AuthenticatedActor actor) {
+        requireReservedPlacement(encounter, bed, actor, patientGender(encounter));
+    }
+
+    /** 事务内本地复核版：性别用事务外预查结果，不调远程 Port。 */
+    void requireReservedPlacement(InpatientEncounterEntity encounter, BedEntity bed, AuthenticatedActor actor,
+            String gender) {
         if (!"RESERVED".equals(bed.getStatus())) {
             throw DomainExceptions.ConcurrencyConflictException.bedConflict("床位已被占用");
         }
@@ -126,7 +132,7 @@ public class EncounterPlacementGuard {
         if (!Objects.equals(ward.getDepartmentId(), encounter.getAdmittingDepartmentId())) {
             throw new DomainExceptions.StateConflictException("床位不属于住院科室");
         }
-        requireGender(encounter, room);
+        requireGender(room, gender);
         requireIsolation(encounter, ward, room);
         if (overflowBed(bed) && !actor.hasRole(RoleCode.CHIEF)) {
             throw new DomainExceptions.AccessDeniedForResourceException("超上限加床只有主任医师可以分配");
@@ -134,6 +140,11 @@ public class EncounterPlacementGuard {
     }
 
     BedEntity requireBedForAdmit(InpatientEncounterEntity encounter, long bedId, AuthenticatedActor actor) {
+        return requireBedForAdmit(encounter, bedId, actor, patientGender(encounter));
+    }
+
+    BedEntity requireBedForAdmit(InpatientEncounterEntity encounter, long bedId, AuthenticatedActor actor,
+            String gender) {
         BedEntity bed = requireBed(bedId);
         if (!bedFree(bed)) {
             throw DomainExceptions.ConcurrencyConflictException.bedConflict("床位已被占用");
@@ -143,7 +154,7 @@ public class EncounterPlacementGuard {
         if (!Objects.equals(ward.getDepartmentId(), encounter.getAdmittingDepartmentId())) {
             throw new DomainExceptions.StateConflictException("床位不属于住院科室");
         }
-        requireGender(encounter, room);
+        requireGender(room, gender);
         requireIsolation(encounter, ward, room);
         if (overflowBed(bed) && !actor.hasRole(RoleCode.CHIEF)) {
             throw new DomainExceptions.AccessDeniedForResourceException("超上限加床只有主任医师可以分配");
@@ -158,6 +169,18 @@ public class EncounterPlacementGuard {
             Long roomId,
             long bedId,
             AuthenticatedActor actor
+    ) {
+        return requireTransferBed(encounter, departmentId, wardId, roomId, bedId, actor, patientGender(encounter));
+    }
+
+    BedEntity requireTransferBed(
+            InpatientEncounterEntity encounter,
+            Long departmentId,
+            Long wardId,
+            Long roomId,
+            long bedId,
+            AuthenticatedActor actor,
+            String gender
     ) {
         if (Objects.equals(encounter.getBedId(), bedId)) {
             throw new DomainExceptions.StateConflictException("目标床位与当前床位相同");
@@ -177,7 +200,7 @@ public class EncounterPlacementGuard {
         if (departmentId != null && !Objects.equals(ward.getDepartmentId(), departmentId)) {
             throw new DomainExceptions.StateConflictException("床位不属于目标科室");
         }
-        requireGender(encounter, room);
+        requireGender(room, gender);
         requireIsolation(encounter, ward, room);
         if (overflowBed(bed) && !actor.hasRole(RoleCode.CHIEF)) {
             throw new DomainExceptions.AccessDeniedForResourceException("超上限加床只有主任医师可以分配");
@@ -196,14 +219,14 @@ public class EncounterPlacementGuard {
             return departmentId;
         }
         if (bedId != null) {
-            BedEntity bed = bedMapper.selectById(bedId);
-            WardEntity ward = bed == null || bed.getWardId() == null ? null : wardMapper.selectById(bed.getWardId());
+            BedEntity bed = bedRepository.selectById(bedId);
+            WardEntity ward = bed == null || bed.getWardId() == null ? null : wardRepository.selectById(bed.getWardId());
             if (ward != null && ward.getDepartmentId() != null) {
                 return ward.getDepartmentId();
             }
         }
         if (wardId != null) {
-            WardEntity ward = wardMapper.selectById(wardId);
+            WardEntity ward = wardRepository.selectById(wardId);
             if (ward != null && ward.getDepartmentId() != null) {
                 return ward.getDepartmentId();
             }
@@ -271,7 +294,7 @@ public class EncounterPlacementGuard {
         if (wardId == null) {
             throw new DomainExceptions.StateConflictException("床位所属病区不可用");
         }
-        WardEntity ward = wardMapper.selectById(wardId);
+        WardEntity ward = wardRepository.selectById(wardId);
         if (ward == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
@@ -295,8 +318,7 @@ public class EncounterPlacementGuard {
         return room;
     }
 
-    void requireGender(InpatientEncounterEntity encounter, RoomEntity room) {
-        String gender = patientGender(encounter);
+    void requireGender(RoomEntity room, String gender) {
         String restriction = room.getGenderRestriction();
         if ("M".equals(gender) && "FEMALE".equals(restriction)) {
             throw new DomainExceptions.StateConflictException("床位不满足患者性别约束");
@@ -341,7 +363,7 @@ public class EncounterPlacementGuard {
         if (wardId == null) {
             return 0;
         }
-        Long count = bedMapper.selectCount(new LambdaQueryWrapper<BedEntity>()
+        Long count = bedRepository.selectCount(new LambdaQueryWrapper<BedEntity>()
                 .eq(BedEntity::getWardId, wardId)
                 .eq(BedEntity::getAddedBed, 1)
                 .ne(BedEntity::getStatus, "DISABLED")
@@ -408,7 +430,7 @@ public class EncounterPlacementGuard {
     }
 
     BedEntity requireBed(long bedId) {
-        BedEntity bed = bedMapper.selectById(bedId);
+        BedEntity bed = bedRepository.selectById(bedId);
         if (bed == null) {
             throw new DomainExceptions.ResourceNotFoundException("床位不存在");
         }
@@ -416,7 +438,7 @@ public class EncounterPlacementGuard {
     }
 
     InpatientEncounterEntity requireEncounter(long id) {
-        InpatientEncounterEntity entity = encounterMapper.selectById(id);
+        InpatientEncounterEntity entity = encounterRepository.selectById(id);
         if (entity == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }

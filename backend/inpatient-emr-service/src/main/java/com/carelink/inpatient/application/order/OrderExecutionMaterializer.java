@@ -1,8 +1,7 @@
 package com.carelink.inpatient.application.order;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.carelink.inpatient.application.config.PersistenceFailures;
-import com.carelink.inpatient.application.discharge.ChargeCatalog;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.discharge.ChargeVoidPolicy;
 import com.carelink.inpatient.application.discharge.InsuranceSplitService;
 import com.carelink.inpatient.application.order.OrderFrequencyPlanner.Slot;
@@ -20,7 +19,6 @@ import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import org.apache.ibatis.session.SqlSession;
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -39,7 +37,7 @@ public class OrderExecutionMaterializer {
     private final OrderExecutionPlanMapper planMapper;
     private final ExecutionTaskMapper taskMapper;
     private final InpatientChargeItemMapper chargeMapper;
-    private final InsuranceSplitService insuranceSplit;
+    private final OrderExecutionRowFactory rows;
     final SqlSession sqlSession;
 
     public OrderExecutionMaterializer(
@@ -54,10 +52,18 @@ public class OrderExecutionMaterializer {
         this.planMapper = planMapper;
         this.taskMapper = taskMapper;
         this.chargeMapper = chargeMapper;
-        this.insuranceSplit = insuranceSplit;
+        this.rows = new OrderExecutionRowFactory(insuranceSplit);
         this.sqlSession = sqlSession;
     }
 
+    /** 批量插入分片大小，避免单条多值 INSERT 参数过多。 */
+    private static final int BATCH_SIZE = 200;
+
+    /**
+     * 医嘱物化批量化：一次查既有计划/任务/费用（防重复物化），
+     * 新计划/任务/费用分片多值 INSERT，不再逐槽位 select+insert。
+     * 唯一键（计划 item+date+seq、任务 plan、费用 charge_key）仍兜底并发重复物化。
+     */
     void materialize(
             InpatientOrderEntity order,
             InpatientEncounterEntity encounter,
@@ -65,21 +71,104 @@ public class OrderExecutionMaterializer {
             AuthenticatedActor actor
     ) {
         Long actorId = OrderRules.actorId(actor);
+        record PlannedSlot(OrderItemEntity item, Slot slot) {
+        }
+        List<PlannedSlot> planned = new ArrayList<>();
         for (OrderItemEntity item : items) {
-            List<Slot> slots = OrderFrequencyPlanner.split(
+            for (Slot slot : OrderFrequencyPlanner.split(
                     order.getOrderType(),
                     OrderRules.offset(order.getStartTime()),
                     item.getFrequencyCode(),
-                    item.getDurationDays()
-            );
-            for (Slot slot : slots) {
-                OrderExecutionPlanEntity plan = findPlan(item.getId(), slot);
-                if (plan == null) {
-                    plan = insertPlan(order, item, slot, actorId);
-                }
-                ensureTask(plan, encounter, item, actorId);
-                ensureCharge(plan, encounter, item, actorId);
+                    item.getDurationDays())) {
+                planned.add(new PlannedSlot(item, slot));
             }
+        }
+        if (planned.isEmpty()) {
+            return;
+        }
+        // 既有计划一次查回，按 (itemId, planDate, sequenceNo) 索引。
+        List<Long> itemIds = items.stream().map(OrderItemEntity::getId).distinct().toList();
+        Map<String, OrderExecutionPlanEntity> existingPlans = new HashMap<>();
+        for (OrderExecutionPlanEntity plan : planMapper.selectList(
+                new LambdaQueryWrapper<OrderExecutionPlanEntity>()
+                        .in(OrderExecutionPlanEntity::getOrderItemId, itemIds))) {
+            existingPlans.put(planKey(plan.getOrderItemId(), plan.getPlanDate(), plan.getSequenceNo()), plan);
+        }
+        List<OrderExecutionPlanEntity> newPlans = new ArrayList<>();
+        List<OrderExecutionPlanEntity> allPlans = new ArrayList<>(planned.size());
+        Map<Long, OrderItemEntity> itemByPlanId = new HashMap<>();
+        for (PlannedSlot plannedSlot : planned) {
+            String key = planKey(plannedSlot.item().getId(), plannedSlot.slot().planDate(),
+                    plannedSlot.slot().sequenceNo());
+            OrderExecutionPlanEntity plan = existingPlans.get(key);
+            if (plan == null) {
+                plan = rows.newPlan(order, plannedSlot.item(), plannedSlot.slot(), actorId);
+                existingPlans.put(key, plan);
+                newPlans.add(plan);
+            }
+            allPlans.add(plan);
+            itemByPlanId.put(plan.getId(), plannedSlot.item());
+        }
+        insertPlansBatch(newPlans);
+
+        List<Long> planIds = allPlans.stream().map(OrderExecutionPlanEntity::getId).distinct().toList();
+        java.util.Set<Long> plansWithTask = new java.util.HashSet<>();
+        for (ExecutionTaskEntity task : taskMapper.selectList(
+                new LambdaQueryWrapper<ExecutionTaskEntity>()
+                        .in(ExecutionTaskEntity::getPlanId, planIds)
+                        .select(ExecutionTaskEntity::getPlanId))) {
+            plansWithTask.add(task.getPlanId());
+        }
+        List<String> chargeKeys = planIds.stream().map(id -> "ORD-PLAN-" + id).toList();
+        java.util.Set<String> existingChargeKeys = new java.util.HashSet<>();
+        for (InpatientChargeItemEntity charge : chargeMapper.selectList(
+                new LambdaQueryWrapper<InpatientChargeItemEntity>()
+                        .in(InpatientChargeItemEntity::getChargeKey, chargeKeys)
+                        .select(InpatientChargeItemEntity::getChargeKey))) {
+            existingChargeKeys.add(charge.getChargeKey());
+        }
+
+        List<ExecutionTaskEntity> newTasks = new ArrayList<>();
+        List<InpatientChargeItemEntity> newCharges = new ArrayList<>();
+        java.util.Set<Long> seenPlanIds = new java.util.HashSet<>();
+        for (OrderExecutionPlanEntity plan : allPlans) {
+            if (!seenPlanIds.add(plan.getId())) {
+                continue;
+            }
+            OrderItemEntity item = itemByPlanId.get(plan.getId());
+            if (!plansWithTask.contains(plan.getId())) {
+                newTasks.add(rows.newTask(plan, encounter, item, actorId));
+            }
+            if (!existingChargeKeys.contains("ORD-PLAN-" + plan.getId())) {
+                newCharges.add(rows.newCharge(plan, encounter, item, actorId));
+            }
+        }
+        insertTasksBatch(newTasks);
+        insertChargesBatch(newCharges);
+    }
+
+    private static String planKey(Long itemId, java.time.LocalDate planDate, Integer sequenceNo) {
+        return itemId + "|" + planDate + "|" + sequenceNo;
+    }
+
+    private void insertPlansBatch(List<OrderExecutionPlanEntity> rows) {
+        for (int from = 0; from < rows.size(); from += BATCH_SIZE) {
+            List<OrderExecutionPlanEntity> chunk = rows.subList(from, Math.min(from + BATCH_SIZE, rows.size()));
+            insertBatchRows(() -> planMapper.insertBatch(chunk), chunk.size(), DUPLICATE_PLAN);
+        }
+    }
+
+    private void insertTasksBatch(List<ExecutionTaskEntity> rows) {
+        for (int from = 0; from < rows.size(); from += BATCH_SIZE) {
+            List<ExecutionTaskEntity> chunk = rows.subList(from, Math.min(from + BATCH_SIZE, rows.size()));
+            insertBatchRows(() -> taskMapper.insertBatch(chunk), chunk.size(), DUPLICATE_TASK);
+        }
+    }
+
+    private void insertChargesBatch(List<InpatientChargeItemEntity> rows) {
+        for (int from = 0; from < rows.size(); from += BATCH_SIZE) {
+            List<InpatientChargeItemEntity> chunk = rows.subList(from, Math.min(from + BATCH_SIZE, rows.size()));
+            insertBatchRows(() -> chargeMapper.insertBatch(chunk), chunk.size(), DUPLICATE_CHARGE);
         }
     }
 
@@ -89,18 +178,7 @@ public class OrderExecutionMaterializer {
             Slot slot,
             Long actorId
     ) {
-        OrderExecutionPlanEntity plan = new OrderExecutionPlanEntity();
-        plan.setVersion(0);
-        plan.setOrderId(order.getId());
-        plan.setOrderItemId(item.getId());
-        plan.setPlanDate(slot.planDate());
-        plan.setPlannedTime(slot.plannedTimeUtc());
-        plan.setSequenceNo(slot.sequenceNo());
-        plan.setCycleCode(slot.cycleCode());
-        plan.setPlannedQuantity(item.getQuantity());
-        plan.setStatus(OrderRules.TASK_CREATED);
-        plan.setCreatedBy(actorId);
-        plan.setUpdatedBy(actorId);
+        OrderExecutionPlanEntity plan = rows.newPlan(order, item, slot, actorId);
         insertRow(() -> planMapper.insert(plan), DUPLICATE_PLAN);
         return plan;
     }
@@ -123,21 +201,7 @@ public class OrderExecutionMaterializer {
         if (existing != null && existing > 0) {
             return;
         }
-        ExecutionTaskEntity task = new ExecutionTaskEntity();
-        task.setVersion(0);
-        task.setPlanId(plan.getId());
-        task.setEncounterId(encounter.getId());
-        task.setWardId(encounter.getWardId());
-        task.setTaskType(OrderRules.taskType(item.getItemType(), item.getRouteCode()));
-        task.setTitle(item.getItemName());
-        task.setDescription(taskDescription(item));
-        task.setShiftCode(OrderRules.shiftCode(plan.getPlannedTime()));
-        task.setPlannedAt(plan.getPlannedTime());
-        task.setStatus(OrderRules.PENDING);
-        task.setHighRisk(item.getHighRisk() == null ? 0 : item.getHighRisk());
-        task.setPoints(OrderRules.on(item.getHighRisk()) ? new BigDecimal("2.00") : new BigDecimal("1.00"));
-        task.setCreatedBy(actorId);
-        task.setUpdatedBy(actorId);
+        ExecutionTaskEntity task = rows.newTask(plan, encounter, item, actorId);
         insertRow(() -> taskMapper.insert(task), DUPLICATE_TASK);
     }
 
@@ -153,28 +217,7 @@ public class OrderExecutionMaterializer {
         if (existing != null && existing > 0) {
             return;
         }
-        BigDecimal quantity = plan.getPlannedQuantity() == null ? item.getQuantity() : plan.getPlannedQuantity();
-        BigDecimal unitPrice = OrderRules.money(item.getUnitPrice());
-        InpatientChargeItemEntity charge = new InpatientChargeItemEntity();
-        charge.setVersion(0);
-        charge.setChargeKey(chargeKey);
-        charge.setEncounterId(encounter.getId());
-        charge.setSourceType(OrderRules.ORDER_ITEM);
-        charge.setSourceId(plan.getId());
-        charge.setItemCode(item.getItemCode());
-        charge.setItemName(item.getItemName());
-        charge.setQuantity(quantity);
-        charge.setUnit(item.getUnit());
-        charge.setUnitPrice(unitPrice);
-        charge.setAmount(OrderRules.amount(quantity, unitPrice));
-        charge.setChargeDate(plan.getPlanDate());
-        charge.setStatus(OrderRules.UNBILLED);
-        // 目录分类按医嘱 itemType，单价取医嘱明细 unitPrice 快照（前端不传价）；
-        // 同步医保拆分与 flags，医保待确认时拆分金额留空。
-        insuranceSplit.apply(charge, encounter.getInsuranceType(),
-                ChargeCatalog.classify(OrderRules.ORDER_ITEM, item.getItemCode(), item.getItemType()));
-        charge.setCreatedBy(actorId);
-        charge.setUpdatedBy(actorId);
+        InpatientChargeItemEntity charge = rows.newCharge(plan, encounter, item, actorId);
         insertRow(() -> chargeMapper.insert(charge), DUPLICATE_CHARGE);
     }
 
@@ -258,16 +301,6 @@ public class OrderExecutionMaterializer {
                 .orderByAsc(OrderExecutionPlanEntity::getId));
     }
 
-    static String taskDescription(OrderItemEntity item) {
-        String dosage = item.getDosage() == null ? "" : item.getDosage().trim();
-        String route = item.getRouteCode() == null ? "" : item.getRouteCode().trim();
-        String text = (dosage + " " + route).trim();
-        if (text.isEmpty()) {
-            return null;
-        }
-        return text.length() <= 1000 ? text : text.substring(0, 1000);
-    }
-
     void touchItem(OrderItemEntity item) {
         PersistenceFailures.update(() -> itemMapper.updateById(item), DUPLICATE_ITEM);
     }
@@ -282,6 +315,13 @@ public class OrderExecutionMaterializer {
 
     void touchCharge(InpatientChargeItemEntity charge) {
         PersistenceFailures.update(() -> chargeMapper.updateById(charge), DUPLICATE_CHARGE);
+    }
+
+    static void insertBatchRows(java.util.function.IntSupplier action, int expected, String duplicateMessage) {
+        int rows = PersistenceFailures.insert(action, duplicateMessage);
+        if (rows != expected) {
+            throw new IllegalStateException("批量插入行数不一致: " + rows + "/" + expected);
+        }
     }
 
     static void insertRow(java.util.function.IntSupplier action, String duplicateMessage) {

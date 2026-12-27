@@ -61,9 +61,35 @@ export function buildWriteHeaders(idempotencyKey?: string | null, requestId?: st
   }
 }
 
+/**
+ * 分接口超时预算（与后端收敛口径对齐，前端不得先于后端掐断）：
+ * - 普通接口 15s（后端 Feign 读超时 10s 量级）；
+ * - AI 同步接口 75s（后端单次模型调用上限 60s + 编排开销）；
+ * - 助手对话 180s（后端总预算约 150s、SSE emitter 165s，前端最后兜底）。
+ */
+export const DEFAULT_TIMEOUT_MS = 15_000
+export const AI_TIMEOUT_MS = 75_000
+export const ASSISTANT_TIMEOUT_MS = 180_000
+
+const AI_PATH_PATTERN = /\/ai\/|recommendations?(\?|$|\/)|handover-report/
+
+export function timeoutForUrl(url: string): number {
+  if (url.includes('/ai/assistant/chat')) {
+    return ASSISTANT_TIMEOUT_MS
+  }
+  if (AI_PATH_PATTERN.test(url)) {
+    return AI_TIMEOUT_MS
+  }
+  return DEFAULT_TIMEOUT_MS
+}
+
+function withTimeout(url: string, config?: AxiosRequestConfig): AxiosRequestConfig {
+  return { ...config, timeout: config?.timeout ?? timeoutForUrl(url) }
+}
+
 export const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api/inpatient/v1',
-  timeout: 15_000,
+  timeout: DEFAULT_TIMEOUT_MS,
 })
 
 http.interceptors.request.use((config) => {
@@ -72,7 +98,9 @@ http.interceptors.request.use((config) => {
     config.headers.set(REQUEST_ID_HEADER, createRequestId())
   }
   const token = tokenProvider?.()
-  if (typeof token === 'string' && token.length > 0) {
+  // 调用方显式指定 Authorization（如演示沙箱 ADMIN token）时不覆盖会话 token。
+  const existingAuth = config.headers.get('Authorization')
+  if (typeof token === 'string' && token.length > 0 && (existingAuth == null || existingAuth === '')) {
     config.headers.set('Authorization', `Bearer ${token}`)
   }
   return config
@@ -148,7 +176,7 @@ export async function apiStream(
   const controller = new AbortController()
   const onExternalAbort = () => controller.abort()
   externalSignal?.addEventListener('abort', onExternalAbort, { once: true })
-  const timer = setTimeout(() => controller.abort(), 120_000)
+  const timer = setTimeout(() => controller.abort(), ASSISTANT_TIMEOUT_MS)
   try {
     const response = await fetch(`${base}${url}`, {
       method: 'POST',
@@ -213,27 +241,45 @@ export async function apiStream(
 }
 
 export async function apiGet<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
-  const response = await http.get<ApiResponse<T>>(url, config)
+  const response = await http.get<ApiResponse<T>>(url, withTimeout(url, config))
   return unwrapApiResponse(response.data)
 }
 
-export async function apiPost<T>(url: string, body: unknown, idempotencyKey?: string | null): Promise<T> {
+export async function apiPost<T>(
+  url: string,
+  body: unknown,
+  idempotencyKey?: string | null,
+  config?: AxiosRequestConfig,
+): Promise<T> {
   const response = await http.post<ApiResponse<T>>(url, body, {
-    headers: buildWriteHeaders(idempotencyKey),
+    ...withTimeout(url, config),
+    headers: { ...config?.headers, ...buildWriteHeaders(idempotencyKey) },
   })
   return unwrapApiResponse(response.data)
 }
 
-export async function apiPut<T>(url: string, body: unknown, idempotencyKey?: string | null): Promise<T> {
+export async function apiPut<T>(
+  url: string,
+  body: unknown,
+  idempotencyKey?: string | null,
+  config?: AxiosRequestConfig,
+): Promise<T> {
   const response = await http.put<ApiResponse<T>>(url, body, {
-    headers: buildWriteHeaders(idempotencyKey),
+    ...withTimeout(url, config),
+    headers: { ...config?.headers, ...buildWriteHeaders(idempotencyKey) },
   })
   return unwrapApiResponse(response.data)
 }
 
-export async function apiPatch<T>(url: string, body: unknown, idempotencyKey?: string | null): Promise<T> {
+export async function apiPatch<T>(
+  url: string,
+  body: unknown,
+  idempotencyKey?: string | null,
+  config?: AxiosRequestConfig,
+): Promise<T> {
   const response = await http.patch<ApiResponse<T>>(url, body, {
-    headers: buildWriteHeaders(idempotencyKey),
+    ...withTimeout(url, config),
+    headers: { ...config?.headers, ...buildWriteHeaders(idempotencyKey) },
   })
   return unwrapApiResponse(response.data)
 }
@@ -245,7 +291,7 @@ export interface BlobDownload {
 }
 
 export async function apiGetBlob(url: string, config?: AxiosRequestConfig): Promise<BlobDownload> {
-  const response = await http.get<Blob>(url, { ...config, responseType: 'blob' })
+  const response = await http.get<Blob>(url, { ...withTimeout(url, config), responseType: 'blob' })
   const contentType = headerValue(response.headers, 'content-type') || response.data.type || ''
   return {
     blob: response.data,
@@ -257,6 +303,7 @@ export async function apiGetBlob(url: string, config?: AxiosRequestConfig): Prom
 /** 内部工具走站点根路径，避免拼到 /api/inpatient/v1。 */
 export async function apiInternalPost<T>(url: string, body: unknown, idempotencyKey?: string | null): Promise<T> {
   const response = await http.post<ApiResponse<T>>(url, body, {
+    ...withTimeout(url),
     baseURL: '',
     headers: buildWriteHeaders(idempotencyKey),
   })

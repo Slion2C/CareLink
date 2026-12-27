@@ -5,9 +5,9 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.BedRepository;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.WardRepository;
 
 import java.util.Comparator;
 import java.util.List;
@@ -35,16 +35,16 @@ public final class ActiveEncounterGuard {
      * @param excludeEncounterId 正式入院办理时排除自身预住院记录；其余入口传 null
      */
     public static void requireNoActiveEncounter(
-            InpatientEncounterMapper encounterMapper,
-            WardMapper wardMapper,
-            BedMapper bedMapper,
+            InpatientEncounterRepository encounterRepository,
+            WardRepository wardRepository,
+            BedRepository bedRepository,
             Long patientId,
             Long excludeEncounterId
     ) {
         if (patientId == null) {
             return;
         }
-        List<InpatientEncounterEntity> open = encounterMapper.selectList(
+        List<InpatientEncounterEntity> open = encounterRepository.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getPatientId, patientId)
                         .in(InpatientEncounterEntity::getStatus, OPEN_STATUSES));
@@ -60,7 +60,7 @@ public final class ActiveEncounterGuard {
         if (blocking == null) {
             return;
         }
-        throw new DomainExceptions.StateConflictException(message(blocking, wardMapper, bedMapper));
+        throw new DomainExceptions.StateConflictException(message(blocking, wardRepository, bedRepository));
     }
 
     private static int statusPriority(String status) {
@@ -73,10 +73,10 @@ public final class ActiveEncounterGuard {
     }
 
     private static String message(
-            InpatientEncounterEntity encounter, WardMapper wardMapper, BedMapper bedMapper) {
+            InpatientEncounterEntity encounter, WardRepository wardRepository, BedRepository bedRepository) {
         String inpatientNo = encounter.getInpatientNo() == null || encounter.getInpatientNo().isBlank()
                 ? "待确认" : encounter.getInpatientNo().trim();
-        String place = wardLabel(encounter, wardMapper) + " / " + bedLabel(encounter, bedMapper);
+        String place = wardLabel(encounter, wardRepository) + " / " + bedLabel(encounter, bedRepository);
         return switch (encounter.getStatus() == null ? "" : encounter.getStatus()) {
             case "PENDING_DISCHARGE" -> "患者已在院且待出院结算（住院号 " + inpatientNo + "，" + place
                     + "），未完成出院前不能重复收住院";
@@ -86,12 +86,12 @@ public final class ActiveEncounterGuard {
         };
     }
 
-    private static String wardLabel(InpatientEncounterEntity encounter, WardMapper wardMapper) {
+    private static String wardLabel(InpatientEncounterEntity encounter, WardRepository wardRepository) {
         if (encounter.getWardId() == null) {
             return "病区待分配";
         }
         try {
-            WardEntity ward = wardMapper.selectById(encounter.getWardId());
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
             if (ward != null && ward.getWardName() != null && !ward.getWardName().isBlank()) {
                 return ward.getWardName().trim();
             }
@@ -101,12 +101,12 @@ public final class ActiveEncounterGuard {
         return "病区待确认";
     }
 
-    private static String bedLabel(InpatientEncounterEntity encounter, BedMapper bedMapper) {
+    private static String bedLabel(InpatientEncounterEntity encounter, BedRepository bedRepository) {
         if (encounter.getBedId() == null) {
             return "床位待分配";
         }
         try {
-            BedEntity bed = bedMapper.selectById(encounter.getBedId());
+            BedEntity bed = bedRepository.selectById(encounter.getBedId());
             if (bed != null && bed.getBedNo() != null && !bed.getBedNo().isBlank()) {
                 String bedNo = bed.getBedNo().trim();
                 return bedNo.endsWith("床") ? bedNo : bedNo + "床";

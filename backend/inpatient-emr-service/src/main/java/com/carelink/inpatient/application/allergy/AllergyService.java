@@ -14,14 +14,14 @@ import com.carelink.inpatient.application.allergy.AllergyModels.AllergyUpdateReq
 import com.carelink.inpatient.application.allergy.AllergyModels.InternalAllergyItem;
 import com.carelink.inpatient.application.allergy.AllergyModels.InternalAllergyView;
 import com.carelink.inpatient.application.common.ClinicalIds;
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AllergyEventEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.AllergyProfileEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
@@ -31,14 +31,14 @@ import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AllergyEventMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AllergyProfileMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PatientAllergyMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.infrastructure.security.WorkstationGuard;
-import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.carelink.inpatient.application.common.PageResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -81,9 +81,9 @@ public class AllergyService {
     private final AllergyProfileMapper profileMapper;
     private final PatientAllergyMapper allergyMapper;
     private final AllergyEventMapper eventMapper;
-    private final InpatientEncounterMapper encounterMapper;
+    private final InpatientEncounterRepository encounterRepository;
     private final InpatientApplicationMapper applicationMapper;
-    private final WardMapper wardMapper;
+    private final WardRepository wardRepository;
     private final PatientPort patientPort;
     private final StaffPort staffPort;
     private final IdempotencyGuard idempotencyGuard;
@@ -95,9 +95,9 @@ public class AllergyService {
             AllergyProfileMapper profileMapper,
             PatientAllergyMapper allergyMapper,
             AllergyEventMapper eventMapper,
-            InpatientEncounterMapper encounterMapper,
+            InpatientEncounterRepository encounterRepository,
             InpatientApplicationMapper applicationMapper,
-            WardMapper wardMapper,
+            WardRepository wardRepository,
             PatientPort patientPort,
             StaffPort staffPort,
             IdempotencyGuard idempotencyGuard,
@@ -108,9 +108,9 @@ public class AllergyService {
         this.profileMapper = profileMapper;
         this.allergyMapper = allergyMapper;
         this.eventMapper = eventMapper;
-        this.encounterMapper = encounterMapper;
+        this.encounterRepository = encounterRepository;
         this.applicationMapper = applicationMapper;
-        this.wardMapper = wardMapper;
+        this.wardRepository = wardRepository;
         this.patientPort = patientPort;
         this.staffPort = staffPort;
         this.idempotencyGuard = idempotencyGuard;
@@ -150,7 +150,7 @@ public class AllergyService {
         }
         long actorId = requireActorId(actor);
         String body = idempotentBody(patientId, command);
-        return idempotencyGuard.execute(actor.userId(), "ALG-02", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "ALG-02:" + pid, idempotencyKey, body, () -> {
             ValidatedCreate valid = validateCreate(command);
             return transactionTemplate.execute(status -> createLocked(pid, actorId, sourceType, valid));
         });
@@ -168,7 +168,7 @@ public class AllergyService {
                 command == null ? null : command.applicationId());
         long actorId = requireActorId(actor);
         String body = idempotentBody(patientId, command);
-        return idempotencyGuard.execute(actor.userId(), "ALG-03", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "ALG-03:" + pid, idempotencyKey, body, () -> {
             ValidatedReview valid = validateReview(command);
             return transactionTemplate.execute(status -> reviewLocked(pid, actorId, valid));
         });
@@ -195,7 +195,7 @@ public class AllergyService {
         }
         long actorId = requireActorId(actor);
         String body = idempotentBody(patientId + "|" + allergyId, command);
-        return idempotencyGuard.execute(actor.userId(), "ALG-04", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "ALG-04:" + pid + ":" + aid, idempotencyKey, body, () -> {
             ValidatedUpdate valid = validateUpdate(command);
             return transactionTemplate.execute(status -> updateLocked(pid, aid, actorId, patient, valid));
         });
@@ -655,14 +655,14 @@ public class AllergyService {
             case PatientAccessContext.PURPOSE_INPATIENT_RECORD, PatientAccessContext.PURPOSE_NURSING -> {
                 String encText = ClinicalIds.requiredText(encounterId, "encounterId");
                 long encId = ClinicalIds.parsePositiveId(encText, "住院记录编号");
-                InpatientEncounterEntity encounter = encounterMapper.selectById(encId);
+                InpatientEncounterEntity encounter = encounterRepository.selectById(encId);
                 if (encounter == null) {
                     throw new DomainExceptions.ValidationException("住院记录不存在或编号无效");
                 }
                 if (encounter.getPatientId() == null || !Long.toString(encounter.getPatientId()).equals(patientId)) {
                     throw new DomainExceptions.AccessDeniedForResourceException("住院记录与患者不匹配");
                 }
-                WardEntity ward = encounter.getWardId() == null ? null : wardMapper.selectById(encounter.getWardId());
+                WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
                 ClinicalAccess.assertCanRead(
                         actor,
                         encounter.getAdmittingDepartmentId(),
@@ -734,7 +734,7 @@ public class AllergyService {
                 return;
             }
             if (application.getCurrentEncounterId() != null) {
-                InpatientEncounterEntity encounter = encounterMapper.selectById(application.getCurrentEncounterId());
+                InpatientEncounterEntity encounter = encounterRepository.selectById(application.getCurrentEncounterId());
                 if (encounter != null && encounter.getWardId() != null
                         && actor.canAccessWard(Long.toString(encounter.getWardId()))) {
                     return;

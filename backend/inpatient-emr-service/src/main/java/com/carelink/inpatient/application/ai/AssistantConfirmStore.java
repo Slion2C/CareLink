@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.ai;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.carelink.inpatient.application.common.ConfirmTokenHasher;
 import com.carelink.inpatient.application.common.JsonTextSupport;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
@@ -22,7 +23,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 聊天内确认令牌：复用 ai_tool_call 表持久化（call_mode=CONFIRM_TOKEN），
  * 支持多实例原子抢占（DB CAS）与本地内存降级（纯单测 mock JdbcTemplate）。
+ *
+ * <p>令牌哈希存库（V19）：confirmation_id 只存 SHA-256 哈希，明文仅签发时返回；
+ * 校验对入参哈希后比对。存量明文行双读兜底（哈希优先），10 分钟 TTL 内自然失效，
+ * 新签发不再写明文。内存缓存键仍为明文（进程内，不落盘）。</p>
  */
+@org.springframework.stereotype.Component
 public class AssistantConfirmStore {
 
     private static final Logger log = LoggerFactory.getLogger(AssistantConfirmStore.class);
@@ -115,7 +121,7 @@ public class AssistantConfirmStore {
                     requestJson,
                     responseJson,
                     "PENDING_CONFIRM",
-                    token,
+                    ConfirmTokenHasher.hash(token),
                     now,
                     now,
                     0);
@@ -134,10 +140,15 @@ public class AssistantConfirmStore {
             try {
                 var rows = jdbc.queryForList(
                         "SELECT confirmation_id,request_args_json,status,version FROM ai_tool_call "
-                                + "WHERE confirmation_id=? AND call_mode='CONFIRM_TOKEN'",
-                        token);
+                                + "WHERE confirmation_id IN (?,?) AND call_mode='CONFIRM_TOKEN'",
+                        ConfirmTokenHasher.hash(token), token);
                 if (rows != null && !rows.isEmpty()) {
-                    outcome = claimFromDb(token, userId, rows.get(0));
+                    // 双读过渡：哈希行优先，存量明文行兜底。
+                    Map<String, Object> row = rows.stream()
+                            .filter(candidate -> ConfirmTokenHasher.hash(token).equals(
+                                    String.valueOf(lowerKeys(candidate).get("confirmation_id"))))
+                            .findFirst().orElse(rows.get(0));
+                    outcome = claimFromDb(token, userId, row);
                 }
             } catch (RuntimeException ex) {
                 log.warn("assistant confirm token db load failed error={}", ex.getClass().getSimpleName());
@@ -186,7 +197,7 @@ public class AssistantConfirmStore {
                     "UPDATE ai_tool_call SET status='CLAIMED', version=version+1, updated_at=CURRENT_TIMESTAMP(3) "
                             + "WHERE confirmation_id=? AND call_mode='CONFIRM_TOKEN' "
                             + "AND status='PENDING_CONFIRM' AND version=?",
-                    token, version);
+                    String.valueOf(row.get("confirmation_id")), version);
         } catch (RuntimeException ex) {
             log.warn("assistant confirm token claim failed error={}", ex.getClass().getSimpleName());
             return ClaimOutcome.alreadyClaimed();
@@ -232,8 +243,8 @@ public class AssistantConfirmStore {
         try {
             int rows = jdbc.update("UPDATE ai_tool_call SET status='SUCCEEDED', version=version+1, "
                             + "updated_at=CURRENT_TIMESTAMP(3) "
-                            + "WHERE confirmation_id=? AND call_mode='CONFIRM_TOKEN'",
-                    token);
+                            + "WHERE confirmation_id IN (?,?) AND call_mode='CONFIRM_TOKEN'",
+                    ConfirmTokenHasher.hash(token), token);
             persisted = rows > 0;
         } catch (RuntimeException ex) {
             log.warn("assistant confirm token mark succeeded failed error={}", ex.getClass().getSimpleName());
@@ -254,8 +265,8 @@ public class AssistantConfirmStore {
         try {
             jdbc.update("UPDATE ai_tool_call SET status='PENDING_CONFIRM', version=version+1, "
                             + "updated_at=CURRENT_TIMESTAMP(3) "
-                            + "WHERE confirmation_id=? AND call_mode='CONFIRM_TOKEN' AND status='CLAIMED'",
-                    token);
+                            + "WHERE confirmation_id IN (?,?) AND call_mode='CONFIRM_TOKEN' AND status='CLAIMED'",
+                    ConfirmTokenHasher.hash(token), token);
         } catch (RuntimeException ex) {
             log.warn("assistant confirm token release failed error={}", ex.getClass().getSimpleName());
         }

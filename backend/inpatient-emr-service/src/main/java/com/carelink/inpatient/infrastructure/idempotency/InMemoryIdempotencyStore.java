@@ -60,8 +60,51 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
     }
 
     @Override
+    public synchronized Optional<IdempotencyRecord> claim(IdempotencyRecord pending, Instant now) {
+        Slot slot = new Slot(pending.actor(), pending.operation(), pending.key());
+        IdempotencyRecord existing = records.get(slot);
+        if (existing != null && !expired(existing, now)) {
+            return Optional.of(existing);
+        }
+        if (existing != null) {
+            records.remove(slot, existing);
+        }
+        evictIfNeeded(slot);
+        records.put(slot, pending);
+        return Optional.empty();
+    }
+
+    @Override
+    public synchronized boolean complete(IdempotencyRecord completed) {
+        Slot slot = new Slot(completed.actor(), completed.operation(), completed.key());
+        IdempotencyRecord existing = records.get(slot);
+        if (existing == null || !existing.pending()
+                || completed.claimToken() == null
+                || !completed.claimToken().equals(existing.claimToken())) {
+            return false;
+        }
+        records.put(slot, completed);
+        return true;
+    }
+
+    @Override
+    public synchronized void release(String actor, String operation, String key, String claimToken) {
+        Slot slot = new Slot(actor, operation, key);
+        IdempotencyRecord existing = records.get(slot);
+        if (existing != null && existing.pending()
+                && claimToken != null && claimToken.equals(existing.claimToken())) {
+            records.remove(slot, existing);
+        }
+    }
+
+    @Override
     public void save(IdempotencyRecord record) {
         Slot slot = new Slot(record.actor(), record.operation(), record.key());
+        evictIfNeeded(slot);
+        records.put(slot, record);
+    }
+
+    private void evictIfNeeded(Slot slot) {
         int writeCount = writes.incrementAndGet();
         boolean capacityPressure = records.size() >= maxCapacity && !records.containsKey(slot);
         if (Math.floorMod(writeCount, SWEEP_EVERY_WRITES) == 0 || capacityPressure) {
@@ -73,7 +116,6 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
                 break;
             }
         }
-        records.put(slot, record);
     }
 
     /**
@@ -96,6 +138,10 @@ public class InMemoryIdempotencyStore implements IdempotencyStore {
     private boolean evictOldest() {
         Map.Entry<Slot, IdempotencyRecord> oldest = null;
         for (var entry : records.entrySet()) {
+            if (entry.getValue().pending()) {
+                // 执行中的占位不可驱逐，否则并发同键会重复执行。
+                continue;
+            }
             if (oldest == null) {
                 oldest = entry;
                 continue;

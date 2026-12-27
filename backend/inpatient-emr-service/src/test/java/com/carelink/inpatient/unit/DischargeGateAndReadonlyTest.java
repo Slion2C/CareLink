@@ -9,27 +9,27 @@ import com.carelink.inpatient.application.discharge.DischargeService;
 import com.carelink.inpatient.application.discharge.InsuranceSplitService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientDischargeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelAssessmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientDischargeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -65,12 +65,12 @@ import static org.mockito.Mockito.when;
  */
 class DischargeGateAndReadonlyTest {
 
-    private InpatientEncounterMapper encounterMapper;
+    private InpatientEncounterRepository encounterRepository;
     private InpatientDischargeMapper dischargeMapper;
     private InpatientChargeItemMapper chargeMapper;
     private InpatientOrderMapper orderMapper;
-    private EmrRecordMapper emrRecordMapper;
-    private WardMapper wardMapper;
+    private EmrRecordRepository emrRecordRepository;
+    private WardRepository wardRepository;
     private BillingPort billingPort;
     private DischargeService dischargeService;
 
@@ -79,12 +79,12 @@ class DischargeGateAndReadonlyTest {
 
     @BeforeEach
     void setUp() {
-        encounterMapper = mock(InpatientEncounterMapper.class);
+        encounterRepository = mock(InpatientEncounterRepository.class);
         dischargeMapper = mock(InpatientDischargeMapper.class);
         chargeMapper = mock(InpatientChargeItemMapper.class);
         orderMapper = mock(InpatientOrderMapper.class);
-        emrRecordMapper = mock(EmrRecordMapper.class);
-        wardMapper = mock(WardMapper.class);
+        emrRecordRepository = mock(EmrRecordRepository.class);
+        wardRepository = mock(WardRepository.class);
         billingPort = mock(BillingPort.class);
 
         IdempotencyGuard guard = mock(IdempotencyGuard.class);
@@ -94,8 +94,8 @@ class DischargeGateAndReadonlyTest {
         when(txManager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
 
         dischargeService = new DischargeService(
-                encounterMapper, dischargeMapper, chargeMapper, orderMapper, emrRecordMapper,
-                wardMapper, mock(BedMapper.class), mock(BedAssignmentMapper.class), billingPort,
+                encounterRepository, dischargeMapper, chargeMapper, orderMapper, emrRecordRepository,
+                wardRepository, mock(BedRepository.class), mock(BedAssignmentMapper.class), billingPort,
                 InsuranceSplitService.withDefaults(), guard, new ObjectMapper().findAndRegisterModules(), mock(SqlSession.class),
                 Clock.fixed(Instant.parse("2026-12-25T00:00:00Z"), ZoneOffset.UTC), txManager);
 
@@ -116,11 +116,11 @@ class DischargeGateAndReadonlyTest {
         WardEntity ward = new WardEntity();
         ward.setId(1L);
         ward.setWardCode("W01");
-        when(wardMapper.selectById(1L)).thenReturn(ward);
-        when(encounterMapper.selectById(1L)).thenReturn(encounter);
+        when(wardRepository.selectById(1L)).thenReturn(ward);
+        when(encounterRepository.selectById(1L)).thenReturn(encounter);
         when(dischargeMapper.selectById(9L)).thenReturn(discharge);
         when(chargeMapper.selectList(any())).thenReturn(List.of());
-        when(emrRecordMapper.selectList(any())).thenReturn(List.of(summary("SIGNED")));
+        when(emrRecordRepository.selectList(any())).thenReturn(List.of(summary("SIGNED")));
         when(orderMapper.selectCount(any())).thenReturn(0L);
 
         AuthenticatedActor actor = new AuthenticatedActor(
@@ -191,7 +191,7 @@ class DischargeGateAndReadonlyTest {
 
     @Test
     void unsignedSummaryAndUnsettledAreBothListedAccurately() {
-        when(emrRecordMapper.selectList(any())).thenReturn(List.of(summary("DRAFT")));
+        when(emrRecordRepository.selectList(any())).thenReturn(List.of(summary("DRAFT")));
         when(chargeMapper.selectList(any())).thenReturn(List.of(charge("UNBILLED", null)));
 
         assertThatThrownBy(this::complete)
@@ -202,7 +202,7 @@ class DischargeGateAndReadonlyTest {
 
     @Test
     void missingSummaryIsNotReportedAsUnsignedDraft() {
-        when(emrRecordMapper.selectList(any())).thenReturn(List.of());
+        when(emrRecordRepository.selectList(any())).thenReturn(List.of());
         discharge.setStatus("SETTLEMENT_PENDING");
         discharge.setSettlementNo("SET-0");
         discharge.setSettlementAmount(BigDecimal.ZERO.setScale(2));
@@ -229,7 +229,7 @@ class DischargeGateAndReadonlyTest {
         row.setSplitRuleSource("EMPLOYEE_MI:0.8");
         row.setSelfPayFlag(0);
         row.setReimbursableFlag(1);
-        when(encounterMapper.selectOne(any())).thenReturn(encounter);
+        when(encounterRepository.selectOne(any())).thenReturn(encounter);
         when(dischargeMapper.selectOne(any())).thenReturn(discharge);
         when(chargeMapper.selectByEncounterForUpdate(1L)).thenReturn(List.of(row));
         when(chargeMapper.updateById(any(InpatientChargeItemEntity.class))).thenReturn(1);
@@ -275,8 +275,8 @@ class DischargeGateAndReadonlyTest {
         IdempotencyGuard guard = mock(IdempotencyGuard.class);
         PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
         ChargeService chargeService = new ChargeService(
-                encounterMapper, dischargeMapper, chargeMapper, wardMapper,
-                mock(BedAssignmentMapper.class), mock(BedMapper.class), mock(RoomMapper.class),
+                encounterRepository, dischargeMapper, chargeMapper, wardRepository,
+                mock(BedAssignmentMapper.class), mock(BedRepository.class), mock(RoomMapper.class),
                 mock(RoomTypeMapper.class), mock(CareLevelMapper.class),
                 mock(CareLevelAssessmentMapper.class), mock(ExecutionTaskMapper.class),
                 billingPort, mock(NotificationPort.class), mock(StaffPort.class), guard,
@@ -296,7 +296,7 @@ class DischargeGateAndReadonlyTest {
         encounter.setStatus("DISCHARGED");
         InpatientChargeItemEntity row = charge("UNBILLED", null);
         when(chargeMapper.selectById(6L)).thenReturn(row);
-        when(encounterMapper.selectOne(any())).thenReturn(encounter);
+        when(encounterRepository.selectOne(any())).thenReturn(encounter);
         when(chargeMapper.selectByIdForUpdate(6L)).thenReturn(row);
 
         IdempotencyGuard guard = mock(IdempotencyGuard.class);
@@ -305,8 +305,8 @@ class DischargeGateAndReadonlyTest {
         PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
         when(txManager.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
         ChargeService chargeService = new ChargeService(
-                encounterMapper, dischargeMapper, chargeMapper, wardMapper,
-                mock(BedAssignmentMapper.class), mock(BedMapper.class), mock(RoomMapper.class),
+                encounterRepository, dischargeMapper, chargeMapper, wardRepository,
+                mock(BedAssignmentMapper.class), mock(BedRepository.class), mock(RoomMapper.class),
                 mock(RoomTypeMapper.class), mock(CareLevelMapper.class),
                 mock(CareLevelAssessmentMapper.class), mock(ExecutionTaskMapper.class),
                 billingPort, mock(NotificationPort.class), mock(StaffPort.class), guard,

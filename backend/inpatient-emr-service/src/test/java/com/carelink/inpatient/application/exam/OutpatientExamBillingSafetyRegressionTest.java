@@ -2,9 +2,9 @@ package com.carelink.inpatient.application.exam;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.LiExamPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubBillingPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubLiExamPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;

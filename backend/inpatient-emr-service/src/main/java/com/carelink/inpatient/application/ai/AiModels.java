@@ -1,5 +1,7 @@
 package com.carelink.inpatient.application.ai;
 
+import jakarta.validation.constraints.Size;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
@@ -17,9 +19,9 @@ public final class AiModels {
             String recordType,
             String templateCode,
             LocalDate recordDate,
-            String instruction,
+            @Size(max = 2000, message = "生成指令不能超过2000字") String instruction,
             String existingRecordId,
-            List<String> additionalSourceIds
+            @Size(max = 50, message = "附加来源不能超过50个") List<String> additionalSourceIds
     ) {
     }
 
@@ -48,7 +50,7 @@ public final class AiModels {
     ) {
     }
 
-    public record ParseIntentRequest(String utterance, String contextRecordId) {
+    public record ParseIntentRequest(@Size(max = 2000, message = "输入内容不能超过2000字") String utterance, String contextRecordId) {
     }
 
     public record IntentAction(
@@ -72,7 +74,7 @@ public final class AiModels {
     ) {
     }
 
-    public record ConfirmIntentRequest(List<String> selectedActionIds, JsonNode overrides) {
+    public record ConfirmIntentRequest(@Size(max = 50, message = "所选动作不能超过50个") List<String> selectedActionIds, JsonNode overrides) {
     }
 
     public record VersionedActionRequest(Long version, String comment) {

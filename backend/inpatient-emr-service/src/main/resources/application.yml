@@ -32,6 +32,12 @@ spring:
     redis:
       host: ${INPATIENT_REDIS_HOST:localhost}
       port: ${INPATIENT_REDIS_PORT:6379}
+      # 缓存/限流是可降级依赖：超时让 Redis 故障快速降级直查；下限留足余量，
+      # 避免低配机器高负载时握手超时误判故障（降级后有冷却期，不会每请求付超时）。
+      timeout: ${INPATIENT_REDIS_TIMEOUT:2s}
+      connect-timeout: ${INPATIENT_REDIS_CONNECT_TIMEOUT:3s}
+      repositories:
+        enabled: false
       password: ${INPATIENT_REDIS_PASSWORD:}
   cloud:
     nacos:
@@ -61,31 +67,116 @@ mybatis-plus:
     db-config:
       id-type: assign_id
 
+# 可观测：health 公开探活（不露明细）；metrics/prometheus/info 需 ADMIN JWT、
+# 内部服务密钥头或 CARELINK_METRICS_TOKEN（Bearer）鉴权，见 SecurityConfig。
+# Redis 自带健康指示器关闭：缓存可降级，Redis 停机不得把 health 打成 DOWN，
+# 改由 carelinkCache 指示器报 degraded 明细（状态恒 UP）。
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+      show-components: when-authorized
+  health:
+    redis:
+      enabled: false
+  metrics:
+    tags:
+      application: inpatient-emr-service
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+
+# Swagger/api-docs 默认关闭（默认 404）；仅显式开启 carelink.swagger.enabled
+# （环境变量 CARELINK_SWAGGER_ENABLED=true）才暴露，且启动护栏与演示登录一致：
+# 仅 local/dev/test profile + local-stub 可开启，joint/prod/无 profile 拒绝启动。
 springdoc:
   api-docs:
-    enabled: true
+    enabled: ${carelink.swagger.enabled:false}
     path: /v3/api-docs
   swagger-ui:
-    enabled: true
+    enabled: ${carelink.swagger.enabled:false}
     path: /swagger-ui.html
 
 carelink:
+  # 雪花 ID 节点标识：默认不配（空）沿用 MAC+PID 自动推导，单实例行为不变；
+  # 多实例部署时每实例注入不同组合（各 0～31），防同毫秒跨实例主键撞号。
+  snowflake:
+    worker-id: ${CARELINK_SNOWFLAKE_WORKER_ID:}
+    datacenter-id: ${CARELINK_SNOWFLAKE_DATACENTER_ID:}
+  swagger:
+    enabled: ${CARELINK_SWAGGER_ENABLED:false}
   redis-key-prefix: ${REDIS_KEY_PREFIX:ip:}
+  # Redis 缓存：字典/病区/RAG 语料/科室护士展示名 cache-aside，TTL + 写时失效；
+  # 无 Redis 或连接失败降级直查不崩，本地演示可 CARELINK_CACHE_ENABLED=false 完全关闭。
+  cache:
+    enabled: ${CARELINK_CACHE_ENABLED:true}
+    dictionary-ttl: ${CARELINK_CACHE_DICTIONARY_TTL:5m}
+    staff-ttl: ${CARELINK_CACHE_STAFF_TTL:60s}
+    rag-ttl: ${CARELINK_CACHE_RAG_TTL:5m}
+    failure-cooldown: ${CARELINK_CACHE_FAILURE_COOLDOWN:15s}
+  # 基础限流：固定窗口 actor/IP 双维度，Redis 计数优先、本地计数兜底；
+  # 健康检查/actuator/内部接口豁免，超限 429 中文提示。trust-forwarded-for 仅可信代理后开启。
+  rate-limit:
+    enabled: ${CARELINK_RATE_LIMIT_ENABLED:true}
+    window: ${CARELINK_RATE_LIMIT_WINDOW:1m}
+    actor-limit: ${CARELINK_RATE_LIMIT_ACTOR:600}
+    ip-limit: ${CARELINK_RATE_LIMIT_IP:3000}
+    auth-token-ip-limit: ${CARELINK_RATE_LIMIT_AUTH_TOKEN_IP:30}
+    ai-actor-limit: ${CARELINK_RATE_LIMIT_AI_ACTOR:60}
+    trust-forwarded-for: ${CARELINK_RATE_LIMIT_TRUST_FORWARDED_FOR:false}
+  # Prometheus 抓取令牌（Bearer）：未配置则 metrics/prometheus 仅 ADMIN/内部密钥可访问。
+  metrics-token: ${CARELINK_METRICS_TOKEN:}
   idempotency:
-    # 幂等快照落库（V15）；仅测试档关闭，避免共享测试库跨用例串键。
+    # 幂等占位/快照落库（V15/V17）；仅测试档关闭，避免共享测试库跨用例串键。
     db-enabled: ${CARELINK_IDEMPOTENCY_DB_ENABLED:true}
+  compensation:
+    # 部分失败补偿扫描：处理计划同步重试/AI 生成队列恢复/结算 SETTLING 恢复。
+    enabled: ${CARELINK_COMPENSATION_ENABLED:true}
+    scan-delay-ms: ${CARELINK_COMPENSATION_SCAN_DELAY_MS:60000}
+    ai-queued-timeout-minutes: ${CARELINK_COMPENSATION_AI_QUEUED_TIMEOUT_MINUTES:5}
+    ai-running-timeout-minutes: ${CARELINK_COMPENSATION_AI_RUNNING_TIMEOUT_MINUTES:15}
+    settling-stale-minutes: ${CARELINK_COMPENSATION_SETTLING_STALE_MINUTES:10}
   integration:
-    mode: ${CARELINK_INTEGRATION_MODE:local-stub}
-    # 内部 AI 工具入口开关：默认关闭，演示 profile（local）开启；开启时仍校验服务密钥（若已配置）。
+    # 集成模式必须显式配置 local-stub（本地演示）或 joint（跨组联调）；
+    # 漏配/非法值启动拒绝（fail-closed），不再静默回落本地桩。local profile 已显式设 local-stub。
+    mode: ${CARELINK_INTEGRATION_MODE:}
+    # 内部 AI 工具入口开关：默认关闭，演示 profile（local）开启；内部端点强制校验服务密钥，
+    # 未配置密钥时默认拒绝（仅 test 与本地演示组合豁免，见 InternalServiceGuardFilter）。
     ai-tool-enabled: ${CARELINK_INTERNAL_AI_TOOL_ENABLED:false}
+    # 内部面 HMAC 签名模式（默认关，兼容既有仅 X-Internal-Service-Secret 头联调）：
+    # 开启后入站 /internal/** 在密钥头之外强制校验 X-Internal-Timestamp（epoch 秒）
+    # + X-Internal-Signature（sha256=<HMAC-SHA256 hex>，规范串 METHOD\npathWithQuery
+    # \ntimestamp\nserviceId\nsha256Hex(body)，共享密钥即内部服务密钥）。
+    # 沈组出站 Feign 只要配了密钥就始终附带签名头，对方开启验签无需沈组改代码。
+    # 开启时内部服务密钥必填（启动护栏），时间窗默认 300 秒防重放。
+    internal-hmac-enabled: ${CARELINK_INTERNAL_HMAC_ENABLED:false}
+    internal-hmac-window-seconds: ${CARELINK_INTERNAL_HMAC_WINDOW_SECONDS:300}
     feign:
       connect-timeout-ms: ${CARELINK_FEIGN_CONNECT_TIMEOUT_MS:2000}
       read-timeout-ms: ${CARELINK_FEIGN_READ_TIMEOUT_MS:10000}
       max-attempts: ${CARELINK_FEIGN_MAX_ATTEMPTS:3}
       retry-backoff-ms: ${CARELINK_FEIGN_RETRY_BACKOFF_MS:200}
+      # 熔断（每 Feign 客户端独立）：滑动窗口失败率达阈值后打开快速失败
+      # （50010/424，不重试），打开时长到期放行半开探针，探针成功关闭。
+      # 5xx/IO 计失败，4xx（含 401）不计且原样返回。
+      circuit-breaker:
+        enabled: ${CARELINK_FEIGN_CIRCUIT_BREAKER_ENABLED:true}
+        sliding-window-size: ${CARELINK_FEIGN_CIRCUIT_BREAKER_WINDOW:20}
+        minimum-number-of-calls: ${CARELINK_FEIGN_CIRCUIT_BREAKER_MIN_CALLS:10}
+        failure-rate-threshold-percent: ${CARELINK_FEIGN_CIRCUIT_BREAKER_FAILURE_RATE:50}
+        wait-duration-in-open-state-ms: ${CARELINK_FEIGN_CIRCUIT_BREAKER_OPEN_MS:30000}
+        permitted-calls-in-half-open-state: ${CARELINK_FEIGN_CIRCUIT_BREAKER_HALF_OPEN_CALLS:3}
     ai:
       connect-timeout-ms: ${CARELINK_AI_CONNECT_TIMEOUT_MS:2000}
-      response-timeout-ms: ${CARELINK_AI_RESPONSE_TIMEOUT_MS:120000}
+      response-timeout-ms: ${CARELINK_AI_RESPONSE_TIMEOUT_MS:60000}
     internal-service-id: ${CARELINK_INTERNAL_SERVICE_ID:}
     internal-service-secret: ${CARELINK_INTERNAL_SERVICE_SECRET:}
   security:
@@ -96,6 +187,8 @@ carelink:
     # CORS 白名单（逗号分隔的 Origin 模式）：默认仅本机，统一前端跨源部署时显式配置其域名。
     cors-allowed-origins: ${CARELINK_CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
   seed:
+    # 演示种子启动护栏与演示登录一致：仅 local/dev/test + local-stub 可开启，
+    # joint/prod/无 profile 开启拒绝启动。
     enabled: ${CARELINK_SEED_ENABLED:false}
   bed:
     ward-temp-bed-limit: ${CARELINK_BED_WARD_TEMP_BED_LIMIT:2}

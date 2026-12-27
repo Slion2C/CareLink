@@ -1,5 +1,7 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import jakarta.validation.Valid;
+
 import com.carelink.inpatient.application.prescription.PrescriptionModels.ArchivePrescriptionEmrView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CancelPrescriptionRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CreatePrescriptionRequest;
@@ -36,7 +38,7 @@ public class OutpatientPrescriptionController {
     public ResponseEntity<ApiResponse<PrescriptionView>> create(
             @PathVariable String registrationId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
-            @RequestBody(required = false) CreatePrescriptionRequest command
+            @Valid @RequestBody(required = false) CreatePrescriptionRequest command
     ) {
         PrescriptionView view = prescriptions.createPrescription(registrationId, idempotencyKey, command);
         return ResponseEntity.status(HttpStatus.CREATED)

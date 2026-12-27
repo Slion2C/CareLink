@@ -15,15 +15,15 @@ import com.carelink.inpatient.application.nursing.NurseAssignmentRecommendServic
 import com.carelink.inpatient.application.nursing.NursingCommandService;
 import com.carelink.inpatient.application.nursing.NursingModels.ExecutionTask;
 import com.carelink.inpatient.application.nursing.NursingQueryService;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiToolCallMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
-import com.carelink.inpatient.interfaces.rest.PageResult;
+import com.carelink.inpatient.application.common.PageResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
@@ -61,7 +61,7 @@ class AssistantDraftAllergyDispatchSafetyTest {
     private EmrQueryService emrQueries;
     private NurseAssignmentRecommendService nurseRecommend;
     private NursingQueryService nursingQueries;
-    private WardMapper wardMapper;
+    private WardRepository wardRepository;
     private StaffPort staffPort;
     private AssistantChatService service;
 
@@ -73,11 +73,11 @@ class AssistantDraftAllergyDispatchSafetyTest {
         emrQueries = mock(EmrQueryService.class);
         nurseRecommend = mock(NurseAssignmentRecommendService.class);
         nursingQueries = mock(NursingQueryService.class);
-        wardMapper = mock(WardMapper.class);
+        wardRepository = mock(WardRepository.class);
         staffPort = mock(StaffPort.class);
         service = new AssistantChatService(
                 mock(RagKnowledgeService.class), nurseRecommend, aiToolService, aiPort,
-                objectMapper, mock(JdbcTemplate.class), wardMapper,
+                objectMapper, mock(JdbcTemplate.class), wardRepository,
                 mock(AiToolCallMapper.class), emrQueries, nursingQueries,
                 mock(NursingCommandService.class), mock(EmrCommandService.class),
                 mock(ChargeService.class), staffPort);
@@ -333,7 +333,7 @@ class AssistantDraftAllergyDispatchSafetyTest {
     }
 
     private EmrPatientBox box(String patientId, String name, String encounterId, String inpatientNo) {
-        return new EmrPatientBox(patientId, name, encounterId, inpatientNo, "W01", "502-01",
+        return new EmrPatientBox(patientId, name, encounterId, inpatientNo, "9001", "8001", "W01", "502-01",
                 "诊断", OffsetDateTime.parse("2026-12-22T01:00:00Z"),
                 "IN_HOSPITAL", "UNKNOWN", 0, null, null, null, null);
     }
@@ -372,7 +372,7 @@ class AssistantDraftAllergyDispatchSafetyTest {
         ward.setId(1L);
         ward.setWardCode("W01");
         ward.setDepartmentId(1001L);
-        when(wardMapper.selectById(1L)).thenReturn(ward);
+        when(wardRepository.selectById(1L)).thenReturn(ward);
         when(staffPort.listNurses(any())).thenReturn(new StaffPort.PortPage<>(List.of(
                 new StaffPort.NurseBrief("4011", "90005", "EMP-4011", "李护士",
                         "1001", "心内科", "INPATIENT", "NURSE", "ACTIVE"),

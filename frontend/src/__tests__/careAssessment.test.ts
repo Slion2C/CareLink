@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { http } from '../api/client'
+import { DEFAULT_TIMEOUT_MS, http } from '../api/client'
 import * as careAssessmentApi from '../api/careAssessment'
 import * as configApi from '../api/config'
 import * as encounterApi from '../api/encounters'
@@ -289,7 +289,8 @@ describe('care assessment api encapsulation', () => {
       .mockResolvedValueOnce(envelope({ createdTaskIds: ['t1'], createdCount: 1 }) as never)
 
     await careAssessmentApi.fetchCareLevelAssessments('9001')
-    expect(get).toHaveBeenCalledWith('/encounters/9001/care-level-assessments', undefined)
+    // 分接口超时预算：普通接口带默认超时配置。
+    expect(get).toHaveBeenCalledWith('/encounters/9001/care-level-assessments', { timeout: DEFAULT_TIMEOUT_MS })
 
     const body = { careLevelId: '11', stage: 'LATE' as const, basis: '依据', effectiveDate: '2026-12-25' }
     await careAssessmentApi.createCareLevelAssessment('9001', body, 'key-assess-1')

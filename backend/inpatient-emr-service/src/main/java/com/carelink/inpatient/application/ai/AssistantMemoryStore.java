@@ -18,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 个人助手长期记忆：防 Prompt Injection、过滤一次性病人待办、多实例 DB 同步与相关性召回。
  */
+@org.springframework.stereotype.Component
 public class AssistantMemoryStore {
 
     private static final Set<String> PATIENT_NAME_STOPWORDS = Set.of(

@@ -3,7 +3,7 @@ package com.carelink.inpatient.contract;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.infrastructure.integration.joint.LiInternalFeignClient;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
+import com.carelink.inpatient.application.port.LiDrugPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;

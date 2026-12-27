@@ -6,17 +6,17 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.infrastructure.config.BedProperties;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubAiPort;
 import com.carelink.inpatient.infrastructure.persistence.mapper.AiRecommendationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.BedMapper;
+import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CareLevelMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RoomTypeMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
@@ -79,12 +79,12 @@ class BedAllocationRegressionTest {
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbcTemplate;
-    @Autowired private BedMapper bedMapper;
+    @Autowired private BedRepository bedRepository;
     @Autowired private RoomMapper roomMapper;
-    @Autowired private WardMapper wardMapper;
+    @Autowired private WardRepository wardRepository;
     @Autowired private RoomTypeMapper roomTypeMapper;
     @Autowired private CareLevelMapper careLevelMapper;
-    @Autowired private InpatientEncounterMapper encounterMapper;
+    @Autowired private InpatientEncounterRepository encounterRepository;
     @Autowired private InpatientApplicationMapper applicationMapper;
     @Autowired private BedAssignmentMapper assignmentMapper;
     @Autowired private AiRecommendationMapper recommendationMapper;
@@ -184,7 +184,7 @@ class BedAllocationRegressionTest {
         long rollbackWard = createWard(admin, rollbackTag, false, List.of("802-01"));
         long rollbackBed = bedId(rollbackWard, "802-01");
         long rollbackEncounter = createEncounter(doctor, nurse, "10001", rollbackTag, true);
-        BedAllocationService failing = localService(failOnEncounterUpdate(encounterMapper));
+        BedAllocationService failing = localService(failOnEncounterUpdate(encounterRepository));
         runAs("2010", RoleCode.HEAD_NURSE, () -> assertThatThrownBy(() -> failing.assign(
                 Long.toString(rollbackEncounter),
                 "idem-t2b-rb-fail-" + rollbackTag,
@@ -346,7 +346,7 @@ class BedAllocationRegressionTest {
         assertThat(assignmentStatus(assignmentId)).isEqualTo("RESERVED");
         assertThat(bedStatus(bed)).isEqualTo("RESERVED");
 
-        BedAllocationService racing = localService(bedMapper, encounterMapper, bumpVersionOnLaterRead(assignmentMapper));
+        BedAllocationService racing = localService(bedRepository, encounterRepository, bumpVersionOnLaterRead(assignmentMapper));
         runAs("2010", RoleCode.HEAD_NURSE, () -> assertThatThrownBy(() -> racing.release(
                 Long.toString(assignmentId),
                 "idem-t2b-toc-rel-" + tag,
@@ -396,7 +396,7 @@ class BedAllocationRegressionTest {
                 .path("data").path("assignmentId").asText());
         assertThat(bedStatus(bed)).isEqualTo("OCCUPIED");
 
-        BedAllocationService failing = localService(failBedUpdate(bedMapper), encounterMapper, assignmentMapper);
+        BedAllocationService failing = localService(failBedUpdate(bedRepository), encounterRepository, assignmentMapper);
         runAs("2010", RoleCode.HEAD_NURSE, () -> assertThatThrownBy(() -> failing.release(
                 Long.toString(assignmentId),
                 "idem-t2b-bedc-rel-" + tag,
@@ -499,19 +499,19 @@ class BedAllocationRegressionTest {
                 .andReturn();
     }
 
-    private BedAllocationService localService(InpatientEncounterMapper encounters) {
-        return localService(bedMapper, encounters, assignmentMapper);
+    private BedAllocationService localService(InpatientEncounterRepository encounters) {
+        return localService(bedRepository, encounters, assignmentMapper);
     }
 
     private BedAllocationService localService(
-            BedMapper beds,
-            InpatientEncounterMapper encounters,
+            BedRepository beds,
+            InpatientEncounterRepository encounters,
             BedAssignmentMapper assignments
     ) {
         return new BedAllocationService(
                 beds,
                 roomMapper,
-                wardMapper,
+                wardRepository,
                 roomTypeMapper,
                 careLevelMapper,
                 encounters,
@@ -553,10 +553,10 @@ class BedAllocationRegressionTest {
         );
     }
 
-    private static BedMapper failBedUpdate(BedMapper delegate) {
-        return (BedMapper) Proxy.newProxyInstance(
-                BedMapper.class.getClassLoader(),
-                new Class<?>[]{BedMapper.class},
+    private static BedRepository failBedUpdate(BedRepository delegate) {
+        return (BedRepository) Proxy.newProxyInstance(
+                BedRepository.class.getClassLoader(),
+                new Class<?>[]{BedRepository.class},
                 (proxy, method, args) -> {
                     if ("update".equals(method.getName())) {
                         return 0;
@@ -577,10 +577,10 @@ class BedAllocationRegressionTest {
         );
     }
 
-    private static InpatientEncounterMapper failOnEncounterUpdate(InpatientEncounterMapper delegate) {
-        return (InpatientEncounterMapper) Proxy.newProxyInstance(
-                InpatientEncounterMapper.class.getClassLoader(),
-                new Class<?>[]{InpatientEncounterMapper.class},
+    private static InpatientEncounterRepository failOnEncounterUpdate(InpatientEncounterRepository delegate) {
+        return (InpatientEncounterRepository) Proxy.newProxyInstance(
+                InpatientEncounterRepository.class.getClassLoader(),
+                new Class<?>[]{InpatientEncounterRepository.class},
                 (proxy, method, args) -> {
                     if ("update".equals(method.getName()) || "updateById".equals(method.getName())) {
                         throw new IllegalStateException("模拟住院记录更新失败");

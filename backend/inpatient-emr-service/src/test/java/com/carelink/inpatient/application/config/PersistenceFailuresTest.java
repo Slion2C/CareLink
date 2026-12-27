@@ -1,5 +1,7 @@
 package com.carelink.inpatient.application.config;
 
+import com.carelink.inpatient.application.common.PersistenceFailures;
+
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import org.junit.jupiter.api.Test;

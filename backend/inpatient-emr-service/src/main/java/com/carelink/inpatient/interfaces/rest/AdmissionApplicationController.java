@@ -1,5 +1,7 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import com.carelink.inpatient.application.common.PageResult;
+
 import com.carelink.inpatient.application.admission.AdmissionApplicationService;
 import com.carelink.inpatient.application.admission.AdmissionModels.AcceptApplicationCommand;
 import com.carelink.inpatient.application.admission.AdmissionModels.AdmissionAcceptResult;

@@ -1,15 +1,17 @@
 package com.carelink.inpatient.application.discharge;
 
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.carelink.inpatient.application.compensation.CompensationEnqueuer;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.discharge.DischargeModels.ChargeSubmitResult;
 import com.carelink.inpatient.application.discharge.DischargeModels.SubmitChargeRequest;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort.PayOrderView;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort.PaymentCreateRequest;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort.PaymentItem;
-import com.carelink.inpatient.infrastructure.integration.port.IdempotencyKeys;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.BillingPort.PayOrderView;
+import com.carelink.inpatient.application.port.BillingPort.PaymentCreateRequest;
+import com.carelink.inpatient.application.port.BillingPort.PaymentItem;
+import com.carelink.inpatient.application.port.IdempotencyKeys;
+import com.carelink.inpatient.application.port.NotificationPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientDischargeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
@@ -35,6 +37,21 @@ public class ChargeSettlementSubmitService {
 
     private final ChargeDomainSupport support;
     private final ChargeDailyGenerationService dailyGenerationService;
+    private final ChargeSettlementBatchSupport batches;
+    private CompensationEnqueuer compensationEnqueuer;
+    private com.carelink.inpatient.application.common.AuditRecorder auditRecorder =
+            com.carelink.inpatient.application.common.AuditRecorder.noop();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCompensationEnqueuer(CompensationEnqueuer compensationEnqueuer) {
+        this.compensationEnqueuer = compensationEnqueuer;
+    }
+
+/** 关键写操作审计（可选注入：手动构造的单测可缺省，生产由 Spring 注入；审计失败不阻断主流程）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditRecorder(com.carelink.inpatient.application.common.AuditRecorder auditRecorder) {
+        this.auditRecorder = auditRecorder;
+    }
 
     public ChargeSettlementSubmitService(
             ChargeDomainSupport support,
@@ -42,6 +59,7 @@ public class ChargeSettlementSubmitService {
     ) {
         this.support = support;
         this.dailyGenerationService = dailyGenerationService;
+        this.batches = new ChargeSettlementBatchSupport(support);
     }
 
     public ChargeSubmitResult submit(String encounterId, String idempotencyKey, SubmitChargeRequest request) {
@@ -51,10 +69,12 @@ public class ChargeSettlementSubmitService {
         String payerUserId = Long.toString(payerId);
         InpatientEncounterEntity encounter = support.requireEncounter(encounterId);
         support.assertWard(actor, encounter);
-        return support.idempotencyGuard.execute(actor.userId(), "charge.submit", idempotencyKey, support.json(body), () -> {
+        return support.idempotencyGuard.execute(actor.userId(), "charge.submit:" + encounter.getId(), idempotencyKey, support.json(body), () -> {
             support.requireInHospital(encounterId);
             assertNotStaffPayer(payerUserId);
-            return submitOutsideTransaction(encounter.getId(), actor, payerId, payerUserId, support.parseIds(body.chargeIds()));
+            ChargeSubmitResult result = submitOutsideTransaction(encounter.getId(), actor, payerId, payerUserId, support.parseIds(body.chargeIds()));
+            auditRecorder.record("CHARGE_SUBMIT", "ENCOUNTER", encounter.getId());
+            return result;
         });
     }
 
@@ -81,7 +101,7 @@ public class ChargeSettlementSubmitService {
             // 避免缴费端已建单时换批次重复建单。
             pay = support.callBilling(() -> support.billingPort.createPayOrder(prep.payment(), IdempotencyKeys.fit(prep.batchNo())));
         } catch (DomainExceptions.ValidationException ex) {
-            rollbackSubmittedBatch(prep.encounterId(), prep.batchNo(), actor);
+            batches.rollbackSubmittedBatch(prep.encounterId(), prep.batchNo(), actor);
             throw ex;
         }
         if (pay == null || pay.payOrderNo() == null || pay.payOrderNo().isBlank()) {
@@ -92,7 +112,7 @@ public class ChargeSettlementSubmitService {
         // 已回滚，批次保持已提交可核查后重提。
         PersistenceFailures.run(
                 () -> support.transactionTemplate.executeWithoutResult(
-                        status -> backfillPayOrder(prep.encounterId(), prep.batchNo(), pay.payOrderNo(), actor)),
+                        status -> batches.backfillPayOrder(prep.encounterId(), prep.batchNo(), pay.payOrderNo(), actor)),
                 "缴费单号已被其他结算记录占用，结算未完成，请刷新后重试");
         notifySettlement(payerUserId, prep);
         return new ChargeSubmitResult(
@@ -107,9 +127,14 @@ public class ChargeSettlementSubmitService {
         );
     }
 
+    /** 结算 SETTLING 卡死恢复扫描，见 {@link ChargeSettlementBatchSupport#recoverStale}。 */
+    public int recoverStaleSettling(java.time.Duration staleAfter, int limit) {
+        return batches.recoverStale(staleAfter, limit);
+    }
+
     private SubmitPrep prepareSubmit(long encounterId, AuthenticatedActor actor, long payerId, String payerUserId, List<Long> requestedIds) {
         support.sqlSession.clearCache();
-        InpatientEncounterEntity preview = support.encounterMapper.selectById(encounterId);
+        InpatientEncounterEntity preview = support.encounterRepository.selectById(encounterId);
         if (preview != null && preview.getWardId() != null) {
             support.lockWard(preview.getWardId());
         }
@@ -232,116 +257,29 @@ public class ChargeSettlementSubmitService {
         return SubmitPrep.replay(encounter, payerUserId, discharge.getSettlementNo(), discharge.getPayOrderNo(), total, batch);
     }
 
-    private void backfillPayOrder(long encounterId, String batchNo, String payOrderNo, AuthenticatedActor actor) {
-        support.sqlSession.clearCache();
-        InpatientEncounterEntity preview = support.encounterMapper.selectById(encounterId);
-        if (preview != null && preview.getWardId() != null) {
-            support.lockWard(preview.getWardId());
-        }
-        support.lockEncounter(encounterId);
-        InpatientDischargeEntity discharge = support.lockDischarge(encounterId);
-        if (discharge == null || !batchNo.equals(discharge.getSettlementNo())
-                || !DischargeRules.SETTLEMENT_PENDING.equals(discharge.getStatus())
-                || !DischargeRules.SETTLING.equals(discharge.getSettlementStatus())
-                || DischargeRules.CANCELLED.equals(discharge.getStatus())
-                || DischargeRules.COMPLETED.equals(discharge.getStatus())) {
-            throw new DomainExceptions.StateConflictException("结算批次已变化，不能回写缴费单");
-        }
-        List<InpatientChargeItemEntity> rows = support.chargeMapper.selectByEncounterForUpdate(encounterId);
-        boolean batchStillSubmitted = false;
-        for (InpatientChargeItemEntity row : rows) {
-            if (!batchNo.equals(row.getSettlementNo())) {
-                continue;
-            }
-            if (!DischargeRules.SUBMITTED.equals(row.getStatus())) {
-                throw new DomainExceptions.StateConflictException("批次费用已不是已提交状态，不能回写缴费单");
-            }
-            batchStillSubmitted = true;
-        }
-        if (!batchStillSubmitted) {
-            throw new DomainExceptions.StateConflictException("批次费用已不是已提交状态，不能回写缴费单");
-        }
-        long actorId = support.actorId(actor);
-        if (discharge.getPayOrderNo() == null || discharge.getPayOrderNo().isBlank()) {
-            discharge.setPayOrderNo(payOrderNo);
-            discharge.setUpdatedBy(actorId);
-            support.touch(discharge);
-        }
-        for (InpatientChargeItemEntity row : rows) {
-            if (batchNo.equals(row.getSettlementNo()) && (row.getPayOrderNo() == null || row.getPayOrderNo().isBlank())) {
-                row.setPayOrderNo(payOrderNo);
-                row.setUpdatedBy(actorId);
-                support.touch(row);
-            }
-        }
-    }
-
-    /**
-     * 结算建单确定性失败的恢复路径：批次费用回退未提交、出院流程回退未结算，
-     * 费用可作废/修正后重新提交，不再因已提交不可作废而死锁出院。
-     * 仅当批次仍为当前批次、尚未回写缴费单时执行；状态已变化则不回退，
-     * 避免覆盖并发的成功结算。回退本身失败不掩盖原始建单失败原因。
-     */
-    private void rollbackSubmittedBatch(long encounterId, String batchNo, AuthenticatedActor actor) {
-        try {
-            support.transactionTemplate.executeWithoutResult(status -> {
-                support.sqlSession.clearCache();
-                InpatientEncounterEntity preview = support.encounterMapper.selectById(encounterId);
-                if (preview != null && preview.getWardId() != null) {
-                    support.lockWard(preview.getWardId());
-                }
-                support.lockEncounter(encounterId);
-                InpatientDischargeEntity discharge = support.lockDischarge(encounterId);
-                if (discharge == null || !batchNo.equals(discharge.getSettlementNo())
-                        || !DischargeRules.SETTLEMENT_PENDING.equals(discharge.getStatus())
-                        || !DischargeRules.SETTLING.equals(discharge.getSettlementStatus())
-                        || (discharge.getPayOrderNo() != null && !discharge.getPayOrderNo().isBlank())) {
-                    return;
-                }
-                long actorId = support.actorId(actor);
-                for (InpatientChargeItemEntity row : support.chargeMapper.selectByEncounterForUpdate(encounterId)) {
-                    if (!batchNo.equals(row.getSettlementNo())
-                            || !DischargeRules.SUBMITTED.equals(row.getStatus())) {
-                        continue;
-                    }
-                    row.setStatus(DischargeRules.UNBILLED);
-                    row.setSettlementNo(null);
-                    row.setPayOrderNo(null);
-                    row.setSubmittedAt(null);
-                    row.setUpdatedBy(actorId);
-                    support.touch(row);
-                }
-                discharge.setSettlementNo(null);
-                discharge.setPayOrderNo(null);
-                discharge.setPayerUserId(null);
-                discharge.setSettlementAmount(null);
-                discharge.setSettledAt(null);
-                discharge.setSettlementStatus(DischargeRules.UNSETTLED);
-                // D-11 结算建单回退回小结准备态（状态机 SUMMARY_PENDING），不再回 PLANNED。
-                discharge.setStatus(DischargeRules.SUMMARY_PENDING);
-                discharge.setUpdatedBy(actorId);
-                support.touch(discharge);
-            });
-        } catch (RuntimeException ignored) {
-            // 回退失败时保留原批次，原始校验失败仍向上抛出供定位。
-        }
-    }
-
     private void notifySettlement(String payerUserId, SubmitPrep prep) {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("inpatientNo", prep.inpatientNo());
+        params.put("batchNo", prep.batchNo());
+        params.put("amount", prep.total().toPlainString());
+        String idempotencyKey = IdempotencyKeys.fit(
+                "settlement-notify:" + prep.batchNo() + ":" + payerUserId);
         try {
-            Map<String, String> params = new LinkedHashMap<>();
-            params.put("inpatientNo", prep.inpatientNo());
-            params.put("batchNo", prep.batchNo());
-            params.put("amount", prep.total().toPlainString());
             support.notificationPort.sendBatch(
                     List.of(payerUserId),
                     NotificationPort.TEMPLATE_INPATIENT_SETTLEMENT,
                     params,
                     BillingPort.BIZ_TYPE_INPATIENT_SETTLEMENT,
-                    prep.batchNo()
+                    prep.batchNo(),
+                    idempotencyKey
             );
         } catch (RuntimeException ignored) {
-            // 站内通知失败不影响已建缴费单。
+            // 站内通知失败不影响已建缴费单；落补偿单以同幂等键重试。
+            if (compensationEnqueuer != null) {
+                compensationEnqueuer.enqueueNotification(List.of(payerUserId),
+                        NotificationPort.TEMPLATE_INPATIENT_SETTLEMENT, params,
+                        BillingPort.BIZ_TYPE_INPATIENT_SETTLEMENT, prep.batchNo(), idempotencyKey);
+            }
         }
     }
 
@@ -370,7 +308,7 @@ public class ChargeSettlementSubmitService {
         }
     }
 
-    private record SubmitPrep(
+    record SubmitPrep(
             long encounterId,
             String inpatientNo,
             String patientId,
@@ -398,7 +336,7 @@ public class ChargeSettlementSubmitService {
                     payerUserId, batchNo, null, total, lines.size(), false, List.copyOf(lines));
         }
 
-        private static SubmitPrep replay(
+        static SubmitPrep replay(
                 InpatientEncounterEntity encounter,
                 String payerUserId,
                 String batchNo,
@@ -410,7 +348,7 @@ public class ChargeSettlementSubmitService {
                     payerUserId, batchNo, payOrderNo, total, lines.size(), false, List.copyOf(lines));
         }
 
-        private PaymentCreateRequest payment() {
+        PaymentCreateRequest payment() {
             List<PaymentItem> items = new ArrayList<>();
             for (InpatientChargeItemEntity line : lines) {
                 if (line.getAmount() == null || line.getAmount().signum() <= 0) {

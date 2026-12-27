@@ -9,11 +9,11 @@ import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveEmrRequest
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveProposal;
 import com.carelink.inpatient.application.emr.EmrArchiveModels.ArchiveResult;
 import com.carelink.inpatient.application.emr.EmrArchiveService;
-import com.carelink.inpatient.application.emr.EmrIds;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -32,7 +32,7 @@ public class AiToolService {
             "emr_archive", "propose_emr_archive", "archive_emr_record");
 
     private final EmrArchiveService archiveService;
-    private final EmrRecordMapper recordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final IdempotencyGuard idempotencyGuard;
     private final AiWrites writes;
     private final AiToolAuditSupport auditSupport;
@@ -41,7 +41,7 @@ public class AiToolService {
 
     public AiToolService(
             EmrArchiveService archiveService,
-            EmrRecordMapper recordMapper,
+            EmrRecordRepository emrRecordRepository,
             IdempotencyGuard idempotencyGuard,
             AiWrites writes,
             AiToolAuditSupport auditSupport,
@@ -49,7 +49,7 @@ public class AiToolService {
             AiEmrHistoryToolHandler emrHistoryHandler
     ) {
         this.archiveService = archiveService;
-        this.recordMapper = recordMapper;
+        this.emrRecordRepository = emrRecordRepository;
         this.idempotencyGuard = idempotencyGuard;
         this.writes = writes;
         this.auditSupport = auditSupport;
@@ -85,7 +85,7 @@ public class AiToolService {
             auditSupport.auditUnknown(actor, toolName, command);
             throw new DomainExceptions.ResourceNotFoundException("AI 工具不存在");
         }
-        return idempotencyGuard.execute(actor.userId(), "K-02:" + tool.name(), idempotencyKey, writes.json(command), () ->
+        return idempotencyGuard.execute(actor.userId(), "K-02:" + tool.name() + ":" + command.encounterId(), idempotencyKey, writes.json(command), () ->
                 executeBody(actor, tool, idempotencyKey, command));
     }
 
@@ -140,8 +140,8 @@ public class AiToolService {
     }
 
     private ToolExecutionResult propose(AuthenticatedActor actor, ToolExecuteRequest command, Map<String, Object> args) {
-        long recordId = EmrIds.parse(AiToolAuditSupport.text(args.get("recordId")), "病历编号");
-        EmrRecordEntity record = recordMapper.selectById(recordId);
+        long recordId = ClinicalIds.parseId(AiToolAuditSupport.text(args.get("recordId")), "病历编号");
+        EmrRecordEntity record = emrRecordRepository.selectById(recordId);
         if (record == null) {
             throw new DomainExceptions.ResourceNotFoundException("病历不存在");
         }
@@ -156,7 +156,7 @@ public class AiToolService {
                 }
                 encounterId = record.getEncounterId();
             } else {
-                encounterId = EmrIds.parse(supplied, "住院编号");
+                encounterId = ClinicalIds.parseId(supplied, "住院编号");
                 if (!Objects.equals(record.getEncounterId(), encounterId)) {
                     throw new DomainExceptions.ValidationException("病历不属于当前住院记录");
                 }

@@ -4,7 +4,7 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.joint.JointLiExamAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.LiInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope;
-import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
+import com.carelink.inpatient.application.port.LiExamPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubLiExamPort;
 import org.junit.jupiter.api.Test;
 

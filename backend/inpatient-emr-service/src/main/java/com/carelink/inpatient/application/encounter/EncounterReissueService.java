@@ -69,18 +69,19 @@ public class EncounterReissueService {
                 throw new DomainExceptions.StateConflictException("已有医嘱、执行、费用或病历，不能重发住院号");
             }
             ReissuePlan plan = new ReissuePlan(id, actorId, reason, expected, command.version());
-            return write(() -> reissueInTransaction(plan));
+            long createdId = write(() -> reissueInTransaction(plan));
+            return guard.reload(createdId);
         });
     }
 
-    private Encounter reissueInTransaction(ReissuePlan plan) {
+    private long reissueInTransaction(ReissuePlan plan) {
         guard.sqlSession.clearCache();
         InpatientEncounterEntity encounter = guard.requireEncounter(plan.encounterId);
         guard.requireReissueAllowed(encounter, plan.expectedStatus, plan.version);
         if (blockingReferenceRepository.countBlockingReferences(plan.encounterId) > 0) {
             throw new DomainExceptions.StateConflictException("已有医嘱、执行、费用或病历，不能重发住院号");
         }
-        Long others = guard.encounterMapper.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
+        Long others = guard.encounterRepository.selectCount(new LambdaQueryWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getApplicationId, encounter.getApplicationId())
                 .ne(InpatientEncounterEntity::getStatus, "CANCELLED")
                 .ne(InpatientEncounterEntity::getId, encounter.getId()));
@@ -88,14 +89,18 @@ public class EncounterReissueService {
             throw new DomainExceptions.StateConflictException("该申请已有其他有效住院记录");
         }
         InpatientApplicationEntity application = guard.requireApplication(encounter.getApplicationId());
-        InpatientEncounterEntity created = copyEncounter(encounter, plan.actorId);
-        cancelOriginal(encounter, created.getId(), plan.reason, plan.actorId);
+        // V17 在院唯一键：先取消原记录释放 active_patient_id，再插入新记录，
+        // 否则同患者两条未出院记录撞唯一键。预分配新 ID 写 replaced_by，
+        // 全程同事务，任一步失败回滚恢复原记录。
+        long newEncounterId = com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
+        cancelOriginal(encounter, newEncounterId, plan.reason, plan.actorId);
+        InpatientEncounterEntity created = copyEncounter(encounter, plan.actorId, newEncounterId);
         pointApplication(application, created.getId(), plan.actorId);
         migrateReferences(encounter.getId(), created.getId(), plan.actorId);
-        return guard.reload(created.getId());
+        return created.getId();
     }
 
-    private InpatientEncounterEntity copyEncounter(InpatientEncounterEntity source, Long actorId) {
+    private InpatientEncounterEntity copyEncounter(InpatientEncounterEntity source, Long actorId, long newEncounterId) {
         InpatientEncounterEntity created = new InpatientEncounterEntity();
         created.setVersion(0);
         created.setApplicationId(source.getApplicationId());
@@ -121,11 +126,11 @@ public class EncounterReissueService {
         created.setUpdatedBy(actorId);
         AdmissionRules.insertRetryingNumber(
                 () -> {
-                    created.setId(null);
+                    created.setId(newEncounterId);
                     created.setInpatientNo(AdmissionRules.inpatientNo(
                             guard.clock.instant(), nodeToken, sequences.incrementAndGet()));
                 },
-                () -> guard.encounterMapper.insert(created),
+                () -> guard.encounterRepository.insert(created),
                 created::getInpatientNo,
                 "住院号已存在",
                 "住院记录写入冲突"
@@ -135,7 +140,7 @@ public class EncounterReissueService {
 
     private void cancelOriginal(InpatientEncounterEntity encounter, long newId, String reason, Long actorId) {
         LocalDateTime now = AdmissionRules.utcNow(guard.clock);
-        int rows = guard.encounterMapper.update(null, new LambdaUpdateWrapper<InpatientEncounterEntity>()
+        int rows = guard.encounterRepository.update(null, new LambdaUpdateWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getId, encounter.getId())
                 .eq(InpatientEncounterEntity::getVersion, encounter.getVersion())
                 .set(InpatientEncounterEntity::getStatus, "CANCELLED")
@@ -168,10 +173,10 @@ public class EncounterReissueService {
 
     private void migrateReferences(long oldId, long newId, Long actorId) {
         LocalDateTime now = AdmissionRules.utcNow(guard.clock);
-        List<BedEntity> beds = guard.bedMapper.selectList(new LambdaQueryWrapper<BedEntity>()
+        List<BedEntity> beds = guard.bedRepository.selectList(new LambdaQueryWrapper<BedEntity>()
                 .eq(BedEntity::getCurrentEncounterId, oldId));
         for (BedEntity bed : beds) {
-            int rows = guard.bedMapper.update(null, new LambdaUpdateWrapper<BedEntity>()
+            int rows = guard.bedRepository.update(null, new LambdaUpdateWrapper<BedEntity>()
                     .eq(BedEntity::getId, bed.getId())
                     .eq(BedEntity::getVersion, bed.getVersion())
                     .set(BedEntity::getCurrentEncounterId, newId)

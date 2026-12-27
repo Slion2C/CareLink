@@ -8,11 +8,11 @@ import com.carelink.inpatient.infrastructure.integration.joint.JointNotification
 import com.carelink.inpatient.infrastructure.integration.joint.JointOutpatientAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.RegistrationInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubPatientPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubStaffPort;
 import com.fasterxml.jackson.databind.ObjectMapper;

@@ -7,20 +7,20 @@ import com.carelink.inpatient.application.ai.AiModels.IntentAction;
 import com.carelink.inpatient.application.ai.AiModels.IntentResult;
 import com.carelink.inpatient.application.ai.AiModels.ParseIntentRequest;
 import com.carelink.inpatient.application.ai.AiModels.ReasonRequest;
-import com.carelink.inpatient.application.config.ConfigJson;
-import com.carelink.inpatient.application.config.PersistenceFailures;
+import com.carelink.inpatient.application.common.ConfigJson;
+import com.carelink.inpatient.application.common.PersistenceFailures;
 import com.carelink.inpatient.application.emr.ClinicalAccess;
-import com.carelink.inpatient.application.emr.EmrIds;
+import com.carelink.inpatient.application.common.ClinicalIds;
 import com.carelink.inpatient.application.emr.EmrRedactor;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredRequest;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.AiStructuredResponse;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort.InpatientAiScene;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort.PatientAccessContext;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredRequest;
+import com.carelink.inpatient.application.port.AiPort.AiStructuredResponse;
+import com.carelink.inpatient.application.port.AiPort.InpatientAiScene;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ClinicalPathwayEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.DoctorIntentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
@@ -32,13 +32,13 @@ import com.carelink.inpatient.infrastructure.persistence.entity.PatientPathwayIt
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ClinicalPathwayMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorIntentMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.OrderItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PathwayItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PatientPathwayItemMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PatientPathwayMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.WardMapper;
+import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -69,8 +69,8 @@ public class DoctorIntentService {
             "APPLY_PATHWAY", "CREATE_ORDER_DRAFT", "GENERATE_EMR", "PREPARE_DISCHARGE", "QUERY");
 
     private final DoctorIntentMapper intentMapper;
-    private final InpatientEncounterMapper encounterMapper;
-    private final WardMapper wardMapper;
+    private final InpatientEncounterRepository encounterRepository;
+    private final WardRepository wardRepository;
     private final InpatientOrderMapper orderMapper;
     private final OrderItemMapper orderItemMapper;
     private final ClinicalPathwayMapper pathwayMapper;
@@ -85,8 +85,8 @@ public class DoctorIntentService {
 
     public DoctorIntentService(
             DoctorIntentMapper intentMapper,
-            InpatientEncounterMapper encounterMapper,
-            WardMapper wardMapper,
+            InpatientEncounterRepository encounterRepository,
+            WardRepository wardRepository,
             InpatientOrderMapper orderMapper,
             OrderItemMapper orderItemMapper,
             ClinicalPathwayMapper pathwayMapper,
@@ -100,8 +100,8 @@ public class DoctorIntentService {
             AiWrites writes
     ) {
         this.intentMapper = intentMapper;
-        this.encounterMapper = encounterMapper;
-        this.wardMapper = wardMapper;
+        this.encounterRepository = encounterRepository;
+        this.wardRepository = wardRepository;
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.pathwayMapper = pathwayMapper;
@@ -120,7 +120,7 @@ public class DoctorIntentService {
         if (command == null || command.utterance() == null || command.utterance().isBlank()) {
             throw new DomainExceptions.ValidationException("医生原话不能为空");
         }
-        long encounterIdValue = EmrIds.parse(encounterId, "住院编号");
+        long encounterIdValue = ClinicalIds.parseId(encounterId, "住院编号");
         InpatientEncounterEntity encounter = requireOpen(encounterIdValue);
         assertScope(actor, encounter);
         return idempotencyGuard.execute(actor.userId(), "G-04:" + encounterIdValue, idempotencyKey, writes.json(command), () -> {
@@ -131,7 +131,7 @@ public class DoctorIntentService {
                     ? null
                     : EmrRedactor.redact(command.contextRecordId().trim(), secrets);
             ObjectNode input = writes.objectMapper.createObjectNode();
-            input.put("encounterId", EmrIds.text(encounter.getId()));
+            input.put("encounterId", ClinicalIds.text(encounter.getId()));
             input.put("utterance", utterance);
             if (contextRecordId != null) {
                 input.put("contextRecordId", contextRecordId);
@@ -148,7 +148,7 @@ public class DoctorIntentService {
         AuthenticatedActor actor = ActorContext.requireRole(
                 RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
                 RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER, RoleCode.ADMIN);
-        DoctorIntentEntity row = requireIntent(EmrIds.parse(intentId, "意图编号"));
+        DoctorIntentEntity row = requireIntent(ClinicalIds.parseId(intentId, "意图编号"));
         assertScope(actor, requireEncounter(row.getEncounterId()));
         return toResult(row);
     }
@@ -158,7 +158,7 @@ public class DoctorIntentService {
         if (command == null || command.selectedActionIds() == null || command.selectedActionIds().isEmpty()) {
             throw new DomainExceptions.ValidationException("必须勾选至少一个动作");
         }
-        long id = EmrIds.parse(intentId, "意图编号");
+        long id = ClinicalIds.parseId(intentId, "意图编号");
         DoctorIntentEntity preview = requireIntent(id);
         InpatientEncounterEntity encounter = requireEncounter(preview.getEncounterId());
         assertScope(actor, encounter);
@@ -180,7 +180,7 @@ public class DoctorIntentService {
         if (command.version() == null) {
             throw new DomainExceptions.ValidationException("version 不能为空");
         }
-        long id = EmrIds.parse(intentId, "意图编号");
+        long id = ClinicalIds.parseId(intentId, "意图编号");
         return idempotencyGuard.execute(actor.userId(), "G-07:" + id, idempotencyKey, writes.json(command), () ->
                 writes.write(() -> {
                     writes.refresh();
@@ -198,7 +198,7 @@ public class DoctorIntentService {
                     }
                     row.setStatus("REJECTED");
                     row.setFailureReason(clip(command.reason(), 500));
-                    row.setUpdatedBy(EmrIds.actorId(actor));
+                    row.setUpdatedBy(ClinicalIds.actorId(actor));
                     PersistenceFailures.update(() -> intentMapper.updateById(row), "意图状态冲突");
                     return toResult(row);
                 }));
@@ -215,7 +215,7 @@ public class DoctorIntentService {
         if ("EXPIRED".equals(row.getStatus()) || (row.getExpiresAt() != null && row.getExpiresAt().isBefore(writes.now()))) {
             if (!"EXPIRED".equals(row.getStatus()) && "PARSED".equals(row.getStatus())) {
                 row.setStatus("EXPIRED");
-                row.setUpdatedBy(EmrIds.actorId(actor));
+                row.setUpdatedBy(ClinicalIds.actorId(actor));
                 PersistenceFailures.update(() -> intentMapper.updateById(row), "意图状态冲突");
             }
             return new Expired(true, null);
@@ -248,11 +248,11 @@ public class DoctorIntentService {
             switch (action.type()) {
                 case "CREATE_ORDER_DRAFT" -> {
                     long orderId = insertDraftOrder(actor, doctorId, encounter, row, action);
-                    executed.addObject().put("type", action.type()).put("orderId", EmrIds.text(orderId)).put("status", "DRAFT");
+                    executed.addObject().put("type", action.type()).put("orderId", ClinicalIds.text(orderId)).put("status", "DRAFT");
                 }
                 case "APPLY_PATHWAY" -> {
                     pathwayId = insertPathway(actor, doctorId, encounter, row);
-                    executed.addObject().put("type", action.type()).put("patientPathwayId", EmrIds.text(pathwayId));
+                    executed.addObject().put("type", action.type()).put("patientPathwayId", ClinicalIds.text(pathwayId));
                 }
                 case "GENERATE_EMR", "PREPARE_DISCHARGE", "QUERY" -> {
                     executed.addObject().put("type", action.type()).put("summary", summary(action.type()));
@@ -266,7 +266,7 @@ public class DoctorIntentService {
         row.setExecutedAt(now);
         row.setResultJson(writes.json(result));
         row.setRelatedPatientPathwayId(pathwayId);
-        row.setUpdatedBy(EmrIds.actorId(actor));
+        row.setUpdatedBy(ClinicalIds.actorId(actor));
         PersistenceFailures.update(() -> intentMapper.updateById(row), "意图状态冲突");
         return new Expired(false, toResult(row));
     }
@@ -295,8 +295,8 @@ public class DoctorIntentService {
         order.setStartTime(writes.now());
         order.setDebtBypassFlag(0);
         order.setIsVerbal(0);
-        order.setCreatedBy(EmrIds.actorId(actor));
-        order.setUpdatedBy(EmrIds.actorId(actor));
+        order.setCreatedBy(ClinicalIds.actorId(actor));
+        order.setUpdatedBy(ClinicalIds.actorId(actor));
         AiWrites.insert(() -> orderMapper.insert(order), "医嘱号已存在");
         OrderItemEntity item = new OrderItemEntity();
         item.setVersion(0);
@@ -326,8 +326,8 @@ public class DoctorIntentService {
         item.setStatus("ACTIVE");
         item.setHighRisk(0);
         item.setSkinTestRequired(0);
-        item.setCreatedBy(EmrIds.actorId(actor));
-        item.setUpdatedBy(EmrIds.actorId(actor));
+        item.setCreatedBy(ClinicalIds.actorId(actor));
+        item.setUpdatedBy(ClinicalIds.actorId(actor));
         AiWrites.insert(() -> orderItemMapper.insert(item), "医嘱明细已存在");
         return order.getId();
     }
@@ -351,8 +351,8 @@ public class DoctorIntentService {
         patientPathway.setStartedBy(doctorId);
         patientPathway.setStartedAt(writes.now());
         patientPathway.setDoctorIntentId(intent.getId());
-        patientPathway.setCreatedBy(EmrIds.actorId(actor));
-        patientPathway.setUpdatedBy(EmrIds.actorId(actor));
+        patientPathway.setCreatedBy(ClinicalIds.actorId(actor));
+        patientPathway.setUpdatedBy(ClinicalIds.actorId(actor));
         AiWrites.insert(() -> patientPathwayMapper.insert(patientPathway), "患者路径已存在");
         List<PathwayItemEntity> items = pathwayItemMapper.selectList(new LambdaQueryWrapper<PathwayItemEntity>()
                 .eq(PathwayItemEntity::getPathwayId, pathway.getId()));
@@ -364,8 +364,8 @@ public class DoctorIntentService {
             item.setTitle(clip(source.getTitle(), 255));
             item.setCategory(source.getCategory() == null ? "ORDER" : clip(source.getCategory(), 32));
             item.setStatus("PENDING");
-            item.setCreatedBy(EmrIds.actorId(actor));
-            item.setUpdatedBy(EmrIds.actorId(actor));
+            item.setCreatedBy(ClinicalIds.actorId(actor));
+            item.setUpdatedBy(ClinicalIds.actorId(actor));
             AiWrites.insert(() -> patientPathwayItemMapper.insert(item), "患者路径项目已存在");
         }
         return patientPathway.getId();
@@ -396,8 +396,8 @@ public class DoctorIntentService {
         row.setModelName(AiModelNames.normalize(modelName));
         row.setPromptVersion("1");
         row.setExpiresAt(writes.now().plusMinutes(30));
-        row.setCreatedBy(EmrIds.actorId(actor));
-        row.setUpdatedBy(EmrIds.actorId(actor));
+        row.setCreatedBy(ClinicalIds.actorId(actor));
+        row.setUpdatedBy(ClinicalIds.actorId(actor));
         AiWrites.insert(() -> intentMapper.insert(row), "医生意图已存在");
         return toResult(row);
     }
@@ -405,12 +405,12 @@ public class DoctorIntentService {
     private List<String> secrets(InpatientEncounterEntity encounter, long doctorId) {
         List<String> secrets = new ArrayList<>();
         PatientAccessContext access = new PatientAccessContext(
-                PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, EmrIds.text(encounter.getId()), null);
-        PatientPort.PatientBasic patient = patientPort.getPatientBasic(EmrIds.text(encounter.getPatientId()), access);
+                PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
+        PatientPort.PatientBasic patient = patientPort.getPatientBasic(ClinicalIds.text(encounter.getPatientId()), access);
         if (patient != null && patient.patientName() != null) {
             secrets.add(patient.patientName());
         }
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(doctorId), EmrIds.text(encounter.getAdmittingDepartmentId()));
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(doctorId), ClinicalIds.text(encounter.getAdmittingDepartmentId()));
         if (doctor.doctorName() != null) {
             secrets.add(doctor.doctorName());
         }
@@ -557,8 +557,8 @@ public class DoctorIntentService {
 
     private IntentResult toResult(DoctorIntentEntity row) {
         return new IntentResult(
-                EmrIds.text(row.getId()),
-                EmrIds.text(row.getEncounterId()),
+                ClinicalIds.text(row.getId()),
+                ClinicalIds.text(row.getEncounterId()),
                 row.getStatus(),
                 readActions(row.getParsedJson()),
                 row.getExpiresAt() == null ? null : row.getExpiresAt().atOffset(ZoneOffset.UTC),
@@ -569,7 +569,7 @@ public class DoctorIntentService {
     private void assertScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         String wardCode = null;
         if (encounter.getWardId() != null) {
-            WardEntity ward = wardMapper.selectById(encounter.getWardId());
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
         ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
@@ -582,7 +582,7 @@ public class DoctorIntentService {
                 throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
             }
             staffPort.getDoctor(identity.doctorId(), departmentId == null ? null : Long.toString(departmentId));
-            return EmrIds.parse(identity.doctorId(), "医生编号");
+            return ClinicalIds.parseId(identity.doctorId(), "医生编号");
         } catch (DomainExceptions.ResourceNotFoundException ex) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
         }
@@ -597,7 +597,7 @@ public class DoctorIntentService {
     }
 
     private InpatientEncounterEntity requireEncounter(long id) {
-        InpatientEncounterEntity encounter = encounterMapper.selectById(id);
+        InpatientEncounterEntity encounter = encounterRepository.selectById(id);
         if (encounter == null) {
             throw new DomainExceptions.ResourceNotFoundException("住院记录不存在");
         }

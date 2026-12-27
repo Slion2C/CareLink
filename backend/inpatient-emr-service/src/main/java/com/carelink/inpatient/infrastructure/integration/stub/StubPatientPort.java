@@ -2,7 +2,7 @@ package com.carelink.inpatient.infrastructure.integration.stub;
 
 import com.carelink.inpatient.application.allergy.LocalAllergyLookup;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;

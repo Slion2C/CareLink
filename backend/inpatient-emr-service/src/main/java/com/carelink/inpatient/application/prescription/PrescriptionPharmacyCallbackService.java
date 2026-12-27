@@ -2,21 +2,22 @@ package com.carelink.inpatient.application.prescription;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.carelink.inpatient.application.compensation.CompensationEnqueuer;
 import com.carelink.inpatient.application.emr.TreatmentPlanSyncService;
+import com.carelink.inpatient.application.port.IdempotencyKeys;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyStatusRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.PharmacyCheckInEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.PrescriptionEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PharmacyCheckInMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.PrescriptionMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
-import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -43,6 +44,12 @@ public class PrescriptionPharmacyCallbackService {
     private final IdempotencyGuard idempotencyGuard;
     private final TransactionTemplate transactionTemplate;
     private final TreatmentPlanSyncService treatmentPlanSync;
+    private CompensationEnqueuer compensationEnqueuer;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCompensationEnqueuer(CompensationEnqueuer compensationEnqueuer) {
+        this.compensationEnqueuer = compensationEnqueuer;
+    }
 
     public PrescriptionPharmacyCallbackService(PrescriptionDomainSupport support) {
         this.support = support;
@@ -58,7 +65,7 @@ public class PrescriptionPharmacyCallbackService {
     public PharmacyCheckInView checkInPrescription(String prescriptionNo, String idempotencyKey) {
         AuthenticatedActor actor = ActorContext.requireActor();
         String body = "SH-CHK-03|" + PrescriptionDomainSupport.safeTrim(prescriptionNo);
-        return idempotencyGuard.execute(actor.userId(), "SH-CHK-03", idempotencyKey, body, () -> {
+        return idempotencyGuard.execute(actor.userId(), "SH-CHK-03:" + PrescriptionDomainSupport.safeTrim(prescriptionNo), idempotencyKey, body, () -> {
             String rxNo = PrescriptionDomainSupport.requiredPrescriptionNo(prescriptionNo);
             PrescriptionEntity snapshot = support.findPrescriptionByNo(rxNo);
             if (snapshot == null) {
@@ -176,8 +183,9 @@ public class PrescriptionPharmacyCallbackService {
         AuthenticatedActor actor = ActorContext.requireStaff();
         PrescriptionDomainSupport.requireInternalScope(actor, Set.of(PrescriptionDomainSupport.SCOPE_RX_WRITE));
         String body = support.idempotentBody("SH-RX-07|" + PrescriptionDomainSupport.safeTrim(prescriptionNo), command);
-        return idempotencyGuard.execute(actor.userId(), "SH-RX-07", idempotencyKey, body, () -> {
-            ValidatedPharmacyStatus valid = validatePharmacyStatus(command);
+        return idempotencyGuard.execute(actor.userId(), "SH-RX-07:" + PrescriptionDomainSupport.safeTrim(prescriptionNo), idempotencyKey, body, () -> {
+            PrescriptionPharmacyStatusValidator.ValidatedPharmacyStatus valid =
+                        PrescriptionPharmacyStatusValidator.validate(command);
             String rxNo = PrescriptionDomainSupport.requiredPrescriptionNo(prescriptionNo);
             PrescriptionEntity snapshot = support.findPrescriptionByNo(rxNo);
             if (snapshot == null) {
@@ -186,20 +194,28 @@ public class PrescriptionPharmacyCallbackService {
             ReentrantLock lock = support.lockForRegistration(snapshot.getRegistrationId());
             lock.lock();
             try {
-                PharmacyUpdateOutcome outcome = transactionTemplate.execute(status ->
-                        applyPharmacyStatusInTx(rxNo, valid));
+                boolean returned = "REJECTED".equals(valid.pharmacyStatus())
+                        || "RETURNED".equals(valid.pharmacyStatus());
+                String syncKey = "RX-RETURN:" + rxNo + ":" + valid.pharmacyStatus();
+                PharmacyUpdateOutcome outcome = transactionTemplate.execute(status -> {
+                    PharmacyUpdateOutcome applied = applyPharmacyStatusInTx(rxNo, valid);
+                    if (returned) {
+                        // 病历草稿处理计划留痕补偿任务与状态回写同事务落单，失败可重试。
+                        treatmentPlanSync.enqueue(syncKey, snapshot.getRegistrationId(),
+                                "处方 " + rxNo + ("REJECTED".equals(valid.pharmacyStatus()) ? " 已被药房驳回" : " 缺药退回")
+                                        + (valid.returnReason() == null || valid.returnReason().isBlank()
+                                                ? "" : "（" + valid.returnReason().trim() + "）")
+                                        + "，待重开。",
+                                Long.parseLong(actor.userId()));
+                    }
+                    return applied;
+                });
                 if (outcome == null) {
                     throw new IllegalStateException("药房状态回写事务返回为空");
                 }
-                if ("REJECTED".equals(valid.pharmacyStatus()) || "RETURNED".equals(valid.pharmacyStatus())) {
+                if (returned) {
                     notifyReturnOutcome(outcome, valid.returnReason());
-                    // 病历草稿处理计划留痕：原处方被驳回/缺药，待医生按原方重开后以新方为准。
-                    treatmentPlanSync.appendToDraft(snapshot.getRegistrationId(),
-                            "处方 " + rxNo + ("REJECTED".equals(valid.pharmacyStatus()) ? " 已被药房驳回" : " 缺药退回")
-                                    + (valid.returnReason() == null || valid.returnReason().isBlank()
-                                            ? "" : "（" + valid.returnReason().trim() + "）")
-                                    + "，待重开。",
-                            Long.parseLong(actor.userId()));
+                    treatmentPlanSync.attempt(syncKey);
                 }
                 return support.readView(outcome.prescriptionId(), false, List.of());
             } finally {
@@ -208,7 +224,8 @@ public class PrescriptionPharmacyCallbackService {
         });
     }
 
-    private PharmacyUpdateOutcome applyPharmacyStatusInTx(String rxNo, ValidatedPharmacyStatus valid) {
+    private PharmacyUpdateOutcome applyPharmacyStatusInTx(String rxNo,
+            PrescriptionPharmacyStatusValidator.ValidatedPharmacyStatus valid) {
         PrescriptionEntity rx = prescriptionMapper.selectByPrescriptionNoForUpdate(rxNo);
         if (rx == null) {
             throw new DomainExceptions.ResourceNotFoundException("处方不存在");
@@ -218,7 +235,7 @@ public class PrescriptionPharmacyCallbackService {
         if (current == null || PrescriptionDomainSupport.TERMINAL_PRESCRIPTION_STATUSES.contains(current)) {
             throw new DomainExceptions.StateConflictException("处方已处于终态，禁止继续推进");
         }
-        if (!allowedPharmacyTransition(current, target)) {
+        if (!PrescriptionPharmacyStatusValidator.allowedTransition(current, target)) {
             throw new DomainExceptions.StateConflictException(
                     "非法处方状态转换: " + current + " -> " + target);
         }
@@ -316,6 +333,10 @@ public class PrescriptionPharmacyCallbackService {
     }
 
     private void notifyReturnOutcome(PharmacyUpdateOutcome outcome, String returnReason) {
+        String[] notifyKey = new String[1];
+        java.util.List<String>[] notifyUsers = new java.util.List[1];
+        String[] notifyTemplate = new String[1];
+        Map<String, String>[] notifyParams = new Map[1];
         try {
             StaffPort.DoctorBrief doctor = staffPort.getDoctor(PrescriptionDomainSupport.idText(outcome.doctorId()), null);
             if (doctor == null || doctor.userId() == null || doctor.userId().isBlank()) {
@@ -330,117 +351,29 @@ public class PrescriptionPharmacyCallbackService {
             params.put("prescriptionNo", outcome.prescriptionNo());
             params.put("pharmacyStatus", outcome.targetStatus());
             params.put("returnReason", returnReason == null ? "" : returnReason);
+            notifyKey[0] = IdempotencyKeys.fit(template + ":PRESCRIPTION:" + outcome.prescriptionId()
+                    + ":" + java.util.UUID.randomUUID().toString().replace("-", ""));
+            notifyUsers[0] = List.of(doctor.userId());
+            notifyTemplate[0] = template;
+            notifyParams[0] = params;
             notificationPort.sendBatch(
-                    List.of(doctor.userId()),
+                    notifyUsers[0],
                     template,
                     params,
                     NotificationPort.BIZ_TYPE_PRESCRIPTION,
-                    Long.toString(outcome.prescriptionId())
+                    Long.toString(outcome.prescriptionId()),
+                    notifyKey[0]
             );
         } catch (RuntimeException ex) {
+            // 通知失败落补偿单同键重试，不阻断药房回调主流程。
+            if (compensationEnqueuer != null && notifyKey[0] != null) {
+                compensationEnqueuer.enqueueNotification(notifyUsers[0], notifyTemplate[0],
+                        notifyParams[0], NotificationPort.BIZ_TYPE_PRESCRIPTION,
+                        Long.toString(outcome.prescriptionId()), notifyKey[0]);
+            }
             log.warn("处方打回通知原医生失败，不阻断主流程 prescriptionId={} status={}",
                     outcome.prescriptionId(), outcome.targetStatus(), ex);
         }
-    }
-
-    private static boolean allowedPharmacyTransition(String current, String target) {
-        if (current == null || target == null) {
-            return false;
-        }
-        return switch (current) {
-            case "CONFIRMED" -> "CHECKED_IN".equals(target);
-            case "CHECKED_IN" -> "CALLED".equals(target)
-                    || "REJECTED".equals(target) || "RETURNED".equals(target);
-            case "CALLED" -> "REVIEWED".equals(target)
-                    || "REJECTED".equals(target) || "RETURNED".equals(target);
-            case "REVIEWED" -> "WAIT_PAY".equals(target)
-                    || "REJECTED".equals(target) || "RETURNED".equals(target);
-            case "WAIT_PAY" -> "DISPENSED".equals(target)
-                    || "RETURNED".equals(target) || "REJECTED".equals(target);
-            default -> false;
-        };
-    }
-
-    private ValidatedPharmacyStatus validatePharmacyStatus(PharmacyStatusRequest command) {
-        if (command == null) {
-            throw new DomainExceptions.ValidationException("药房状态回写请求不能为空");
-        }
-        String target = PrescriptionDomainSupport.required(command.pharmacyStatus(), "pharmacyStatus");
-        if (!PrescriptionDomainSupport.PHARMACY_WRITE_STATUSES.contains(target)) {
-            throw new DomainExceptions.ValidationException("非法回写状态");
-        }
-        String returnReason = PrescriptionDomainSupport.optionalTrim(command.returnReason());
-        if (("REJECTED".equals(target) || "RETURNED".equals(target))
-                && (returnReason == null || returnReason.isBlank())) {
-            throw new DomainExceptions.ValidationException("REJECTED/RETURNED 必须提供 returnReason");
-        }
-        if (returnReason != null && returnReason.length() > 500) {
-            throw new DomainExceptions.ValidationException("returnReason 不能超过 500 字");
-        }
-        String reviewResult = PrescriptionDomainSupport.optionalTrim(command.reviewResult());
-        if (reviewResult != null && !PrescriptionDomainSupport.REVIEW_RESULTS.contains(reviewResult)) {
-            throw new DomainExceptions.ValidationException("reviewResult 仅允许 PASS 或 REJECT");
-        }
-        String reviewRemark = PrescriptionDomainSupport.optionalTrim(command.reviewRemark());
-        if (reviewRemark != null && reviewRemark.length() > 500) {
-            throw new DomainExceptions.ValidationException("reviewRemark 不能超过 500 字");
-        }
-        String payStatus = PrescriptionDomainSupport.optionalTrim(command.payStatus());
-        if (payStatus != null && !PrescriptionDomainSupport.PAY_STATUSES.contains(payStatus)) {
-            throw new DomainExceptions.ValidationException("payStatus 不在允许范围内");
-        }
-        String payOrderNo = PrescriptionDomainSupport.optionalTrim(command.payOrderNo());
-        if (payOrderNo != null && payOrderNo.length() > 32) {
-            throw new DomainExceptions.ValidationException("payOrderNo 不能超过 32 位");
-        }
-        String refundNo = PrescriptionDomainSupport.optionalTrim(command.refundNo());
-        if (refundNo != null && refundNo.length() > 32) {
-            throw new DomainExceptions.ValidationException("refundNo 不能超过 32 位");
-        }
-        Long payerUserId = PrescriptionDomainSupport.optionalPositiveLong(command.payerUserId(), "payerUserId");
-        Long pharmacistId = PrescriptionDomainSupport.optionalPositiveLong(command.pharmacistId(), "pharmacistId");
-        JsonNode shortages = command.shortages();
-        if (shortages != null && (shortages.isNull() || shortages.isMissingNode())) {
-            shortages = null;
-        }
-        if (shortages != null && !shortages.isArray()) {
-            throw new DomainExceptions.ValidationException("shortages 必须为 JSON 数组");
-        }
-        LocalDateTime checkInTime = PrescriptionDomainSupport.parseOptionalTime(command.checkInTime(), "checkInTime");
-        LocalDateTime callTime = PrescriptionDomainSupport.parseOptionalTime(command.callTime(), "callTime");
-        LocalDateTime dispensedAt = PrescriptionDomainSupport.parseOptionalTime(command.dispensedAt(), "dispensedAt");
-        return new ValidatedPharmacyStatus(
-                target,
-                payOrderNo,
-                payStatus,
-                payerUserId,
-                refundNo,
-                shortages,
-                checkInTime,
-                callTime,
-                reviewResult,
-                reviewRemark,
-                returnReason,
-                pharmacistId,
-                dispensedAt
-        );
-    }
-
-    private record ValidatedPharmacyStatus(
-            String pharmacyStatus,
-            String payOrderNo,
-            String payStatus,
-            Long payerUserId,
-            String refundNo,
-            JsonNode shortages,
-            LocalDateTime checkInTime,
-            LocalDateTime callTime,
-            String reviewResult,
-            String reviewRemark,
-            String returnReason,
-            Long pharmacistId,
-            LocalDateTime dispensedAt
-    ) {
     }
 
     private record PharmacyUpdateOutcome(long prescriptionId, Long doctorId, String prescriptionNo,

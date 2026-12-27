@@ -9,19 +9,19 @@ import com.carelink.inpatient.infrastructure.integration.joint.JointNotification
 import com.carelink.inpatient.infrastructure.integration.joint.JointOutpatientAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.JointPatientAdapter;
 import com.carelink.inpatient.infrastructure.integration.joint.JointStaffAdapter;
-import com.carelink.inpatient.infrastructure.integration.port.AiPort;
-import com.carelink.inpatient.infrastructure.integration.port.AuditPort;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.DiagnosticPort;
-import com.carelink.inpatient.infrastructure.integration.port.FilePort;
-import com.carelink.inpatient.infrastructure.integration.port.LiDrugPort;
-import com.carelink.inpatient.infrastructure.integration.port.LiExamPort;
-import com.carelink.inpatient.infrastructure.integration.port.NotificationPort;
-import com.carelink.inpatient.infrastructure.integration.port.OutpatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PatientPort;
-import com.carelink.inpatient.infrastructure.integration.port.PharmacyPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
-import com.carelink.inpatient.infrastructure.integration.stub.StubAuditPort;
+import com.carelink.inpatient.application.port.AiPort;
+import com.carelink.inpatient.application.port.AuditPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.DiagnosticPort;
+import com.carelink.inpatient.application.port.FilePort;
+import com.carelink.inpatient.application.port.LiDrugPort;
+import com.carelink.inpatient.application.port.LiExamPort;
+import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.PharmacyPort;
+import com.carelink.inpatient.application.port.StaffPort;
+import com.carelink.inpatient.infrastructure.persistence.DbAuditPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubDiagnosticPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubPharmacyPort;
 import org.junit.jupiter.api.Test;
@@ -33,7 +33,7 @@ import org.springframework.test.context.TestPropertySource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * joint 模式装配：跨组 HTTP 适配器替换 local-stub，药品/检验/审计桩仍保留。
+ * joint 模式装配：跨组 HTTP 适配器替换 local-stub，药品/检验桩保留，审计为本地落库实现（两模式共用）。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -78,6 +78,6 @@ class JointModeContextAssemblyTest {
         assertThat(liDrugPort).isInstanceOf(JointLiDrugAdapter.class);
         assertThat(pharmacyPort).isInstanceOf(StubPharmacyPort.class);
         assertThat(diagnosticPort).isInstanceOf(StubDiagnosticPort.class);
-        assertThat(auditPort).isInstanceOf(StubAuditPort.class);
+        assertThat(auditPort).isInstanceOf(DbAuditPort.class);
     }
 }

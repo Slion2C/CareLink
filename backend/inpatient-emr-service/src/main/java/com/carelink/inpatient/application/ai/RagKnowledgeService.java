@@ -6,18 +6,22 @@ import com.carelink.inpatient.application.ai.RagRanking.Doc;
 import com.carelink.inpatient.application.ai.RagRanking.HistoryHit;
 import com.carelink.inpatient.application.ai.RagRanking.Retrieval;
 import com.carelink.inpatient.application.ai.RagRanking.Skill;
-import com.carelink.inpatient.application.config.ConfigJson;
+import com.carelink.inpatient.application.common.ConfigJson;
 import com.carelink.inpatient.application.emr.EmrRecordOrdering;
+import com.carelink.inpatient.infrastructure.cache.CacheGateway;
+import com.carelink.inpatient.infrastructure.cache.CacheProperties;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RagKnowledgeDocEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RagSkillEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RagKnowledgeDocMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.RagSkillMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -30,25 +34,50 @@ public class RagKnowledgeService {
 
     private final RagKnowledgeDocMapper docMapper;
     private final RagSkillMapper skillMapper;
-    private final EmrRecordMapper recordMapper;
+    private final EmrRecordRepository emrRecordRepository;
     private final EmrRecordVersionMapper versionMapper;
     private final ObjectMapper objectMapper;
     private final long timeoutMs;
+    private final CacheGateway cacheGateway;
+    private final CacheProperties cacheProperties;
+
+    @Autowired
+    public RagKnowledgeService(
+            RagKnowledgeDocMapper docMapper,
+            RagSkillMapper skillMapper,
+            EmrRecordRepository emrRecordRepository,
+            EmrRecordVersionMapper versionMapper,
+            ObjectMapper objectMapper,
+            @Value("${carelink.ai.rag-timeout-ms:1500}") long timeoutMs,
+            CacheGateway cacheGateway,
+            CacheProperties cacheProperties
+    ) {
+        this.docMapper = docMapper;
+        this.skillMapper = skillMapper;
+        this.emrRecordRepository = emrRecordRepository;
+        this.versionMapper = versionMapper;
+        this.objectMapper = objectMapper;
+        this.timeoutMs = timeoutMs;
+        this.cacheGateway = cacheGateway;
+        this.cacheProperties = cacheProperties;
+    }
 
     public RagKnowledgeService(
             RagKnowledgeDocMapper docMapper,
             RagSkillMapper skillMapper,
-            EmrRecordMapper recordMapper,
+            EmrRecordRepository emrRecordRepository,
             EmrRecordVersionMapper versionMapper,
             ObjectMapper objectMapper,
             @Value("${carelink.ai.rag-timeout-ms:1500}") long timeoutMs
     ) {
         this.docMapper = docMapper;
         this.skillMapper = skillMapper;
-        this.recordMapper = recordMapper;
+        this.emrRecordRepository = emrRecordRepository;
         this.versionMapper = versionMapper;
         this.objectMapper = objectMapper;
         this.timeoutMs = timeoutMs;
+        this.cacheGateway = CacheGateway.disabled(objectMapper);
+        this.cacheProperties = new CacheProperties();
     }
 
     public Retrieval retrieve(String query, Long patientId, Long encounterId) {
@@ -71,7 +100,18 @@ public class RagKnowledgeService {
         return timeoutMs <= 0 || elapsed > timeoutMs;
     }
 
+    /**
+     * RAG 知识语料走 Redis cache-aside（TTL + RagConfigService 写时失效，见 ReferenceDataCacheAspect）；
+     * 只缓存规范文档/技能语料，含患者病史摘录的 Retrieval 结果不入 Redis。
+     * Redis 不可用时 CacheGateway 降级直查，不影响检索正确性。
+     */
     private List<Doc> loadDocs() {
+        return cacheGateway.getOrLoad("rag:corpus-docs", "ACTIVE",
+                objectMapper.getTypeFactory().constructType(new TypeReference<List<Doc>>() { }),
+                cacheProperties.getRagTtl(), this::loadDocsFromDb);
+    }
+
+    private List<Doc> loadDocsFromDb() {
         List<RagKnowledgeDocEntity> rows = docMapper.selectList(new LambdaQueryWrapper<RagKnowledgeDocEntity>()
                 .eq(RagKnowledgeDocEntity::getStatus, "ACTIVE"));
         List<Doc> docs = new ArrayList<>();
@@ -94,6 +134,12 @@ public class RagKnowledgeService {
     }
 
     private List<Skill> loadSkills() {
+        return cacheGateway.getOrLoad("rag:corpus-skills", "ACTIVE",
+                objectMapper.getTypeFactory().constructType(new TypeReference<List<Skill>>() { }),
+                cacheProperties.getRagTtl(), this::loadSkillsFromDb);
+    }
+
+    private List<Skill> loadSkillsFromDb() {
         List<RagSkillEntity> rows = skillMapper.selectList(new LambdaQueryWrapper<RagSkillEntity>()
                 .eq(RagSkillEntity::getStatus, "ACTIVE"));
         List<Skill> skills = new ArrayList<>();
@@ -110,7 +156,7 @@ public class RagKnowledgeService {
             return List.of();
         }
         // RAG 病史候选先按临床序取最近 5 份；相关性排序在 RagRanking，同分仍按临床序兜底。
-        List<EmrRecordEntity> records = recordMapper.selectList(EmrRecordOrdering.applyOrder(
+        List<EmrRecordEntity> records = emrRecordRepository.selectList(EmrRecordOrdering.applyOrder(
                         new QueryWrapper<EmrRecordEntity>()
                                 .eq("patient_id", patientId)
                                 .ne("status", "VOID"))

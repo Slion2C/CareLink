@@ -68,7 +68,8 @@ class DemoNursingSeedContractTest {
     @Test
     @DisplayName("演示 Mock 护理任务与工作量可被普通护士/护士长观测，且重置幂等并恢复状态")
     void demoNursingSeedProvidesObservableTasksAndWorkload() throws Exception {
-        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
+        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset")
+                        .header("Authorization", login("ADMIN")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code", is(200)));
 
@@ -163,7 +164,8 @@ class DemoNursingSeedContractTest {
         jdbcTemplate.update(
                 "UPDATE execution_task SET status = 'COMPLETED' WHERE ward_id = ? AND plan_id = 9910002",
                 wardId);
-        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset"))
+        mockMvc.perform(post("/api/inpatient/v1/demo-auth/mock/reset")
+                        .header("Authorization", login("ADMIN")))
                 .andExpect(status().isOk());
 
         int afterResetCount = jdbcTemplate.queryForObject(

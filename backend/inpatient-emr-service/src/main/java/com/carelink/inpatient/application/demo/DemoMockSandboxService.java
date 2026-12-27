@@ -21,8 +21,8 @@ import com.carelink.inpatient.application.prescription.PrescriptionModels.Prescr
 import com.carelink.inpatient.application.prescription.PrescriptionService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.config.DemoMockScenarioRunner;
-import com.carelink.inpatient.infrastructure.integration.port.BillingPort;
-import com.carelink.inpatient.infrastructure.integration.port.StaffPort;
+import com.carelink.inpatient.application.port.BillingPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubBillingPort;
 import com.carelink.inpatient.infrastructure.integration.stub.StubOutpatientPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExamRequestEntity;
@@ -117,6 +117,13 @@ public class DemoMockSandboxService {
 
     private String resolveCompleteDoctorId(CompleteVisitCommand command) {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof AuthenticatedActor actor
+                && actor.hasRole(RoleCode.ADMIN)) {
+            // mock 端点鉴权口径为 ADMIN/内部密钥：前端演示以 ADMIN token 调用，
+            // 管理员无医生档案，按请求体 doctorId 代办（归属仍由 stub 校验；
+            // 未传 doctorId 时不校验归属，仅限本地演示沙箱）。
+            return command == null ? null : trimToNull(command.doctorId());
+        }
         if (authentication != null && authentication.getPrincipal() instanceof AuthenticatedActor actor
                 && actor.isStaff()) {
             StaffPort.DoctorIdentity identity;
