@@ -11,7 +11,7 @@
   3. `T4-3_住院病历助手_设计文档/database/inpatient_emr_schema.sql`、`inpatient_emr_v1_3_joint_migration.sql`、`inpatient_emr_v1_4_migration.sql` 与 `inpatient_emr_v2_0_three_group_migration.sql`（v2.0 DDL 事实源，对应 Flyway `V1`～`V5`；当前迁移已至 `V20`，以 `backend/inpatient-emr-service/src/main/resources/db/migration/` 为准）。
   4. `T4-3_住院病历助手_设计文档/docs/T4-3_v1_1_前后端契约与业务规则定稿.md`、`docs/T4-3_v1_4_医生问病流程设计草案.md` 与 `docs/T4-3_统一技术栈.md`（枚举、角色 RBAC、业务规则与技术栈基线）。
 - **现有目录边界**：
-  - `T4-3_住院病历助手_设计文档/`：Markdown / SQL / HTML 已同步对齐至 **v2.0（三组联合设计基线：48 张表 / 150 接口；当前代码 58 表 / 180 业务端点，见变更说明 §8～§10）**；6 份 Word/PDF 与 12 张图表保持 v1.3 历史基线（留待 Wave 7 收口后统一重生成，开发代码时不顺手改动 Word/PDF）。
+  - `T4-3_住院病历助手_设计文档/`：Markdown / SQL / HTML 与 6 份 Word/PDF 规格说明书（`docs/01~06_*.docx/.pdf` + `docs_txt/`）已于 **2026-12-27** 统一重生成并同步至最新工程状态（**v2.1：58 张表 / 180 个业务端点 / Flyway V1～V20 / ArchUnit 11/11 / 真实 MySQL 8.0 + Redis 7 容器实跑**，保留 v2.0 联合设计 48 表 / 150 契约接口基线索引，增量详见 `docs/T4-3_变更说明_2026-12-24.md` §8～§10）；`01_系统架构图` 已同步更新。
   - `inpatient-emr-prototype/`：Vue 3.5 前端交互参考原型（仅作 UI/Mock 参考，正式工程代码独立建目录）。
   - 正式工程脚手架建立后（如 `backend/`、`frontend/`），可在对应子目录补充局部 `AGENTS.md` 覆盖细粒度规则（遵循最近优先原则）。
 

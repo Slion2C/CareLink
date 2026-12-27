@@ -62,7 +62,7 @@
       <div class="kicker">T4-3 云脑诊疗（病历助手）</div>
       <h1>住院病历助手 · 设计文档包</h1>
       <p class="sub">AI 智慧云脑诊疗平台 · 住院域</p>
-      <span class="hero-tag">团队协作文档 · v2.0（三组联合设计对齐：48 表 / 150 接口） · 2026-12-21</span>
+      <span class="hero-tag">团队协作文档 · v2.0 基线（48 表 / 150 接口） · 工程收口（58 表 / 180 端点 / V1～V20） · 2026-12-27</span>
     </div>
     <div class="seal">
       <b>设计输出</b>
@@ -71,26 +71,27 @@
   </div>
 
   <div class="stats">
-    <div class="stat"><b>6</b><span>核心 Word 文档</span></div>
-    <div class="stat"><b>12</b><span>系统 / 用例 / 流程 / 时序 / ER / 类图 / 技术全景</span></div>
-    <div class="stat"><b>87</b><span>P0/P1/P2 技术清单项</span></div>
-    <div class="stat"><b>48</b><span>张本模块独有数据表</span></div>
-    <div class="stat"><b>150</b><span>沈组总接口（Web 134+跨组 14+工具 2）</span></div>
+    <div class="stat"><b>58</b><span>当前数据表（v2.0 基线 48 + V7～V20 增 10）</span></div>
+    <div class="stat"><b>180</b><span>当前业务端点（v2.0 基线 150 契约 + 增量）</span></div>
+    <div class="stat"><b>802</b><span>后端自动化测试全绿（含 ArchUnit 11 硬规则）</span></div>
+    <div class="stat"><b>624</b><span>前端自动化测试全绿（53 Vue 全 ≤ 500 行）</span></div>
+    <div class="stat"><b>12</b><span>受控 AI 工具与配套系统/ER/类图</span></div>
   </div>
+  <div class="note"><b>2026-12-27 最新工程收口状态</b>：代码已在 v2.0 基线（48 表 / 150 契约接口，含 H-02b 共 151 个业务端点）上演进至 <b>58 张表 / 180 个业务端点 / Flyway V1～V20</b>，已完成全仓生产 Java ≤ 1000 行拆分、ArchUnit 11/11 全硬规则零豁免、前端按需构建瘦身（ECharts -50.4% / Element Plus -42.9%）及真实 MySQL 8.0 + Redis 7 容器全栈联调与断连降级演练。详见 <a href="docs/T4-3_变更说明_2026-12-24.md">T4-3 变更说明 §8～§10</a>。</div>
 
   <h2>文档</h2>
   <table>
     <thead><tr><th style="width:30%">文档</th><th>内容</th><th style="width:18%">格式</th></tr></thead>
     <tbody>
-      <tr><td><b>01 需求规格说明书</b></td><td>v1.2：范围、七角色、流程、功能编号、非功能需求、验收与追踪</td><td class="links"><a href="docs/01_住院病历助手_需求规格说明书.docx">DOCX</a><a class="pdf" href="docs/01_住院病历助手_需求规格说明书.pdf">PDF</a></td></tr>
-      <tr><td><b>02 数据库设计说明书</b></td><td>v1.3：38 张表、ER 图、状态机、索引、安全、UTC/服务生成 ID、余沈联合字段与批次唯一索引、DDL</td><td class="links"><a href="docs/02_住院病历助手_数据库设计说明书.docx">DOCX</a><a class="pdf" href="docs/02_住院病历助手_数据库设计说明书.pdf">PDF</a></td></tr>
-      <tr><td><b>03 接口设计说明书</b></td><td>v1.3：111 个完整端点、100 个输入/输出 Schema、余沈联合公共依赖（COM/R0/PAY-C/AI）、整数错误码 50001～50012</td><td class="links"><a href="docs/03_住院病历助手_接口设计说明书.docx">DOCX</a><a class="pdf" href="docs/03_住院病历助手_接口设计说明书.pdf">PDF</a></td></tr>
-      <tr><td><b>04 类定义说明书</b></td><td>v1.3：包结构、聚合、领域/应用服务、联合外部端口（COM/PAY-C/AI）、AI 工具、DTO、七角色与支付边界</td><td class="links"><a href="docs/04_住院病历助手_类定义说明书.docx">DOCX</a><a class="pdf" href="docs/04_住院病历助手_类定义说明书.pdf">PDF</a></td></tr>
-      <tr><td><b>05 公共与独有边界清单</b></td><td>v1.3：归属矩阵、余沈跨组接口替换映射、对外能力、合并步骤、公共模拟缴费/RAG/角色边界</td><td class="links"><a href="docs/05_住院病历助手_公共与独有边界清单.docx">DOCX</a><a class="pdf" href="docs/05_住院病历助手_公共与独有边界清单.pdf">PDF</a></td></tr>
-      <tr><td><b>06 技术栈确认与选型说明书</b></td><td>v1.2：87 项全栈清单、技术栈全景、实验要求对照、Pinia、技术栈确认记录</td><td class="links"><a href="docs/06_住院病历助手_技术栈确认与选型说明书.docx">DOCX</a><a class="pdf" href="docs/06_住院病历助手_技术栈确认与选型说明书.pdf">PDF</a></td></tr>
+      <tr><td><b>01 需求规格说明书</b></td><td>v2.1（2026-12-27）：三组联合 11 角色/7 核心角色、双轨病历与问病、门诊检查/处方/过敏主域、14 工作区、临床红线与容器实跑验收</td><td class="links"><a href="docs/01_住院病历助手_需求规格说明书.docx">DOCX</a><a class="pdf" href="docs/01_住院病历助手_需求规格说明书.pdf">PDF</a></td></tr>
+      <tr><td><b>02 数据库设计说明书</b></td><td>v2.1（2026-12-27）：58 张业务表（Flyway V1～V20）、全量字段字典、ER 图、状态机、V17 活跃住院唯一约束与幂等/Outbox/审计</td><td class="links"><a href="docs/02_住院病历助手_数据库设计说明书.docx">DOCX</a><a class="pdf" href="docs/02_住院病历助手_数据库设计说明书.pdf">PDF</a></td></tr>
+      <tr><td><b>03 接口设计说明书</b></td><td>v2.1（2026-12-27）：27 控制器 203 HTTP 映射（180 业务端点）、三组跨组契约（余/李/沈）、12 受控 AI 工具、整数错误码 50001～50012</td><td class="links"><a href="docs/03_住院病历助手_接口设计说明书.docx">DOCX</a><a class="pdf" href="docs/03_住院病历助手_接口设计说明书.pdf">PDF</a></td></tr>
+      <tr><td><b>04 类定义说明书</b></td><td>v2.1（2026-12-27）：40 包 / 451 生产 Java 类、Wave 1～4B 协作者拆分、20 应用端口、ArchUnit 11/11 全硬规则零冻结</td><td class="links"><a href="docs/04_住院病历助手_类定义说明书.docx">DOCX</a><a class="pdf" href="docs/04_住院病历助手_类定义说明书.pdf">PDF</a></td></tr>
+      <tr><td><b>05 公共与独有边界清单</b></td><td>v2.1（2026-12-27）：三组归属矩阵（58/34/13 表）、过敏史主写归沈组（SH-EMR-01）、双向接口、Redis 降级与合库门禁</td><td class="links"><a href="docs/05_住院病历助手_公共与独有边界清单.docx">DOCX</a><a class="pdf" href="docs/05_住院病历助手_公共与独有边界清单.pdf">PDF</a></td></tr>
+      <tr><td><b>06 技术栈确认与选型说明书</b></td><td>v2.1（2026-12-27）：核对 pom.xml/package.json 实际版本、P0/P1/P2 落地、前端瘦身与后端重构实测、MySQL 8 + Redis 7 基线</td><td class="links"><a href="docs/06_住院病历助手_技术栈确认与选型说明书.docx">DOCX</a><a class="pdf" href="docs/06_住院病历助手_技术栈确认与选型说明书.pdf">PDF</a></td></tr>
     </tbody>
   </table>
-  <p class="lead">配套：<a href="database/inpatient_emr_schema.sql">database/inpatient_emr_schema.sql（v2.0 48表）</a> · <a href="database/inpatient_emr_v1_1_migration.sql">v1.1 增量迁移</a> · <a href="database/inpatient_emr_v1_2_id_convention.sql">v1.2 主键迁移</a> · <a href="database/inpatient_emr_v1_3_joint_migration.sql">v1.3 联合设计迁移</a> · <a href="database/inpatient_emr_v1_4_migration.sql">v1.4 增量迁移</a> · <a href="database/inpatient_emr_v2_0_three_group_migration.sql">v2.0 三组联合迁移</a> · <a href="docs/T4-3_v2_0_三组联合对齐说明.md">v2.0 三组联合对齐说明</a> · <a href="docs/T4-3_统一技术栈.md">统一技术栈</a> · <a href="docs/T4-3_v1_1_前后端契约与业务规则定稿.md">契约与业务规则</a> · <a href="docs/T4-3_v1_4_医生问病流程设计草案.md">v1.4 医生问病定稿</a> · <a href="T4-3_住院病历助手_交接文档.md">单文件交接（v2.0）</a> · <a href="diagrams/">diagrams/（PNG + SVG）</a></p>
+  <p class="lead">配套：<a href="database/inpatient_emr_schema.sql">database/inpatient_emr_schema.sql（v2.0 48表）</a> · <a href="database/inpatient_emr_v1_1_migration.sql">v1.1 增量迁移</a> · <a href="database/inpatient_emr_v1_2_id_convention.sql">v1.2 主键迁移</a> · <a href="database/inpatient_emr_v1_3_joint_migration.sql">v1.3 联合设计迁移</a> · <a href="database/inpatient_emr_v1_4_migration.sql">v1.4 增量迁移</a> · <a href="database/inpatient_emr_v2_0_three_group_migration.sql">v2.0 三组联合迁移</a> · <a href="docs/T4-3_v2_0_三组联合对齐说明.md">v2.0 三组联合对齐说明</a> · <a href="docs/T4-3_变更说明_2026-12-24.md">变更说明（V1～V20 / 58 表 / 180 端点）</a> · <a href="docs/T4-3_统一技术栈.md">统一技术栈</a> · <a href="docs/T4-3_v1_1_前后端契约与业务规则定稿.md">契约与业务规则</a> · <a href="docs/T4-3_v1_4_医生问病流程设计草案.md">v1.4 医生问病定稿</a> · <a href="T4-3_住院病历助手_交接文档.md">单文件交接（v2.0）</a> · <a href="diagrams/">diagrams/（PNG + SVG）</a></p>
 
   <h2>关键设计</h2>
   <div class="conclusion">

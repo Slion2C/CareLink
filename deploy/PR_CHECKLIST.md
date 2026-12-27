@@ -51,7 +51,7 @@
   - `deploy/`（`docker-compose.yml`、`backend.Dockerfile`、`frontend.Dockerfile`、`nginx.conf`、`.env.example`、`scripts/*.ps1`、`README.md`）。
   - 后端/前端既有依赖版本未在本 PR 变更；密钥全部通过环境变量注入，无明文密钥入库。
 
-### 验证（Wave 7 收口全栈实测证据）
+### 验证（Wave 7 基线与 2026-12-27 最新全栈/真容器实测证据）
 
 - **后端全量测试**：
 
@@ -61,8 +61,7 @@
   mvn -B test
   ```
 
-  - 实测结果：`Tests run: 333, Failures: 0, Errors: 0, Skipped: 0`，`BUILD SUCCESS`（Flyway `V1`～`V5` 48 表迁移与全量契约/回归/并发测试通过），完成时间：`2026-12-22T00:25-08:00`
-  - 契约与路由审计：`ThreeGroupV2ReleaseAuditContractTest` 验证沈组全量 **151 个业务端点**（150 三组联合契约接口 + `H-02b`）与 Wave 7 全部 30 个增量端点准确注册。
+  - 最新实测（`2026-12-27`）：`Tests run: 802, Failures: 0, Errors: 0, Skipped: 0`，`BUILD SUCCESS`（Flyway `V1`～`V20` **58 张表**迁移、`ArchitectureTest` 11/11 全硬规则零豁免、生产 Java 全仓 ≤ 1,000 行门禁、幂等/并发/补偿/安全护栏全量通过；v2.0 基线 `ThreeGroupV2ReleaseAuditContractTest` 锁定 150 契约接口 / 含 `H-02b` 151 端点基线并精确覆盖当前 180 个业务端点）。
 
 - **前端三门禁**：
 
@@ -73,7 +72,7 @@
   npm run build
   ```
 
-  - 实测结果：`type-check` 退出码 `0`；Vitest `23 files / 110 tests passed`（含 `wave7OutpatientStationContract` 3/3 与 `wave7OutpatientStationRace` 10/10）；`vite build` 退出码 `0`（2372 modules，8.39s）；完成时间：`2026-12-22T00:21-08:00`
+  - 最新实测（`2026-12-27`）：`type-check` 退出码 `0`；Vitest **`128 files / 624 tests passed`**（含 53 个 `.vue` 全 ≤ 500 行门禁、按需构建与联调行为测试）；`vite build` 退出码 `0`（零 Sass 弃用告警，`vendor-echarts` -50.4%、`vendor-element-plus` -42.9%）。
 
 - **部署包离线校验**：
 
@@ -81,19 +80,19 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File D:\CareLink\deploy\scripts\validate-deploy.ps1
   ```
 
-  - 实测结果：退出码 `0`，`[validate-deploy] checks=118 failures=0`、`[validate-deploy] PASS`（`smoke-check.ps1` PowerShell AST 语法解析通过），完成时间：`2026-12-22T00:39-08:00`
+  - 最新实测（`2026-12-27`）：退出码 `0`，`[validate-deploy] checks=119 failures=0`、`[validate-deploy] PASS`（含硬依赖 `service_healthy` 与可降级 Redis `service_started + required:false` 校验）。
 
-- **运行中实例烟雾验收（三组联调环境执行后填实）**：
+- **真实 MySQL 8.0 + Redis 7 容器实跑与烟雾验收（`2026-12-27` 已实测通过）**：
 
   ```powershell
-  powershell -NoProfile -ExecutionPolicy Bypass -File D:\CareLink\deploy\scripts\smoke-check.ps1 -BaseUrl http://localhost:8082 -IncludeFrontend
+  powershell -NoProfile -ExecutionPolicy Bypass -File D:\CareLink\deploy\scripts\smoke-check.ps1 -BaseUrl http://127.0.0.1:8082
   ```
 
-  - 结果占位：`[smoke] all checks passed`；环境地址与完成时间：`____`
+  - 实测结果：`[smoke] all checks passed`；真实 `mysql:8.0` 容器执行 Flyway `V1`～`V20` 20/20 成功（精确 58 张业务表、V17 `active_patient_id` 生成列与 `uk_encounter_active_patient` 生效）；真实 `redis:7-alpine` 容器缓存键 `ip:cache:*` 与限流键 `ip:ratelimit:*` 实时生效，停机 `docker stop deploy-redis-1` 降级直查仍返回 `200`、恢复后 `PING=PONG`；Vite 代理全链路 API（32/32）与无头 Chrome 14 个核心页面/面板全部通过（0 异常 / 0 控制台错误 / 0 HTTP 5xx）。
 
 - 勾选项：
   - [ ] 已同步 `develop` 并解决冲突（提 PR 前复核）
-  - [x] 已完成相关编译、全量单测与部署静态校验（本机无 Docker CLI，运行态 `docker compose up` 与联调烟雾留待联调环境执行）
+  - [x] 已完成相关编译、全量单测、部署静态校验及真实 MySQL 8.0 + Redis 7 容器全栈烟雾实测
   - [x] 已同步更新相关文档
 
 ## 二、48 张表覆盖摘要

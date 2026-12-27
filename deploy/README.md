@@ -33,7 +33,7 @@ docker compose -f deploy\docker-compose.yml --env-file deploy\.env ps
 - 后端健康检查：`http://localhost:8082/actuator/health`
 - 接口文档：默认关闭；本地调试设 `CARELINK_SWAGGER_ENABLED=true` 后访问 `http://localhost:8082/swagger-ui.html`
 
-首次启动时后端 Flyway 会自动执行全部迁移（当前 `V1`～`V19`，以 `backend/inpatient-emr-service/src/main/resources/db/migration/` 为准），在 MySQL 8 的 `inpatient_emr` 库中创建 57 张业务表（不含 `flyway_schema_history`）；`local` profile 打开演示登录与种子字典，可在登录页直接选择 7 个演示角色体验。
+首次启动时后端 Flyway 会自动执行全部迁移（当前 `V1`～`V20`，以 `backend/inpatient-emr-service/src/main/resources/db/migration/` 为准），在 MySQL 8 的 `inpatient_emr` 库中创建 58 张业务表（不含 `flyway_schema_history`）；`local` profile 打开演示登录与种子字典，可在登录页直接选择 7 个演示角色体验。
 
 ### 一键烟雾验收
 
