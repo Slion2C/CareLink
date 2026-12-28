@@ -135,14 +135,15 @@ public class OpenShareService {
                 OpenShareRules.offset(encounter.getAdmissionTime()),
                 OpenShareRules.offset(encounter.getDischargeTime()),
                 diagnosis,
-                List.of(),
+                encounterQueryService.dischargeDiagnosisOf(encounter.getId()),
                 new ArrayList<>(activeOrders),
                 new ArrayList<>(emrRecords),
                 timeline,
                 OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC),
                 actor.userId(),
                 qcNotice,
-                List.of()
+                encounterQueryService.sourceManifestOf(
+                        encounter.getId(), activeOrders.size(), emrRecords.size())
         );
     }
 

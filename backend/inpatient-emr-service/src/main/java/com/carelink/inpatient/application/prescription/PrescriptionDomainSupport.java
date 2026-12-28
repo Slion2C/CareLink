@@ -221,6 +221,10 @@ public class PrescriptionDomainSupport {
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前角色无权办理药房签到");
         }
+        if (actor.hasRole(RoleCode.PHARMACIST)) {
+            requireCurrentDoctorId(actor);
+            return;
+        }
         assertClinicalDepartmentAccess(actor, rx.getDepartmentId());
     }
 

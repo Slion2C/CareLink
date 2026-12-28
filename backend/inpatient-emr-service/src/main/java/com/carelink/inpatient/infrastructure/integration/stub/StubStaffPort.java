@@ -175,8 +175,11 @@ public class StubStaffPort implements StaffPort {
         if ("2004".equals(userId) || "90004".equals(userId)) {
             return new DoctorIdentity("3004", "ACTIVE");
         }
-        if ("90002".equals(userId) || "90003".equals(userId)) {
+        if ("90002".equals(userId)) {
             return new DoctorIdentity("3001", "ACTIVE");
+        }
+        if ("90003".equals(userId)) {
+            return new DoctorIdentity("3003", "ACTIVE");
         }
         if ("2005".equals(userId)) {
             return new DoctorIdentity("3005", "ACTIVE");

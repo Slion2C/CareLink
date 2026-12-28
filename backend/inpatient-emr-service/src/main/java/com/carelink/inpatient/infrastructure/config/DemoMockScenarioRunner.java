@@ -562,7 +562,7 @@ public class DemoMockScenarioRunner implements ApplicationRunner {
             encounter.setAttendingDoctorId(DEMO_ACTOR_ID);
             encounter.setPrimaryNurseId(DEMO_NURSE_ID);
             encounter.setCareLevelId(careLevel == null ? null : careLevel.getId());
-            encounter.setAdmissionType("ELECTIVE");
+            encounter.setAdmissionType("TRANSFER");
             encounter.setAdmissionDiagnosisCode("J18.9");
             encounter.setAdmissionDiagnosisName("社区获得性肺炎");
             encounter.setStatus("IN_HOSPITAL");

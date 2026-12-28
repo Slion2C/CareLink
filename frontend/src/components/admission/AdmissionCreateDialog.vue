@@ -28,7 +28,6 @@ const {
             <el-option label="门诊" value="OUTPATIENT" />
             <el-option label="急诊" value="EMERGENCY" />
             <el-option label="院内转入" value="INTERNAL" />
-            <el-option label="转院" value="TRANSFER" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="draft.sourceType === 'OUTPATIENT'" label="门诊挂号单号（自动带入）">

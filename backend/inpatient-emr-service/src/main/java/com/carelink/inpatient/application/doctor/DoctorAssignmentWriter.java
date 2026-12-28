@@ -101,6 +101,15 @@ class DoctorAssignmentWriter {
     ) {
         sqlSession.clearCache();
         InpatientEncounterEntity encounter = requireEncounter(encounterId);
+        boolean duplicate = assignmentMapper.selectList(new LambdaQueryWrapper<DoctorAssignmentEntity>()
+                        .eq(DoctorAssignmentEntity::getEncounterId, encounterId)
+                        .eq(DoctorAssignmentEntity::getDoctorId, doctorId)
+                        .eq(DoctorAssignmentEntity::getRole, role)
+                        .in(DoctorAssignmentEntity::getStatus, "ACTIVE", "PENDING"))
+                .stream().anyMatch(row -> pending ? "PENDING".equals(row.getStatus()) : "ACTIVE".equals(row.getStatus()));
+        if (duplicate) {
+            throw DomainExceptions.ConcurrencyConflictException.versionConflict("该医生已是当前" + role + "，无需重复分配");
+        }
         LocalDateTime now = UtcTimes.now(clock);
         int bumped = encounterRepository.update(null, new LambdaUpdateWrapper<InpatientEncounterEntity>()
                 .eq(InpatientEncounterEntity::getId, encounter.getId())
