@@ -45,6 +45,22 @@ export function checkInOutpatientVisit(
   return apiPost<OutpatientCheckInView>(`/outpatient-visits/${registrationId}/check-in`, {}, idempotencyKey)
 }
 
+/**
+ * 患者自助签到（双通道）：带本人 patientId，服务端经本人关系校验放行；
+ * 医生代签走 checkInOutpatientVisit 不带 patientId。
+ */
+export function patientSelfCheckIn(
+  registrationId: string,
+  patientId: string,
+  idempotencyKey?: string,
+): Promise<OutpatientCheckInView> {
+  return apiPost<OutpatientCheckInView>(
+    `/outpatient-visits/${registrationId}/check-in`,
+    { patientId },
+    idempotencyKey,
+  )
+}
+
 export function getOutpatientCallQueue(visitDate?: string | null): Promise<OutpatientCallQueueView> {
   return apiGet<OutpatientCallQueueView>('/outpatient-visits/call-queue', {
     params: visitDate ? { visitDate } : {},

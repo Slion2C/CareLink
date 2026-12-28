@@ -28,12 +28,23 @@ public class OutpatientCallController {
         this.calls = calls;
     }
 
+    /**
+     * N-01 签到双通道：医生代签不带 patientId；患者自助签到带本人 patientId
+     * （query 或 body 均可），服务端经本人关系校验后放行。
+     */
     @PostMapping("/{registrationId}/check-in")
     public ApiResponse<OutpatientCheckInDto> checkIn(
             @PathVariable String registrationId,
+            @RequestParam(required = false) String patientId,
+            @RequestBody(required = false) CheckInRequest body,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
-        return ok(calls.checkIn(registrationId, idempotencyKey));
+        String pid = patientId != null && !patientId.isBlank() ? patientId
+                : body == null ? null : body.patientId();
+        return ok(calls.checkIn(registrationId, pid, idempotencyKey));
+    }
+
+    public record CheckInRequest(String patientId) {
     }
 
     @GetMapping("/call-queue")

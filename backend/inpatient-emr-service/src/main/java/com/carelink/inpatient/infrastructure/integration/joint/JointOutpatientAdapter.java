@@ -472,11 +472,15 @@ public class JointOutpatientAdapter implements OutpatientPort, OutpatientSyncRet
     }
 
     private void syncCheckInOrThrow(JointQueueEntry entry, String doctorId, String actorUserId) {
+        // R020 操作人身份：X-Actor-User-Id 与 operatorId 均为实际操作人账号，
+        // remark 区分患者自助（PATIENT）与医生代签（DOCTOR）；补偿重试无登录
+        // 上下文时 remark 为空、operatorId 回落已记录的操作人/医生编号。
+        String operatorId = actorUserId == null || actorUserId.isBlank() ? doctorId : actorUserId;
         RemoteEnvelope<RegistrationOrderView> envelope = registration.checkInOrder(
                 entry.registrationId,
                 IdempotencyKeys.fit("shen-check-in-" + entry.registrationId),
-                actorUserId == null || actorUserId.isBlank() ? doctorId : actorUserId,
-                new OperatorRequest(doctorId, null));
+                operatorId,
+                new OperatorRequest(operatorId, currentOperatorType()));
         RegistrationOrderView order = unwrapOrder(envelope);
         synchronized (lock) {
             JointOutpatientSupport.mergeOrderMetadata(entry, order);
@@ -871,6 +875,15 @@ public class JointOutpatientAdapter implements OutpatientPort, OutpatientSyncRet
                 .map(actor -> actor.userId())
                 .filter(id -> id != null && !id.isBlank())
                 .orElse(fallbackDoctorId);
+    }
+
+    /** 当前操作人类型：患者自助 PATIENT、医生代签 DOCTOR、无登录上下文 null。 */
+    private static String currentOperatorType() {
+        return com.carelink.inpatient.infrastructure.security.ActorContext.currentActor()
+                .map(actor -> actor.hasRole(
+                        com.carelink.inpatient.infrastructure.security.RoleCode.PATIENT)
+                        ? "PATIENT" : "DOCTOR")
+                .orElse(null);
     }
 
     /** 从本地队列内存/持久化条目解析挂号单患者编号，找不到返回 null。 */
