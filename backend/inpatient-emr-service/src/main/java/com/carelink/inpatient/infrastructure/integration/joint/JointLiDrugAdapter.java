@@ -27,8 +27,11 @@ public class JointLiDrugAdapter implements LiDrugPort {
     public List<LiDrugItem> listDrugs(String keyword) {
         String kw = trimToNull(keyword);
         List<LiDrugItem> result = externalCall(() -> {
-            RemoteEnvelope<List<LiDrugItem>> envelope = li.listDrugs(kw);
-            return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+            RemoteEnvelope<LiInternalFeignClient.DrugList> envelope = li.listDrugs(kw);
+            LiInternalFeignClient.DrugList data =
+                    JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+            // 李组真实返回 data:{items:[...]}，DrugList 已兼容旧 data:[...]
+            return data == null ? null : data.items();
         }, "药品目录");
         return result == null ? List.of() : result.stream().filter(java.util.Objects::nonNull).toList();
     }
@@ -76,15 +79,19 @@ public class JointLiDrugAdapter implements LiDrugPort {
         if (items == null || items.isEmpty()) {
             throw new DomainExceptions.ValidationException("相互作用检查明细不能为空");
         }
-        List<InteractionCheckItem> validated = new ArrayList<>();
+        // 李组只认 {drugIds:[...]}（旧 {items:[...]} 400），去重保序只发编号
+        List<String> drugIds = new ArrayList<>();
         for (InteractionCheckItem item : items) {
             if (item == null) {
                 throw new DomainExceptions.ValidationException("相互作用检查明细不能包含空行");
             }
             String drugId = required(item.drugId(), "药品编号");
-            validated.add(new InteractionCheckItem(drugId, item.drugName()));
+            if (!drugIds.contains(drugId)) {
+                drugIds.add(drugId);
+            }
         }
-        InteractionCheckRequest request = new InteractionCheckRequest(List.copyOf(validated));
+        LiInternalFeignClient.LiInteractionCheckRequest request =
+                new LiInternalFeignClient.LiInteractionCheckRequest(List.copyOf(drugIds));
         return externalCall(() -> {
             RemoteEnvelope<InteractionCheckResult> envelope = li.checkInteractions(request);
             InteractionCheckResult result = JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());

@@ -87,7 +87,7 @@ class LiDrugPortRegressionTest {
         assertThat(adapter.getDrug(" 5 ").drugId()).isEqualTo("5");
 
         when(li.listDrugs("阿莫西林")).thenReturn(
-                new RemoteEnvelope<>(200, "ok", List.of(item), "t", "2026-12-21T00:00:00Z"));
+                new RemoteEnvelope<>(200, "ok", new LiInternalFeignClient.DrugList(List.of(item)), "t", "2026-12-21T00:00:00Z"));
         assertThat(adapter.listDrugs(" 阿莫西林 ")).hasSize(1);
 
         org.mockito.Mockito.doThrow(new IllegalStateException("feign timeout")).when(li).getDrug("40404");
