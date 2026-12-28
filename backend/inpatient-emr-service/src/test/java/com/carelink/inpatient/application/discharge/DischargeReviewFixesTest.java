@@ -23,6 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -907,6 +908,98 @@ class DischargeReviewFixesTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message", containsString("退款处理中")));
         closeEncounter(ctx);
+    }
+
+    @Test
+    @DisplayName("H-04 重开出院后收到旧取消请求：重放不再次取消，换键也不能绕过版本校验")
+    void delayedCancelCannotUndoReopenedDischarge() throws Exception {
+        String tag = tag();
+        Admitted ctx = admit(tag);
+        String doctor = token("2001", RoleCode.RESIDENT, ctx.wardCode());
+        String id = initiate(ctx, doctor, tag);
+        int originalVersion = dischargeVersion(id, doctor);
+        String key = "idem-late-cancel-" + tag;
+        cancelRequest(id, doctor, originalVersion, key)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("CANCELLED")));
+        assertThat(encounterStatus(ctx.encounterId())).isEqualTo("IN_HOSPITAL");
+        assertThat(initiate(ctx, doctor, tag + "-again")).isEqualTo(id);
+        int reopenedVersion = dischargeVersion(id, doctor);
+        assertThat(reopenedVersion).isGreaterThan(originalVersion);
+
+        // 同键返回历史响应，不能把已重开的流程改回 CANCELLED。
+        cancelRequest(id, doctor, originalVersion, key)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("CANCELLED")));
+        cancelRequest(id, doctor, originalVersion, key + "-new")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.VERSION_CONFLICT.getCode())));
+        assertThat(dischargeVersion(id, doctor)).isEqualTo(reopenedVersion);
+        assertThat(dischargeColumn(id, "status")).isEqualTo("SUMMARY_PENDING");
+        assertThat(encounterStatus(ctx.encounterId())).isEqualTo("PENDING_DISCHARGE");
+        assertThat(textAssignment(ctx.encounterId(), "status")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("H-03 取消出院后不能再完成出院，原占床和未结费用保持不变")
+    void completionAfterCancellationKeepsBedAndCharges() throws Exception {
+        String tag = tag();
+        Admitted ctx = admit(tag);
+        String doctor = token("2001", RoleCode.RESIDENT, ctx.wardCode());
+        String nurse = token("2010", RoleCode.HEAD_NURSE, ctx.wardCode());
+        long chargeId = insertCharge(ctx.encounterId(), "UNBILLED", null, "42.50");
+        String id = initiate(ctx, doctor, tag);
+        cancelRequest(id, doctor, dischargeVersion(id, doctor), "idem-abort-" + tag)
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/inpatient/v1/discharges/{id}/complete", id)
+                        .header("Authorization", nurse)
+                        .header("Idempotency-Key", "idem-aborted-complete-" + tag)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
+        assertThat(dischargeColumn(id, "status")).isEqualTo("CANCELLED");
+        assertThat(encounterStatus(ctx.encounterId())).isEqualTo("IN_HOSPITAL");
+        assertThat(textAssignment(ctx.encounterId(), "status")).isEqualTo("ACTIVE");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT amount FROM inpatient_charge_item WHERE id = ? AND status = 'UNBILLED'
+                AND settlement_no IS NULL AND pay_order_no IS NULL
+                """, BigDecimal.class, chargeId)).isEqualByComparingTo("42.50");
+    }
+
+    @Test
+    @DisplayName("H-07 提交结算后同键更换付款人被拒，原缴费单和应付费用不变")
+    void settlementReplayCannotChangePayer() throws Exception {
+        String tag = tag();
+        Admitted ctx = admit(tag);
+        String doctor = token("2001", RoleCode.RESIDENT, ctx.wardCode());
+        long chargeId = insertCharge(ctx.encounterId(), "UNBILLED", null, "40.00");
+        String id = initiate(ctx, doctor, tag);
+        String key = "idem-change-payer-" + tag;
+        String payOrder = submitPayer(ctx, doctor, tag, "88001", key);
+        assertThat(payOrder).isNotBlank();
+        int version = chargeVersion(chargeId);
+        mockMvc.perform(post("/api/inpatient/v1/encounters/{id}/charges/submit", ctx.encounterId())
+                        .header("Authorization", doctor)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"payerUserId\":\"88002\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.IDEMPOTENCY_CONFLICT.getCode())));
+        verify(billingPort, times(1)).createPayOrder(any(), anyString());
+        assertThat(dischargeColumn(id, "payer_user_id")).isEqualTo("88001");
+        assertThat(dischargeColumn(id, "pay_order_no")).isEqualTo(payOrder);
+        assertThat(chargeVersion(chargeId)).isEqualTo(version);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT amount FROM inpatient_charge_item WHERE id = ? AND status = 'SUBMITTED' AND pay_order_no = ?
+                """, BigDecimal.class, chargeId, payOrder)).isEqualByComparingTo("40.00");
+    }
+
+    private ResultActions cancelRequest(String id, String doctor, int version, String key) throws Exception {
+        return mockMvc.perform(post("/api/inpatient/v1/discharges/{id}/cancel", id)
+                .header("Authorization", doctor)
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("reason", "继续住院观察", "version", version))));
     }
 
     private String submitPayer(Admitted ctx, String resident, String tag, String payer, String key) throws Exception {
