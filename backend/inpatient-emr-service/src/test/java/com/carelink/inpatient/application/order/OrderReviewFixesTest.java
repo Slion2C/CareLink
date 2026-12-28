@@ -42,6 +42,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.lang.reflect.InvocationTargetException;
@@ -473,6 +474,92 @@ class OrderReviewFixesTest {
         assertThat(planStatus(prepared.orderKey, LocalDate.parse("2026-12-21"), 2)).isEqualTo("CANCELLED");
         assertThat(chargeStatus(prepared.orderKey, LocalDate.parse("2026-12-21"), 1)).isEqualTo("VOID");
         assertThat(chargeStatus(prepared.orderKey, LocalDate.parse("2026-12-21"), 2)).isEqualTo("VOID");
+    }
+
+    @Test
+    @DisplayName("D-07 重试校对返回原结果，不能重复拆分计划、创建护理任务或计费")
+    void verifyReplayKeepsOriginalExecutionChain() throws Exception {
+        Prepared p = prepare("R2VRPL", "841", "T3A校对重试", "idem-vrpl");
+        verifyByNurse(p, "idem-vrpl-verify");
+        var original = executionChain(p);
+        long version = versionOf(p.orderKey);
+
+        verifyByNurse(p, "idem-vrpl-verify");
+        assertThat(versionOf(p.orderKey)).isEqualTo(version);
+        assertThat(executionChain(p)).isEqualTo(original);
+    }
+
+    @Test
+    @DisplayName("D-05 使用校对前版本停嘱：拒绝过期操作且不取消任务或作废费用")
+    void staleStopLeavesVerifiedOrderIntact() throws Exception {
+        Prepared p = prepare("R2STAL", "842", "T3A过期停嘱", "idem-stal");
+        verifyByNurse(p, "idem-stal-verify");
+        var original = executionChain(p);
+        long version = versionOf(p.orderKey);
+        assertThat(version).isGreaterThan(p.version);
+
+        stopOrder(p, "idem-stal-stop", p.version, "过期操作")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.VERSION_CONFLICT.getCode())));
+        assertThat(text("SELECT status FROM inpatient_order WHERE id = ?", p.orderKey)).isEqualTo("ACTIVE");
+        assertThat(versionOf(p.orderKey)).isEqualTo(version);
+        assertThat(executionChain(p)).isEqualTo(original);
+    }
+
+    @Test
+    @DisplayName("D-05 重试停嘱不重复作废费用，同一幂等键不能改写停嘱原因")
+    void stopReplayPreservesCancelledTasksAndVoidedCharges() throws Exception {
+        Prepared p = prepare("R2SRPL", "843", "T3A停嘱重试", "idem-srpl");
+        verifyByNurse(p, "idem-srpl-verify");
+        long version = versionOf(p.orderKey);
+        String key = "idem-srpl-stop";
+        stopOrder(p, key, version, "调整计划")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("STOPPED")));
+        var stopped = executionChain(p);
+        assertThat(stopped).allSatisfy(row -> assertThat(row)
+                .containsEntry("plan_status", "CANCELLED")
+                .containsEntry("task_status", "CANCELLED")
+                .containsEntry("charge_status", "VOID"));
+        long stoppedVersion = versionOf(p.orderKey);
+
+        stopOrder(p, key, version, "调整计划")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stopReason", is("调整计划")));
+        stopOrder(p, key, version, "更改原因")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.IDEMPOTENCY_CONFLICT.getCode())));
+        assertThat(text("SELECT stop_reason FROM inpatient_order WHERE id = ?", p.orderKey)).isEqualTo("调整计划");
+        assertThat(versionOf(p.orderKey)).isEqualTo(stoppedVersion);
+        assertThat(executionChain(p)).isEqualTo(stopped);
+    }
+
+    private ResultActions stopOrder(
+            Prepared p, String key, long version, String reason) throws Exception {
+        return mockMvc.perform(post("/api/inpatient/v1/orders/{id}/stop", p.orderId)
+                .header("Authorization", token("2001", RoleCode.RESIDENT))
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of(
+                        "version", version, "reason", reason, "effectiveTime", "2026-12-20T01:00:00Z"))));
+    }
+
+    private List<Map<String, Object>> executionChain(Prepared p) {
+        // 两天、每日两次，每个计划都应恰好关联一项任务和一笔费用。
+        var rows = jdbcTemplate.queryForList("""
+                SELECT p.id AS plan_id, p.status AS plan_status, p.version AS plan_version,
+                       t.id AS task_id, t.status AS task_status, t.version AS task_version,
+                       c.id AS charge_id, c.status AS charge_status, c.version AS charge_version, c.amount
+                FROM order_execution_plan p
+                LEFT JOIN execution_task t ON t.plan_id = p.id
+                LEFT JOIN inpatient_charge_item c ON c.source_type = 'ORDER_ITEM' AND c.source_id = p.id
+                WHERE p.order_id = ? ORDER BY p.id
+                """, p.orderKey);
+        assertThat(rows).hasSize(4);
+        for (String column : List.of("plan_id", "task_id", "charge_id")) {
+            assertThat(rows).extracting(row -> row.get(column)).doesNotContainNull().doesNotHaveDuplicates();
+        }
+        return rows;
     }
 
     private InpatientException assertVerifyRejected(OrderCommandService local, Prepared prepared, String key) {
