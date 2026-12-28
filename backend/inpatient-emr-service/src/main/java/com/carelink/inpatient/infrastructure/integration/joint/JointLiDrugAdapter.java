@@ -14,7 +14,8 @@ import java.util.function.Supplier;
  * 李组药品与用药安全 joint 适配器（LI-DRUG-01~04）。非法入参本地 400，外部故障 fail-closed 424。
  *
  * <p>主数据 ID：Port 边界恒为沈组药品 ID，出站经 {@link LiMasterDataIdMapping}
- * 翻译为李组目录 ID（布洛芬沈组 6 → 李组 7），李组响应 ID 反查回沈组 ID；
+ * 翻译为李组目录 ID（头孢克肟沈组 10 → 李组 6、布洛芬沈组 6 → 李组 7），李组响应 ID 反查回沈组 ID；
+ * joint 目录只展示李组已映射药品，未映射条目过滤；
  * 无对应药品（华法林/阿司匹林/奥司他韦等）下单时本地拦截，不发李组，防串药。</p>
  */
 @Component
@@ -39,14 +40,16 @@ public class JointLiDrugAdapter implements LiDrugPort {
         }, "药品目录");
         return result == null ? List.of() : result.stream()
                 .filter(java.util.Objects::nonNull)
+                // joint 目录只展示李组有的已映射药品，未映射条目过滤不展示
+                .filter(item -> LiMasterDataIdMapping.drugToShen(item.drugId()).isPresent())
                 .map(JointLiDrugAdapter::toShenCatalogItem)
                 .toList();
     }
 
     /**
-     * 李组目录条目 → 沈组口径：已映射者 ID 反查回沈组（如李组 7 布洛芬 → 沈组 6）；
-     * 未映射者（李组目录独有）标记 enabled=false 不可开，其 ID 仅作展示——
-     * 若照常可开，李组 6 号条目会被当作沈组 6 号布洛芬下单串药。
+     * 李组目录条目 → 沈组口径：已映射者 ID 反查回沈组
+     * （李组 6 头孢克肟 → 沈组 10、李组 7 布洛芬 → 沈组 6）；
+     * 目录列表已过滤未映射条目，详情响应若出现未映射 ID 仍标记 enabled=false 防串药。
      */
     private static LiDrugItem toShenCatalogItem(LiDrugItem item) {
         return LiMasterDataIdMapping.drugToShen(item.drugId())

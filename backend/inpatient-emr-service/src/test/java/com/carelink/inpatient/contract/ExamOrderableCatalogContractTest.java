@@ -409,18 +409,15 @@ class ExamOrderableCatalogContractTest {
 
         LiExamPort.PortPage<LiExamPort.MedicalTechItem> listed =
                 adapter.listMedicalTechnologies(null, null, null, 1, 20);
-        assertThat(listed.items()).hasSize(3);
+        // joint 目录只展示已映射项目：未映射的 99 号过滤，李组 36 反查沈组 39
+        assertThat(listed.items()).hasSize(2);
         LiExamPort.MedicalTechItem listedMaintenance = listed.items().get(0);
         assertThat(listedMaintenance.orderable()).isFalse();
         assertThat(listedMaintenance.unavailableReason()).isEqualTo("ALL_EQUIPMENT_MAINTENANCE");
         assertThat(listedMaintenance.isOrderable()).isFalse();
 
-        LiExamPort.MedicalTechItem listedDisabled = listed.items().get(1);
-        assertThat(listedDisabled.orderable()).isFalse();
-        assertThat(listedDisabled.unavailableReason()).isEqualTo("DISABLED");
-        assertThat(listedDisabled.isOrderable()).isFalse();
-
-        LiExamPort.MedicalTechItem listedOpen = listed.items().get(2);
+        LiExamPort.MedicalTechItem listedOpen = listed.items().get(1);
+        assertThat(listedOpen.medicalTechnologyId()).isEqualTo("39");
         assertThat(listedOpen.orderable()).isTrue();
         assertThat(listedOpen.unavailableReason()).isNull();
         assertThat(listedOpen.isOrderable()).isTrue();

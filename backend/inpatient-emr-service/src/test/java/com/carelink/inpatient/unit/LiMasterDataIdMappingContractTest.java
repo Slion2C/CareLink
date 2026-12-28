@@ -27,8 +27,9 @@ import static org.mockito.Mockito.when;
 
 /**
  * 沈组 ↔ 李组主数据 ID 映射契约（2026-12-28 李组目录核对）：
- * 阿莫西林沈组 5 → 李组 5、布洛芬沈组 6 → 李组 7；
- * 血常规 21 → 21、胸部CT平扫 35 → 35。
+ * 阿莫西林沈组 5 → 李组 5、头孢克肟沈组 10 → 李组 6、布洛芬沈组 6 → 李组 7；
+ * 血常规 21 → 21、胸部CT平扫 35 → 35、腹部超声沈组 39 → 李组 36（不可开）。
+ * joint 目录只展示李组已映射项目，未映射条目过滤。
  * 无对应药品（7 华法林 / 8 阿司匹林 / 9 奥司他韦）与检查（36 心电图 / 37 核磁 / 38 骨密度）
  * joint 下单本地拦截、不触 Feign；local-stub 行为不变。
  */
@@ -93,22 +94,60 @@ class LiMasterDataIdMappingContractTest {
     }
 
     @Test
-    @DisplayName("药品目录反查：李组7布洛芬→沈组6可开，未映射李组条目标记不可开防串药")
-    void drugCatalogReverseMapsAndDisablesUnmapped() {
+    @DisplayName("药品目录只展示李组三药：李组6头孢克肟→沈组10、7布洛芬→沈组6，未映射过滤")
+    void drugCatalogReverseMapsAndFiltersUnmapped() {
         LiInternalFeignClient li = mock(LiInternalFeignClient.class);
         JointLiDrugAdapter adapter = new JointLiDrugAdapter(li);
         when(li.listDrugs(null)).thenReturn(ok(new LiInternalFeignClient.DrugList(List.of(
                 liDrug("5", "阿莫西林胶囊"),
+                liDrug("6", "头孢克肟胶囊"),
                 liDrug("7", "布洛芬缓释胶囊"),
-                liDrug("6", "李组独有药品")))));
+                liDrug("99", "李组未映射药品")))));
+        when(li.getDrug("6")).thenReturn(ok(liDrug("6", "头孢克肟胶囊")));
 
         List<LiDrugPort.LiDrugItem> drugs = adapter.listDrugs(null);
         assertThat(drugs).extracting(LiDrugPort.LiDrugItem::drugId)
-                .containsExactly("5", "6", "6");
-        assertThat(drugs.get(0).isEnabled()).isTrue();
-        assertThat(drugs.get(1).isEnabled()).isTrue();
-        // 李组 6 号未映射：禁用展示，处方目录过滤后不可选，不会被当作沈组布洛芬下单
-        assertThat(drugs.get(2).isEnabled()).isFalse();
+                .containsExactly("5", "10", "6");
+        assertThat(drugs).allMatch(LiDrugPort.LiDrugItem::isEnabled);
+        // 头孢克肟详情：沈组 10 出站翻译李组 6，响应反查回沈组 10
+        assertThat(adapter.getDrug("10").drugId()).isEqualTo("10");
+        assertThat(adapter.getDrug("10").drugName()).isEqualTo("头孢克肟胶囊");
+        verify(li, org.mockito.Mockito.times(2)).getDrug("6");
+    }
+
+    @Test
+    @DisplayName("检查目录只展示李组三项：腹部超声李组36→沈组39保留不可开，未映射过滤")
+    void examCatalogFiltersUnmappedAndKeepsUltrasoundUnorderable() {
+        LiInternalFeignClient li = mock(LiInternalFeignClient.class);
+        JointLiExamAdapter adapter = new JointLiExamAdapter(li);
+        LiExamPort.PortPage<LiExamPort.MedicalTechItem> page = new LiExamPort.PortPage<>(List.of(
+                new LiExamPort.MedicalTechItem("21", "血常规", "INSPECTION",
+                        new BigDecimal("25.00"), "LAB", "1001", true, true, null),
+                new LiExamPort.MedicalTechItem("35", "胸部CT平扫", "CHECK",
+                        new BigDecimal("280.00"), "CT", "1001", true, true, null),
+                new LiExamPort.MedicalTechItem("36", "腹部超声", "CHECK",
+                        new BigDecimal("120.00"), "US", "1001", true, false, "ALL_OFF_DUTY"),
+                new LiExamPort.MedicalTechItem("99", "李组未映射项目", "CHECK",
+                        new BigDecimal("10.00"), "CT", "1001", true, true, null)), 1, 20, 4);
+        when(li.listMedicalTechnologies(null, null, null, 1, 20)).thenReturn(ok(page));
+        when(li.getMedicalTechnology("36")).thenReturn(ok(new LiExamPort.MedicalTechItem(
+                "36", "腹部超声", "CHECK", new BigDecimal("120.00"), "US", "1001",
+                true, false, "ALL_OFF_DUTY")));
+
+        LiExamPort.PortPage<LiExamPort.MedicalTechItem> listed =
+                adapter.listMedicalTechnologies(null, null, null, 1, 20);
+        assertThat(listed.items()).extracting(LiExamPort.MedicalTechItem::medicalTechnologyId)
+                .containsExactly("21", "35", "39");
+        assertThat(listed.total()).isEqualTo(3);
+        LiExamPort.MedicalTechItem ultrasound = listed.items().get(2);
+        assertThat(ultrasound.techName()).isEqualTo("腹部超声");
+        assertThat(ultrasound.isOrderable()).isFalse();
+        assertThat(ultrasound.unavailableReason()).isEqualTo("ALL_OFF_DUTY");
+        // 腹部超声详情：沈组 39 出站翻译李组 36，响应反查回沈组 39 且仍不可开
+        LiExamPort.MedicalTechItem detail = adapter.getMedicalTechnology("39");
+        assertThat(detail.medicalTechnologyId()).isEqualTo("39");
+        assertThat(detail.isOrderable()).isFalse();
+        verify(li).getMedicalTechnology("36");
     }
 
     @Test

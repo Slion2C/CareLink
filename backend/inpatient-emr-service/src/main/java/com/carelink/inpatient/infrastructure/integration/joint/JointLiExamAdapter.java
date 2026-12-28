@@ -22,8 +22,9 @@ import java.util.function.Supplier;
  * 李组检查/检验 joint 适配器（LI-CAT-01/02、LI-EXAM-01~05、LI-AI-01）。
  *
  * <p>主数据 ID：Port 边界恒为沈组检查项目 ID，出站经 {@link LiMasterDataIdMapping}
- * 翻译为李组目录 ID（血常规 21 → 21、胸部CT平扫 35 → 35），目录/详情响应
- * 李组 ID 反查回沈组 ID；无对应项目（心电图/核磁共振/骨密度测定等）下单与
+ * 翻译为李组目录 ID（血常规 21 → 21、胸部CT平扫 35 → 35、腹部超声沈组 39 → 李组 36），目录/详情响应
+ * 李组 ID 反查回沈组 ID；joint 目录只展示李组已映射项目（腹部超声保留不可开状态），
+ * 未映射条目过滤；无对应项目（心电图/核磁共振/骨密度测定等）下单与
  * 执行推送时本地拦截，不发李组，防串检查。执行回调只带沈组分项 ID，无需反查。</p>
  */
 @Component
@@ -72,13 +73,17 @@ public class JointLiExamAdapter implements LiExamPort {
         if (catalogPage == null) {
             return null;
         }
-        List<MedicalTechItem> items = catalogPage.items() == null
+        List<MedicalTechItem> rawItems = catalogPage.items() == null
                 ? List.of()
-                : catalogPage.items().stream()
-                        .filter(Objects::nonNull)
-                        .map(JointLiExamAdapter::normalizeMedicalTechItem)
-                        .toList();
-        return new PortPage<>(items, catalogPage.page(), catalogPage.size(), catalogPage.total());
+                : catalogPage.items().stream().filter(Objects::nonNull).toList();
+        List<MedicalTechItem> items = rawItems.stream()
+                // joint 目录只展示李组有的已映射项目，未映射条目过滤不展示
+                .filter(item -> LiMasterDataIdMapping.examToShen(item.medicalTechnologyId()).isPresent())
+                .map(JointLiExamAdapter::normalizeMedicalTechItem)
+                .toList();
+        long removed = rawItems.size() - items.size();
+        long total = Math.max(items.size(), catalogPage.total() - removed);
+        return new PortPage<>(items, catalogPage.page(), catalogPage.size(), total);
     }
 
     @Override
@@ -94,8 +99,8 @@ public class JointLiExamAdapter implements LiExamPort {
     // LI-CAT-01/02 宽容规范化：orderable/unavailableReason 缺失时 isOrderable() 按 enabled 回退
     // （启用即可开），不因李组按 07 文档未返回两字段而误判不可开；停用恒 DISABLED。
     private static MedicalTechItem normalizeMedicalTechItem(MedicalTechItem source) {
-        // 李组目录 ID 反查回沈组 ID（已映射同号）；未映射条目保留李组 ID 仅作目录展示，
-        // 下单时 getMedicalTechnology/pushExamExecution 按沈组口径拦截，不会串检查。
+        // 李组目录 ID 反查回沈组 ID（腹部超声李组 36 → 沈组 39）；
+        // 目录列表已过滤未映射条目，详情未映射 ID 保留原样，下单按沈组口径拦截，不会串检查。
         String shenId = LiMasterDataIdMapping.examToShen(source.medicalTechnologyId())
                 .orElse(source.medicalTechnologyId());
         if (!source.enabled()) {

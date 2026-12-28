@@ -67,15 +67,14 @@ class LiRealShapeContractTest {
                         + "{\"drugId\":5,\"drugName\":\"阿莫西林\",\"stockQuantity\":100}]}"),
                 captured);
         List<LiDrugPort.LiDrugItem> drugs = adapter.listDrugs(null);
-        assertThat(drugs).hasSize(3);
-        assertThat(drugs.get(2).drugName()).isEqualTo("阿莫西林");
-        assertThat(drugs.get(2).drugId()).isEqualTo("5");
-        // 已映射条目（李组7布洛芬→沈组6、李组5阿莫西林→沈组5）无 enabled 按启用；
-        // 未映射的李组独有条目标记不可开（主数据映射，防串药）
-        assertThat(drugs.get(1).drugId()).isEqualTo("6");
+        // joint 目录只展示已映射药品：未映射的李组 1 号过滤不展示
+        assertThat(drugs).hasSize(2);
+        assertThat(drugs.get(1).drugName()).isEqualTo("阿莫西林");
+        assertThat(drugs.get(1).drugId()).isEqualTo("5");
+        // 已映射条目（李组7布洛芬→沈组6、李组5阿莫西林→沈组5）无 enabled 按启用
+        assertThat(drugs.get(0).drugId()).isEqualTo("6");
+        assertThat(drugs.get(0).isEnabled()).isTrue();
         assertThat(drugs.get(1).isEnabled()).isTrue();
-        assertThat(drugs.get(2).isEnabled()).isTrue();
-        assertThat(drugs.get(0).isEnabled()).isFalse();
     }
 
     @Test
