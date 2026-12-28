@@ -33,6 +33,9 @@ class JointDeployAssemblyTest {
     private static final List<String> SERVICE_TOKEN_VARS = List.of(
             "CARELINK_YU_SERVICE_TOKEN",
             "CARELINK_LI_SERVICE_TOKEN",
+            "CARELINK_LI_EXAM_TOKEN",
+            "CARELINK_LI_GRANT_PRIVATE_KEY",
+            "CARELINK_LI_GRANT_KID",
             "CARELINK_YU_INBOUND_TOKEN",
             "CARELINK_LI_INBOUND_TOKEN",
             "CARELINK_INBOUND_SERVICE_TOKEN",

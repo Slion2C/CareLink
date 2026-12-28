@@ -64,6 +64,17 @@ class JointHttpContractTest {
                 data = "{\"items\":[],\"page\":1,\"size\":100,\"total\":0}";
             } else if (url.contains("/patients/")) {
                 data = "{\"patientId\":\"100060001\"}";
+            } else if (url.contains("/medical-technologies")) {
+                data = "{\"items\":[{\"medicalTechnologyId\":\"21\",\"techName\":\"血常规\","
+                        + "\"techType\":\"INSPECTION\",\"techPrice\":25.00,\"departmentId\":\"201\","
+                        + "\"enabled\":true}],\"page\":1,\"size\":20,\"total\":1}";
+            } else if (url.contains("/exam-executions") && url.contains("/cancel")) {
+                data = "{\"examOrderId\":\"E1\",\"cancelled\":true,"
+                        + "\"stoppedRequestIds\":[\"R1\"],\"status\":\"STOPPED\"}";
+            } else if (url.contains("/exam-executions")) {
+                data = "{\"examOrderId\":\"E1\",\"acceptedRequestIds\":[\"R1\"]}";
+            } else if (url.contains("/exam-reports") || url.contains("/lis-results")) {
+                data = "[]";
             } else if (url.contains("/drugs/stock-check")) {
                 data = "{\"enough\":true,\"shortageItems\":[]}";
             } else if (url.contains("/drugs")) {
@@ -102,7 +113,7 @@ class JointHttpContractTest {
         var yuInterceptor = new JointFeignConfig()
                 .jointRequestInterceptor("shen-inpatient", "internal-secret", "yu-token");
         var liInterceptor = new LiJointFeignConfig()
-                .liRequestInterceptor("shen-inpatient", "internal-secret", "li-token");
+                .liRequestInterceptor("shen-inpatient", "internal-secret", "li-catalog-token", "li-exam-token");
         registration = Feign.builder()
                 .contract(new SpringMvcContract())
                 .encoder(new SpringEncoder(() -> converters))
@@ -192,14 +203,51 @@ class JointHttpContractTest {
         li.listDrugs("阿莫西林");
         Request drugs = liTransport.last();
         assertThat(drugs.url()).startsWith("http://li.internal/internal/li/v1/drugs");
-        assertThat(header(drugs, "X-Service-Token")).isEqualTo("li-token");
+        assertThat(header(drugs, "X-Service-Token")).isEqualTo("li-catalog-token");
+        assertThat(header(drugs, "Authorization")).isEqualTo("Bearer li-catalog-token");
 
         li.checkStock(new LiDrugPort.StockCheckRequest(List.of(
                 new LiDrugPort.StockCheckItem("D1", new java.math.BigDecimal("2")))));
         Request stock = liTransport.last();
         assertThat(stock.httpMethod()).isEqualTo(Request.HttpMethod.POST);
         assertThat(stock.url()).isEqualTo("http://li.internal/internal/li/v1/drugs/stock-check");
-        assertThat(header(stock, "X-Service-Token")).isEqualTo("li-token");
+        assertThat(header(stock, "X-Service-Token")).isEqualTo("li-catalog-token");
+        assertThat(header(stock, "Authorization")).isEqualTo("Bearer li-catalog-token");
         assertThat(new String(stock.body(), StandardCharsets.UTF_8)).contains("\"drugId\":\"D1\"");
+    }
+
+    @Test
+    void liBearerCredentialSelectedByInterfaceGroup() {
+        // 目录（LI-CAT-01）用目录凭据
+        li.listMedicalTechnologies(null, null, null, 1, 20);
+        Request catalog = liTransport.last();
+        assertThat(catalog.url()).startsWith("http://li.internal/internal/li/v1/medical-technologies");
+        assertThat(header(catalog, "Authorization")).isEqualTo("Bearer li-catalog-token");
+        assertThat(header(catalog, "X-Service-Token")).isEqualTo("li-catalog-token");
+
+        // 检查推送/取消（LI-EXAM-01/05）用检查凭据
+        li.pushExamExecution("idem-push-1", new com.carelink.inpatient.application.port.LiExamPort
+                .ExamExecutionPushRequest("E1", "NO1", "61001", "2001", "3001", null, "PAID",
+                        List.of()));
+        Request push = liTransport.last();
+        assertThat(push.url()).isEqualTo("http://li.internal/internal/li/v1/exam-executions");
+        assertThat(header(push, "Authorization")).isEqualTo("Bearer li-exam-token");
+        assertThat(header(push, "X-Service-Token")).isEqualTo("li-exam-token");
+        assertThat(header(push, "Idempotency-Key")).isEqualTo("idem-push-1");
+
+        li.cancelExamExecution("E1", "idem-cancel-1",
+                new com.carelink.inpatient.application.port.LiExamPort
+                        .ExamExecutionCancelRequest(List.of("R1"), "联调取消"));
+        Request cancel = liTransport.last();
+        assertThat(header(cancel, "Authorization")).isEqualTo("Bearer li-exam-token");
+        assertThat(header(cancel, "X-Service-Token")).isEqualTo("li-exam-token");
+
+        // 报告读取（LI-EXAM-02）用检查凭据
+        li.listExamReports("61001", "grant-http");
+        Request reports = liTransport.last();
+        assertThat(reports.url()).startsWith("http://li.internal/internal/li/v1/exam-reports");
+        assertThat(header(reports, "Authorization")).isEqualTo("Bearer li-exam-token");
+        assertThat(header(reports, "X-Service-Token")).isEqualTo("li-exam-token");
+        assertThat(header(reports, "X-CareLink-Grant")).isEqualTo("grant-http");
     }
 }

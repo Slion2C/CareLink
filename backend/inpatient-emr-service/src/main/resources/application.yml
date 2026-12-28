@@ -190,6 +190,9 @@ carelink:
     # joint 模式余组令牌必填（启动护栏），李组令牌未发时出站仅内部密钥头兼容。
     yu-service-token: ${CARELINK_YU_SERVICE_TOKEN:}
     li-service-token: ${CARELINK_LI_SERVICE_TOKEN:}
+    # 李组检查凭据（Authorization: Bearer）：检查单推送/取消与报告/检验读取，
+    # 与目录/药品凭据（上一项）分开配置；留空时检查类接口回落目录凭据。
+    li-exam-token: ${CARELINK_LI_EXAM_TOKEN:}
     # 入站 /internal/** 同时接受 X-Service-Token 与既有 X-Internal-Service-Secret；
     # 可关回仅密钥头（配置了余/李独立入站令牌时不得关闭，启动护栏）。
     accept-service-token: ${CARELINK_INTERNAL_ACCEPT_SERVICE_TOKEN:true}
@@ -201,6 +204,11 @@ carelink:
     # 余组第二阶段联调：沈组签发 X-CareLink-Grant 的 HS256 Base64 密钥（与余组
     # CARELINK_SHEN_GRANT_KEY 同名，解码须 >= 32 字节）；留空则不签发授权令牌。
     shen-grant-key: ${CARELINK_SHEN_GRANT_KEY:}
+    # 李组报告读取 Grant：沈组 RS256 私钥（PKCS#8 PEM 或 Base64，>=2048 位），
+    # 公钥交付李组验签；留空则不签发 X-CareLink-Grant（仅检查 Bearer 降级），
+    # 配置非法拒绝启动。kid 标识密钥版本，轮换时与公钥一并交付李组。
+    li-grant-private-key: ${CARELINK_LI_GRANT_PRIVATE_KEY:}
+    li-grant-kid: ${CARELINK_LI_GRANT_KID:shen-li-report-v1}
     # 旧共用入站令牌保留兼容，但合成 actor scope 收窄为只读（无检查/处方写）；
     # 共享内部密钥头同理。写回调须改用李组独立令牌。
     inbound-service-token: ${CARELINK_INBOUND_SERVICE_TOKEN:}

@@ -202,7 +202,7 @@ class YuPhase2AlignmentContractTest {
                 "carelink-shen", "secret-val", "yu-svc-token");
         LiJointFeignConfig liConfig = new LiJointFeignConfig();
         JointRequestInterceptor liInterceptor = (JointRequestInterceptor) liConfig.liRequestInterceptor(
-                "carelink-shen", "secret-val", "li-svc-token");
+                "carelink-shen", "secret-val", "li-svc-token", "li-exam-token");
 
         // 1. 余组 /api/v1/registration/**（R020/R021/R024）必须转发用户 Bearer
         RequestTemplate checkIn = new RequestTemplate().method(feign.Request.HttpMethod.POST)

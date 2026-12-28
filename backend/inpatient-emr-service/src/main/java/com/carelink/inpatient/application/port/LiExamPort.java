@@ -63,6 +63,53 @@ public interface LiExamPort {
 
     LiDiagnosisAdvice getDiagnosisAdvice(String examOrderId);
 
+    /**
+     * 带读取上下文的报告类入口（LI-EXAM-02/03/04、LI-AI-01）：joint 模式据此
+     * 在操作人权限确认后签发 RS256 X-CareLink-Grant（aud=carelink-li、
+     * scope=exam:read）；上下文缺失或权限无法确认时不签发，仅带检查 Bearer
+     * 凭据降级调用。默认实现忽略上下文（local-stub 不签发），新代码必须用
+     * 本组入口传全操作人/患者/挂号上下文，不得再用只传 ID 的旧入口读报告。
+     */
+    default List<LiExamReport> listExamReports(String registrationId, ExamReadContext context) {
+        return listExamReports(registrationId);
+    }
+
+    default List<LiLabResult> listLisResults(String registrationId, ExamReadContext context) {
+        return listLisResults(registrationId);
+    }
+
+    default LiExamRequestResult getExamRequestResult(String examRequestId, ExamReadContext context) {
+        return getExamRequestResult(examRequestId);
+    }
+
+    default LiDiagnosisAdvice getDiagnosisAdvice(String examOrderId, ExamReadContext context) {
+        return getDiagnosisAdvice(examOrderId);
+    }
+
+    /**
+     * 检查报告读取上下文：操作人（Grant sub）+ 患者/挂号依据 + 可选检查单/分项。
+     * patientId 与 registrationId 至少其一非空才可签发；两者齐全时 Grant 同时携带。
+     */
+    record ExamReadContext(
+            String actorUserId,
+            String patientId,
+            String registrationId,
+            String examOrderId,
+            String examRequestId
+    ) {
+        public static ExamReadContext of(String actorUserId, String patientId, String registrationId) {
+            return new ExamReadContext(actorUserId, patientId, registrationId, null, null);
+        }
+
+        public ExamReadContext withExamOrderId(String orderId) {
+            return new ExamReadContext(actorUserId, patientId, registrationId, orderId, examRequestId);
+        }
+
+        public ExamReadContext withExamRequestId(String requestId) {
+            return new ExamReadContext(actorUserId, patientId, registrationId, examOrderId, requestId);
+        }
+    }
+
     @JsonIgnoreProperties(ignoreUnknown = true)
     record PortPage<T>(List<T> items, int page, int size, long total) {
         public PortPage {

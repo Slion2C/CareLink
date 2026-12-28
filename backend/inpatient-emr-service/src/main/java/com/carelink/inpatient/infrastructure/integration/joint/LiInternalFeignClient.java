@@ -5,7 +5,7 @@ import com.carelink.inpatient.application.port.LiExamPort;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.carelink.inpatient.infrastructure.json.SharedObjectMapper;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -56,22 +56,26 @@ public interface LiInternalFeignClient {
 
     @GetMapping("/internal/li/v1/exam-reports")
     RemoteEnvelope<List<LiExamPort.LiExamReport>> listExamReports(
-            @RequestParam("registrationId") String registrationId
+            @RequestParam("registrationId") String registrationId,
+            @RequestHeader(value = "X-CareLink-Grant", required = false) String grant
     );
 
     @GetMapping("/internal/li/v1/lis-results")
     RemoteEnvelope<List<LiExamPort.LiLabResult>> listLisResults(
-            @RequestParam("registrationId") String registrationId
+            @RequestParam("registrationId") String registrationId,
+            @RequestHeader(value = "X-CareLink-Grant", required = false) String grant
     );
 
     @GetMapping("/internal/li/v1/exam-requests/{examRequestId}/result")
     RemoteEnvelope<LiExamPort.LiExamRequestResult> getExamRequestResult(
-            @PathVariable("examRequestId") String examRequestId
+            @PathVariable("examRequestId") String examRequestId,
+            @RequestHeader(value = "X-CareLink-Grant", required = false) String grant
     );
 
     @GetMapping("/internal/li/v1/exam-orders/{examOrderId}/diagnosis-advice")
     RemoteEnvelope<LiExamPort.LiDiagnosisAdvice> getDiagnosisAdvice(
-            @PathVariable("examOrderId") String examOrderId
+            @PathVariable("examOrderId") String examOrderId,
+            @RequestHeader(value = "X-CareLink-Grant", required = false) String grant
     );
 
     // ---- LI-DRUG-01~04 药品与用药安全 ----
@@ -115,7 +119,7 @@ public interface LiInternalFeignClient {
             if (array == null) {
                 return new DrugList(List.of());
             }
-            ObjectMapper mapper = new ObjectMapper();
+            var mapper = SharedObjectMapper.INSTANCE;
             List<LiDrugPort.LiDrugItem> items = new java.util.ArrayList<>();
             for (JsonNode entry : array) {
                 if (entry != null && !entry.isNull()) {

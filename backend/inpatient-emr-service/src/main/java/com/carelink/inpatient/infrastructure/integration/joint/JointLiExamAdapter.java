@@ -4,8 +4,12 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.application.port.IdempotencyKeys;
 import com.carelink.inpatient.application.port.LiExamPort;
+import com.carelink.inpatient.infrastructure.security.ActorContext;
+import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -21,9 +25,17 @@ public class JointLiExamAdapter implements LiExamPort {
     private static final Logger log = LoggerFactory.getLogger(JointLiExamAdapter.class);
 
     private final LiInternalFeignClient li;
+    private final LiExamGrantSigner grantSigner;
 
-    public JointLiExamAdapter(LiInternalFeignClient li) {
+    @Autowired
+    public JointLiExamAdapter(LiInternalFeignClient li, LiExamGrantSigner grantSigner) {
         this.li = li;
+        this.grantSigner = grantSigner == null ? LiExamGrantSigner.disabled() : grantSigner;
+    }
+
+    /** 旧构造兼容（无 Grant 签发器，报告接口仅带检查 Bearer 凭据降级）。 */
+    public JointLiExamAdapter(LiInternalFeignClient li) {
+        this(li, LiExamGrantSigner.disabled());
     }
 
     @Override
@@ -208,9 +220,15 @@ public class JointLiExamAdapter implements LiExamPort {
 
     @Override
     public List<LiExamReport> listExamReports(String registrationId) {
+        return listExamReports(registrationId, null);
+    }
+
+    @Override
+    public List<LiExamReport> listExamReports(String registrationId, ExamReadContext context) {
         String regId = required(registrationId, "挂号单编号");
+        String grant = signGrantIfAuthorized(context, regId, null, null);
         List<LiExamReport> result = externalCall(() -> {
-            RemoteEnvelope<List<LiExamReport>> envelope = li.listExamReports(regId);
+            RemoteEnvelope<List<LiExamReport>> envelope = li.listExamReports(regId, grant);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "检查报告");
         return result == null ? List.of() : result.stream().filter(Objects::nonNull).toList();
@@ -218,9 +236,15 @@ public class JointLiExamAdapter implements LiExamPort {
 
     @Override
     public List<LiLabResult> listLisResults(String registrationId) {
+        return listLisResults(registrationId, null);
+    }
+
+    @Override
+    public List<LiLabResult> listLisResults(String registrationId, ExamReadContext context) {
         String regId = required(registrationId, "挂号单编号");
+        String grant = signGrantIfAuthorized(context, regId, null, null);
         List<LiLabResult> result = externalCall(() -> {
-            RemoteEnvelope<List<LiLabResult>> envelope = li.listLisResults(regId);
+            RemoteEnvelope<List<LiLabResult>> envelope = li.listLisResults(regId, grant);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "检查系统检验结果");
         return result == null ? List.of() : result.stream().filter(Objects::nonNull).toList();
@@ -229,9 +253,15 @@ public class JointLiExamAdapter implements LiExamPort {
     @Override
     // LI-EXAM-04：examState 同义词/未知枚举在 LiExamRequestResult 紧凑构造器内映射兼容，不崩。
     public LiExamRequestResult getExamRequestResult(String examRequestId) {
+        return getExamRequestResult(examRequestId, null);
+    }
+
+    @Override
+    public LiExamRequestResult getExamRequestResult(String examRequestId, ExamReadContext context) {
         String id = required(examRequestId, "检查分项编号");
+        String grant = signGrantIfAuthorized(context, null, null, id);
         return externalCall(() -> {
-            RemoteEnvelope<LiExamRequestResult> envelope = li.getExamRequestResult(id);
+            RemoteEnvelope<LiExamRequestResult> envelope = li.getExamRequestResult(id, grant);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "检查结果查询");
     }
@@ -239,11 +269,85 @@ public class JointLiExamAdapter implements LiExamPort {
     @Override
     // LI-AI-01：allergyStatus 同义词在 LiDiagnosisAdvice 紧凑构造器内映射到沈组三值。
     public LiDiagnosisAdvice getDiagnosisAdvice(String examOrderId) {
+        return getDiagnosisAdvice(examOrderId, null);
+    }
+
+    @Override
+    public LiDiagnosisAdvice getDiagnosisAdvice(String examOrderId, ExamReadContext context) {
         String id = required(examOrderId, "检查申请单编号");
+        String grant = signGrantIfAuthorized(context, null, id, null);
         return externalCall(() -> {
-            RemoteEnvelope<LiDiagnosisAdvice> envelope = li.getDiagnosisAdvice(id);
+            RemoteEnvelope<LiDiagnosisAdvice> envelope = li.getDiagnosisAdvice(id, grant);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "检查系统 AI 诊断建议");
+    }
+
+    /**
+     * 签发前权限确认：上下文齐全（操作人 + 患者/挂号依据）、当前登录操作人与
+     * 上下文操作人一致、且具备检查报告读取资格（临床医生/护士/质控，或内部
+     * 检查 scope 的服务身份；患者与管理员无临床读取权）时才签发 RS256 Grant。
+     * 任一条件无法确认则不签发并明确记录降级原因（不含令牌/密钥），报告调用
+     * 仅带李组检查 Bearer 凭据，由李组决定是否放行。
+     * 路径参数（挂号/检查单/分项）与上下文不一致时同样不签发，防串患者授权。
+     */
+    private String signGrantIfAuthorized(ExamReadContext context, String registrationId,
+                                         String examOrderId, String examRequestId) {
+        if (!grantSigner.isEnabled()) {
+            log.warn("李组 Grant 私钥未配置（CARELINK_LI_GRANT_PRIVATE_KEY），报告接口不签发 X-CareLink-Grant，仅带检查 Bearer 凭据降级");
+            return null;
+        }
+        if (context == null || isBlank(context.actorUserId())
+                || (isBlank(context.patientId()) && isBlank(context.registrationId()))) {
+            log.warn("检查报告读取上下文缺失（操作人/患者/挂号），不签发 X-CareLink-Grant，仅带检查 Bearer 凭据降级");
+            return null;
+        }
+        if (mismatch(registrationId, context.registrationId())
+                || mismatch(examOrderId, context.examOrderId())
+                || mismatch(examRequestId, context.examRequestId())) {
+            log.warn("检查报告读取上下文与请求参数不一致，不签发 X-CareLink-Grant，仅带检查 Bearer 凭据降级");
+            return null;
+        }
+        AuthenticatedActor actor = ActorContext.currentActor().orElse(null);
+        if (actor == null || isBlank(actor.userId())
+                || !actor.userId().trim().equals(context.actorUserId().trim())
+                || !canReadExamReports(actor)) {
+            log.warn("检查报告操作人权限无法确认，不签发 X-CareLink-Grant，仅带检查 Bearer 凭据降级");
+            return null;
+        }
+        ExamReadContext effective = new ExamReadContext(
+                context.actorUserId().trim(),
+                trimToNull(context.patientId()),
+                firstNonBlank(context.registrationId(), registrationId),
+                firstNonBlank(context.examOrderId(), examOrderId),
+                firstNonBlank(context.examRequestId(), examRequestId));
+        return grantSigner.sign(effective);
+    }
+
+    /** 与检查申请读取门禁同口径：临床医生/护士/护士长/质控可读；患者、管理员、药师不可；内部检查 scope 服务身份可读。 */
+    private static boolean canReadExamReports(AuthenticatedActor actor) {
+        if (!actor.isStaff() || actor.hasRole(RoleCode.PATIENT) || actor.hasRole(RoleCode.ADMIN)) {
+            return false;
+        }
+        if (actor.hasScope("exam:read") || actor.hasScope("shen.exam:read")
+                || actor.hasScope("shen.exam:write")) {
+            return true;
+        }
+        return actor.roles().stream().anyMatch(role -> role.isClinicalDoctor()
+                || role == RoleCode.NURSE || role == RoleCode.HEAD_NURSE
+                || role == RoleCode.QC_OFFICER);
+    }
+
+    private static boolean mismatch(String pathValue, String contextValue) {
+        return !isBlank(pathValue) && !isBlank(contextValue)
+                && !pathValue.trim().equals(contextValue.trim());
+    }
+
+    private static String firstNonBlank(String first, String second) {
+        return isBlank(first) ? trimToNull(second) : first.trim();
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private static String required(String raw, String label) {

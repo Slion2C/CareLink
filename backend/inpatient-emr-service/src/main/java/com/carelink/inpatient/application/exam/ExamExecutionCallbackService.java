@@ -177,7 +177,7 @@ public class ExamExecutionCallbackService {
             long orderId = preRequest.getExamOrderId();
             ExecutionResult result = transactionTemplate.execute(status -> applyExecutionInTx(requestId, orderId, valid));
             if (result != null && result.allDone()) {
-                String adviceStatus = resolveAdviceStatus(result.orderId());
+                String adviceStatus = resolveAdviceStatus(result.orderId(), actor);
                 updateAdviceStatus(result.orderId(), adviceStatus);
             }
             return support.readRequestView(requestId);
@@ -255,9 +255,19 @@ public class ExamExecutionCallbackService {
         return new ExecutionResult(orderId, allDone);
     }
 
-    private String resolveAdviceStatus(long orderId) {
+    private String resolveAdviceStatus(long orderId, AuthenticatedActor actor) {
         try {
-            LiExamPort.LiDiagnosisAdvice advice = liExamPort.getDiagnosisAdvice(Long.toString(orderId));
+            // 带操作人/患者/挂号上下文读诊断建议，joint 模式据此签发李组 Grant；
+            // 查不到订单上下文时传空上下文降级（不签发），不阻断回写主流程。
+            ExamOrderEntity order = orderMapper.selectById(orderId);
+            LiExamPort.ExamReadContext context = order == null ? null
+                    : LiExamPort.ExamReadContext.of(
+                            actor.userId(),
+                            Long.toString(order.getPatientId()),
+                            Long.toString(order.getRegistrationId()))
+                            .withExamOrderId(Long.toString(orderId));
+            LiExamPort.LiDiagnosisAdvice advice =
+                    liExamPort.getDiagnosisAdvice(Long.toString(orderId), context);
             if (advice != null && "READY".equals(advice.status())) {
                 return "READY";
             }

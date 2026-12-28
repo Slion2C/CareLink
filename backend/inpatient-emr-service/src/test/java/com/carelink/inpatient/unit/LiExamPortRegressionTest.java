@@ -278,7 +278,7 @@ class LiExamPortRegressionTest {
                 .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
 
         doReturn(new RemoteEnvelope<>(200, "ok", List.of(), "t", "2026-12-21T00:00:00Z"))
-                .when(li).listExamReports("60001");
+                .when(li).listExamReports("60001", null);
         assertThat(adapter.listExamReports("60001")).isEmpty();
         assertThatThrownBy(() -> adapter.listLisResults(" "))
                 .isInstanceOf(DomainExceptions.ValidationException.class);

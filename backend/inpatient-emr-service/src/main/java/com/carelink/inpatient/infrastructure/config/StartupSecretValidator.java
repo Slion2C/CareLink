@@ -46,10 +46,12 @@ public class StartupSecretValidator implements InitializingBean {
             "carelink.integration.internal-service-secret",
             "carelink.integration.yu-service-token",
             "carelink.integration.li-service-token",
+            "carelink.integration.li-exam-token",
             "carelink.integration.inbound-service-token",
             "carelink.integration.yu-inbound-token",
             "carelink.integration.li-inbound-token",
             "carelink.integration.shen-grant-key",
+            "carelink.integration.li-grant-private-key",
             "carelink.security.yu-jwt-key",
             "carelink.emr.signature-secret",
             "spring.datasource.password",
@@ -84,6 +86,10 @@ public class StartupSecretValidator implements InitializingBean {
             }
         }
         validateShenGrantKey(environment);
+        // 李组 Grant 私钥配置非空时必须可解析为 >=2048 位 RSA 私钥（空=不签发降级）。
+        com.carelink.inpatient.infrastructure.integration.joint.LiExamGrantSigner
+                .validateConfigured(environment.getProperty(
+                        "carelink.integration.li-grant-private-key"));
         validateYuJwtKey(environment);
         String mode = requireValidMode(environment);
         if (!testProfile && MODE_JOINT.equals(mode)) {
