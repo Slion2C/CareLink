@@ -20,7 +20,16 @@ import java.util.Set;
  *    profile 或无 profile（默认/公网部署）组合一律拒绝启动，避免任意角色演示 JWT、
  *    演示数据写入或接口文档暴露被带进联调或对外环境；
  * 5. 内部面 HMAC 验签开启（carelink.integration.internal-hmac-enabled=true）时
- *    内部服务密钥必填且时间窗须为 1~3600 秒，否则拒绝启动（fail-closed）。
+ *    内部服务密钥必填且时间窗须为 1~3600 秒，否则拒绝启动（fail-closed）；
+ *    HMAC（共享密钥签名）与服务令牌合成 actor（按调用方令牌区分身份）互斥，
+ *    不得同时开启；余/李独立入站令牌、旧共用入站令牌与内部服务密钥的值
+ *    不得重复（否则调用方身份不可区分），配置了独立入站令牌时入站接受
+ *    X-Service-Token 开关不得关闭；
+ * 6. joint 联调模式下五组 Base URL 必须显式配置为对方实际根地址，仍为
+ *    host.docker.internal / localhost / 127.0.0.1 等本地默认址视为未配置；
+ *    且服务令牌合成 actor 开关必须开启，或显式声明不用
+ *    （CARELINK_INTERNAL_SERVICE_TOKEN_ACTOR_NOT_REQUIRED=true），
+ *    二者皆未配置时 fail-closed 拒绝启动并点名。
  * test profile 仅豁免占位密钥与 joint 密钥必填（测试专用密钥），不豁免模式与演示护栏。
  */
 @Component
@@ -34,6 +43,11 @@ public class StartupSecretValidator implements InitializingBean {
             "carelink.security.jwt-secret",
             "carelink.security.gateway-secret",
             "carelink.integration.internal-service-secret",
+            "carelink.integration.yu-service-token",
+            "carelink.integration.li-service-token",
+            "carelink.integration.inbound-service-token",
+            "carelink.integration.yu-inbound-token",
+            "carelink.integration.li-inbound-token",
             "carelink.emr.signature-secret",
             "spring.datasource.password",
             "spring.data.redis.password",
@@ -84,6 +98,145 @@ public class StartupSecretValidator implements InitializingBean {
                 "carelink.swagger.enabled",
                 "Swagger/api-docs（CARELINK_SWAGGER_ENABLED=true）");
         validateInternalHmac(environment);
+        validateInboundCredentials(environment);
+        if (!testProfile && MODE_JOINT.equals(mode)) {
+            validateJointReadiness(environment);
+        }
+    }
+
+    /**
+     * joint 联调就绪校验（第二阶段清单）：四个余组 Base URL 与李组 Base URL 必须显式
+     * 配置为对方实际根地址（不含 /internal/v1、末尾无斜杠），仍为本地默认址
+     * （host.docker.internal / localhost / 127.0.0.1 / ::1 / 0.0.0.0）或地址
+     * 格式非法视为未配置；余组分配的 X-Service-Token 凭据必填。
+     * 李组令牌未发时不阻断（出站仅内部密钥头兼容，待李组确认后补配）。
+     * 服务令牌合成 actor 必须开启或显式声明不用，否则对方只带令牌调用
+     * 沈组内部接口时会在下游鉴权处 401，属漏配，fail-closed 拒绝启动。
+     */
+    private static void validateJointReadiness(Environment environment) {
+        List<String[]> baseUrls = List.of(
+                new String[]{"carelink.common-base-url", "CARELINK_COMMON_BASE_URL"},
+                new String[]{"carelink.registration-base-url", "CARELINK_REGISTRATION_BASE_URL"},
+                new String[]{"carelink.pay-base-url", "CARELINK_PAY_BASE_URL"},
+                new String[]{"carelink.ai-base-url", "CARELINK_AI_BASE_URL"},
+                new String[]{"carelink.li-base-url", "CARELINK_LI_BASE_URL"});
+        List<String> missing = new java.util.ArrayList<>();
+        for (String[] item : baseUrls) {
+            String value = environment.getProperty(item[0]);
+            String url = value == null ? "" : value.trim();
+            if (url.isEmpty() || isLocalDefaultOrInvalidHost(url)) {
+                missing.add(item[1]);
+            } else if (url.endsWith("/") || url.contains("/internal")) {
+                throw new IllegalStateException(
+                        "joint 联调 Base URL " + item[1] + " 须为对方服务根地址"
+                                + "（不含 /internal/v1、末尾无斜杠），当前值：" + url + "，拒绝启动");
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException(
+                    "joint 联调模式必须显式配置各组 Base URL（当前未配置、仍为本地默认址"
+                            + " host.docker.internal/localhost/127.0.0.1 或地址格式非法："
+                            + String.join("、", missing)
+                            + "），拒绝启动；请填对方私网/实际根地址");
+        }
+        String yuToken = environment.getProperty("carelink.integration.yu-service-token");
+        if (yuToken == null || yuToken.isBlank()) {
+            throw new IllegalStateException(
+                    "joint 联调模式必须配置余组分配的服务令牌（CARELINK_YU_SERVICE_TOKEN，"
+                            + "X-Service-Token 原值），拒绝无凭据启动");
+        }
+        boolean actorEnabled = Boolean.parseBoolean(environment.getProperty(
+                "carelink.integration.service-token-actor-enabled", "false").trim());
+        boolean actorNotRequired = Boolean.parseBoolean(environment.getProperty(
+                "carelink.integration.service-token-actor-not-required", "false").trim());
+        if (!actorEnabled && !actorNotRequired) {
+            throw new IllegalStateException(
+                    "joint 联调模式必须开启服务令牌合成身份"
+                            + "（CARELINK_INTERNAL_SERVICE_TOKEN_ACTOR_ENABLED=true，"
+                            + "并按调用方配置 CARELINK_YU_INBOUND_TOKEN /"
+                            + " CARELINK_LI_INBOUND_TOKEN），或显式声明不用"
+                            + "（CARELINK_INTERNAL_SERVICE_TOKEN_ACTOR_NOT_REQUIRED=true，"
+                            + "对方调用沈组内部接口须另带用户 JWT），二者皆未配置拒绝启动");
+        }
+    }
+
+    /** 本地默认/回环主机或无法解析出主机的地址：joint 下视为未配置。 */
+    private static boolean isLocalDefaultOrInvalidHost(String url) {
+        String host;
+        try {
+            host = java.net.URI.create(url).getHost();
+        } catch (IllegalArgumentException ex) {
+            return true;
+        }
+        if (host == null || host.isBlank()) {
+            return true;
+        }
+        String normalized = host.trim().toLowerCase(Locale.ROOT);
+        return normalized.equals("localhost")
+                || normalized.endsWith(".localhost")
+                || normalized.equals("127.0.0.1")
+                || normalized.equals("::1")
+                || normalized.equals("0.0.0.0")
+                || normalized.equals("host.docker.internal");
+    }
+
+    /**
+     * 入站凭据分离校验：HMAC 共享密钥签名与按调用方令牌合成 actor 互斥；
+     * 配置了余/李独立入站令牌时不得关闭接受 X-Service-Token；内部服务
+     * 密钥、余/李独立入站令牌、旧共用入站令牌的值不得两两相同，
+     * 否则凭据无法区分调用方身份（报错只点名配置项，不回显值）。
+     */
+    private static void validateInboundCredentials(Environment environment) {
+        boolean hmacEnabled = Boolean.parseBoolean(environment.getProperty(
+                "carelink.integration.internal-hmac-enabled", "false").trim());
+        boolean actorEnabled = Boolean.parseBoolean(environment.getProperty(
+                "carelink.integration.service-token-actor-enabled", "false").trim());
+        if (hmacEnabled && actorEnabled) {
+            throw new IllegalStateException(
+                    "内部面 HMAC 验签（CARELINK_INTERNAL_HMAC_ENABLED=true）与服务令牌合成身份"
+                            + "（CARELINK_INTERNAL_SERVICE_TOKEN_ACTOR_ENABLED=true）互斥，拒绝启动："
+                            + "HMAC 以三组共享内部密钥签名，只带本组入站令牌的调用方无从签名、"
+                            + "身份亦无法按令牌区分；联调须二选一（HMAC 模式对方另带用户 JWT，"
+                            + "或关闭 HMAC 按余/李独立入站令牌合成 actor）");
+        }
+        String yuInbound = trimToEmpty(environment.getProperty(
+                "carelink.integration.yu-inbound-token"));
+        String liInbound = trimToEmpty(environment.getProperty(
+                "carelink.integration.li-inbound-token"));
+        boolean acceptServiceToken = Boolean.parseBoolean(environment.getProperty(
+                "carelink.integration.accept-service-token", "true").trim());
+        if (!acceptServiceToken && (!yuInbound.isEmpty() || !liInbound.isEmpty())) {
+            throw new IllegalStateException(
+                    "已配置余/李独立入站令牌（CARELINK_YU_INBOUND_TOKEN /"
+                            + " CARELINK_LI_INBOUND_TOKEN）但入站接受 X-Service-Token 已关闭"
+                            + "（CARELINK_INTERNAL_ACCEPT_SERVICE_TOKEN=false），令牌将被忽略，"
+                            + "拒绝启动；请改回 true 或清空独立入站令牌");
+        }
+        List<String[]> credentials = List.of(
+                new String[]{"CARELINK_INTERNAL_SERVICE_SECRET",
+                        trimToEmpty(environment.getProperty(
+                                "carelink.integration.internal-service-secret"))},
+                new String[]{"CARELINK_YU_INBOUND_TOKEN", yuInbound},
+                new String[]{"CARELINK_LI_INBOUND_TOKEN", liInbound},
+                new String[]{"CARELINK_INBOUND_SERVICE_TOKEN",
+                        trimToEmpty(environment.getProperty(
+                                "carelink.integration.inbound-service-token"))});
+        for (int i = 0; i < credentials.size(); i++) {
+            for (int j = i + 1; j < credentials.size(); j++) {
+                String left = credentials.get(i)[1];
+                String right = credentials.get(j)[1];
+                if (!left.isEmpty() && left.equals(right)) {
+                    throw new IllegalStateException(
+                            "入站凭据 " + credentials.get(i)[0] + " 与 "
+                                    + credentials.get(j)[0] + " 的值相同，无法区分调用方身份，"
+                                    + "拒绝启动；请为各调用方分配互不相同的凭据");
+                }
+            }
+        }
+    }
+
+    private static String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
     }
 
     /** HMAC 验签开启但无共享密钥/时间窗非法时拒绝启动，不静默降级为仅密钥头。 */

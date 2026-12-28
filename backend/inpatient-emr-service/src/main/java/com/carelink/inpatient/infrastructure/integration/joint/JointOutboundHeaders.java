@@ -11,6 +11,8 @@ public final class JointOutboundHeaders {
 
     public static final String HEADER_SERVICE_ID = "X-Internal-Service-Id";
     public static final String HEADER_SERVICE_SECRET = "X-Internal-Service-Secret";
+    public static final String HEADER_SERVICE_TOKEN = "X-Service-Token";
+    public static final String HEADER_ACTOR_USER_ID = "X-Actor-User-Id";
 
     private JointOutboundHeaders() {
     }
@@ -20,6 +22,15 @@ public final class JointOutboundHeaders {
     }
 
     public static void apply(HeaderSink sink, String serviceId, String serviceSecret, String traceId) {
+        apply(sink, serviceId, serviceSecret, null, traceId);
+    }
+
+    /**
+     * serviceToken 为目标组分配的 X-Service-Token 凭据（余组/李组各一份，调用方按目标组
+     * 传入，禁止跨组转发）；内部服务 id/secret 头保留兼容既有联调。
+     */
+    public static void apply(HeaderSink sink, String serviceId, String serviceSecret,
+                             String serviceToken, String traceId) {
         String requestId = traceId == null || traceId.isBlank() ? TraceContext.currentTraceId() : traceId;
         sink.set(TraceContext.HEADER_REQUEST_ID, requestId);
         if (present(serviceId)) {
@@ -27,6 +38,9 @@ public final class JointOutboundHeaders {
         }
         if (present(serviceSecret)) {
             sink.set(HEADER_SERVICE_SECRET, serviceSecret);
+        }
+        if (present(serviceToken)) {
+            sink.set(HEADER_SERVICE_TOKEN, serviceToken.trim());
         }
     }
 

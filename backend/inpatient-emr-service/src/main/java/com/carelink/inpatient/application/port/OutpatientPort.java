@@ -18,6 +18,16 @@ public interface OutpatientPort {
     /** R035：patientId 必填（joint 模式本地校验）；本地 stub 为演示反查保留可选。 */
     RegistrationSummary getRegistrationSummary(String registrationId, String patientId);
 
+    /**
+     * R035 带医生提示：patientId 未知且本地无记录时，joint 模式经 R024 按该医生
+     * 今日订单解析 patientId 再查摘要（首次签到本地无问诊/检查/处方记录时不断链）；
+     * doctorIdHint 为空时 joint 回落当前登录 actor 作为提示。默认实现忽略提示。
+     */
+    default RegistrationSummary getRegistrationSummary(
+            String registrationId, String patientId, String doctorIdHint) {
+        return getRegistrationSummary(registrationId, patientId);
+    }
+
     /** 按患者查今日门诊挂号（入院申请自动带入）；无则返回 null。 */
     default RegistrationSummary findTodayRegistrationByPatient(String patientId) {
         return null;

@@ -231,7 +231,21 @@ public class AssistantChatService {
         }
     }
 
-    public record ToolResult(String reply, Action action, String navigateTo) {
+    /**
+     * 工具结果。clarificationTerminal=true 表示本轮必须停在澄清/确认提示上：
+     * 不再让模型拿候选编号自行消歧续调工具，最终回答原样输出 reply，
+     * 不经模型汇总改写（SSE 亦然）。以显式类型标记判定，不靠回复文本猜测。
+     */
+    public record ToolResult(String reply, Action action, String navigateTo,
+                             boolean clarificationTerminal) {
+        public ToolResult(String reply, Action action, String navigateTo) {
+            this(reply, action, navigateTo, false);
+        }
+
+        /** 终态澄清：列候选/请用户确认后本轮结束，等待用户下一轮明确选择。 */
+        public static ToolResult clarification(String reply) {
+            return new ToolResult(reply, null, null, true);
+        }
     }
 
     public ChatReply chat(ChatRequest request) {
@@ -282,6 +296,7 @@ public class AssistantChatService {
                 toolHistory.add(AiPort.AiToolMessage.user(userMessage));
                 boolean modelAvailable = true;
                 boolean modelFinal = false;
+                boolean clarificationTerminal = false;
                 boolean toolFailed = false;
                 boolean cancelledMidway = false;
                 for (int step = 0; step < MAX_AGENT_STEPS; step++) {
@@ -355,6 +370,13 @@ public class AssistantChatService {
                     reply = result.reply();
                     action = result.action();
                     navigateTo = result.navigateTo();
+                    if (result.clarificationTerminal()) {
+                        // 澄清是终态：中断后续工具步，模型不得拿候选编号自行消歧绕过用户确认；
+                        // 也不把澄清文本喂回模型汇总改写，最终回答原样输出（见下方汇总守卫）。
+                        clarificationTerminal = true;
+                        modelFinal = true;
+                        break;
+                    }
                     String callId = aiTool.callId() == null ? "call_" + step : aiTool.callId();
                     toolHistory.add(AiPort.AiToolMessage.assistantToolCall(callId, candidate.name(), toolArgs));
                     toolHistory.add(AiPort.AiToolMessage.toolResult(callId, candidate.name(), result.reply()));
@@ -420,6 +442,11 @@ public class AssistantChatService {
                         reply = result.reply();
                         action = result.action();
                         navigateTo = result.navigateTo();
+                        if (result.clarificationTerminal()) {
+                            // 规则/joint 降级同样终态：澄清原样输出，不进模型汇总
+                            clarificationTerminal = true;
+                            modelFinal = true;
+                        }
                         break;
                     }
                     if (cancelledMidway || cancelCheck.getAsBoolean()) {
@@ -429,7 +456,8 @@ public class AssistantChatService {
                 if (cancelCheck.getAsBoolean()) {
                     return cancelledChatReply(session, reply, toolUsed, steps);
                 }
-                if (!modelFinal && (steps.size() > 1 || (listener != null && !steps.isEmpty()))
+                if (!modelFinal && !clarificationTerminal
+                        && (steps.size() > 1 || (listener != null && !steps.isEmpty()))
                         && action == null && navigateTo == null
                         && !modelCallBudgetExceeded(startedNanos, System.nanoTime())) {
                     StringBuilder evidence = new StringBuilder("用户问题：").append(message).append("\n工具结果：\n");
@@ -467,6 +495,9 @@ public class AssistantChatService {
                 if (cancelCheck.getAsBoolean()) {
                     return cancelledChatReply(session, reply, toolUsed, steps);
                 }
+                if (clarificationTerminal && (reply == null || reply.isBlank())) {
+                    reply = "请确认要查询哪一位患者（可补充患者编号或住院号）。";
+                }
                 if (reply == null || reply.isBlank()) {
                     reply = modelCallBudgetExceeded(startedNanos, System.nanoTime())
                             ? null
@@ -500,7 +531,8 @@ public class AssistantChatService {
                 auditSupport.audit(actor, toolUsed, message, reply, durationMs(startedNanos, System.nanoTime()),
                         toolFailed ? "FAILED" : "SUCCEEDED");
                 String resolvedEncounter = null;
-                if (!outpatient) {
+                // 澄清终态不回填/切换已选患者：等用户确认后再选人，避免候选被静默选中
+                if (!outpatient && !clarificationTerminal) {
                     resolvedEncounter = registry.resolveEncounterByName(argText(toolArgs, "patientName"));
                     if (resolvedEncounter == null && toolUsed != null && registry.isPatientReadTool(toolUsed)) {
                         resolvedEncounter = registry.resolveEncounterByMessage(message);

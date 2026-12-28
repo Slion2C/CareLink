@@ -44,7 +44,7 @@ public interface RegistrationInternalFeignClient {
     @GetMapping("/internal/v1/registration/orders/{registrationId}/summary")
     RemoteEnvelope<OutpatientPort.RegistrationSummary> summary(
             @PathVariable("registrationId") String registrationId,
-            @RequestParam(value = "patientId", required = false) String patientId
+            @RequestParam("patientId") String patientId
     );
 
     /** R020 签到：仅 RESERVED → CHECKED_IN，返回 Order（含 queueNo、checkedInAt/checkInTime）。 */
@@ -52,6 +52,7 @@ public interface RegistrationInternalFeignClient {
     RemoteEnvelope<RegistrationOrderView> checkInOrder(
             @PathVariable("id") String registrationId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestHeader(value = "X-Actor-User-Id", required = false) String actorUserId,
             @RequestBody OperatorRequest request
     );
 
@@ -60,6 +61,7 @@ public interface RegistrationInternalFeignClient {
     RemoteEnvelope<RegistrationOrderView> visitCompleteOrder(
             @PathVariable("id") String registrationId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestHeader(value = "X-Actor-User-Id", required = false) String actorUserId,
             @RequestBody OperatorRequest request
     );
 

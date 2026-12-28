@@ -1,5 +1,6 @@
 package com.carelink.inpatient.application.compensation;
 
+import com.carelink.inpatient.application.port.OutpatientSyncCompensationPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.CompensationTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.CompensationTaskMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -24,7 +25,7 @@ import java.util.Map;
  * 入队失败只打日志不抛错——补偿落单不能盖住主流程结果。
  */
 @Component
-public class CompensationEnqueuer {
+public class CompensationEnqueuer implements OutpatientSyncCompensationPort {
 
     private static final Logger log = LoggerFactory.getLogger(CompensationEnqueuer.class);
 
@@ -32,6 +33,10 @@ public class CompensationEnqueuer {
     public static final String REFUND_DISCHARGE = "REFUND_DISCHARGE";
     public static final String REFUND_EXAM = "REFUND_EXAM";
     public static final String NOTIFICATION = "NOTIFICATION";
+    public static final String OUTPATIENT_CHECK_IN_SYNC = "OUTPATIENT_CHECK_IN_SYNC";
+    public static final String OUTPATIENT_VISIT_COMPLETE_SYNC = "OUTPATIENT_VISIT_COMPLETE_SYNC";
+    public static final String OUTPATIENT_QUEUE_REFRESH_SYNC = "OUTPATIENT_QUEUE_REFRESH_SYNC";
+    public static final String OUTPATIENT_PATIENT_TODAY_SYNC = "OUTPATIENT_PATIENT_TODAY_SYNC";
 
     private final CompensationTaskMapper taskMapper;
     private final ObjectMapper objectMapper;
@@ -83,6 +88,42 @@ public class CompensationEnqueuer {
         enqueue(NOTIFICATION, "notify:" + idempotencyKey, payload);
     }
 
+    @Override
+    public void enqueueCheckInSync(String registrationId, String doctorId, String actorUserId) {
+        enqueueOutpatientSync(OUTPATIENT_CHECK_IN_SYNC, "outpatient-check-in-sync:" + registrationId,
+                registrationId, doctorId, actorUserId);
+    }
+
+    @Override
+    public void enqueueVisitCompleteSync(String registrationId, String doctorId, String actorUserId) {
+        enqueueOutpatientSync(OUTPATIENT_VISIT_COMPLETE_SYNC, "outpatient-visit-complete-sync:" + registrationId,
+                registrationId, doctorId, actorUserId);
+    }
+
+    @Override
+    public void enqueueQueueRefreshSync(String doctorId, java.time.LocalDate visitDate) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("doctorId", doctorId == null ? "" : doctorId);
+        payload.put("visitDate", visitDate == null ? "" : visitDate.toString());
+        enqueue(OUTPATIENT_QUEUE_REFRESH_SYNC,
+                "outpatient-queue-refresh-sync:" + doctorId + ":" + visitDate, payload);
+    }
+
+    @Override
+    public void enqueuePatientTodaySync(String patientId) {
+        enqueue(OUTPATIENT_PATIENT_TODAY_SYNC, "outpatient-patient-today-sync:" + patientId,
+                Map.of("patientId", patientId == null ? "" : patientId));
+    }
+
+    private void enqueueOutpatientSync(String taskType, String dedupeKey,
+                                       String registrationId, String doctorId, String actorUserId) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("registrationId", registrationId == null ? "" : registrationId);
+        payload.put("doctorId", doctorId == null ? "" : doctorId);
+        payload.put("actorUserId", actorUserId == null ? "" : actorUserId);
+        enqueue(taskType, dedupeKey, payload);
+    }
+
     public void enqueue(String taskType, String dedupeKey, Map<String, ?> payload) {
         CompensationTaskEntity task = new CompensationTaskEntity();
         try {
@@ -96,7 +137,8 @@ public class CompensationEnqueuer {
             taskMapper.insert(task);
         } catch (DuplicateKeyException ex) {
             // 同业务再次失败且旧任务已 DONE（如撤销后重新发起再撤销）：复活重跑；
-            // FAILED 死信不自动复活，避免扫描补落单把死信无限重试，须人工核查。
+            // FAILED 死信不自动复活，避免扫描补落单把死信无限重试，须管理员经
+            // 死信复活入口（CompensationTaskService.reviveDeadLetter）人工处理。
             try {
                 int revived = taskMapper.update(null,
                         new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<CompensationTaskEntity>()

@@ -207,7 +207,7 @@ class OutpatientCallPortRegressionTest {
                         200, "成功",
                         new RegistrationInternalFeignClient.RegistrationOrderPage(List.of(order1, order2), 1, 100, 2L),
                         "tr-1", null));
-        org.mockito.Mockito.when(feign.summary("60001", null))
+        org.mockito.Mockito.when(feign.summary("60001", "10001"))
                 .thenReturn(new com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope<>(
                         200, "成功",
                         new OutpatientPort.RegistrationSummary("60001", "10001", "3001", "1001", today, "09:00", "09:15", "RESERVED"),
@@ -218,6 +218,7 @@ class OutpatientCallPortRegressionTest {
         org.mockito.Mockito.when(feign.checkInOrder(
                         org.mockito.ArgumentMatchers.eq("60001"),
                         org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope<>(
                         200, "成功", checkedInOrder, "tr-3", null));
@@ -226,6 +227,7 @@ class OutpatientCallPortRegressionTest {
                 "VISITED", null, null, java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC), null);
         org.mockito.Mockito.when(feign.visitCompleteOrder(
                         org.mockito.ArgumentMatchers.eq("60002"),
+                        org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope<>(
@@ -245,6 +247,7 @@ class OutpatientCallPortRegressionTest {
         org.mockito.Mockito.verify(feign).checkInOrder(
                 org.mockito.ArgumentMatchers.eq("60001"),
                 org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any());
 
         // 队列按 queueNo 升序：60002(1) 在 60001(2) 前
@@ -258,11 +261,13 @@ class OutpatientCallPortRegressionTest {
         org.mockito.Mockito.verify(feign).visitCompleteOrder(
                 org.mockito.ArgumentMatchers.eq("60002"),
                 org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any());
         // 已同步的重复完成不重复调 R021
         adapter.completeVisit("60002", "3001");
         org.mockito.Mockito.verify(feign, org.mockito.Mockito.times(1)).visitCompleteOrder(
                 org.mockito.ArgumentMatchers.eq("60002"),
+                org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any());
     }

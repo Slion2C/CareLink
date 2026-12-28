@@ -2,10 +2,15 @@ package com.carelink.inpatient.application.compensation;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.carelink.inpatient.application.common.AuditRecorder;
 import com.carelink.inpatient.application.discharge.DischargeService;
+import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.infrastructure.security.ActorContext;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.application.emr.EmrArchiveService;
 import com.carelink.inpatient.application.exam.ExamCancelService;
 import com.carelink.inpatient.application.port.NotificationPort;
+import com.carelink.inpatient.application.port.OutpatientSyncRetryPort;
 import com.carelink.inpatient.infrastructure.integration.OutboundCallBudget;
 import com.carelink.inpatient.infrastructure.persistence.entity.CompensationTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
@@ -39,8 +44,10 @@ import java.util.Map;
  * RUNNING 超时（执行实例崩溃）由扫描回收回 PENDING。每任务独立出站预算。
  *
  * <p>存量恢复扫描：无补偿单的历史卡死行（PENDING_UPLOAD 归档、REFUND_PENDING
- * 费用所属出院、STOPPED 检查单）由 {@link #enqueueStaleRecoveries} 补落单，
- * 之后统一走 outbox 重试/退避/死信。</p>
+ * 费用所属出院、STOPPED 检查单、叫号队列未同步条目）由
+ * {@link #enqueueStaleRecoveries} 补落单，之后统一走 outbox 重试/退避/死信。
+ * 死信（FAILED）不自动复活：管理员经 {@link #reviveDeadLetter} 人工复活
+ * （ADMIN 权限 + 审计），扫描遇死信只 error 告警不重复入队静默吞掉。</p>
  */
 @Service
 public class CompensationTaskService {
@@ -62,7 +69,54 @@ public class CompensationTaskService {
     private final ExamOrderMapper examOrderMapper;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final org.springframework.beans.factory.ObjectProvider<OutpatientSyncRetryPort> outpatientSyncRetry;
+    /** 叫号队列存量扫描用（可选注入：手动构造单测缺省时跳过该类扫描）。 */
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private AuditRecorder auditRecorder = AuditRecorder.noop();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setJdbcTemplate(org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** 死信复活审计（可选注入，仿 DischargeService 模式；审计失败不阻断复活）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAuditRecorder(AuditRecorder auditRecorder) {
+        this.auditRecorder = auditRecorder == null ? AuditRecorder.noop() : auditRecorder;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CompensationTaskService(
+            CompensationTaskMapper taskMapper,
+            CompensationEnqueuer enqueuer,
+            EmrArchiveService archiveService,
+            DischargeService dischargeService,
+            ExamCancelService examCancelService,
+            NotificationPort notificationPort,
+            EmrArchiveMapper archiveMapper,
+            InpatientChargeItemMapper chargeMapper,
+            InpatientDischargeMapper dischargeMapper,
+            ExamOrderMapper examOrderMapper,
+            ObjectMapper objectMapper,
+            Clock clock,
+            org.springframework.beans.factory.ObjectProvider<OutpatientSyncRetryPort> outpatientSyncRetry
+    ) {
+        this.taskMapper = taskMapper;
+        this.enqueuer = enqueuer;
+        this.archiveService = archiveService;
+        this.dischargeService = dischargeService;
+        this.examCancelService = examCancelService;
+        this.notificationPort = notificationPort;
+        this.archiveMapper = archiveMapper;
+        this.chargeMapper = chargeMapper;
+        this.dischargeMapper = dischargeMapper;
+        this.examOrderMapper = examOrderMapper;
+        this.objectMapper = objectMapper;
+        this.clock = clock;
+        this.outpatientSyncRetry = outpatientSyncRetry;
+    }
+
+    /** 单测/无 joint 门诊适配器时：门诊同步补偿任务执行时按失败退避（可见，不假绿）。 */
     public CompensationTaskService(
             CompensationTaskMapper taskMapper,
             CompensationEnqueuer enqueuer,
@@ -77,18 +131,9 @@ public class CompensationTaskService {
             ObjectMapper objectMapper,
             Clock clock
     ) {
-        this.taskMapper = taskMapper;
-        this.enqueuer = enqueuer;
-        this.archiveService = archiveService;
-        this.dischargeService = dischargeService;
-        this.examCancelService = examCancelService;
-        this.notificationPort = notificationPort;
-        this.archiveMapper = archiveMapper;
-        this.chargeMapper = chargeMapper;
-        this.dischargeMapper = dischargeMapper;
-        this.examOrderMapper = examOrderMapper;
-        this.objectMapper = objectMapper;
-        this.clock = clock;
+        this(taskMapper, enqueuer, archiveService, dischargeService, examCancelService,
+                notificationPort, archiveMapper, chargeMapper, dischargeMapper, examOrderMapper,
+                objectMapper, clock, null);
     }
 
     /** 指数退避分钟数：1,2,4,8,16,32,64,128，上限 240。 */
@@ -144,7 +189,169 @@ public class CompensationTaskService {
             enqueuer.enqueueRefundExam(order.getId());
             enqueued++;
         }
+        enqueued += enqueueOutpatientQueueSyncRecoveries(staleAfter, capped);
         return enqueued;
+    }
+
+    /**
+     * 叫号队列存量扫描：check_in_synced=0（已签到/叫号/过号）或
+     * complete_synced=0（已完成接诊）的条目补入队同步补偿，覆盖入队瞬间
+     * 进程崩溃/落单失败丢失的窗口。RESERVED 未签到不同步；VISITED 只补
+     * 完成同步（其重试同时收敛签到标记）。已有 PENDING/RUNNING 任务跳过；
+     * DONE 任务经 enqueuer 复活重跑；FAILED 死信不重复入队被吞——error
+     * 告警待管理员复活。返回本次补入队/复活尝试数。
+     */
+    public int enqueueOutpatientQueueSyncRecoveries(Duration staleAfter, int limit) {
+        if (jdbc == null) {
+            return 0;
+        }
+        int capped = Math.max(1, Math.min(limit, 200));
+        List<Map<String, Object>> rows;
+        try {
+            rows = jdbc.queryForList("""
+                    SELECT registration_id, doctor_id, status, check_in_synced, complete_synced
+                    FROM outpatient_call_queue
+                    WHERE updated_at <= ?
+                      AND ((check_in_synced = 0 AND status IN ('CHECKED_IN', 'IN_PROGRESS', 'SKIPPED'))
+                        OR (complete_synced = 0 AND status = 'VISITED'))
+                    ORDER BY updated_at ASC
+                    LIMIT ?
+                    """, java.sql.Timestamp.valueOf(now().minus(staleAfter)), capped);
+        } catch (RuntimeException ex) {
+            log.warn("叫号队列存量扫描失败，下轮重试: {}", ex.getMessage());
+            return 0;
+        }
+        if (rows.isEmpty()) {
+            return 0;
+        }
+        // H2 返回大写列名、MySQL 按 SQL 原样：统一小写键再取值。
+        rows = rows.stream().map(row -> {
+            Map<String, Object> normalized = new LinkedHashMap<>();
+            row.forEach((key, value) -> normalized.put(key.toLowerCase(java.util.Locale.ROOT), value));
+            return normalized;
+        }).toList();
+        // 批量查已有任务状态，避免逐行 selectOne 与死信被 dedupe 静默吞。
+        List<String> dedupeKeys = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            dedupeKeys.addAll(outpatientDedupeKeys(row));
+        }
+        Map<String, String> statusByKey = new LinkedHashMap<>();
+        for (CompensationTaskEntity existing : taskMapper.selectList(
+                new LambdaQueryWrapper<CompensationTaskEntity>()
+                        .in(CompensationTaskEntity::getDedupeKey, dedupeKeys))) {
+            statusByKey.put(existing.getDedupeKey(), existing.getStatus());
+        }
+        int enqueued = 0;
+        for (Map<String, Object> row : rows) {
+            String registrationId = String.valueOf(row.get("registration_id"));
+            String doctorId = row.get("doctor_id") == null ? "" : String.valueOf(row.get("doctor_id"));
+            boolean visited = "VISITED".equals(row.get("status"));
+            if (!visited && !synced(row.get("check_in_synced"))) {
+                enqueued += enqueueOutpatientSyncUnlessCovered(
+                        "outpatient-check-in-sync:" + registrationId, statusByKey,
+                        () -> enqueuer.enqueueCheckInSync(registrationId, doctorId, doctorId));
+            }
+            if (visited && !synced(row.get("complete_synced"))) {
+                enqueued += enqueueOutpatientSyncUnlessCovered(
+                        "outpatient-visit-complete-sync:" + registrationId, statusByKey,
+                        () -> enqueuer.enqueueVisitCompleteSync(registrationId, doctorId, doctorId));
+            }
+        }
+        return enqueued;
+    }
+
+    private static List<String> outpatientDedupeKeys(Map<String, Object> row) {
+        String registrationId = String.valueOf(row.get("registration_id"));
+        return "VISITED".equals(row.get("status"))
+                ? List.of("outpatient-visit-complete-sync:" + registrationId)
+                : List.of("outpatient-check-in-sync:" + registrationId);
+    }
+
+    private static boolean synced(Object flag) {
+        return flag instanceof Number number && number.intValue() != 0;
+    }
+
+    private int enqueueOutpatientSyncUnlessCovered(
+            String dedupeKey, Map<String, String> statusByKey, Runnable enqueue) {
+        String status = statusByKey.get(dedupeKey);
+        if ("PENDING".equals(status) || "RUNNING".equals(status)) {
+            return 0; // 已有待重试任务覆盖，不重复入队
+        }
+        if ("FAILED".equals(status)) {
+            // 死信不自动复活（防无限重试），也不重复入队被 dedupe 静默吞：
+            // 每轮 error 告警，管理员核查后经复活入口处理。
+            log.error("叫号同步补偿死信待人工复活 dedupeKey={}（管理员经补偿死信复活入口处理）", dedupeKey);
+            return 0;
+        }
+        enqueue.run(); // 无任务新建；DONE 由 enqueuer 复活重跑
+        return 1;
+    }
+
+    /** 死信管理视图：不透出 payloadJson 全文，只给定位与状态字段。 */
+    public record CompensationTaskView(
+            String id, String taskType, String dedupeKey, String status,
+            Integer attempts, String lastError,
+            LocalDateTime nextRetryAt, LocalDateTime updatedAt) {
+    }
+
+    private static CompensationTaskView toView(CompensationTaskEntity task) {
+        return new CompensationTaskView(
+                task.getId() == null ? null : Long.toString(task.getId()),
+                task.getTaskType(), task.getDedupeKey(), task.getStatus(),
+                task.getAttempts(), task.getLastError(),
+                task.getNextRetryAt(), task.getUpdatedAt());
+    }
+
+    /** 死信列表（ADMIN）：供管理入口定位待复活任务。 */
+    public List<CompensationTaskView> listDeadLetters(int limit) {
+        ActorContext.requireRole(RoleCode.ADMIN);
+        return taskMapper.selectList(new LambdaQueryWrapper<CompensationTaskEntity>()
+                        .eq(CompensationTaskEntity::getStatus, "FAILED")
+                        .orderByAsc(CompensationTaskEntity::getUpdatedAt)
+                        .last("LIMIT " + Math.max(1, Math.min(limit, 200))))
+                .stream().map(CompensationTaskService::toView).toList();
+    }
+
+    /**
+     * 死信复活（ADMIN + 审计）：FAILED → PENDING，重置重试计数与下次重试
+     * 时间（立即到期），清 lastError；CAS 条件更新防并发复活/与执行器抢占。
+     * 非死信状态拒绝（状态冲突），不存在报未找到。
+     */
+    public CompensationTaskView reviveDeadLetter(long taskId) {
+        var actor = ActorContext.requireRole(RoleCode.ADMIN);
+        CompensationTaskEntity task = taskMapper.selectById(taskId);
+        if (task == null) {
+            throw new DomainExceptions.ResourceNotFoundException("补偿任务不存在: " + taskId);
+        }
+        if (!"FAILED".equals(task.getStatus())) {
+            throw new DomainExceptions.StateConflictException(
+                    "补偿任务不是死信状态，不能复活（当前状态 " + task.getStatus() + "）");
+        }
+        int version = task.getVersion() == null ? 0 : task.getVersion();
+        LocalDateTime reviveAt = now();
+        int updated = taskMapper.update(null, new LambdaUpdateWrapper<CompensationTaskEntity>()
+                .eq(CompensationTaskEntity::getId, taskId)
+                .eq(CompensationTaskEntity::getStatus, "FAILED")
+                .eq(CompensationTaskEntity::getVersion, version)
+                .set(CompensationTaskEntity::getStatus, "PENDING")
+                .set(CompensationTaskEntity::getAttempts, 0)
+                .set(CompensationTaskEntity::getLastError, null)
+                .set(CompensationTaskEntity::getNextRetryAt, reviveAt)
+                .set(CompensationTaskEntity::getVersion, version + 1)
+                .set(CompensationTaskEntity::getUpdatedAt, reviveAt));
+        if (updated != 1) {
+            throw new DomainExceptions.StateConflictException("补偿任务已被其他操作更新，请刷新后重试");
+        }
+        task.setStatus("PENDING");
+        task.setAttempts(0);
+        task.setLastError(null);
+        task.setNextRetryAt(reviveAt);
+        task.setVersion(version + 1);
+        task.setUpdatedAt(reviveAt);
+        auditRecorder.record("COMPENSATION_REVIVE", "COMPENSATION_TASK", taskId);
+        log.info("补偿死信已复活 taskId={} type={} dedupeKey={} actor={}",
+                taskId, task.getTaskType(), task.getDedupeKey(), actor.userId());
+        return toView(task);
     }
 
     /** 重试到期 PENDING 任务，返回本次完成条数。 */
@@ -242,8 +449,29 @@ public class CompensationTaskService {
                         payload.path("bizId").asText(),
                         payload.path("idempotencyKey").asText());
             }
+            case CompensationEnqueuer.OUTPATIENT_CHECK_IN_SYNC -> outpatientRetry().retryCheckInSync(
+                    payload.path("registrationId").asText(),
+                    payload.path("doctorId").asText(),
+                    payload.path("actorUserId").asText());
+            case CompensationEnqueuer.OUTPATIENT_VISIT_COMPLETE_SYNC -> outpatientRetry().retryVisitCompleteSync(
+                    payload.path("registrationId").asText(),
+                    payload.path("doctorId").asText(),
+                    payload.path("actorUserId").asText());
+            case CompensationEnqueuer.OUTPATIENT_QUEUE_REFRESH_SYNC -> outpatientRetry().retryQueueRefreshSync(
+                    payload.path("doctorId").asText(),
+                    java.time.LocalDate.parse(payload.path("visitDate").asText()));
+            case CompensationEnqueuer.OUTPATIENT_PATIENT_TODAY_SYNC -> outpatientRetry().retryPatientTodaySync(
+                    payload.path("patientId").asText());
             default -> throw new IllegalStateException("未知补偿任务类型: " + task.getTaskType());
         }
+    }
+
+    private OutpatientSyncRetryPort outpatientRetry() {
+        OutpatientSyncRetryPort retry = outpatientSyncRetry == null ? null : outpatientSyncRetry.getIfAvailable();
+        if (retry == null) {
+            throw new IllegalStateException("门诊同步补偿重试不可用：joint 门诊适配器未启用");
+        }
+        return retry;
     }
 
     private void recordFailure(CompensationTaskEntity task, RuntimeException cause) {

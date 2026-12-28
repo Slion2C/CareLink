@@ -1,5 +1,6 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
+import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.InternalHmacSigner;
 import feign.RequestInterceptor;
 import feign.RequestTemplate;
@@ -17,21 +18,43 @@ public final class JointRequestInterceptor implements RequestInterceptor {
 
     private final String serviceId;
     private final String serviceSecret;
+    private final String serviceToken;
     private final Clock clock;
 
     public JointRequestInterceptor(String serviceId, String serviceSecret) {
-        this(serviceId, serviceSecret, Clock.systemUTC());
+        this(serviceId, serviceSecret, null, Clock.systemUTC());
+    }
+
+    public JointRequestInterceptor(String serviceId, String serviceSecret, String serviceToken) {
+        this(serviceId, serviceSecret, serviceToken, Clock.systemUTC());
     }
 
     public JointRequestInterceptor(String serviceId, String serviceSecret, Clock clock) {
+        this(serviceId, serviceSecret, null, clock);
+    }
+
+    public JointRequestInterceptor(String serviceId, String serviceSecret, String serviceToken, Clock clock) {
         this.serviceId = serviceId;
         this.serviceSecret = serviceSecret;
+        this.serviceToken = serviceToken;
         this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
     @Override
     public void apply(RequestTemplate template) {
-        JointOutboundHeaders.apply(template::header, serviceId, serviceSecret);
+        JointOutboundHeaders.apply(template::header, serviceId, serviceSecret, serviceToken,
+                com.carelink.inpatient.infrastructure.security.TraceContext.currentTraceId());
+        // 患者查询补操作人头（第二阶段清单）：路径含 /patients/ 且当前有登录操作人时附带，
+        // 显式 @RequestHeader 已传的（本人校验）不覆盖。
+        String path = template.path() == null ? "" : template.path();
+        if (path.contains("/patients/")
+                && !template.headers().containsKey(JointOutboundHeaders.HEADER_ACTOR_USER_ID)) {
+            ActorContext.currentActor().ifPresent(actor -> {
+                if (actor.userId() != null && !actor.userId().isBlank()) {
+                    template.header(JointOutboundHeaders.HEADER_ACTOR_USER_ID, actor.userId());
+                }
+            });
+        }
         if (serviceSecret == null || serviceSecret.isBlank()) {
             return;
         }

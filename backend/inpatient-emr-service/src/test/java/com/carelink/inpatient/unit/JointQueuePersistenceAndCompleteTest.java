@@ -10,6 +10,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -44,16 +45,25 @@ class JointQueuePersistenceAndCompleteTest {
                   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
                   PRIMARY KEY (registration_id))""");
         registration = mock(RegistrationInternalFeignClient.class);
-        when(registration.summary(anyString(), isNull())).thenAnswer(inv -> {
+        when(registration.summary(anyString(), anyString())).thenAnswer(inv -> {
             String regId = inv.getArgument(0);
             return new RemoteEnvelope<>(200, "ok",
-                    new OutpatientPort.RegistrationSummary(regId, "1000" + regId, "3001", "10",
+                    new OutpatientPort.RegistrationSummary(regId, inv.getArgument(1), "3001", "10",
                             TODAY, null, null, "RESERVED"),
                     "t", "2026-12-24T00:00:00Z");
         });
+        // R024 按医生今日订单供 ensureEntry 解析 patientId（摘要必传）
         when(registration.orders(any(), any(), any(), any(), any(), any(), any(), any()))
-                .thenThrow(new RuntimeException("R024 不可用，降级本地队列"));
-        when(registration.checkInOrder(anyString(), anyString(), any()))
+                .thenAnswer(inv -> new RemoteEnvelope<>(200, "ok",
+                        new RegistrationInternalFeignClient.RegistrationOrderPage(List.of(
+                                new RegistrationInternalFeignClient.RegistrationOrderView(
+                                        "60001", "100060001", "3001", "10", null, TODAY,
+                                        null, null, 1, "RESERVED", null, null, null, null),
+                                new RegistrationInternalFeignClient.RegistrationOrderView(
+                                        "60002", "100060002", "3001", "10", null, TODAY,
+                                        null, null, 2, "RESERVED", null, null, null, null)),
+                        1, 100, 2L), "t", "2026-12-24T00:00:00Z"));
+        when(registration.checkInOrder(anyString(), anyString(), anyString(), any()))
                 .thenThrow(new RuntimeException("R020 同步失败降级"));
     }
 
@@ -84,7 +94,7 @@ class JointQueuePersistenceAndCompleteTest {
 
     @Test
     void completeVisitSyncsR021AndIsIdempotent() {
-        when(registration.visitCompleteOrder(anyString(), anyString(), any()))
+        when(registration.visitCompleteOrder(anyString(), anyString(), anyString(), any()))
                 .thenReturn(new RemoteEnvelope<>(200, "ok",
                         new RegistrationInternalFeignClient.RegistrationOrderView(
                                 "60001", "100060001", "3001", "10", null, TODAY, null, null,
@@ -96,12 +106,12 @@ class JointQueuePersistenceAndCompleteTest {
 
         OutpatientPort.OutpatientCallView done = adapter.completeVisit("60001", "3001", "k-complete-1");
         assertThat(done.status()).isEqualTo("VISITED");
-        verify(registration, times(1)).visitCompleteOrder(anyString(), anyString(), any());
+        verify(registration, times(1)).visitCompleteOrder(anyString(), anyString(), anyString(), any());
 
         // 幂等重放：已 VISITED 且已同步，不再调 R021
         OutpatientPort.OutpatientCallView replay = adapter.completeVisit("60001", "3001", "k-complete-1");
         assertThat(replay.status()).isEqualTo("VISITED");
-        verify(registration, times(1)).visitCompleteOrder(anyString(), anyString(), any());
+        verify(registration, times(1)).visitCompleteOrder(anyString(), anyString(), anyString(), any());
 
         // 叫号位已释放，可叫下一位
         adapter.checkIn("60002", "3001", "k-check-2");
@@ -110,7 +120,7 @@ class JointQueuePersistenceAndCompleteTest {
 
     @Test
     void completeVisitDegradesWhenR021FailsAndRetriesOnReplay() {
-        when(registration.visitCompleteOrder(anyString(), anyString(), any()))
+        when(registration.visitCompleteOrder(anyString(), anyString(), anyString(), any()))
                 .thenThrow(new RuntimeException("R021 不可用"))
                 .thenReturn(new RemoteEnvelope<>(200, "ok",
                         new RegistrationInternalFeignClient.RegistrationOrderView(
@@ -125,7 +135,7 @@ class JointQueuePersistenceAndCompleteTest {
         assertThat(adapter.completeVisit("60001", "3001", "k-complete-1").status()).isEqualTo("VISITED");
         // 重放重试未成功的同步
         assertThat(adapter.completeVisit("60001", "3001", "k-complete-1").status()).isEqualTo("VISITED");
-        verify(registration, times(2)).visitCompleteOrder(anyString(), anyString(), any());
+        verify(registration, times(2)).visitCompleteOrder(anyString(), anyString(), anyString(), any());
     }
 
     @Test

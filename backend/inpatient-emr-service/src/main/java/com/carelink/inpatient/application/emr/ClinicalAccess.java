@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.emr;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
+import com.carelink.inpatient.application.port.AuditPort;
 import com.carelink.inpatient.application.port.OutpatientPort;
 import com.carelink.inpatient.application.port.OutpatientPort.RegistrationSummary;
 import com.carelink.inpatient.application.port.StaffPort;
@@ -9,44 +10,128 @@ import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplica
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
+import com.carelink.inpatient.infrastructure.security.TraceContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.Objects;
 
+/**
+ * 住院数据范围判定。
+ *
+ * <p><b>科室放行信任边界（口径）</b>：登录令牌下发的 actor.departmentId 被视为可信的
+ * 本人所属科室；同科室医护可跨病区读取本科室患者（值班/交接/会诊协作需要，且部分
+ * 账号 wardIds 未下发、责任关系未全覆盖，现阶段收紧到仅责任人+会诊会误伤正常流程）。
+ * 这意味着同科室是比病区/责任人更宽的放行依据，因此<b>仅靠科室命中放行</b>（非管理员/
+ * 质控、非责任人、非授权病区）时，assert 入口必须写审计（AuditPort 落审计表 +
+ * 结构化日志，动作 DEPARTMENT_SCOPE_READ/WRITE），以便事后追溯跨病区读取。
+ * 列表过滤用的 canRead* 只做布尔判定、不逐行审计（避免列表刷屏），单条读取的
+ * assert 入口负责审计。待 wardIds/责任关系/会诊授权数据可靠下发后，应收紧或移除
+ * 科室单独放行，届时同步删除本审计分支。
+ */
 public final class ClinicalAccess {
 
+    private static final Logger log = LoggerFactory.getLogger(ClinicalAccess.class);
     private static final String OUTPATIENT_DENIED = "无权导出或下载该门诊病历";
 
+    /** 科室单独放行审计动作编码（落审计表 action 列）。 */
+    static final String DEPARTMENT_SCOPE_READ = "DEPARTMENT_SCOPE_READ";
+    static final String DEPARTMENT_SCOPE_WRITE = "DEPARTMENT_SCOPE_WRITE";
+
+    /**
+     * 科室放行审计端口：静态工具类无构造注入，由 ClinicalAccessAuditConfig 在
+     * Spring 启动时装配；未装配（手动单测）时只打结构化日志，不阻断业务。
+     */
+    private static volatile AuditPort auditPort;
+
+    public static void setAuditPort(AuditPort port) {
+        auditPort = port;
+    }
+
+    /** 放行依据分类：DEPARTMENT 表示仅靠科室命中（最宽依据），须审计。 */
+    private enum AccessBasis {
+        ADMIN_QC, RESPONSIBLE, WARD, DEPARTMENT, DENIED
+    }
+
     private ClinicalAccess() {
+    }
+
+    /** 仅靠科室命中放行时写审计：结构化日志恒打，AuditPort 已装配则落审计表；审计失败不阻断。 */
+    private static void auditDepartmentScope(
+            AuthenticatedActor actor, String action, String bizType, Object bizId,
+            Long departmentId, Long wardId) {
+        String traceId = TraceContext.currentTraceId();
+        String resolvedBizId = bizId != null ? String.valueOf(bizId)
+                : departmentId != null ? String.valueOf(departmentId) : "UNKNOWN";
+        log.info("department_scope_access action={} actorId={} roles={} actorDepartmentId={} "
+                        + "departmentId={} wardId={} bizType={} bizId={} traceId={}",
+                action, actor.userId(), actor.roles(), actor.departmentId(),
+                departmentId, wardId, bizType, resolvedBizId, traceId);
+        AuditPort port = auditPort;
+        if (port == null) {
+            return;
+        }
+        try {
+            port.log(new AuditPort.AuditEvent(
+                    actor.userId(), action, bizType, resolvedBizId, traceId,
+                    OffsetDateTime.now(ZoneOffset.UTC)));
+        } catch (RuntimeException ex) {
+            log.warn("科室放行审计记录失败，已忽略 action={} bizType={} bizId={} error={}",
+                    action, bizType, resolvedBizId, ex.toString());
+        }
+    }
+
+    private static boolean sameDepartment(AuthenticatedActor actor, Long departmentId) {
+        return departmentId != null && actor.departmentId() != null
+                && Long.toString(departmentId).equals(actor.departmentId().trim());
+    }
+
+    private static boolean wardHit(AuthenticatedActor actor, Long wardId, String wardCode) {
+        return (wardId != null && actor.canAccessWard(Long.toString(wardId)))
+                || (wardCode != null && actor.canAccessWard(wardCode));
     }
 
     public static void assertCanRead(AuthenticatedActor actor, Long departmentId, Long wardId, String wardCode) {
         if (actor == null) {
             throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
         }
-        if (!canReadWard(actor, departmentId, wardId, wardCode)) {
+        AccessBasis basis = wardBasis(actor, departmentId, wardId, wardCode);
+        if (basis == AccessBasis.DENIED) {
             throw new DomainExceptions.AccessDeniedForResourceException(
                     actor.isStaff() ? "无权访问该患者的住院数据" : "患者角色不能访问住院病历数据");
         }
+        if (basis == AccessBasis.DEPARTMENT) {
+            auditDepartmentScope(actor, DEPARTMENT_SCOPE_READ, "WARD", wardId, departmentId, wardId);
+        }
     }
 
-    /** 病区/科室读范围判定（列表过滤用）：ADMIN/QC 放行，科室一致或病区命中放行，其余拒绝。 */
+    /**
+     * 病区/科室读范围判定（列表过滤用）：ADMIN/QC 放行，病区命中或科室一致放行，其余拒绝。
+     * 仅布尔判定不审计；单条读取走 assert 入口，科室单独放行在那里写审计（见类注释）。
+     */
     public static boolean canReadWard(
             AuthenticatedActor actor, Long departmentId, Long wardId, String wardCode) {
+        return wardBasis(actor, departmentId, wardId, wardCode) != AccessBasis.DENIED;
+    }
+
+    private static AccessBasis wardBasis(
+            AuthenticatedActor actor, Long departmentId, Long wardId, String wardCode) {
         if (actor == null || !actor.isStaff()) {
-            return false;
+            return AccessBasis.DENIED;
         }
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
-            return true;
+            return AccessBasis.ADMIN_QC;
         }
-        if (departmentId != null && actor.departmentId() != null
-                && Long.toString(departmentId).equals(actor.departmentId().trim())) {
-            return true;
+        if (wardHit(actor, wardId, wardCode)) {
+            return AccessBasis.WARD;
         }
-        if (wardId != null && actor.canAccessWard(Long.toString(wardId))) {
-            return true;
+        if (sameDepartment(actor, departmentId)) {
+            return AccessBasis.DEPARTMENT;
         }
-        return wardCode != null && actor.canAccessWard(wardCode);
+        return AccessBasis.DENIED;
     }
 
     /**
@@ -63,27 +148,36 @@ public final class ClinicalAccess {
             Long doctorId,
             Long nurseId
     ) {
+        return encounterBasis(actor, encounter, wardCode, doctorId, nurseId) != AccessBasis.DENIED;
+    }
+
+    private static AccessBasis encounterBasis(
+            AuthenticatedActor actor,
+            InpatientEncounterEntity encounter,
+            String wardCode,
+            Long doctorId,
+            Long nurseId
+    ) {
         if (actor == null || encounter == null || !actor.isStaff()) {
-            return false;
+            return AccessBasis.DENIED;
         }
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
-            return true;
+            return AccessBasis.ADMIN_QC;
         }
         if (doctorId != null && (doctorId.equals(encounter.getAttendingDoctorId())
                 || doctorId.equals(encounter.getResidentDoctorId()))) {
-            return true;
+            return AccessBasis.RESPONSIBLE;
         }
         if (nurseId != null && nurseId.equals(encounter.getPrimaryNurseId())) {
-            return true;
+            return AccessBasis.RESPONSIBLE;
         }
-        if (encounter.getAdmittingDepartmentId() != null && actor.departmentId() != null
-                && Long.toString(encounter.getAdmittingDepartmentId()).equals(actor.departmentId().trim())) {
-            return true;
+        if (wardHit(actor, encounter.getWardId(), wardCode)) {
+            return AccessBasis.WARD;
         }
-        if (encounter.getWardId() != null && actor.canAccessWard(Long.toString(encounter.getWardId()))) {
-            return true;
+        if (sameDepartment(actor, encounter.getAdmittingDepartmentId())) {
+            return AccessBasis.DEPARTMENT;
         }
-        return wardCode != null && actor.canAccessWard(wardCode);
+        return AccessBasis.DENIED;
     }
 
     public static void assertEncounterRead(
@@ -97,8 +191,13 @@ public final class ClinicalAccess {
         if (actor == null) {
             throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
         }
-        if (!canReadEncounter(actor, encounter, wardCode, doctorId, nurseId)) {
+        AccessBasis basis = encounterBasis(actor, encounter, wardCode, doctorId, nurseId);
+        if (basis == AccessBasis.DENIED) {
             throw new DomainExceptions.AccessDeniedForResourceException(message);
+        }
+        if (basis == AccessBasis.DEPARTMENT) {
+            auditDepartmentScope(actor, DEPARTMENT_SCOPE_READ, "INPATIENT_ENCOUNTER",
+                    encounter.getId(), encounter.getAdmittingDepartmentId(), encounter.getWardId());
         }
     }
 
@@ -113,24 +212,37 @@ public final class ClinicalAccess {
             Long doctorId,
             Collection<Long> wardDepartmentIds
     ) {
+        return applicationBasis(actor, application, doctorId, wardDepartmentIds) != AccessBasis.DENIED;
+    }
+
+    private static AccessBasis applicationBasis(
+            AuthenticatedActor actor,
+            InpatientApplicationEntity application,
+            Long doctorId,
+            Collection<Long> wardDepartmentIds
+    ) {
         if (actor == null || application == null || !actor.isStaff()) {
-            return false;
+            return AccessBasis.DENIED;
         }
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
-            return true;
+            return AccessBasis.ADMIN_QC;
         }
         if (doctorId != null && doctorId.equals(application.getApplicantDoctorId())) {
-            return true;
+            return AccessBasis.RESPONSIBLE;
+        }
+        // 授权病区所属科室命中属病区授权的延伸，不按科室单独放行审计
+        if (wardDepartmentIds != null
+                && application.getTargetDepartmentId() != null
+                && wardDepartmentIds.contains(application.getTargetDepartmentId())) {
+            return AccessBasis.WARD;
         }
         String departmentId = actor.departmentId() == null ? null : actor.departmentId().trim();
         if (departmentId != null && !departmentId.isEmpty()
                 && (departmentId.equals(text(application.getTargetDepartmentId()))
                 || departmentId.equals(text(application.getApplicantDepartmentId())))) {
-            return true;
+            return AccessBasis.DEPARTMENT;
         }
-        return wardDepartmentIds != null
-                && application.getTargetDepartmentId() != null
-                && wardDepartmentIds.contains(application.getTargetDepartmentId());
+        return AccessBasis.DENIED;
     }
 
     public static void assertApplicationRead(
@@ -143,8 +255,13 @@ public final class ClinicalAccess {
         if (actor == null) {
             throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
         }
-        if (!canReadApplication(actor, application, doctorId, wardDepartmentIds)) {
+        AccessBasis basis = applicationBasis(actor, application, doctorId, wardDepartmentIds);
+        if (basis == AccessBasis.DENIED) {
             throw new DomainExceptions.AccessDeniedForResourceException(message);
+        }
+        if (basis == AccessBasis.DEPARTMENT) {
+            auditDepartmentScope(actor, DEPARTMENT_SCOPE_READ, "INPATIENT_APPLICATION",
+                    application.getId(), application.getTargetDepartmentId(), null);
         }
     }
 
@@ -166,7 +283,12 @@ public final class ClinicalAccess {
         if (actor == null) {
             throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
         }
-        if (canReadEncounter(actor, encounter, wardCode, null, null)) {
+        AccessBasis basis = encounterBasis(actor, encounter, wardCode, null, null);
+        if (basis != AccessBasis.DENIED) {
+            if (basis == AccessBasis.DEPARTMENT) {
+                auditDepartmentScope(actor, DEPARTMENT_SCOPE_READ, "INPATIENT_ENCOUNTER",
+                        encounter.getId(), encounter.getAdmittingDepartmentId(), encounter.getWardId());
+            }
             return;
         }
         Long doctorId = resolveDoctorId(actor, staffPort);
@@ -230,8 +352,9 @@ public final class ClinicalAccess {
                 || (wardCode != null && actor.canAccessWard(wardCode)))) {
             return;
         }
-        if (wardDepartmentId != null && actor.departmentId() != null
-                && Long.toString(wardDepartmentId).equals(actor.departmentId().trim())) {
+        if (sameDepartment(actor, wardDepartmentId)) {
+            // 写操作仅靠科室命中（跨授权病区）：同读口径写审计，动作区分 WRITE
+            auditDepartmentScope(actor, DEPARTMENT_SCOPE_WRITE, "WARD", wardId, wardDepartmentId, wardId);
             return;
         }
         throw new DomainExceptions.AccessDeniedForResourceException("无权操作该病区的数据");

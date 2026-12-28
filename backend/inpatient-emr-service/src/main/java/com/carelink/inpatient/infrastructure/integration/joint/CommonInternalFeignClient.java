@@ -87,7 +87,7 @@ public interface CommonInternalFeignClient {
     @GetMapping("/internal/v1/patients/{patientId}/self")
     RemoteEnvelope<PatientPort.SelfCheckResult> verifySelf(
             @PathVariable("patientId") String patientId,
-            @RequestHeader("X-User-Id") String userId
+            @RequestHeader("X-Actor-User-Id") String userId
     );
 
     @GetMapping("/internal/v1/files/{fileId}")

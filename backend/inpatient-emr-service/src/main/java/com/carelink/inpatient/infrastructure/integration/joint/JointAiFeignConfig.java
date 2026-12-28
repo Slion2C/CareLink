@@ -27,9 +27,10 @@ public class JointAiFeignConfig {
     @Bean
     public RequestInterceptor jointAiRequestInterceptor(
             @Value("${carelink.integration.internal-service-id:}") String serviceId,
-            @Value("${carelink.integration.internal-service-secret:}") String serviceSecret
+            @Value("${carelink.integration.internal-service-secret:}") String serviceSecret,
+            @Value("${carelink.integration.yu-service-token:}") String yuServiceToken
     ) {
-        return new JointRequestInterceptor(serviceId, serviceSecret);
+        return new JointRequestInterceptor(serviceId, serviceSecret, yuServiceToken);
     }
 
     @Bean

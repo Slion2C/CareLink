@@ -28,14 +28,14 @@ class FlywaySchemaMigrationTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("Flyway V1~V20 迁移后应存在全部 58 张沈组业务表（不含 flyway_schema_history）")
+    @DisplayName("Flyway V1~V22 迁移后应存在全部 59 张沈组业务表（不含 flyway_schema_history）")
     void shouldCreateAll48InpatientTables() {
         List<String> tables = jdbcTemplate.queryForList(
                 "SELECT LOWER(TABLE_NAME) FROM INFORMATION_SCHEMA.TABLES " +
                         "WHERE TABLE_SCHEMA = SCHEMA() AND LOWER(TABLE_NAME) <> 'flyway_schema_history'",
                 String.class
         );
-        assertThat(tables).hasSize(58); // v2.0 基线 48 + V7(2) + V9(1) + V11(1) + V14(1) + V15(1) + V17(1) + V19(2) + V20(1 audit_log) = 58
+        assertThat(tables).hasSize(59); // v2.0 基线 48 + V7(2) + V9(1) + V11(1) + V14(1) + V15(1) + V17(1) + V19(2) + V20(1 audit_log) + V22(1 医生-日锁行) = 59
         assertThat(tables).contains(
                 "ward", "room_type", "room", "bed", "care_level",
                 "inpatient_application", "inpatient_encounter", "bed_assignment", "doctor_assignment", "ai_recommendation",

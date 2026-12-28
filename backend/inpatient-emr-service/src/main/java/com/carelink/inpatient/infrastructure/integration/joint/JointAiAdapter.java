@@ -45,6 +45,7 @@ public class JointAiAdapter implements AiPort {
     private final ObjectMapper objectMapper;
     private final String serviceId;
     private final String serviceSecret;
+    private final String yuServiceToken;
 
     @Autowired
     public JointAiAdapter(
@@ -53,10 +54,11 @@ public class JointAiAdapter implements AiPort {
             @Value("${carelink.ai-base-url}") String aiBaseUrl,
             @Value("${carelink.integration.internal-service-id:}") String serviceId,
             @Value("${carelink.integration.internal-service-secret:}") String serviceSecret,
+            @Value("${carelink.integration.yu-service-token:}") String yuServiceToken,
             @Value("${carelink.integration.ai.connect-timeout-ms:2000}") long connectTimeoutMs,
             @Value("${carelink.integration.ai.response-timeout-ms:60000}") long responseTimeoutMs
     ) {
-        this(ai, objectMapper, webClient(aiBaseUrl, connectTimeoutMs, responseTimeoutMs), serviceId, serviceSecret);
+        this(ai, objectMapper, webClient(aiBaseUrl, connectTimeoutMs, responseTimeoutMs), serviceId, serviceSecret, yuServiceToken);
     }
 
     public JointAiAdapter(
@@ -66,11 +68,23 @@ public class JointAiAdapter implements AiPort {
             String serviceId,
             String serviceSecret
     ) {
+        this(ai, objectMapper, webClient, serviceId, serviceSecret, null);
+    }
+
+    public JointAiAdapter(
+            AiInternalFeignClient ai,
+            ObjectMapper objectMapper,
+            WebClient webClient,
+            String serviceId,
+            String serviceSecret,
+            String yuServiceToken
+    ) {
         this.ai = ai;
         this.objectMapper = objectMapper;
         this.webClient = webClient;
         this.serviceId = serviceId;
         this.serviceSecret = serviceSecret;
+        this.yuServiceToken = yuServiceToken;
     }
 
     @Override
@@ -82,7 +96,7 @@ public class JointAiAdapter implements AiPort {
                 newRequestId(), request.sceneCode(), request.messages(), request.promptVersion());
         return webClient.post()
                 .uri("/internal/v1/ai/chat/stream")
-                .headers(headers -> JointOutboundHeaders.apply(headers::set, serviceId, serviceSecret, traceId))
+                .headers(headers -> JointOutboundHeaders.apply(headers::set, serviceId, serviceSecret, yuServiceToken, traceId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.TEXT_EVENT_STREAM)
                 .bodyValue(outbound)

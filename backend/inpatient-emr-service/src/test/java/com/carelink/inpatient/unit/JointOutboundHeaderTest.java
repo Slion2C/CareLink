@@ -100,7 +100,7 @@ class JointOutboundHeaderTest {
             var self = common.verifySelf("10001", "10001");
             assertThat(self.data().isSelf()).isTrue();
             assertThat(captured.get().url()).contains("/internal/v1/patients/10001/self");
-            assertThat(header(captured.get(), "X-User-Id")).isEqualTo("10001");
+            assertThat(header(captured.get(), "X-Actor-User-Id")).isEqualTo("10001");
             assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
 
             // PAY-C04：POST /internal/v1/pay/orders/{payOrderNo}/close 携带 Idempotency-Key 与 X-Request-Id

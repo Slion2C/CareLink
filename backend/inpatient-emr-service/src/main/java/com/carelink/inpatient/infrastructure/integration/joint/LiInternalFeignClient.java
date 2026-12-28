@@ -19,7 +19,7 @@ import java.util.List;
         name = "carelink-li-internal",
         contextId = "liInternal",
         url = "${carelink.li-base-url}",
-        configuration = JointFeignConfig.class
+        configuration = LiJointFeignConfig.class
 )
 public interface LiInternalFeignClient {
 

@@ -6,6 +6,8 @@ import com.carelink.inpatient.infrastructure.integration.joint.RegistrationInter
 import com.carelink.inpatient.infrastructure.integration.joint.RegistrationInternalFeignClient.RegistrationOrderView;
 import com.carelink.inpatient.application.port.IdempotencyKeys;
 import com.carelink.inpatient.application.port.OutpatientPort;
+import com.carelink.inpatient.application.port.OutpatientSyncCompensationPort;
+import com.carelink.inpatient.application.port.OutpatientSyncRetryPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,12 +43,19 @@ import java.util.Set;
  * <p>同步余组已有接口：签到调 R020、完成就诊调 R021、队列种子与按患者查今日挂号用
  * R024（单条种子用 R035 summary）。R020/R021/R024 只有 Web 路径、无内部版，
  * <b>待余组确认服务身份调用</b>（见 RegistrationInternalFeignClient 注释）；
- * 同步失败一律降级为本地状态并记录 warn 日志，不抛「尚未开放」、不阻断门诊流程，
- * 幂等重放（重复签到/重复完成）时会重试未成功的同步。
+ * 同步失败保留本地状态不阻断门诊流程，但不再静默降级假绿：落通用补偿 outbox
+ * （compensation_task，PENDING 可见）由扫描器指数退避重试、超限死信告警，
+ * 本地条目同步标记保持未同步；幂等重放（重复签到/重复完成）也会重试。
+ *
+ * <p>队列落库走 version 列 CAS（V21）：条件更新 {@code WHERE version = ?}，
+ * 多实例并发写冲突时以库中状态为准收敛内存并抛状态冲突，不全字段覆盖丢更新。
+ * callNext/callPatient/restoreSkipped 另经医生-日 DB 锁行（V22，
+ * {@link JointQueueLockSupport}）跨实例互斥临界区，保单 IN_PROGRESS 与
+ * 恢复 queueNo 不变量；锁表未迁移/无库时回落本地锁 + CAS 降级。
  */
 @Component
 @ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "joint")
-public class JointOutpatientAdapter implements OutpatientPort {
+public class JointOutpatientAdapter implements OutpatientPort, OutpatientSyncRetryPort {
 
     private static final Logger log = LoggerFactory.getLogger(JointOutpatientAdapter.class);
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
@@ -57,24 +66,36 @@ public class JointOutpatientAdapter implements OutpatientPort {
 
     private final RegistrationInternalFeignClient registration;
     private final JdbcTemplate jdbc;
+    private final OutpatientSyncCompensationPort compensation;
+    private final JointQueueLockSupport queueLock;
     private final Object lock = new Object();
-    private final Map<String, QueueEntry> queue = new LinkedHashMap<>();
+    private final Map<String, JointQueueEntry> queue = new LinkedHashMap<>();
+    /** V21 未迁移的旧库无 version 列时回落旧 upsert（滚动部署/旧测试表），探测一次后记住。 */
+    private volatile boolean versionColumnMissing;
 
     @Autowired
-    public JointOutpatientAdapter(RegistrationInternalFeignClient registration, JdbcTemplate jdbc) {
+    public JointOutpatientAdapter(RegistrationInternalFeignClient registration, JdbcTemplate jdbc,
+                                  OutpatientSyncCompensationPort compensation) {
         this.registration = registration;
         this.jdbc = jdbc;
+        this.compensation = compensation;
+        this.queueLock = new JointQueueLockSupport(jdbc);
+    }
+
+    /** 单测构造：无补偿入队（同步失败仅 error 日志 + 未同步标记）。 */
+    public JointOutpatientAdapter(RegistrationInternalFeignClient registration, JdbcTemplate jdbc) {
+        this(registration, jdbc, null);
     }
 
     /** 单测/无库环境：纯内存队列。 */
     public JointOutpatientAdapter(RegistrationInternalFeignClient registration) {
-        this(registration, null);
+        this(registration, null, null);
     }
 
     @Override
     public VisitValidity isVisitValid(String registrationId, String patientId, LocalDate visitDate) {
-        requireText(registrationId, "挂号单编号");
-        requireText(patientId, "患者编号");
+        JointOutpatientSupport.requireText(registrationId, "挂号单编号");
+        JointOutpatientSupport.requireText(patientId, "患者编号");
         RemoteEnvelope<VisitValidity> envelope = registration.visitValid(registrationId, patientId, visitDate);
         VisitValidity result = JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         // R026 错配只认 valid=false，不依赖 status="MISMATCH"（余组错配时 status 可为任意/空值）；
@@ -88,11 +109,23 @@ public class JointOutpatientAdapter implements OutpatientPort {
 
     @Override
     public RegistrationSummary getRegistrationSummary(String registrationId, String patientId) {
-        requireText(registrationId, "挂号单编号");
-        // R035 文档 patientId 必填，但沈组多处调用方靠 summary 反查 patientId；
-        // 适配原则：有则传并复核归属，无则省略参数请求（余组若强制必填将返回错误码，
-        // 由 JointErrorMapper 映射），不在本地 fail-fast 打断 joint 流程。
-        String pid = patientId == null || patientId.isBlank() ? null : patientId.trim();
+        // 无医生提示时以当前登录 actor 作为今日订单查询提示（actor 即接诊医生时可解死结）。
+        return getRegistrationSummary(registrationId, patientId, currentActorUserId(null));
+    }
+
+    @Override
+    public RegistrationSummary getRegistrationSummary(
+            String registrationId, String patientId, String doctorIdHint) {
+        JointOutpatientSupport.requireText(registrationId, "挂号单编号");
+        // 第二阶段清单：R035 挂号摘要 patientId 必传。调用方未带时先从本地叫号队列/
+        // 持久化条目解析，再经 R024 按医生（提示或当前 actor）今日订单解析，
+        // 仍解析不到明确报错，不再省略参数发请求。首次签到本地无记录可由此走通。
+        String pid = patientId == null || patientId.isBlank()
+                ? resolvePatientIdByDoctorOrders(registrationId, doctorIdHint) : patientId.trim();
+        if (pid == null || pid.isBlank()) {
+            throw new DomainExceptions.ValidationException(
+                    "挂号摘要查询必须提供患者编号（patientId），本地队列与医生今日订单亦无该挂号单的患者记录");
+        }
         RemoteEnvelope<RegistrationSummary> envelope = registration.summary(registrationId, pid);
         RegistrationSummary summary = JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         if (pid != null && summary.patientId() != null && !summary.patientId().equals(pid)) {
@@ -112,14 +145,22 @@ public class JointOutpatientAdapter implements OutpatientPort {
             return null;
         }
         String pid = patientId.trim();
-        LocalDate today = LocalDate.now(SHANGHAI);
-        List<RegistrationOrderView> orders;
         try {
-            orders = queryOrders(pid, null, today);
+            return seedTodayRegistration(pid);
         } catch (RuntimeException ex) {
-            log.warn("R024 按患者查今日挂号失败，降级返回 null: {}", ex.getMessage());
+            log.error("R024 按患者查今日挂号失败，降级返回 null 并落补偿重试 patientId={}: {}",
+                    pid, ex.getMessage());
+            if (compensation != null) {
+                compensation.enqueuePatientTodaySync(pid);
+            }
             return null;
         }
+    }
+
+    /** R024 按患者查今日挂号并种子本地队列；查询失败抛错（补偿重试用严格版）。 */
+    private RegistrationSummary seedTodayRegistration(String pid) {
+        LocalDate today = LocalDate.now(SHANGHAI);
+        List<RegistrationOrderView> orders = queryOrders(pid, null, today);
         RegistrationOrderView chosen = orders.stream()
                 .filter(order -> order.registrationId() != null && !order.registrationId().isBlank())
                 .filter(order -> order.visitDate() == null || today.equals(order.visitDate()))
@@ -150,12 +191,12 @@ public class JointOutpatientAdapter implements OutpatientPort {
     @Override
     public OutpatientCheckInView checkIn(String registrationId, String doctorId, String idempotencyKey) {
         IdempotencyKeys.requireValid(idempotencyKey);
-        String regId = requiredText(registrationId, "挂号单编号");
-        String docId = requiredText(doctorId, "医生编号");
-        QueueEntry entry = ensureEntry(regId, docId);
+        String regId = JointOutpatientSupport.requiredText(registrationId, "挂号单编号");
+        String docId = JointOutpatientSupport.requiredText(doctorId, "医生编号");
+        JointQueueEntry entry = ensureEntry(regId, docId);
         boolean needSync;
         synchronized (lock) {
-            requireOwnership(entry, docId);
+            JointOutpatientSupport.requireOwnership(entry, docId);
             if ("CHECKED_IN".equals(entry.status)) {
                 needSync = !entry.checkInSynced;
             } else if ("RESERVED".equals(entry.status)) {
@@ -173,14 +214,14 @@ public class JointOutpatientAdapter implements OutpatientPort {
         }
         persist(entry);
         synchronized (lock) {
-            return checkInView(entry);
+            return JointOutpatientSupport.checkInView(entry);
         }
     }
 
     /** N-02 候诊队列：先经 R024（doctorId + visitDate）种子/刷新，失败降级本地队列。 */
     @Override
     public OutpatientCallQueueView getCallQueue(String doctorId, LocalDate visitDate) {
-        String docId = requiredText(doctorId, "医生编号");
+        String docId = JointOutpatientSupport.requiredText(doctorId, "医生编号");
         if (visitDate == null) {
             throw new DomainExceptions.ValidationException("就诊日期不能为空");
         }
@@ -190,20 +231,20 @@ public class JointOutpatientAdapter implements OutpatientPort {
             OutpatientCallView current = null;
             List<OutpatientCallView> waiting = new ArrayList<>();
             List<OutpatientCallView> skipped = new ArrayList<>();
-            for (QueueEntry entry : entriesOf(docId, visitDate)) {
+            for (JointQueueEntry entry : entriesOf(docId, visitDate)) {
                 if ("IN_PROGRESS".equals(entry.status)) {
-                    OutpatientCallView view = callView(entry);
-                    if (current == null || queueNoOf(view) < queueNoOf(current)) {
+                    OutpatientCallView view = JointOutpatientSupport.callView(entry);
+                    if (current == null || JointOutpatientSupport.queueNoOf(view) < JointOutpatientSupport.queueNoOf(current)) {
                         current = view;
                     }
                 } else if ("CHECKED_IN".equals(entry.status)) {
-                    waiting.add(callView(entry));
+                    waiting.add(JointOutpatientSupport.callView(entry));
                 } else if ("SKIPPED".equals(entry.status)) {
-                    skipped.add(callView(entry));
+                    skipped.add(JointOutpatientSupport.callView(entry));
                 }
             }
             Comparator<OutpatientCallView> byQueueNo = Comparator
-                    .comparingInt(JointOutpatientAdapter::queueNoOf)
+                    .comparingInt(JointOutpatientSupport::queueNoOf)
                     .thenComparing(OutpatientCallView::registrationId);
             waiting.sort(byQueueNo);
             skipped.sort(byQueueNo);
@@ -215,81 +256,89 @@ public class JointOutpatientAdapter implements OutpatientPort {
     @Override
     public OutpatientCallView callNext(String doctorId, LocalDate visitDate, String idempotencyKey) {
         IdempotencyKeys.requireValid(idempotencyKey);
-        String docId = requiredText(doctorId, "医生编号");
+        String docId = JointOutpatientSupport.requiredText(doctorId, "医生编号");
         if (visitDate == null) {
             throw new DomainExceptions.ValidationException("就诊日期不能为空");
         }
         reloadPersisted(docId, visitDate);
         refreshQueueFromRemote(docId, visitDate);
-        synchronized (lock) {
-            List<QueueEntry> entries = entriesOf(docId, visitDate);
-            for (QueueEntry entry : entries) {
-                if ("IN_PROGRESS".equals(entry.status)) {
-                    throw new DomainExceptions.StateConflictException("当前仍有候诊呼叫未结束");
+        // 医生-日锁行临界区：锁内重载库状态再校验单 IN_PROGRESS 并落库，
+        // 跨实例同时 callNext 不同患者也只放行一个（远程刷新在锁外）。
+        return queueLock.withDoctorDayLock(docId, visitDate, () -> {
+            reloadPersisted(docId, visitDate);
+            synchronized (lock) {
+                List<JointQueueEntry> entries = entriesOf(docId, visitDate);
+                for (JointQueueEntry entry : entries) {
+                    if ("IN_PROGRESS".equals(entry.status)) {
+                        throw new DomainExceptions.StateConflictException("当前仍有候诊呼叫未结束");
+                    }
                 }
+                JointQueueEntry next = entries.stream()
+                        .filter(entry -> "CHECKED_IN".equals(entry.status))
+                        .min(Comparator.comparingInt((JointQueueEntry row) -> row.queueNo == null ? Integer.MAX_VALUE : row.queueNo)
+                                .thenComparing(entry -> entry.registrationId))
+                        .orElse(null);
+                if (next == null) {
+                    return null;
+                }
+                next.status = "IN_PROGRESS";
+                next.calledAt = OffsetDateTime.now(ZoneOffset.UTC);
+                next.calledBy = docId;
+                next.callCount = 1;
+                next.arrivedAt = null;
+                persistLocked(next);
+                return JointOutpatientSupport.callView(next);
             }
-            QueueEntry next = entries.stream()
-                    .filter(entry -> "CHECKED_IN".equals(entry.status))
-                    .min(Comparator.comparingInt((QueueEntry row) -> row.queueNo == null ? Integer.MAX_VALUE : row.queueNo)
-                            .thenComparing(entry -> entry.registrationId))
-                    .orElse(null);
-            if (next == null) {
-                return null;
-            }
-            next.status = "IN_PROGRESS";
-            next.calledAt = OffsetDateTime.now(ZoneOffset.UTC);
-            next.calledBy = docId;
-            next.callCount = 1;
-            next.arrivedAt = null;
-            persistLocked(next);
-            return callView(next);
-        }
+        });
     }
 
     /** N-04 指定叫号/重呼：本地状态机（余组无叫号接口，不同步）。 */
     @Override
     public OutpatientCallView callPatient(String registrationId, String doctorId, String idempotencyKey) {
         IdempotencyKeys.requireValid(idempotencyKey);
-        String regId = requiredText(registrationId, "挂号单编号");
-        String docId = requiredText(doctorId, "医生编号");
-        QueueEntry ensured = ensureEntry(regId, docId);
-        reloadPersisted(docId, ensured.visitDate);
-        synchronized (lock) {
-            QueueEntry entry = queue.getOrDefault(regId, ensured);
-            requireOwnership(entry, docId);
-            if ("CHECKED_IN".equals(entry.status)) {
-                boolean anotherInProgress = queue.values().stream()
-                        .anyMatch(other -> other != entry
-                                && other.doctorId.equals(docId)
-                                && other.visitDate.equals(entry.visitDate)
-                                && "IN_PROGRESS".equals(other.status));
-                if (anotherInProgress) {
-                    throw new DomainExceptions.StateConflictException("当前医生仍有未结束的候诊呼叫");
+        String regId = JointOutpatientSupport.requiredText(registrationId, "挂号单编号");
+        String docId = JointOutpatientSupport.requiredText(doctorId, "医生编号");
+        JointQueueEntry ensured = ensureEntry(regId, docId);
+        // 医生-日锁行临界区：锁内重载后校验单 IN_PROGRESS（重呼同患者亦串行，callCount 不丢）。
+        return queueLock.withDoctorDayLock(docId, ensured.visitDate, () -> {
+            reloadPersisted(docId, ensured.visitDate);
+            synchronized (lock) {
+                JointQueueEntry entry = queue.getOrDefault(regId, ensured);
+                JointOutpatientSupport.requireOwnership(entry, docId);
+                if ("CHECKED_IN".equals(entry.status)) {
+                    boolean anotherInProgress = queue.values().stream()
+                            .anyMatch(other -> other != entry
+                                    && other.doctorId.equals(docId)
+                                    && other.visitDate.equals(entry.visitDate)
+                                    && "IN_PROGRESS".equals(other.status));
+                    if (anotherInProgress) {
+                        throw new DomainExceptions.StateConflictException("当前医生仍有未结束的候诊呼叫");
+                    }
+                    entry.status = "IN_PROGRESS";
+                    entry.callCount = 1;
+                    entry.arrivedAt = null;
+                } else if ("IN_PROGRESS".equals(entry.status)) {
+                    entry.callCount = entry.callCount + 1;
+                } else {
+                    throw new DomainExceptions.StateConflictException("当前挂号状态不可叫号（过号患者请先恢复候诊）");
                 }
-                entry.status = "IN_PROGRESS";
-                entry.callCount = 1;
-                entry.arrivedAt = null;
-            } else if ("IN_PROGRESS".equals(entry.status)) {
-                entry.callCount = entry.callCount + 1;
-            } else {
-                throw new DomainExceptions.StateConflictException("当前挂号状态不可叫号（过号患者请先恢复候诊）");
+                entry.calledAt = OffsetDateTime.now(ZoneOffset.UTC);
+                entry.calledBy = docId;
+                persistLocked(entry);
+                return JointOutpatientSupport.callView(entry);
             }
-            entry.calledAt = OffsetDateTime.now(ZoneOffset.UTC);
-            entry.calledBy = docId;
-            persistLocked(entry);
-            return callView(entry);
-        }
+        });
     }
 
     /** N-05 过号跳过：本地状态机（余组无跳号接口，不同步；不调 R022 爽约，语义不同）。 */
     @Override
     public OutpatientCallView skipPatient(String registrationId, String doctorId, String reason, String idempotencyKey) {
         IdempotencyKeys.requireValid(idempotencyKey);
-        String regId = requiredText(registrationId, "挂号单编号");
-        String docId = requiredText(doctorId, "医生编号");
-        QueueEntry entry = ensureEntry(regId, docId);
+        String regId = JointOutpatientSupport.requiredText(registrationId, "挂号单编号");
+        String docId = JointOutpatientSupport.requiredText(doctorId, "医生编号");
+        JointQueueEntry entry = ensureEntry(regId, docId);
         synchronized (lock) {
-            requireOwnership(entry, docId);
+            JointOutpatientSupport.requireOwnership(entry, docId);
             if (!"CHECKED_IN".equals(entry.status) && !"IN_PROGRESS".equals(entry.status)) {
                 throw new DomainExceptions.StateConflictException("当前挂号状态不可过号");
             }
@@ -297,7 +346,7 @@ public class JointOutpatientAdapter implements OutpatientPort {
             entry.arrivedAt = null;
             entry.skipReason = reason == null || reason.isBlank() ? null : reason.trim();
             persistLocked(entry);
-            return callView(entry);
+            return JointOutpatientSupport.callView(entry);
         }
     }
 
@@ -309,33 +358,36 @@ public class JointOutpatientAdapter implements OutpatientPort {
     @Override
     public OutpatientCallView restoreSkipped(String registrationId, String doctorId, String idempotencyKey) {
         IdempotencyKeys.requireValid(idempotencyKey);
-        String regId = requiredText(registrationId, "挂号单编号");
-        String docId = requiredText(doctorId, "医生编号");
-        QueueEntry ensured = ensureEntry(regId, docId);
-        reloadPersisted(docId, ensured.visitDate);
-        synchronized (lock) {
-            QueueEntry entry = queue.getOrDefault(regId, ensured);
-            requireOwnership(entry, docId);
-            if (!"SKIPPED".equals(entry.status)) {
-                throw new DomainExceptions.StateConflictException("当前挂号不是过号状态，不能恢复候诊");
+        String regId = JointOutpatientSupport.requiredText(registrationId, "挂号单编号");
+        String docId = JointOutpatientSupport.requiredText(doctorId, "医生编号");
+        JointQueueEntry ensured = ensureEntry(regId, docId);
+        // 医生-日锁行临界区：锁内重载后取当日最大 queueNo+1，跨实例恢复不撞号。
+        return queueLock.withDoctorDayLock(docId, ensured.visitDate, () -> {
+            reloadPersisted(docId, ensured.visitDate);
+            synchronized (lock) {
+                JointQueueEntry entry = queue.getOrDefault(regId, ensured);
+                JointOutpatientSupport.requireOwnership(entry, docId);
+                if (!"SKIPPED".equals(entry.status)) {
+                    throw new DomainExceptions.StateConflictException("当前挂号不是过号状态，不能恢复候诊");
+                }
+                int maxOtherQueueNo = entriesOf(docId, entry.visitDate).stream()
+                        .filter(other -> other != entry)
+                        .map(other -> other.queueNo == null ? 0 : other.queueNo)
+                        .max(Integer::compareTo)
+                        .orElse(0);
+                if (maxOtherQueueNo > 0) {
+                    entry.queueNo = maxOtherQueueNo + 1;
+                }
+                entry.status = "CHECKED_IN";
+                entry.skipReason = null;
+                entry.arrivedAt = null;
+                entry.calledAt = null;
+                entry.calledBy = null;
+                entry.callCount = 0;
+                persistLocked(entry);
+                return JointOutpatientSupport.callView(entry);
             }
-            int maxOtherQueueNo = entriesOf(docId, entry.visitDate).stream()
-                    .filter(other -> other != entry)
-                    .map(other -> other.queueNo == null ? 0 : other.queueNo)
-                    .max(Integer::compareTo)
-                    .orElse(0);
-            if (maxOtherQueueNo > 0) {
-                entry.queueNo = maxOtherQueueNo + 1;
-            }
-            entry.status = "CHECKED_IN";
-            entry.skipReason = null;
-            entry.arrivedAt = null;
-            entry.calledAt = null;
-            entry.calledBy = null;
-            entry.callCount = 0;
-            persistLocked(entry);
-            return callView(entry);
-        }
+        });
     }
 
     /**
@@ -346,13 +398,13 @@ public class JointOutpatientAdapter implements OutpatientPort {
     @Override
     public OutpatientCallView confirmArrival(String registrationId, String doctorId, String idempotencyKey) {
         IdempotencyKeys.requireValid(idempotencyKey);
-        String regId = requiredText(registrationId, "挂号单编号");
-        String docId = requiredText(doctorId, "医生编号");
-        QueueEntry ensured = ensureEntry(regId, docId);
+        String regId = JointOutpatientSupport.requiredText(registrationId, "挂号单编号");
+        String docId = JointOutpatientSupport.requiredText(doctorId, "医生编号");
+        JointQueueEntry ensured = ensureEntry(regId, docId);
         reloadPersisted(docId, ensured.visitDate);
         synchronized (lock) {
-            QueueEntry entry = queue.getOrDefault(regId, ensured);
-            requireOwnership(entry, docId);
+            JointQueueEntry entry = queue.getOrDefault(regId, ensured);
+            JointOutpatientSupport.requireOwnership(entry, docId);
             if (!"IN_PROGRESS".equals(entry.status)) {
                 throw new DomainExceptions.StateConflictException("当前挂号不是叫号中状态，不能确认到诊");
             }
@@ -361,7 +413,7 @@ public class JointOutpatientAdapter implements OutpatientPort {
                         .truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
             }
             persistLocked(entry);
-            return callView(entry);
+            return JointOutpatientSupport.callView(entry);
         }
     }
 
@@ -378,13 +430,13 @@ public class JointOutpatientAdapter implements OutpatientPort {
     }
 
     public OutpatientCallView completeVisit(String registrationId, String doctorId) {
-        String regId = requiredText(registrationId, "挂号单编号");
+        String regId = JointOutpatientSupport.requiredText(registrationId, "挂号单编号");
         String docId = doctorId == null || doctorId.isBlank() ? null : doctorId.trim();
-        QueueEntry entry = ensureEntry(regId, docId);
+        JointQueueEntry entry = ensureEntry(regId, docId);
         boolean needSync;
         synchronized (lock) {
             if (docId != null) {
-                requireOwnership(entry, docId);
+                JointOutpatientSupport.requireOwnership(entry, docId);
             }
             if ("VISITED".equals(entry.status)) {
                 needSync = !entry.completeSynced;
@@ -400,59 +452,118 @@ public class JointOutpatientAdapter implements OutpatientPort {
         }
         persist(entry);
         synchronized (lock) {
-            return callView(entry);
+            return JointOutpatientSupport.callView(entry);
         }
     }
 
-    // ---- 余组同步（全部失败降级，不抛错） ----
+    // ---- 余组同步（失败保留本地状态 + 落补偿重试，不假绿） ----
 
-    private void syncCheckIn(QueueEntry entry, String doctorId) {
+    private void syncCheckIn(JointQueueEntry entry, String doctorId) {
+        String actorUserId = currentActorUserId(doctorId);
         try {
-            RemoteEnvelope<RegistrationOrderView> envelope = registration.checkInOrder(
-                    entry.registrationId,
-                    IdempotencyKeys.fit("shen-check-in-" + entry.registrationId),
-                    new OperatorRequest(doctorId, null));
-            RegistrationOrderView order = unwrapOrder(envelope);
-            synchronized (lock) {
-                mergeOrderMetadata(entry, order);
-                if (order.effectiveCheckedInAt() != null) {
-                    entry.checkedInAt = order.effectiveCheckedInAt();
-                }
-                entry.checkInSynced = true;
-            }
+            syncCheckInOrThrow(entry, doctorId, actorUserId);
         } catch (RuntimeException ex) {
-            log.warn("R020 签到同步失败，降级为本地 CHECKED_IN registrationId={}: {}",
+            log.error("R020 签到同步失败，本地 CHECKED_IN 未同步并落补偿重试 registrationId={}: {}",
                     entry.registrationId, ex.getMessage());
+            if (compensation != null) {
+                compensation.enqueueCheckInSync(entry.registrationId, doctorId, actorUserId);
+            }
         }
     }
 
-    private void syncVisitComplete(QueueEntry entry, String doctorId) {
-        try {
-            RemoteEnvelope<RegistrationOrderView> envelope = registration.visitCompleteOrder(
-                    entry.registrationId,
-                    IdempotencyKeys.fit("shen-visit-complete-" + entry.registrationId),
-                    new OperatorRequest(doctorId, null));
-            RegistrationOrderView order = unwrapOrder(envelope);
-            synchronized (lock) {
-                mergeOrderMetadata(entry, order);
-                entry.completeSynced = true;
-                entry.checkInSynced = true;
+    private void syncCheckInOrThrow(JointQueueEntry entry, String doctorId, String actorUserId) {
+        RemoteEnvelope<RegistrationOrderView> envelope = registration.checkInOrder(
+                entry.registrationId,
+                IdempotencyKeys.fit("shen-check-in-" + entry.registrationId),
+                actorUserId == null || actorUserId.isBlank() ? doctorId : actorUserId,
+                new OperatorRequest(doctorId, null));
+        RegistrationOrderView order = unwrapOrder(envelope);
+        synchronized (lock) {
+            JointOutpatientSupport.mergeOrderMetadata(entry, order);
+            if (order.effectiveCheckedInAt() != null) {
+                entry.checkedInAt = order.effectiveCheckedInAt();
             }
-        } catch (RuntimeException ex) {
-            log.warn("R021 完成就诊同步失败，降级为本地 VISITED registrationId={}: {}",
-                    entry.registrationId, ex.getMessage());
+            entry.checkInSynced = true;
         }
+    }
+
+    private void syncVisitComplete(JointQueueEntry entry, String doctorId) {
+        String actorUserId = currentActorUserId(doctorId);
+        try {
+            syncVisitCompleteOrThrow(entry, doctorId, actorUserId);
+        } catch (RuntimeException ex) {
+            log.error("R021 完成就诊同步失败，本地 VISITED 未同步并落补偿重试 registrationId={}: {}",
+                    entry.registrationId, ex.getMessage());
+            if (compensation != null) {
+                compensation.enqueueVisitCompleteSync(entry.registrationId, doctorId, actorUserId);
+            }
+        }
+    }
+
+    private void syncVisitCompleteOrThrow(JointQueueEntry entry, String doctorId, String actorUserId) {
+        RemoteEnvelope<RegistrationOrderView> envelope = registration.visitCompleteOrder(
+                entry.registrationId,
+                IdempotencyKeys.fit("shen-visit-complete-" + entry.registrationId),
+                actorUserId == null || actorUserId.isBlank() ? doctorId : actorUserId,
+                new OperatorRequest(doctorId, null));
+        RegistrationOrderView order = unwrapOrder(envelope);
+        synchronized (lock) {
+            JointOutpatientSupport.mergeOrderMetadata(entry, order);
+            entry.completeSynced = true;
+            entry.checkInSynced = true;
+        }
+    }
+
+    // ---- 补偿重试入口（严格版：仍失败抛错，由 outbox 退避/死信） ----
+
+    @Override
+    public void retryCheckInSync(String registrationId, String doctorId, String actorUserId) {
+        JointQueueEntry entry = ensureEntry(JointOutpatientSupport.requiredText(registrationId, "挂号单编号"), doctorId);
+        synchronized (lock) {
+            if (entry.checkInSynced) {
+                return;
+            }
+        }
+        syncCheckInOrThrow(entry, doctorId, actorUserId);
+        persist(entry);
+    }
+
+    @Override
+    public void retryVisitCompleteSync(String registrationId, String doctorId, String actorUserId) {
+        JointQueueEntry entry = ensureEntry(JointOutpatientSupport.requiredText(registrationId, "挂号单编号"), doctorId);
+        synchronized (lock) {
+            if (entry.completeSynced) {
+                return;
+            }
+        }
+        syncVisitCompleteOrThrow(entry, doctorId, actorUserId);
+        persist(entry);
+    }
+
+    @Override
+    public void retryQueueRefreshSync(String doctorId, LocalDate visitDate) {
+        refreshQueueFromRemoteOrThrow(JointOutpatientSupport.requiredText(doctorId, "医生编号"), visitDate);
+    }
+
+    @Override
+    public void retryPatientTodaySync(String patientId) {
+        seedTodayRegistration(JointOutpatientSupport.requiredText(patientId, "患者编号"));
     }
 
     private void refreshQueueFromRemote(String doctorId, LocalDate visitDate) {
-        List<RegistrationOrderView> orders;
         try {
-            orders = queryOrders(null, doctorId, visitDate);
+            refreshQueueFromRemoteOrThrow(doctorId, visitDate);
         } catch (RuntimeException ex) {
-            log.warn("R024 队列刷新失败，降级为本地队列 doctorId={} visitDate={}: {}",
+            log.error("R024 队列刷新失败，降级为本地队列并落补偿重试 doctorId={} visitDate={}: {}",
                     doctorId, visitDate, ex.getMessage());
-            return;
+            if (compensation != null) {
+                compensation.enqueueQueueRefreshSync(doctorId, visitDate);
+            }
         }
+    }
+
+    private void refreshQueueFromRemoteOrThrow(String doctorId, LocalDate visitDate) {
+        List<RegistrationOrderView> orders = queryOrders(null, doctorId, visitDate);
         synchronized (lock) {
             for (RegistrationOrderView order : orders) {
                 if (order.registrationId() == null || order.registrationId().isBlank()) {
@@ -461,10 +572,15 @@ public class JointOutpatientAdapter implements OutpatientPort {
                 if (order.visitDate() != null && !visitDate.equals(order.visitDate())) {
                     continue;
                 }
+                // GET 刷新只写变更行：合并前后快照比对，无变化且已落库则不 persist
+                // （避免每次轮询全行 version+1/updated_at 刷新，干扰 CAS 与存量扫描时效）。
+                JointQueueEntry before = queue.get(order.registrationId());
+                JointQueueEntry snapshot = before == null ? null : before.copy();
                 mergeRemoteOrder(order, visitDate);
-                QueueEntry merged = queue.get(order.registrationId());
-                if (merged != null) {
-                    persistLocked(merged);
+                JointQueueEntry merged = queue.get(order.registrationId());
+                if (merged != null && (snapshot == null || !merged.persistedKnown
+                        || !merged.samePersistedStateAs(snapshot))) {
+                    persistLocked(merged, false);
                 }
             }
         }
@@ -496,23 +612,33 @@ public class JointOutpatientAdapter implements OutpatientPort {
      * 后续 R020/R024 同步成功时会回填元数据。占位条目可能与余组真实状态不一致，
      * 属同步降级的已知代价，靠 warn 日志与幂等重试收敛。
      */
-    private QueueEntry ensureEntry(String registrationId, String doctorIdHint) {
+    private JointQueueEntry ensureEntry(String registrationId, String doctorIdHint) {
         synchronized (lock) {
-            QueueEntry existing = queue.get(registrationId);
+            JointQueueEntry existing = queue.get(registrationId);
             if (existing != null) {
+                // 其他实例已落库更新时以库为准收敛，避免拿旧状态做状态机判断再覆盖。
+                JointQueueEntry db = loadPersisted(registrationId);
+                if (db != null && db.version > existing.version) {
+                    JointOutpatientSupport.adopt(existing, db);
+                }
                 return existing;
             }
         }
-        QueueEntry persisted = loadPersisted(registrationId);
+        JointQueueEntry persisted = loadPersisted(registrationId);
         if (persisted != null) {
             synchronized (lock) {
-                QueueEntry existing = queue.putIfAbsent(persisted.registrationId, persisted);
+                JointQueueEntry existing = queue.putIfAbsent(persisted.registrationId, persisted);
                 return existing == null ? persisted : existing;
             }
         }
-        QueueEntry seeded;
+        JointQueueEntry seeded;
         try {
-            RemoteEnvelope<RegistrationSummary> envelope = registration.summary(registrationId, null);
+            // patientId 必传：先经 R024 按医生今日订单解析患者，解析不到走占位降级。
+            String knownPid = resolvePatientIdByDoctorOrders(registrationId, doctorIdHint);
+            if (knownPid == null) {
+                throw new DomainExceptions.ExternalServiceException("本地与今日订单均无该挂号单患者记录");
+            }
+            RemoteEnvelope<RegistrationSummary> envelope = registration.summary(registrationId, knownPid);
             if (envelope == null) {
                 throw new DomainExceptions.ExternalServiceException("挂号系统返回空响应");
             }
@@ -520,40 +646,40 @@ public class JointOutpatientAdapter implements OutpatientPort {
             if (summary.registrationId() == null || summary.registrationId().isBlank()) {
                 throw new DomainExceptions.ExternalServiceException("挂号系统返回空摘要");
             }
-            seeded = new QueueEntry(
+            seeded = new JointQueueEntry(
                     summary.registrationId(),
                     summary.patientId(),
                     summary.doctorId() == null ? doctorIdHint : summary.doctorId(),
                     summary.departmentId(),
                     summary.visitDate() == null ? LocalDate.now(SHANGHAI) : summary.visitDate(),
                     null,
-                    normalizeStatus(summary.status()));
+                    JointOutpatientSupport.normalizeStatus(summary.status()));
             seeded.checkInSynced = "CHECKED_IN".equals(seeded.status) || "VISITED".equals(seeded.status);
             seeded.completeSynced = "VISITED".equals(seeded.status);
         } catch (RuntimeException ex) {
             log.warn("R035 挂号摘要种子失败，降级为本地占位条目 registrationId={}: {}",
                     registrationId, ex.getMessage());
-            seeded = new QueueEntry(
+            seeded = new JointQueueEntry(
                     registrationId, null, doctorIdHint, null,
                     LocalDate.now(SHANGHAI), null, "RESERVED");
         }
         synchronized (lock) {
-            QueueEntry existing = queue.putIfAbsent(seeded.registrationId, seeded);
-            QueueEntry entry = existing == null ? seeded : existing;
+            JointQueueEntry existing = queue.putIfAbsent(seeded.registrationId, seeded);
+            JointQueueEntry entry = existing == null ? seeded : existing;
             if (entry.queueNo == null) {
                 entry.queueNo = nextQueueNo(entry.doctorId, entry.visitDate);
             }
-            persistLocked(entry);
+            persistLocked(entry, false);
             return entry;
         }
     }
 
     /** 把 R024 订单合并进本地队列：本地叫号进度（IN_PROGRESS/SKIPPED）不被余组旧状态覆盖。 */
     private void mergeRemoteOrder(RegistrationOrderView order, LocalDate fallbackDate) {
-        String remoteStatus = normalizeStatus(order.status());
-        QueueEntry entry = queue.get(order.registrationId());
+        String remoteStatus = JointOutpatientSupport.normalizeStatus(order.status());
+        JointQueueEntry entry = queue.get(order.registrationId());
         if (entry == null) {
-            entry = new QueueEntry(
+            entry = new JointQueueEntry(
                     order.registrationId(),
                     order.patientId(),
                     order.doctorId(),
@@ -570,7 +696,7 @@ public class JointOutpatientAdapter implements OutpatientPort {
             }
             return;
         }
-        mergeOrderMetadata(entry, order);
+        JointOutpatientSupport.mergeOrderMetadata(entry, order);
         if (TERMINAL_STATUSES.contains(remoteStatus)) {
             // 余组终态（已就诊/取消/爽约）覆盖本地非终态；本地已 VISITED 时同步标记收敛。
             if (!"VISITED".equals(entry.status)) {
@@ -590,24 +716,6 @@ public class JointOutpatientAdapter implements OutpatientPort {
         // 余组 RESERVED 不降级本地 CHECKED_IN/IN_PROGRESS/SKIPPED（本地进度领先或同步未达）。
     }
 
-    private static void mergeOrderMetadata(QueueEntry entry, RegistrationOrderView order) {
-        if (order.patientId() != null && !order.patientId().isBlank()) {
-            entry.patientId = order.patientId();
-        }
-        if (order.doctorId() != null && !order.doctorId().isBlank()) {
-            entry.doctorId = order.doctorId();
-        }
-        if (order.effectiveDepartmentId() != null && !order.effectiveDepartmentId().isBlank()) {
-            entry.departmentId = order.effectiveDepartmentId();
-        }
-        if (order.visitDate() != null) {
-            entry.visitDate = order.visitDate();
-        }
-        // 本地 queueNo 已定（含过号恢复排到队尾的新号）时不被余组原号覆盖
-        if (entry.queueNo == null && order.queueNo() != null) {
-            entry.queueNo = order.queueNo();
-        }
-    }
 
     private int nextQueueNo(String doctorId, LocalDate visitDate) {
         return queue.values().stream()
@@ -618,81 +726,115 @@ public class JointOutpatientAdapter implements OutpatientPort {
                 .orElse(0) + 1;
     }
 
-    private List<QueueEntry> entriesOf(String doctorId, LocalDate visitDate) {
+    private List<JointQueueEntry> entriesOf(String doctorId, LocalDate visitDate) {
         return queue.values().stream()
                 .filter(entry -> doctorId.equals(entry.doctorId) && visitDate.equals(entry.visitDate))
                 .toList();
     }
 
-    private static void requireOwnership(QueueEntry entry, String doctorId) {
-        if (entry.doctorId == null || !entry.doctorId.equals(doctorId)) {
-            throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
-        }
-    }
 
-    private static String normalizeStatus(String status) {
-        return status == null || status.isBlank() ? "RESERVED" : status.trim();
-    }
+    // ---- 队列持久化（V9 outpatient_call_queue + V21 version CAS，失败降级内存） ----
 
-    private static int queueNoOf(OutpatientCallView view) {
-        return view.queueNo() == null ? Integer.MAX_VALUE : view.queueNo();
-    }
-
-    private static OutpatientCheckInView checkInView(QueueEntry entry) {
-        return new OutpatientCheckInView(
-                entry.registrationId,
-                entry.patientId,
-                entry.doctorId,
-                entry.departmentId,
-                entry.visitDate,
-                entry.queueNo,
-                entry.status,
-                entry.checkedInAt
-        );
-    }
-
-    private static OutpatientCallView callView(QueueEntry entry) {
-        return new OutpatientCallView(
-                entry.registrationId,
-                entry.patientId,
-                entry.doctorId,
-                entry.departmentId,
-                entry.visitDate,
-                entry.queueNo,
-                entry.status,
-                entry.calledAt,
-                entry.calledBy,
-                entry.callCount,
-                entry.skipReason,
-                entry.arrivedAt
-        );
-    }
-
-    private static void requireText(String value, String label) {
-        if (value == null || value.isBlank()) {
-            throw new DomainExceptions.ValidationException(label + "不能为空");
-        }
-    }
-
-    private static String requiredText(String raw, String label) {
-        requireText(raw, label);
-        return raw.trim();
-    }
-
-
-    // ---- 队列持久化（V9 outpatient_call_queue，失败降级内存） ----
-
-    private void persist(QueueEntry entry) {
+    private void persist(JointQueueEntry entry) {
         synchronized (lock) {
             persistLocked(entry);
         }
     }
 
-    /** 调用方须持有 lock（保证落库快照与内存一致）。 */
-    private void persistLocked(QueueEntry entry) {
+    /** 调用方须持有 lock（保证落库快照与内存一致）；用户动作冲突抛状态冲突。 */
+    private void persistLocked(JointQueueEntry entry) {
+        persistLocked(entry, true);
+    }
+
+    /**
+     * CAS 落库：条件更新 WHERE registration_id = ? AND version = ?，成功 version+1；
+     * 行不存在则 INSERT version=0；版本冲突（其他实例已更新）时以库中状态收敛
+     * 内存条目，failOnConflict 时抛状态冲突让调用方刷新重试，绝不全字段覆盖。
+     * 旧库无 version 列（V21 未迁移）回落旧 upsert 并记住探测结果。
+     * 其他落库失败降级内存并 warn，不阻断门诊流程。
+     */
+    private void persistLocked(JointQueueEntry entry, boolean failOnConflict) {
         if (jdbc == null || entry.doctorId == null || entry.visitDate == null) {
             return;
         }
+        if (versionColumnMissing) {
+            legacyUpsert(entry);
+            return;
+        }
+        try {
+            int updated = jdbc.update("""
+                    UPDATE outpatient_call_queue SET
+                      patient_id = ?, doctor_id = ?, department_id = ?, visit_date = ?,
+                      queue_no = ?, status = ?, checked_in_at = ?, called_at = ?,
+                      called_by = ?, call_count = ?, skip_reason = ?,
+                      check_in_synced = ?, complete_synced = ?, arrived_at = ?,
+                      version = version + 1, updated_at = ?
+                    WHERE registration_id = ? AND version = ?
+                    """,
+                    entry.patientId, entry.doctorId, entry.departmentId,
+                    java.sql.Date.valueOf(entry.visitDate), entry.queueNo, entry.status,
+                    JointOutpatientSupport.toTimestamp(entry.checkedInAt), JointOutpatientSupport.toTimestamp(entry.calledAt), entry.calledBy,
+                    entry.callCount, entry.skipReason,
+                    entry.checkInSynced ? 1 : 0, entry.completeSynced ? 1 : 0,
+                    JointOutpatientSupport.toTimestamp(entry.arrivedAt),
+                    Timestamp.valueOf(LocalDateTime.now(ZoneOffset.UTC)),
+                    entry.registrationId, entry.version);
+            if (updated == 1) {
+                entry.version++;
+                entry.persistedKnown = true;
+                return;
+            }
+            JointQueueEntry db = loadPersisted(entry.registrationId);
+            if (db == null) {
+                try {
+                    jdbc.update("""
+                            INSERT INTO outpatient_call_queue
+                              (registration_id, patient_id, doctor_id, department_id, visit_date, queue_no,
+                               status, checked_in_at, called_at, called_by, call_count, skip_reason,
+                               check_in_synced, complete_synced, arrived_at, version, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                            """,
+                            entry.registrationId, entry.patientId, entry.doctorId, entry.departmentId,
+                            java.sql.Date.valueOf(entry.visitDate), entry.queueNo, entry.status,
+                            JointOutpatientSupport.toTimestamp(entry.checkedInAt), JointOutpatientSupport.toTimestamp(entry.calledAt), entry.calledBy,
+                            entry.callCount, entry.skipReason,
+                            entry.checkInSynced ? 1 : 0, entry.completeSynced ? 1 : 0,
+                            JointOutpatientSupport.toTimestamp(entry.arrivedAt),
+                            Timestamp.valueOf(LocalDateTime.now(ZoneOffset.UTC)));
+                    entry.version = 0;
+                    entry.persistedKnown = true;
+                    return;
+                } catch (org.springframework.dao.DuplicateKeyException race) {
+                    db = loadPersisted(entry.registrationId);
+                    if (db == null) {
+                        throw race;
+                    }
+                }
+            }
+            // 版本冲突：其他实例/终端已更新，以库中状态为准收敛，不覆盖丢更新。
+            log.warn("叫号队列并发冲突 registrationId={} localVersion={} dbVersion={} dbStatus={}",
+                    entry.registrationId, entry.version, db.version, db.status);
+            JointOutpatientSupport.adopt(entry, db);
+            if (failOnConflict) {
+                throw new DomainExceptions.StateConflictException(
+                        "叫号队列已被其他终端更新，请刷新后重试");
+            }
+        } catch (DomainExceptions.StateConflictException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            if (JointOutpatientSupport.isMissingVersionColumn(ex)) {
+                versionColumnMissing = true;
+                log.warn("叫号队列表无 version 列（V21 未迁移），回落旧 upsert 落库");
+                legacyUpsert(entry);
+                return;
+            }
+            log.warn("叫号队列落库失败，降级内存 registrationId={}: {}", entry.registrationId, ex.getMessage());
+        }
+    }
+
+
+    /** V21 前旧表落库（无 version 列）：全字段 upsert，仅作滚动部署兼容。 */
+    private void legacyUpsert(JointQueueEntry entry) {
         try {
             jdbc.update("""
                     INSERT INTO outpatient_call_queue
@@ -712,24 +854,65 @@ public class JointOutpatientAdapter implements OutpatientPort {
                     """,
                     entry.registrationId, entry.patientId, entry.doctorId, entry.departmentId,
                     java.sql.Date.valueOf(entry.visitDate), entry.queueNo, entry.status,
-                    toTimestamp(entry.checkedInAt), toTimestamp(entry.calledAt), entry.calledBy,
+                    JointOutpatientSupport.toTimestamp(entry.checkedInAt), JointOutpatientSupport.toTimestamp(entry.calledAt), entry.calledBy,
                     entry.callCount, entry.skipReason,
                     entry.checkInSynced ? 1 : 0, entry.completeSynced ? 1 : 0,
-                    toTimestamp(entry.arrivedAt),
+                    JointOutpatientSupport.toTimestamp(entry.arrivedAt),
                     Timestamp.valueOf(LocalDateTime.now(ZoneOffset.UTC)));
+            entry.persistedKnown = true;
         } catch (RuntimeException ex) {
             log.warn("叫号队列落库失败，降级内存 registrationId={}: {}", entry.registrationId, ex.getMessage());
         }
     }
 
-    private QueueEntry loadPersisted(String registrationId) {
+    /** 当前登录操作人 userId；无登录上下文（补偿/同步线程）时回落操作医生编号。 */
+    private static String currentActorUserId(String fallbackDoctorId) {
+        return com.carelink.inpatient.infrastructure.security.ActorContext.currentActor()
+                .map(actor -> actor.userId())
+                .filter(id -> id != null && !id.isBlank())
+                .orElse(fallbackDoctorId);
+    }
+
+    /** 从本地队列内存/持久化条目解析挂号单患者编号，找不到返回 null。 */
+    private String resolveKnownPatientId(String registrationId) {
+        synchronized (lock) {
+            JointQueueEntry entry = queue.get(registrationId);
+            if (entry != null && entry.patientId != null && !entry.patientId.isBlank()) {
+                return entry.patientId;
+            }
+        }
+        JointQueueEntry persisted = loadPersisted(registrationId);
+        return persisted == null || persisted.patientId == null || persisted.patientId.isBlank()
+                ? null : persisted.patientId;
+    }
+
+    /** 经 R024 按医生今日订单解析挂号单患者编号，失败返回 null（占位降级）。 */
+    private String resolvePatientIdByDoctorOrders(String registrationId, String doctorIdHint) {
+        String known = resolveKnownPatientId(registrationId);
+        if (known != null || doctorIdHint == null || doctorIdHint.isBlank()) {
+            return known;
+        }
+        try {
+            for (RegistrationOrderView order : queryOrders(null, doctorIdHint, LocalDate.now(SHANGHAI))) {
+                if (registrationId.equals(order.registrationId())
+                        && order.patientId() != null && !order.patientId().isBlank()) {
+                    return order.patientId();
+                }
+            }
+        } catch (RuntimeException ex) {
+            log.warn("R024 解析挂号患者失败 registrationId={}: {}", registrationId, ex.getMessage());
+        }
+        return null;
+    }
+
+    private JointQueueEntry loadPersisted(String registrationId) {
         if (jdbc == null) {
             return null;
         }
         try {
             return jdbc.query(
                     "SELECT * FROM outpatient_call_queue WHERE registration_id = ?",
-                    (rs, rowNum) -> fromRow(rs), registrationId).stream().findFirst().orElse(null);
+                    (rs, rowNum) -> JointOutpatientSupport.fromRow(rs), registrationId).stream().findFirst().orElse(null);
         } catch (RuntimeException ex) {
             log.warn("叫号队列重载失败，降级内存 registrationId={}: {}", registrationId, ex.getMessage());
             return null;
@@ -744,9 +927,9 @@ public class JointOutpatientAdapter implements OutpatientPort {
         try {
             var rows = jdbc.query(
                     "SELECT * FROM outpatient_call_queue WHERE doctor_id = ? AND visit_date = ?",
-                    (rs, rowNum) -> fromRow(rs), doctorId, java.sql.Date.valueOf(visitDate));
+                    (rs, rowNum) -> JointOutpatientSupport.fromRow(rs), doctorId, java.sql.Date.valueOf(visitDate));
             synchronized (lock) {
-                for (QueueEntry row : rows) {
+                for (JointQueueEntry row : rows) {
                     queue.put(row.registrationId, row);
                 }
             }
@@ -756,71 +939,5 @@ public class JointOutpatientAdapter implements OutpatientPort {
         }
     }
 
-    private static QueueEntry fromRow(java.sql.ResultSet rs) throws java.sql.SQLException {
-        QueueEntry entry = new QueueEntry(
-                rs.getString("registration_id"),
-                rs.getString("patient_id"),
-                rs.getString("doctor_id"),
-                rs.getString("department_id"),
-                rs.getDate("visit_date") == null ? null : rs.getDate("visit_date").toLocalDate(),
-                (Integer) rs.getObject("queue_no"),
-                rs.getString("status"));
-        entry.checkedInAt = toOffset(rs.getTimestamp("checked_in_at"));
-        entry.calledAt = toOffset(rs.getTimestamp("called_at"));
-        entry.calledBy = rs.getString("called_by");
-        entry.callCount = rs.getInt("call_count");
-        entry.skipReason = rs.getString("skip_reason");
-        try {
-            entry.arrivedAt = toOffset(rs.getTimestamp("arrived_at"));
-        } catch (java.sql.SQLException ex) {
-            entry.arrivedAt = null; // V12 前旧表无 arrived_at 列时降级
-        }
-        entry.checkInSynced = rs.getInt("check_in_synced") != 0;
-        entry.completeSynced = rs.getInt("complete_synced") != 0;
-        return entry;
-    }
 
-    private static Timestamp toTimestamp(OffsetDateTime value) {
-        return value == null ? null : Timestamp.valueOf(value.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime());
-    }
-
-    private static OffsetDateTime toOffset(Timestamp value) {
-        return value == null ? null : value.toLocalDateTime().atOffset(ZoneOffset.UTC);
-    }
-
-    private static final class QueueEntry {
-        private final String registrationId;
-        private String patientId;
-        private String doctorId;
-        private String departmentId;
-        private LocalDate visitDate;
-        private Integer queueNo;
-        private String status;
-        private OffsetDateTime checkedInAt;
-        private OffsetDateTime calledAt;
-        private String calledBy;
-        private int callCount;
-        private String skipReason;
-        private OffsetDateTime arrivedAt;
-        private boolean checkInSynced;
-        private boolean completeSynced;
-
-        private QueueEntry(
-                String registrationId,
-                String patientId,
-                String doctorId,
-                String departmentId,
-                LocalDate visitDate,
-                Integer queueNo,
-                String status
-        ) {
-            this.registrationId = registrationId;
-            this.patientId = patientId;
-            this.doctorId = doctorId;
-            this.departmentId = departmentId;
-            this.visitDate = visitDate;
-            this.queueNo = queueNo;
-            this.status = status;
-        }
-    }
 }

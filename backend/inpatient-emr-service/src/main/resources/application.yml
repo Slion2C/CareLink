@@ -157,6 +157,8 @@ carelink:
     # \ntimestamp\nserviceId\nsha256Hex(body)，共享密钥即内部服务密钥）。
     # 沈组出站 Feign 只要配了密钥就始终附带签名头，对方开启验签无需沈组改代码。
     # 开启时内部服务密钥必填（启动护栏），时间窗默认 300 秒防重放。
+    # HMAC 与服务令牌合成身份互斥（共享密钥签名无法按调用方令牌区分身份），
+    # 不得与 CARELINK_INTERNAL_SERVICE_TOKEN_ACTOR_ENABLED 同时开启（启动护栏）。
     internal-hmac-enabled: ${CARELINK_INTERNAL_HMAC_ENABLED:false}
     internal-hmac-window-seconds: ${CARELINK_INTERNAL_HMAC_WINDOW_SECONDS:300}
     feign:
@@ -179,6 +181,32 @@ carelink:
       response-timeout-ms: ${CARELINK_AI_RESPONSE_TIMEOUT_MS:60000}
     internal-service-id: ${CARELINK_INTERNAL_SERVICE_ID:}
     internal-service-secret: ${CARELINK_INTERNAL_SERVICE_SECRET:}
+    # 第二阶段联调服务令牌（X-Service-Token 原值，不加 Bearer）：余组分配给沈组的凭据
+    # 只发往余组客户端（common/registration/pay/ai），绝不转发李组；李组凭据只发李组。
+    # joint 模式余组令牌必填（启动护栏），李组令牌未发时出站仅内部密钥头兼容。
+    yu-service-token: ${CARELINK_YU_SERVICE_TOKEN:}
+    li-service-token: ${CARELINK_LI_SERVICE_TOKEN:}
+    # 入站 /internal/** 同时接受 X-Service-Token 与既有 X-Internal-Service-Secret；
+    # 可关回仅密钥头（配置了余/李独立入站令牌时不得关闭，启动护栏）。
+    accept-service-token: ${CARELINK_INTERNAL_ACCEPT_SERVICE_TOKEN:true}
+    # 按调用方拆分的入站凭据（沈组分配给对方，X-Service-Token 原值，各值不得相同）：
+    # 余组令牌合成 actor 仅病历/过敏读 + 开放只读 scope；李组令牌仅检查/处方
+    # 回调读写 scope。身份只由命中的凭据决定，不信自报 X-Internal-Service-Id。
+    yu-inbound-token: ${CARELINK_YU_INBOUND_TOKEN:}
+    li-inbound-token: ${CARELINK_LI_INBOUND_TOKEN:}
+    # 旧共用入站令牌保留兼容，但合成 actor scope 收窄为只读（无检查/处方写）；
+    # 共享内部密钥头同理。写回调须改用李组独立令牌。
+    inbound-service-token: ${CARELINK_INBOUND_SERVICE_TOKEN:}
+    # 服务令牌合成身份（默认关）：开启后只带 X-Service-Token（或内部密钥头）、
+    # 无用户 JWT 的跨组调用在 /internal/** 按调用方合成最小权限服务 actor
+    # （EXAM_DOCTOR + 调用方 scope，非 ADMIN）；/open 只读 GET 仅开放 scope
+    # 调用方可达，/api 仅白名单只读端点（health、bed-availability）可达，
+    # 配置类等 staff 端点拒绝合成 actor；关闭时只带令牌下游 401。
+    # joint 联调必须开启本开关，或显式声明不用（下一项），否则拒绝启动。
+    service-token-actor-enabled: ${CARELINK_INTERNAL_SERVICE_TOKEN_ACTOR_ENABLED:false}
+    # joint 显式声明不用服务令牌合成身份（对方调用沈组内部接口另带用户 JWT）；
+    # 仅 joint 护栏使用，与上一项二者皆关时 joint 拒绝启动。
+    service-token-actor-not-required: ${CARELINK_INTERNAL_SERVICE_TOKEN_ACTOR_NOT_REQUIRED:false}
   security:
     jwt-secret: ${CARELINK_JWT_SECRET:}
     trust-gateway-headers: ${CARELINK_TRUST_GATEWAY_HEADERS:false}

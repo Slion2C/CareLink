@@ -84,7 +84,14 @@ class BatchCInterfaceDeployTest {
 
         MockEnvironment jointOk = new MockEnvironment()
                 .withProperty("carelink.integration.mode", "joint")
-                .withProperty("carelink.integration.internal-service-secret", "real-random-secret-value-0123456789");
+                .withProperty("carelink.integration.internal-service-secret", "real-random-secret-value-0123456789")
+                .withProperty("carelink.integration.yu-service-token", "yu-token-value")
+                .withProperty("carelink.common-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.registration-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.pay-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.ai-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.li-base-url", "http://100.64.0.3:8083")
+                .withProperty("carelink.integration.service-token-actor-enabled", "true");
         new StartupSecretValidator(jointOk).afterPropertiesSet();
     }
 

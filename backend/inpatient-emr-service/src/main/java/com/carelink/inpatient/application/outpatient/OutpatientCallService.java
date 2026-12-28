@@ -290,8 +290,10 @@ public class OutpatientCallService {
     }
 
     private void requireRegistrationEligibility(String registrationId, String doctorId) {
+        // 首次签到本地无问诊/检查/处方记录时 patientId 未知：带当前医生提示，
+        // joint 经 R024 今日订单解析患者，避免 R035 patientId 必传死结。
         OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(
-                registrationId, knownPatientId(registrationId));
+                registrationId, knownPatientId(registrationId), doctorId);
         if (summary == null || summary.registrationId() == null || summary.registrationId().isBlank()) {
             throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
         }

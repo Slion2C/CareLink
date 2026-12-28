@@ -47,11 +47,10 @@ public final class AssistantEmrDraftSupport {
         // 临床安全：病历草稿只能写进会话已选患者。无已选患者时即使模型/原话提到了
         // 某位患者也不自动解析落笔，必须先由医生在顶部明确选择患者。
         if (targetEncounter.isBlank()) {
-            return new AssistantChatService.ToolResult(
+            return AssistantChatService.ToolResult.clarification(
                     "请先在 AI 助手顶部选择患者后再整理病历草稿"
                             + (patientLabel.isBlank() ? "。" : "（你提到的是「" + patientLabel
-                                    + "」，请先选中该患者再重试）。"),
-                    null, null);
+                                    + "」，请先选中该患者再重试）。"));
         }
         List<com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox> boxes = accessiblePatients(emrQueries);
         var patientBox = boxes.stream()
@@ -64,24 +63,22 @@ public final class AssistantEmrDraftSupport {
         // 模型传参的患者姓名/编号/住院号必须与已选患者一致；不一致绝不把草稿
         // 写进已选患者的病历，拒绝并要求重新选患者。
         if (!patientLabel.isBlank() && !matchesPatient(patientBox, patientLabel)) {
-            return new AssistantChatService.ToolResult(
+            return AssistantChatService.ToolResult.clarification(
                     "草稿目标患者与已选患者不一致：已选患者为「" + displayName(patientBox)
                             + "」（住院号 " + displayInpatientNo(patientBox) + "），你指定的是「"
-                            + patientLabel + "」。未生成草稿，请在 AI 助手顶部重新选择患者后再重试。",
-                    null, null);
+                            + patientLabel + "」。未生成草稿，请在 AI 助手顶部重新选择患者后再重试。");
         }
         // 医生原话中出现其他患者的姓名/编号/住院号同样视为目标不一致（防串患者），
         // 即使模型没有把患者填进参数也不能落笔到已选患者。
         var mentionedOther = mentionedOtherPatient(boxes, patientBox,
                 safeMessage + "\n" + (rawContent == null ? "" : rawContent));
         if (mentionedOther != null) {
-            return new AssistantChatService.ToolResult(
+            return AssistantChatService.ToolResult.clarification(
                     "草稿目标患者与已选患者不一致：已选患者为「" + displayName(patientBox)
                             + "」（住院号 " + displayInpatientNo(patientBox) + "），原话提到的是「"
                             + displayName(mentionedOther) + "」（住院号 "
                             + displayInpatientNo(mentionedOther)
-                            + "）。未生成草稿，请在 AI 助手顶部重新选择患者后再重试。",
-                    null, null);
+                            + "）。未生成草稿，请在 AI 助手顶部重新选择患者后再重试。");
         }
         patientLabel = displayName(patientBox);
         String recordType = resolveRecordType(requestedRecordType, safeMessage);
@@ -199,23 +196,26 @@ public final class AssistantEmrDraftSupport {
         }
     }
 
-    /** 指定标识是否指向该患者：姓名/患者编号/住院号精确相等，或姓名的非空子串（如只写了名字）。 */
+    /**
+     * 指定标识是否指向该患者：姓名/患者编号/住院号必须精确相等。
+     * 子串不算（如已选张三丰、指定「张三」是另一位患者），防草稿串写到同前缀患者病历。
+     */
     private static boolean matchesPatient(
             com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox box, String label) {
         if (label == null || label.isBlank()) {
             return false;
         }
         String target = label.trim();
-        if (target.equals(box.patientName()) || target.equals(box.patientId())
-                || target.equals(box.inpatientNo())) {
-            return true;
-        }
-        return box.patientName() != null && target.length() >= 2 && box.patientName().contains(target);
+        return target.equals(box.patientName()) || target.equals(box.patientId())
+                || target.equals(box.inpatientNo());
     }
 
     /**
-     * 原话中是否提到了已选患者之外的另一位可访问患者（姓名/编号/住院号命中）。
-     * 命中已选患者本身不算；同时提到两人也按不一致处理，防串患者落笔。
+     * 原话中是否提到了已选患者之外的另一位可访问患者（姓名/编号/住院号精确标识命中）。
+     * 他人标识被已选患者更长标识完整覆盖时只是子串（如已选张三丰、原话「张三丰」
+     * 中的「张三」），不算提到他人；未被覆盖的他人精确标识一律视为不一致——
+     * 已选张三、原话「张三丰」，同名同时命中已选与他人，或同时提到两人，都拦截，
+     * 防草稿串写到同前缀/同名患者病历。返回命中的他人（无则 null，取标识最长者展示）。
      */
     private static com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox mentionedOtherPatient(
             List<com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox> boxes,
@@ -224,26 +224,39 @@ public final class AssistantEmrDraftSupport {
         if (message == null || message.isBlank()) {
             return null;
         }
-        com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox best = null;
+        List<int[]> selectedSpans = new java.util.ArrayList<>();
+        for (String token : new String[]{selected.patientName(), selected.patientId(),
+                selected.inpatientNo()}) {
+            if (token == null || token.length() < 2) continue;
+            for (int from = message.indexOf(token); from >= 0; from = message.indexOf(token, from + 1)) {
+                selectedSpans.add(new int[]{from, from + token.length()});
+            }
+        }
+        com.carelink.inpatient.application.emr.EmrModels.EmrPatientBox other = null;
         int bestLength = 0;
         for (var box : boxes) {
-            if (box.encounterId() != null && box.encounterId().equals(selected.encounterId())) {
+            if (box.encounterId() == null || box.encounterId().equals(selected.encounterId())) {
                 continue;
             }
             for (String token : new String[]{box.patientName(), box.patientId(), box.inpatientNo()}) {
-                if (token != null && token.length() >= 2 && message.contains(token)
-                        && token.length() > bestLength) {
-                    // 已选患者姓名包含该 token 时（如同名子串）不误判为他人
-                    if (selected.patientName() != null && selected.patientName().contains(token)
-                            && token.equals(box.patientName())) {
-                        continue;
+                if (token == null || token.length() < 2 || token.length() <= bestLength) {
+                    continue;
+                }
+                for (int from = message.indexOf(token); from >= 0; from = message.indexOf(token, from + 1)) {
+                    final int start = from;
+                    int to = from + token.length();
+                    boolean coveredBySelected = selectedSpans.stream()
+                            .anyMatch(span -> span[0] <= start && to <= span[1]
+                                    && span[1] - span[0] > token.length());
+                    if (!coveredBySelected) {
+                        other = box;
+                        bestLength = token.length();
+                        break;
                     }
-                    best = box;
-                    bestLength = token.length();
                 }
             }
         }
-        return best;
+        return other;
     }
 
     private static String displayName(

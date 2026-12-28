@@ -20,9 +20,11 @@ public class JointFeignConfig {
     @Bean
     public RequestInterceptor jointRequestInterceptor(
             @Value("${carelink.integration.internal-service-id:}") String serviceId,
-            @Value("${carelink.integration.internal-service-secret:}") String serviceSecret
+            @Value("${carelink.integration.internal-service-secret:}") String serviceSecret,
+            @Value("${carelink.integration.yu-service-token:}") String yuServiceToken
     ) {
-        return new JointRequestInterceptor(serviceId, serviceSecret);
+        // 本配置仅供余组客户端（common/registration/pay）：只发余组凭据。
+        return new JointRequestInterceptor(serviceId, serviceSecret, yuServiceToken);
     }
 
     @Bean

@@ -187,14 +187,16 @@ class YuSideAdaptationTest {
         // status 为空也不依赖 MISMATCH，valid=false 即错配
         assertThat(adapter.isVisitValid("60001", "10002", LocalDate.of(2026, 12, 24)).valid()).isFalse();
 
-        // R035 patientId 缺失不本地 fail-fast：省略参数请求，靠 summary 反查
-        when(registration.summary(anyString(), isNull())).thenReturn(new RemoteEnvelope<>(
+        // 第二阶段清单：R035 patientId 必传，缺失且本地队列无记录时明确报错不发请求
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> adapter.getRegistrationSummary("60001", null))
+                .hasMessageContaining("patientId");
+        when(registration.summary(anyString(), anyString())).thenReturn(new RemoteEnvelope<>(
                 200, "ok",
                 new OutpatientPort.RegistrationSummary("60001", "10001", "3001", "10",
                         LocalDate.of(2026, 12, 24), null, null, "CHECKED_IN"),
                 "t", "2026-12-24T00:00:00Z"));
-        assertThat(adapter.getRegistrationSummary("60001", null).patientId()).isEqualTo("10001");
-        assertThat(adapter.getRegistrationSummary("60001", " ").patientId()).isEqualTo("10001");
+        assertThat(adapter.getRegistrationSummary("60001", "10001").patientId()).isEqualTo("10001");
     }
 
     @Test

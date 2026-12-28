@@ -83,6 +83,13 @@ class SecurityGuardrailTest {
         new StartupSecretValidator(new MockEnvironment()
                 .withProperty("carelink.integration.mode", "joint")
                 .withProperty("carelink.integration.internal-service-secret", "real-secret-value-0123456789")
+                .withProperty("carelink.integration.yu-service-token", "yu-token-value")
+                .withProperty("carelink.common-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.registration-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.pay-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.ai-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.li-base-url", "http://100.64.0.3:8083")
+                .withProperty("carelink.integration.service-token-actor-enabled", "true")
                 .withProperty("carelink.security.demo-auth-enabled", "false")).afterPropertiesSet();
     }
 
@@ -125,6 +132,13 @@ class SecurityGuardrailTest {
             MockEnvironment off = new MockEnvironment()
                     .withProperty("carelink.integration.mode", "joint")
                     .withProperty("carelink.integration.internal-service-secret", "real-secret-value-0123456789")
+                    .withProperty("carelink.integration.yu-service-token", "yu-token-value")
+                    .withProperty("carelink.common-base-url", "http://100.64.0.2:8081")
+                    .withProperty("carelink.registration-base-url", "http://100.64.0.2:8081")
+                    .withProperty("carelink.pay-base-url", "http://100.64.0.2:8081")
+                    .withProperty("carelink.ai-base-url", "http://100.64.0.2:8081")
+                    .withProperty("carelink.li-base-url", "http://100.64.0.3:8083")
+                    .withProperty("carelink.integration.service-token-actor-enabled", "true")
                     .withProperty(property, "false");
             off.setActiveProfiles("prod");
             new StartupSecretValidator(off).afterPropertiesSet();
@@ -147,12 +161,21 @@ class SecurityGuardrailTest {
                 .withProperty("carelink.integration.internal-hmac-window-seconds", "99999")).afterPropertiesSet())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("时间窗");
-        // 开启 + 密钥 + 合法时间窗：可用
+        // 开启 + 密钥 + 合法时间窗：可用（HMAC 与合成 actor 互斥，
+        // joint 下须显式声明不用合成身份）
         new StartupSecretValidator(new MockEnvironment()
                 .withProperty("carelink.integration.mode", "joint")
                 .withProperty("carelink.integration.internal-service-secret", "real-secret-value-0123456789")
                 .withProperty("carelink.integration.internal-hmac-enabled", "true")
-                .withProperty("carelink.integration.internal-hmac-window-seconds", "300")).afterPropertiesSet();
+                .withProperty("carelink.integration.internal-hmac-window-seconds", "300")
+                .withProperty("carelink.integration.yu-service-token", "yu-token-value")
+                .withProperty("carelink.common-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.registration-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.pay-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.ai-base-url", "http://100.64.0.2:8081")
+                .withProperty("carelink.li-base-url", "http://100.64.0.3:8083")
+                .withProperty("carelink.integration.service-token-actor-not-required", "true")
+                ).afterPropertiesSet();
     }
 
     @Test

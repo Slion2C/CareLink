@@ -146,10 +146,17 @@ public class SecurityConfig {
             @Value("${carelink.integration.internal-service-secret:}") String serviceSecret,
             @Value("${carelink.integration.ai-tool-enabled:false}") boolean aiToolEnabled,
             @Value("${carelink.integration.internal-hmac-enabled:false}") boolean hmacEnabled,
-            @Value("${carelink.integration.internal-hmac-window-seconds:300}") long hmacWindowSeconds
+            @Value("${carelink.integration.internal-hmac-window-seconds:300}") long hmacWindowSeconds,
+            @Value("${carelink.integration.accept-service-token:true}") boolean acceptServiceToken,
+            @Value("${carelink.integration.inbound-service-token:}") String inboundServiceToken,
+            @Value("${carelink.integration.yu-inbound-token:}") String yuInboundToken,
+            @Value("${carelink.integration.li-inbound-token:}") String liInboundToken,
+            @Value("${carelink.integration.service-token-actor-enabled:false}") boolean serviceTokenActorEnabled
     ) {
         return new InternalServiceGuardFilter(
                 serviceSecret, aiToolEnabled, allowInternalWithoutSecret(environment),
+                acceptServiceToken, inboundServiceToken, yuInboundToken, liInboundToken,
+                serviceTokenActorEnabled,
                 hmacEnabled, hmacWindowSeconds, java.time.Clock.systemUTC(), objectMapper);
     }
 

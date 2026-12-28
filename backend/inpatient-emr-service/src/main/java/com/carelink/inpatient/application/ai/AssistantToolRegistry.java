@@ -250,7 +250,19 @@ class AssistantToolRegistry {
                 List.of("办出院", "出院结算"),
                 patientSchema(),
                 (actor, message, request, args) -> {
-            String encounter = patientTools.resolveEncounterByName(argText(args, "patientName"));
+            String dischargePatientName = argText(args, "patientName");
+            AssistantPatientReadTools.EncounterResolution dischargeResolution =
+                    patientTools.resolveEncounter(dischargePatientName);
+            if (dischargePatientName != null && !dischargeResolution.resolved()) {
+                // 同名多命中/近名：列候选请确认，不预填任一患者办理出院
+                return AssistantChatService.ToolResult.clarification(dischargeResolution.clarificationReply());
+            }
+            if (dischargePatientName == null) {
+                AssistantChatService.ToolResult mismatch =
+                        patientTools.mentionedPatientMismatch(message, request);
+                if (mismatch != null) return mismatch;
+            }
+            String encounter = dischargeResolution.encounterId();
             if (encounter == null) encounter = selectedEncounterId(request);
             return new AssistantChatService.ToolResult(
                     encounter == null
@@ -271,7 +283,18 @@ class AssistantToolRegistry {
             String confirmToken = null;
             String confirmSummary = null;
             String targetRecordId = "";
-            String encounterId = patientTools.resolveEncounterByName(patientName);
+            AssistantPatientReadTools.EncounterResolution qcResolution =
+                    patientTools.resolveEncounter(patientName);
+            if (patientName != null && !qcResolution.resolved()) {
+                // 同名多命中/近名：列候选请确认，不对任一患者病历发退回确认令牌
+                return AssistantChatService.ToolResult.clarification(qcResolution.clarificationReply());
+            }
+            if (patientName == null) {
+                AssistantChatService.ToolResult mismatch =
+                        patientTools.mentionedPatientMismatch(message, request);
+                if (mismatch != null) return mismatch;
+            }
+            String encounterId = qcResolution.encounterId();
             if (encounterId != null) {
                 try {
                     var records = emrQueries.listInpatient(encounterId, null, null, null, null, 1, 20).items();
@@ -317,7 +340,7 @@ class AssistantToolRegistry {
                 patientSchema("aspect|用户问的方面，未明确或问概览则省略|location,allergy,vitals,diagnosis,staff,medications,diagnostics,critical,progress,care_level"),
                 (actor, message, request, args) -> {
             AssistantPatientReadTools.PatientTarget target = patientTools.resolvePatientTarget(request, args);
-            if (target.errorReply() != null) return new AssistantChatService.ToolResult(target.errorReply(), null, null);
+            if (target.errorReply() != null) return AssistantChatService.ToolResult.clarification(target.errorReply());
             return patientTools.patientInfo(actor, message, target.request(), args);
         }));
         register(new ToolDef("patient_emr",
@@ -327,7 +350,7 @@ class AssistantToolRegistry {
                 patientSchema(),
                 (actor, message, request, args) -> {
             AssistantPatientReadTools.PatientTarget target = patientTools.resolvePatientTarget(request, args);
-            if (target.errorReply() != null) return new AssistantChatService.ToolResult(target.errorReply(), null, null);
+            if (target.errorReply() != null) return AssistantChatService.ToolResult.clarification(target.errorReply());
             return patientTools.patientEmrSummary(actor, message, target.request());
         }));
         register(new ToolDef("patient_orders",
@@ -337,7 +360,7 @@ class AssistantToolRegistry {
                 patientSchema(),
                 (actor, message, request, args) -> {
             AssistantPatientReadTools.PatientTarget target = patientTools.resolvePatientTarget(request, args);
-            if (target.errorReply() != null) return new AssistantChatService.ToolResult(target.errorReply(), null, null);
+            if (target.errorReply() != null) return AssistantChatService.ToolResult.clarification(target.errorReply());
             return patientTools.patientActiveOrders(actor, message, target.request());
         }));
         register(new ToolDef("patient_diagnostics",
@@ -347,7 +370,7 @@ class AssistantToolRegistry {
                 patientSchema(),
                 (actor, message, request, args) -> {
             AssistantPatientReadTools.PatientTarget target = patientTools.resolvePatientTarget(request, args);
-            if (target.errorReply() != null) return new AssistantChatService.ToolResult(target.errorReply(), null, null);
+            if (target.errorReply() != null) return AssistantChatService.ToolResult.clarification(target.errorReply());
             return patientTools.patientDiagnostics(actor, message, target.request());
         }));
         register(new ToolDef("patient_charges",
@@ -357,7 +380,7 @@ class AssistantToolRegistry {
                 patientSchema("aspect|用户问的方面，未明确或问概览则省略|total,self_pay,reimbursable,pending,categories"),
                 (actor, message, request, args) -> {
             AssistantPatientReadTools.PatientTarget target = patientTools.resolvePatientTarget(request, args);
-            if (target.errorReply() != null) return new AssistantChatService.ToolResult(target.errorReply(), null, null);
+            if (target.errorReply() != null) return AssistantChatService.ToolResult.clarification(target.errorReply());
             return patientTools.patientCharges(message, target.request(), args);
         }));
         register(new ToolDef("list_my_patients",

@@ -80,8 +80,8 @@ public class CompensationRecoveryScanner {
                 () -> aiGeneration.recoverStaleGenerations(aiQueuedTimeout, aiRunningTimeout, 50));
         runQuietly("结算 SETTLING 恢复",
                 () -> settlementSubmit.recoverStaleSettling(settlingStaleAfter, 50));
-        // 归档/退款存量卡死行补落单后统一走 outbox 指数退避重试。
-        runQuietly("归档/退款存量恢复落单",
+        // 归档/退款/叫号队列未同步存量卡死行补落单后统一走 outbox 指数退避重试。
+        runQuietly("归档/退款/叫号同步存量恢复落单",
                 () -> compensationTasks.enqueueStaleRecoveries(settlingStaleAfter, 50));
         runQuietly("通用补偿重试（归档/退款/通知）",
                 () -> compensationTasks.retryPending(100));
@@ -93,7 +93,8 @@ public class CompensationRecoveryScanner {
         try {
             long dead = compensationTasks.deadLetterCount();
             if (dead > 0) {
-                log.error("补偿死信告警：{} 条补偿任务已超重试上限待人工核查（compensation_task status=FAILED）", dead);
+                log.error("补偿死信告警：{} 条补偿任务已超重试上限待人工核查"
+                        + "（compensation_task status=FAILED，管理员经死信复活入口处理）", dead);
             }
         } catch (RuntimeException ex) {
             log.warn("补偿死信计数失败: {}", ex.getMessage());
