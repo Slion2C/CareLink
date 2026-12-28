@@ -25,7 +25,9 @@ public final class PrescriptionModels {
             @Size(max = 1000, message = "诊断不能超过1000字") String diagnosis,
             String examOrderId,
             String previousPrescriptionNo,
-            @Valid @Size(max = 100, message = "处方明细不能超过100条") List<CreatePrescriptionItem> items
+            @Valid @Size(max = 100, message = "处方明细不能超过100条") List<CreatePrescriptionItem> items,
+            // 可选患者提示：本地无记录/明日单时用于查余组摘要，须与摘要患者一致且挂号属本人
+            String patientId
     ) {
     }
 

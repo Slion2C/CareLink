@@ -134,10 +134,16 @@ public class PrescriptionService {
         return idempotencyGuard.execute(actor.userId(), "SH-RX-01:" + registrationId, idempotencyKey, body, () -> {
             long regId = ClinicalIds.parsePositiveId(registrationId, "挂号单编号");
             ValidatedCreate valid = validateCreate(command);
-            OutpatientPort.RegistrationSummary summary =
-                    outpatientPort.getRegistrationSummary(Long.toString(regId), support.knownPatientId(regId));
+            String patientHint = command.patientId() == null || command.patientId().isBlank()
+                    ? null : command.patientId().trim();
+            OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(
+                    Long.toString(regId), patientHint == null ? support.knownPatientId(regId) : patientHint);
             if (summary == null) {
                 throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
+            }
+            if (patientHint != null
+                    && (summary.patientId() == null || !summary.patientId().trim().equals(patientHint))) {
+                throw new DomainExceptions.AccessDeniedForResourceException("挂号单患者与提示不一致，不能开立处方");
             }
             if (summary.status() == null || !PrescriptionDomainSupport.VALID_REGISTRATION_STATUSES.contains(summary.status())) {
                 throw new DomainExceptions.StateConflictException("当前挂号状态不可开立处方");

@@ -34,13 +34,14 @@ class PatientSelfCheckInTest {
 
     private OutpatientPort outpatient;
     private PatientPort patients;
+    private StaffPort staff;
     private OutpatientCallService service;
 
     @BeforeEach
     void setUp() {
         outpatient = mock(OutpatientPort.class);
         patients = mock(PatientPort.class);
-        StaffPort staff = mock(StaffPort.class);
+        staff = mock(StaffPort.class);
         IdempotencyGuard guard = mock(IdempotencyGuard.class);
         when(guard.execute(anyString(), anyString(), anyString(), anyString(), any()))
                 .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(4)).get());
@@ -105,5 +106,50 @@ class PatientSelfCheckInTest {
 
         assertThatThrownBy(() -> service.checkIn("9001", null, "key-4"))
                 .isInstanceOf(DomainExceptions.ValidationException.class);
+    }
+
+    private void loginAsDoctor() {
+        AuthenticatedActor actor = new AuthenticatedActor(
+                "1003", "demo_doctor", Set.of(RoleCode.DOCTOR), Set.of(), null, "demo");
+        SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(actor));
+        when(staff.getDoctorByUser("1003")).thenReturn(
+                new StaffPort.DoctorIdentity("3001", "ACTIVE"));
+    }
+
+    @Test
+    void doctorCheckInWithPatientHintSucceedsWhenSummaryMatches() {
+        loginAsDoctor();
+        when(outpatient.getRegistrationSummary("9001", "2001", "3001")).thenReturn(
+                new OutpatientPort.RegistrationSummary("9001", "2001", "3001", "201",
+                        LocalDate.now().plusDays(1), "08:00", "08:15", "RESERVED"));
+
+        var view = service.checkIn("9001", "2001", "key-5");
+
+        assertThat(view.status()).isEqualTo("CHECKED_IN");
+        verify(outpatient).checkIn("9001", "3001", "key-5");
+    }
+
+    @Test
+    void doctorCheckInWithMismatchedPatientHintRejected() {
+        loginAsDoctor();
+        when(outpatient.getRegistrationSummary("9001", "2002", "3001")).thenReturn(
+                new OutpatientPort.RegistrationSummary("9001", "2001", "3001", "201",
+                        LocalDate.now().plusDays(1), "08:00", "08:15", "RESERVED"));
+
+        assertThatThrownBy(() -> service.checkIn("9001", "2002", "key-6"))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+        verify(outpatient, never()).checkIn(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void doctorCheckInWithHintRejectedWhenRegistrationBelongsToAnotherDoctor() {
+        loginAsDoctor();
+        when(outpatient.getRegistrationSummary("9001", "2001", "3001")).thenReturn(
+                new OutpatientPort.RegistrationSummary("9001", "2001", "3002", "201",
+                        LocalDate.now().plusDays(1), "08:00", "08:15", "RESERVED"));
+
+        assertThatThrownBy(() -> service.checkIn("9001", "2001", "key-7"))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+        verify(outpatient, never()).checkIn(anyString(), anyString(), anyString());
     }
 }

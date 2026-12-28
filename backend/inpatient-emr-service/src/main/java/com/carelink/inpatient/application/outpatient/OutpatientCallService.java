@@ -112,11 +112,15 @@ public class OutpatientCallService {
         }
         ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
-        String body = canonical("N-01", doctorId, registrationId == null ? "" : registrationId.trim());
+        // 医生代签可带 patientId 提示（明日单/本地无记录时 R024 今日订单解析不到患者）：
+        // 提示只用于查余组摘要，摘要 patientId 与提示一致且 doctorId 为本人后才放行。
+        String hint = patientId == null || patientId.isBlank() ? null : patientId.trim();
+        String body = canonical("N-01", doctorId, registrationId == null ? "" : registrationId.trim(),
+                hint == null ? "" : hint);
         OutpatientCheckInDto view = OutpatientCheckInDto.from(idempotencyGuard.execute(
                 actor.userId(), "N-01:" + (registrationId == null ? "" : registrationId.trim()), idempotencyKey, body, () -> {
                     String regId = required(registrationId, "挂号单编号");
-                    requireRegistrationEligibility(regId, doctorId);
+                    requireRegistrationEligibility(regId, doctorId, hint);
                     return outpatientPort.checkIn(regId, doctorId, idempotencyKey);
                 }));
         return withPatientName(view);
@@ -346,12 +350,24 @@ public class OutpatientCallService {
     }
 
     private void requireRegistrationEligibility(String registrationId, String doctorId) {
+        requireRegistrationEligibility(registrationId, doctorId, null);
+    }
+
+    private void requireRegistrationEligibility(String registrationId, String doctorId, String patientIdHint) {
         // 首次签到本地无问诊/检查/处方记录时 patientId 未知：带当前医生提示，
         // joint 经 R024 今日订单解析患者，避免 R035 patientId 必传死结。
+        // 医生带 patientId 提示时直接按提示查摘要（明日单亦可），并严格核对
+        // 摘要 patientId 与提示一致、doctorId 为接诊医生本人，提示本身不构成授权。
         OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(
-                registrationId, knownPatientId(registrationId), doctorId);
+                registrationId,
+                patientIdHint == null ? knownPatientId(registrationId) : patientIdHint,
+                doctorId);
         if (summary == null || summary.registrationId() == null || summary.registrationId().isBlank()) {
             throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
+        }
+        if (patientIdHint != null
+                && (summary.patientId() == null || !summary.patientId().trim().equals(patientIdHint))) {
+            throw new DomainExceptions.AccessDeniedForResourceException("挂号单患者与提示不一致");
         }
         if (summary.doctorId() == null || !summary.doctorId().trim().equals(doctorId)) {
             throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
