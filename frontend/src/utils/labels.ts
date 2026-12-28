@@ -96,6 +96,7 @@ const LABELS: Record<string, string> = {
   // Batch 3 补全：高频无歧义状态/动作/来源/类别码
   SAVED: '已保存', ATTENDING_REVIEW: '上级医师审签', ADD: '新增', REMOVE: '删除', UPDATE: '修改',
   DIRECTLY_SUPPORTED: '直接证据支持', DOCTOR_INPUT: '医生录入', AI_INFERENCE: 'AI 推理',
+  EXAM_REPORT: '检查检验报告', PRESCRIPTION: '门诊处方', OUTPATIENT_EXAM: '门诊检查', OUTPATIENT_PRESCRIPTION: '门诊处方',
   CRITICAL_VALUE: '危急值处置', HIGH: '高危', CONTRAINDICATED: '禁忌', LOW: '低危', WARNING: '警告',
   NORMAL: '正常', POSITIVE: '阳性', NEGATIVE: '阴性',
   LOCAL_WITH_PAYMENT: '本地结算（含缴费单）', RELEASED: '已释放', ENDED: '已结束',
