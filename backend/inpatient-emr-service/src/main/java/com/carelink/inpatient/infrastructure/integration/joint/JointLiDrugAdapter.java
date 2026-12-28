@@ -12,6 +12,10 @@ import java.util.function.Supplier;
 
 /**
  * 李组药品与用药安全 joint 适配器（LI-DRUG-01~04）。非法入参本地 400，外部故障 fail-closed 424。
+ *
+ * <p>主数据 ID：Port 边界恒为沈组药品 ID，出站经 {@link LiMasterDataIdMapping}
+ * 翻译为李组目录 ID（布洛芬沈组 6 → 李组 7），李组响应 ID 反查回沈组 ID；
+ * 无对应药品（华法林/阿司匹林/奥司他韦等）下单时本地拦截，不发李组，防串药。</p>
  */
 @Component
 @ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "joint")
@@ -33,18 +37,40 @@ public class JointLiDrugAdapter implements LiDrugPort {
             // 李组真实返回 data:{items:[...]}，DrugList 已兼容旧 data:[...]
             return data == null ? null : data.items();
         }, "药品目录");
-        return result == null ? List.of() : result.stream().filter(java.util.Objects::nonNull).toList();
+        return result == null ? List.of() : result.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(JointLiDrugAdapter::toShenCatalogItem)
+                .toList();
+    }
+
+    /**
+     * 李组目录条目 → 沈组口径：已映射者 ID 反查回沈组（如李组 7 布洛芬 → 沈组 6）；
+     * 未映射者（李组目录独有）标记 enabled=false 不可开，其 ID 仅作展示——
+     * 若照常可开，李组 6 号条目会被当作沈组 6 号布洛芬下单串药。
+     */
+    private static LiDrugItem toShenCatalogItem(LiDrugItem item) {
+        return LiMasterDataIdMapping.drugToShen(item.drugId())
+                .map(shenId -> new LiDrugItem(shenId, item.drugName(), item.drugFormat(),
+                        item.drugPrice(), item.stockQuantity(), item.substituteGroup(), item.enabled()))
+                .orElseGet(() -> new LiDrugItem(item.drugId(), item.drugName(), item.drugFormat(),
+                        item.drugPrice(), item.stockQuantity(), item.substituteGroup(), false));
+    }
+
+    /** 李组响应中的药品 ID 反查回沈组 ID；无对应时原样保留（宽容兼容，不丢信息）。 */
+    private static String toShenDrugId(String liDrugId) {
+        return LiMasterDataIdMapping.drugToShen(liDrugId).orElse(liDrugId);
     }
 
     // LI-DRUG-02：enabled 缺失（07 文档无此字段）时 LiDrugItem.enabled=null，按启用处理，
     // 仅明确 false 判停用，见 LiDrugItem.isEnabled()。
     @Override
     public LiDrugItem getDrug(String drugId) {
-        String id = required(drugId, "药品编号");
-        return externalCall(() -> {
-            RemoteEnvelope<LiDrugItem> envelope = li.getDrug(id);
+        String liId = LiMasterDataIdMapping.drugToLi(required(drugId, "药品编号"));
+        LiDrugItem item = externalCall(() -> {
+            RemoteEnvelope<LiDrugItem> envelope = li.getDrug(liId);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "药品详情");
+        return item == null ? null : toShenCatalogItem(item);
     }
 
     @Override
@@ -57,11 +83,11 @@ public class JointLiDrugAdapter implements LiDrugPort {
             if (item == null) {
                 throw new DomainExceptions.ValidationException("库存预检明细不能包含空行");
             }
-            String drugId = required(item.drugId(), "药品编号");
+            String liDrugId = LiMasterDataIdMapping.drugToLi(required(item.drugId(), "药品编号"));
             if (item.drugNumber() == null || item.drugNumber().signum() <= 0) {
                 throw new DomainExceptions.ValidationException("库存预检数量必须大于 0");
             }
-            validated.add(new StockCheckItem(drugId, item.drugNumber()));
+            validated.add(new StockCheckItem(liDrugId, item.drugNumber()));
         }
         StockCheckRequest request = new StockCheckRequest(List.copyOf(validated));
         return externalCall(() -> {
@@ -70,7 +96,11 @@ public class JointLiDrugAdapter implements LiDrugPort {
             if (result == null) {
                 throw new DomainExceptions.ExternalServiceException("库存预检返回为空");
             }
-            return result;
+            // 缺货明细李组 ID 反查回沈组 ID，处方侧按沈组口径展示/核对。
+            return new StockCheckResult(result.enough(), result.shortageItems().stream()
+                    .map(shortage -> new ShortageItem(toShenDrugId(shortage.drugId()),
+                            shortage.drugName(), shortage.drugNumber(), shortage.stockQuantity()))
+                    .toList());
         }, "库存预检");
     }
 
@@ -85,9 +115,9 @@ public class JointLiDrugAdapter implements LiDrugPort {
             if (item == null) {
                 throw new DomainExceptions.ValidationException("相互作用检查明细不能包含空行");
             }
-            String drugId = required(item.drugId(), "药品编号");
-            if (!drugIds.contains(drugId)) {
-                drugIds.add(drugId);
+            String liDrugId = LiMasterDataIdMapping.drugToLi(required(item.drugId(), "药品编号"));
+            if (!drugIds.contains(liDrugId)) {
+                drugIds.add(liDrugId);
             }
         }
         LiInternalFeignClient.LiInteractionCheckRequest request =
@@ -100,7 +130,14 @@ public class JointLiDrugAdapter implements LiDrugPort {
             }
             // LI-DRUG-04 宽容解析已在 InteractionCheckResult 紧凑构造器完成：
             // blocked 缺失按 HIGH 等阻断级警告推导、unchecked 缺失默认 true、未知 severity 不崩。
-            return result;
+            // 警告中的李组 ID 反查回沈组 ID 后再上抛（落单/展示恒沈组口径）。
+            return new InteractionCheckResult(result.unchecked(), result.blocked(),
+                    result.warnings().stream()
+                            .map(warning -> new InteractionWarning(
+                                    toShenDrugId(warning.drugId()),
+                                    toShenDrugId(warning.relatedDrugId()),
+                                    warning.severity(), warning.message()))
+                            .toList());
         }, "相互作用检查");
     }
 

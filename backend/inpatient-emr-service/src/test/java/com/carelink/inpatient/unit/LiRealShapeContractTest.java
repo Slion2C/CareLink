@@ -63,14 +63,19 @@ class LiRealShapeContractTest {
         JointLiDrugAdapter adapter = adapter(req -> envelope(
                 "{\"items\":["
                         + "{\"drugId\":1,\"drugName\":\"头孢克肟\",\"stockQuantity\":50},"
-                        + "{\"drugId\":2,\"drugName\":\"布洛芬\",\"stockQuantity\":80},"
-                        + "{\"drugId\":3,\"drugName\":\"阿莫西林\",\"stockQuantity\":100}]}"),
+                        + "{\"drugId\":7,\"drugName\":\"布洛芬\",\"stockQuantity\":80},"
+                        + "{\"drugId\":5,\"drugName\":\"阿莫西林\",\"stockQuantity\":100}]}"),
                 captured);
         List<LiDrugPort.LiDrugItem> drugs = adapter.listDrugs(null);
         assertThat(drugs).hasSize(3);
         assertThat(drugs.get(2).drugName()).isEqualTo("阿莫西林");
-        assertThat(drugs.get(2).drugId()).isEqualTo("3");
-        assertThat(drugs).allMatch(LiDrugPort.LiDrugItem::isEnabled);
+        assertThat(drugs.get(2).drugId()).isEqualTo("5");
+        // 已映射条目（李组7布洛芬→沈组6、李组5阿莫西林→沈组5）无 enabled 按启用；
+        // 未映射的李组独有条目标记不可开（主数据映射，防串药）
+        assertThat(drugs.get(1).drugId()).isEqualTo("6");
+        assertThat(drugs.get(1).isEnabled()).isTrue();
+        assertThat(drugs.get(2).isEnabled()).isTrue();
+        assertThat(drugs.get(0).isEnabled()).isFalse();
     }
 
     @Test
@@ -87,21 +92,23 @@ class LiRealShapeContractTest {
     void interactionRequestAndMildMapping() {
         AtomicReference<Request> captured = new AtomicReference<>();
         JointLiDrugAdapter adapter = adapter(req -> envelope(
-                "{\"interactions\":[{\"drugId\":3,\"relatedDrugId\":2,"
+                "{\"interactions\":[{\"drugId\":5,\"relatedDrugId\":7,"
                         + "\"severity\":\"MILD\",\"message\":\"阿莫西林与布洛芬轻微相互作用\"}],"
                         + "\"uncheckedPairs\":[]}"), captured);
         LiDrugPort.InteractionCheckResult result = adapter.checkInteractions(List.of(
-                new LiDrugPort.InteractionCheckItem("3", "阿莫西林"),
-                new LiDrugPort.InteractionCheckItem("2", "布洛芬"),
-                new LiDrugPort.InteractionCheckItem("3", "阿莫西林")));
+                new LiDrugPort.InteractionCheckItem("5", "阿莫西林"),
+                new LiDrugPort.InteractionCheckItem("6", "布洛芬"),
+                new LiDrugPort.InteractionCheckItem("5", "阿莫西林")));
         String body = new String(captured.get().body(), StandardCharsets.UTF_8);
-        assertThat(body).isEqualTo("{\"drugIds\":[\"3\",\"2\"]}");
+        // 出站按李组目录 ID：阿莫西林 5、布洛芬沈组6→李组7
+        assertThat(body).isEqualTo("{\"drugIds\":[\"5\",\"7\"]}");
         assertThat(result.isBlocked()).isFalse();
         assertThat(result.isUnchecked()).isFalse();
         assertThat(result.warnings()).hasSize(1);
         assertThat(result.warnings().get(0).severity()).isEqualTo("MILD");
-        assertThat(result.warnings().get(0).drugId()).isEqualTo("3");
-        assertThat(result.warnings().get(0).relatedDrugId()).isEqualTo("2");
+        // 警告 ID 反查回沈组口径
+        assertThat(result.warnings().get(0).drugId()).isEqualTo("5");
+        assertThat(result.warnings().get(0).relatedDrugId()).isEqualTo("6");
     }
 
     @Test
@@ -109,11 +116,11 @@ class LiRealShapeContractTest {
     void uncheckedPairsMeansUnchecked() {
         AtomicReference<Request> captured = new AtomicReference<>();
         JointLiDrugAdapter adapter = adapter(req -> envelope(
-                "{\"interactions\":[],\"uncheckedPairs\":[{\"drugId\":3,\"relatedDrugId\":999}],"
+                "{\"interactions\":[],\"uncheckedPairs\":[{\"drugId\":5,\"relatedDrugId\":7}],"
                         + "\"unchecked\":false}"), captured);
         LiDrugPort.InteractionCheckResult result = adapter.checkInteractions(List.of(
-                new LiDrugPort.InteractionCheckItem("3", "阿莫西林"),
-                new LiDrugPort.InteractionCheckItem("999", "未知药")));
+                new LiDrugPort.InteractionCheckItem("5", "阿莫西林"),
+                new LiDrugPort.InteractionCheckItem("6", "布洛芬")));
         assertThat(result.isUnchecked()).isTrue();
         assertThat(result.isBlocked()).isFalse();
         assertThat(result.warnings()).isEmpty();
@@ -124,22 +131,22 @@ class LiRealShapeContractTest {
     void interactionHighBlocksAndLegacyShape() {
         AtomicReference<Request> captured = new AtomicReference<>();
         JointLiDrugAdapter high = adapter(req -> envelope(
-                "{\"interactions\":[{\"drugId\":7,\"relatedDrugId\":8,"
+                "{\"interactions\":[{\"drugId\":5,\"relatedDrugId\":7,"
                         + "\"severity\":\"HIGH\",\"message\":\"禁止联用\"}],\"uncheckedPairs\":[]}"),
                 captured);
         LiDrugPort.InteractionCheckResult blocked = high.checkInteractions(List.of(
-                new LiDrugPort.InteractionCheckItem("7", "华法林"),
-                new LiDrugPort.InteractionCheckItem("8", "阿司匹林")));
+                new LiDrugPort.InteractionCheckItem("5", "阿莫西林"),
+                new LiDrugPort.InteractionCheckItem("6", "布洛芬")));
         assertThat(blocked.isBlocked()).isTrue();
         assertThat(blocked.isUnchecked()).isFalse();
 
         JointLiDrugAdapter legacy = adapter(req -> envelope(
-                "{\"unchecked\":false,\"blocked\":true,\"warnings\":[{\"drugId\":\"7\","
-                        + "\"relatedDrugId\":\"8\",\"severity\":\"HIGH\",\"message\":\"出血风险\"}]}"),
+                "{\"unchecked\":false,\"blocked\":true,\"warnings\":[{\"drugId\":\"5\","
+                        + "\"relatedDrugId\":\"7\",\"severity\":\"HIGH\",\"message\":\"出血风险\"}]}"),
                 captured);
         LiDrugPort.InteractionCheckResult legacyResult = legacy.checkInteractions(List.of(
-                new LiDrugPort.InteractionCheckItem("7", "华法林"),
-                new LiDrugPort.InteractionCheckItem("8", "阿司匹林")));
+                new LiDrugPort.InteractionCheckItem("5", "阿莫西林"),
+                new LiDrugPort.InteractionCheckItem("6", "布洛芬")));
         assertThat(legacyResult.isBlocked()).isTrue();
         assertThat(legacyResult.warnings()).hasSize(1);
     }

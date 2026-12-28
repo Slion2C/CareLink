@@ -18,6 +18,14 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Supplier;
 
+/**
+ * 李组检查/检验 joint 适配器（LI-CAT-01/02、LI-EXAM-01~05、LI-AI-01）。
+ *
+ * <p>主数据 ID：Port 边界恒为沈组检查项目 ID，出站经 {@link LiMasterDataIdMapping}
+ * 翻译为李组目录 ID（血常规 21 → 21、胸部CT平扫 35 → 35），目录/详情响应
+ * 李组 ID 反查回沈组 ID；无对应项目（心电图/核磁共振/骨密度测定等）下单与
+ * 执行推送时本地拦截，不发李组，防串检查。执行回调只带沈组分项 ID，无需反查。</p>
+ */
 @Component
 @ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "joint")
 public class JointLiExamAdapter implements LiExamPort {
@@ -75,9 +83,9 @@ public class JointLiExamAdapter implements LiExamPort {
 
     @Override
     public MedicalTechItem getMedicalTechnology(String medicalTechnologyId) {
-        String id = required(medicalTechnologyId, "检查项目编号");
+        String liId = LiMasterDataIdMapping.examToLi(required(medicalTechnologyId, "检查项目编号"));
         MedicalTechItem item = externalCall(() -> {
-            RemoteEnvelope<MedicalTechItem> envelope = li.getMedicalTechnology(id);
+            RemoteEnvelope<MedicalTechItem> envelope = li.getMedicalTechnology(liId);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "检查项目详情");
         return item == null ? null : normalizeMedicalTechItem(item);
@@ -86,9 +94,13 @@ public class JointLiExamAdapter implements LiExamPort {
     // LI-CAT-01/02 宽容规范化：orderable/unavailableReason 缺失时 isOrderable() 按 enabled 回退
     // （启用即可开），不因李组按 07 文档未返回两字段而误判不可开；停用恒 DISABLED。
     private static MedicalTechItem normalizeMedicalTechItem(MedicalTechItem source) {
+        // 李组目录 ID 反查回沈组 ID（已映射同号）；未映射条目保留李组 ID 仅作目录展示，
+        // 下单时 getMedicalTechnology/pushExamExecution 按沈组口径拦截，不会串检查。
+        String shenId = LiMasterDataIdMapping.examToShen(source.medicalTechnologyId())
+                .orElse(source.medicalTechnologyId());
         if (!source.enabled()) {
             return new MedicalTechItem(
-                    source.medicalTechnologyId(),
+                    shenId,
                     source.techName(),
                     source.techType(),
                     source.techPrice(),
@@ -104,7 +116,7 @@ public class JointLiExamAdapter implements LiExamPort {
         }
         if (source.isOrderable()) {
             return new MedicalTechItem(
-                    source.medicalTechnologyId(),
+                    shenId,
                     source.techName(),
                     source.techType(),
                     source.techPrice(),
@@ -120,7 +132,7 @@ public class JointLiExamAdapter implements LiExamPort {
             reason = "UNAVAILABLE";
         }
         return new MedicalTechItem(
-                source.medicalTechnologyId(),
+                shenId,
                 source.techName(),
                 source.techType(),
                 source.techPrice(),
@@ -152,6 +164,7 @@ public class JointLiExamAdapter implements LiExamPort {
             throw new DomainExceptions.ValidationException("检查执行推送明细不能为空");
         }
         java.util.Set<String> requestIds = new java.util.HashSet<>();
+        List<ExamExecutionItem> liItems = new java.util.ArrayList<>();
         for (ExamExecutionItem item : request.items()) {
             if (item == null) {
                 throw new DomainExceptions.ValidationException("检查执行推送明细不能包含空行");
@@ -174,9 +187,23 @@ public class JointLiExamAdapter implements LiExamPort {
                 throw new DomainExceptions.ValidationException(
                         "同一推送请求内 examRequestId 不得重复: " + item.examRequestId());
             }
+            // 沈组项目 ID 翻译为李组目录 ID 后再推送；无对应项目在此拦截，
+            // 已支付的历史单也不会把沈组 ID 发给李组串检查。
+            liItems.add(new ExamExecutionItem(
+                    item.examRequestId(),
+                    LiMasterDataIdMapping.examToLi(item.medicalTechnologyId().trim()),
+                    item.examType(),
+                    item.requestInfo(),
+                    item.itemName(),
+                    item.itemPrice(),
+                    item.quantity()));
         }
+        ExamExecutionPushRequest liRequest = new ExamExecutionPushRequest(
+                request.examOrderId(), request.examOrderNo(), request.registrationId(),
+                request.patientId(), request.doctorId(), request.payOrderNo(),
+                request.payStatus(), List.copyOf(liItems));
         return externalCall(() -> {
-            RemoteEnvelope<ExamExecutionPushResult> envelope = li.pushExamExecution(idempotencyKey, request);
+            RemoteEnvelope<ExamExecutionPushResult> envelope = li.pushExamExecution(idempotencyKey, liRequest);
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         }, "检查执行推送");
     }
