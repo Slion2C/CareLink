@@ -22,6 +22,7 @@ import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.JwtTokenService;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.ibatis.session.SqlSession;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -318,6 +319,112 @@ class EncounterWriteAtomicityTest {
         );
     }
 
+    @Test
+    @DisplayName("B-03 入院时另选床位：原预留直接恢复可用，新床成为唯一在用床位")
+    void admitWithDifferentBedReleasesReservation() throws Exception {
+        Prepared p = prepare("G");
+        String nurse = token("2010", RoleCode.HEAD_NURSE);
+        assertThat(bedStatus(p.bed1Id)).isEqualTo("RESERVED");
+        mockMvc.perform(post("/api/inpatient/v1/encounters/{id}/admit", p.encounterId)
+                        .header("Authorization", nurse)
+                        .header("Idempotency-Key", "idem-t2c-switch-at-admit")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"bedId":"%d","attendingDoctorId":"3003","careLevelId":"%s"}
+                                """.formatted(p.bed2Id, p.careLevelId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("IN_HOSPITAL")))
+                .andExpect(jsonPath("$.data.bedId", is(Long.toString(p.bed2Id))));
+
+        assertThat(applicationStatus(p.applicationId)).isEqualTo("ADMITTED");
+        assertThat(encounterBed(p.encounterId)).isEqualTo(p.bed2Id);
+        assertThat(bedStatus(p.bed1Id)).isEqualTo("AVAILABLE");
+        assertThat(jdbcTemplate.queryForObject("SELECT current_encounter_id FROM bed WHERE id = ?",
+                Long.class, p.bed1Id)).isNull();
+        assertThat(bedStatus(p.bed2Id)).isEqualTo("OCCUPIED");
+        assertThat(jdbcTemplate.queryForObject("SELECT current_encounter_id FROM bed WHERE id = ?",
+                Long.class, p.bed2Id)).isEqualTo(p.encounterId);
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT bed_id FROM bed_assignment WHERE encounter_id = ? AND status = 'RELEASED'
+                AND ended_at IS NOT NULL
+                """, Long.class, p.encounterId)).containsExactly(p.bed1Id);
+        assertOnlyHeldBed(p, p.bed2Id, "ACTIVE");
+    }
+
+    @Test
+    @DisplayName("B-03 入院重试：相同请求返回原版本，换键再次办理被拒且不重复分配床位和医生")
+    void admitReplayDoesNotDuplicateAssignments() throws Exception {
+        Prepared p = prepare("H");
+        String nurse = token("2010", RoleCode.HEAD_NURSE);
+        String key = "idem-t2c-admit-replay";
+        long version = admit(nurse, p, key);
+        assertThat(admit(nurse, p, key)).isEqualTo(version);
+        mockMvc.perform(post("/api/inpatient/v1/encounters/{id}/admit", p.encounterId)
+                        .header("Authorization", nurse)
+                        .header("Idempotency-Key", key + "-new")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(admitBody(p).toString()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
+        assertThat(encounterCount(p.applicationId)).isEqualTo(1L);
+        assertThat(doctorCount(p.encounterId)).isEqualTo(2L);
+        assertOnlyHeldBed(p, p.bed1Id, "ACTIVE");
+    }
+
+    @Test
+    @DisplayName("B-03 复用入院幂等键更改目标床位：拒绝请求并保持原床位归属")
+    void changedBedOnAdmitReplayIsRejected() throws Exception {
+        Prepared p = prepare("I");
+        String nurse = token("2010", RoleCode.HEAD_NURSE);
+        String key = "idem-t2c-admit-changed";
+        admit(nurse, p, key);
+        var changed = admitBody(p).put("bedId", Long.toString(p.bed2Id));
+        mockMvc.perform(post("/api/inpatient/v1/encounters/{id}/admit", p.encounterId)
+                        .header("Authorization", nurse)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(changed.toString()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.IDEMPOTENCY_CONFLICT.getCode())));
+        assertThat(encounterBed(p.encounterId)).isEqualTo(p.bed1Id);
+        assertThat(bedStatus(p.bed1Id)).isEqualTo("OCCUPIED");
+        assertThat(bedStatus(p.bed2Id)).isEqualTo("AVAILABLE");
+        assertOnlyHeldBed(p, p.bed1Id, "ACTIVE");
+    }
+
+    @Test
+    @DisplayName("B-04 预住院不能提前转床：保留原预留，仍可在原床正式入院")
+    void transferBeforeAdmissionDoesNotLoseReservation() throws Exception {
+        Prepared p = prepare("J");
+        String nurse = token("2010", RoleCode.HEAD_NURSE);
+        Long version = jdbcTemplate.queryForObject("SELECT version FROM inpatient_encounter WHERE id = ?",
+                Long.class, p.encounterId);
+        mockMvc.perform(post("/api/inpatient/v1/encounters/{id}/transfer", p.encounterId)
+                        .header("Authorization", nurse)
+                        .header("Idempotency-Key", "idem-t2c-early-transfer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"targetBedId":"%d","reason":"邻床调整","version":%d}
+                                """.formatted(p.bed2Id, version)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
+        assertThat(encounterStatus(p.encounterId)).isEqualTo("PRE_ADMISSION");
+        assertThat(bedStatus(p.bed1Id)).isEqualTo("RESERVED");
+        assertThat(bedStatus(p.bed2Id)).isEqualTo("AVAILABLE");
+        assertOnlyHeldBed(p, p.bed1Id, "RESERVED");
+        admit(nurse, p, "idem-t2c-after-early-transfer");
+        assertOnlyHeldBed(p, p.bed1Id, "ACTIVE");
+    }
+
+    private void assertOnlyHeldBed(Prepared p, long bedId, String status) {
+        var held = jdbcTemplate.queryForList("""
+                SELECT bed_id, status FROM bed_assignment
+                WHERE encounter_id = ? AND status IN ('RESERVED', 'ACTIVE')
+                """, p.encounterId);
+        assertThat(held).hasSize(1);
+        assertThat(held.get(0)).containsEntry("bed_id", bedId).containsEntry("status", status);
+    }
+
     private Prepared prepare(String suffix) throws Exception {
         return prepare(suffix, true);
     }
@@ -382,14 +489,19 @@ class EncounterWriteAtomicityTest {
         return new Prepared(applicationId, encounterId, wardId, careLevelId, bed1, bed2);
     }
 
+    private ObjectNode admitBody(Prepared p) {
+        return objectMapper.createObjectNode()
+                .put("attendingDoctorId", "3003")
+                .put("residentDoctorId", "3001")
+                .put("careLevelId", p.careLevelId);
+    }
+
     private long admit(String nurse, Prepared prepared, String key) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/inpatient/v1/encounters/" + prepared.encounterId + "/admit")
                         .header("Authorization", nurse)
                         .header("Idempotency-Key", key)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"attendingDoctorId":"3003","residentDoctorId":"3001","careLevelId":"%s"}
-                                """.formatted(prepared.careLevelId)))
+                        .content(admitBody(prepared).toString()))
                 .andExpect(status().isOk())
                 .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("version").asLong();
