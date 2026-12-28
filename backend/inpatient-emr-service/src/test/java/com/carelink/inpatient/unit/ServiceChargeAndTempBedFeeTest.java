@@ -269,6 +269,41 @@ class ServiceChargeAndTempBedFeeTest {
         assertThat(bedChargeAmount(f2)).isEqualByComparingTo("200.00");
     }
 
+    @Test
+    @DisplayName("临时床同日重复生成费用：请求重试或更换幂等键均保留原账项及金额")
+    void repeatedGenerationKeepsOriginalTemporaryBedCharge() throws Exception {
+        Fixture f = fixture();
+        long bedId = createTempBed(f, "801-T1", "73.25");
+        occupy(f, bedId);
+        String key = "idem-scf-repeat-" + f.tag();
+        generateToday(f, key);
+        String findCharge = """
+                SELECT id FROM inpatient_charge_item
+                WHERE encounter_id = ? AND source_type = 'BED_DAILY'
+                """;
+        Long originalId = jdbcTemplate.queryForObject(findCharge, Long.class, f.encounterId());
+        assertThat(bedChargeAmount(f)).isEqualByComparingTo("73.25");
+
+        // 同一请求重试与新请求重复计费分别验证接口幂等键和业务唯一键。
+        for (String requestKey : List.of(key, key + "-new")) {
+            generateToday(f, requestKey);
+            assertThat(jdbcTemplate.queryForList(findCharge, Long.class, f.encounterId()))
+                    .containsExactly(originalId);
+            assertThat(bedChargeAmount(f)).isEqualByComparingTo("73.25");
+        }
+    }
+
+    @Test
+    @DisplayName("未定价临时床：历史备注中的旧价格不影响床位列表和实际计费")
+    void copiedReasonDoesNotOverrideRoomRate() throws Exception {
+        Fixture f = fixture();
+        long bedId = createTempBed(f, "801-T1", null, "（临时床日费¥80.00/日）满床加床");
+        assertThat(listedBedDailyFee(f, bedId)).isEqualByComparingTo("200.00");
+        occupy(f, bedId);
+        generateToday(f, "idem-scf-copied-" + f.tag());
+        assertThat(bedChargeAmount(f)).isEqualByComparingTo("200.00");
+    }
+
     private BigDecimal listedBedDailyFee(Fixture f, long bedId) throws Exception {
         MvcResult listed = mockMvc.perform(get(
                         "/api/inpatient/v1/wards/" + f.wardId() + "/beds")
@@ -311,6 +346,10 @@ class ServiceChargeAndTempBedFeeTest {
     }
 
     private long createTempBed(Fixture f, String bedCode, String dailyFee) throws Exception {
+        return createTempBed(f, bedCode, dailyFee, "满床加床");
+    }
+
+    private long createTempBed(Fixture f, String bedCode, String dailyFee, String reason) throws Exception {
         String feePart = dailyFee == null ? "" : ",\"dailyFee\":" + dailyFee;
         MvcResult created = mockMvc.perform(post(
                         "/api/inpatient/v1/wards/" + f.wardId() + "/temporary-beds")
@@ -318,8 +357,8 @@ class ServiceChargeAndTempBedFeeTest {
                         .header("Idempotency-Key", "idem-scf-temp-" + f.tag() + "-" + bedCode)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"roomId":"%d","bedCode":"%s","reason":"满床加床"%s}
-                                """.formatted(f.roomId(), bedCode, feePart)))
+                                {"roomId":"%d","bedCode":"%s","reason":%s%s}
+                                """.formatted(f.roomId(), bedCode, objectMapper.writeValueAsString(reason), feePart)))
                 .andReturn();
         assertThat(created.getResponse().getStatus()).isIn(200, 201);
         JsonNode data = objectMapper.readTree(created.getResponse().getContentAsString()).path("data");
