@@ -63,8 +63,37 @@ export function sessionTokenUsable(token: string, nowSeconds = Date.now() / 1000
     parseAccessToken(stripped, nowSeconds)
     return true
   } catch {
+    // 联合环境真实登录下发的是余组令牌：不含角色，角色随登录响应存入 sessionStorage。
+    // 仅为刷新恢复会话放行未过期的余组令牌；手动粘贴登录仍走 parseAccessToken 严格校验。
+    return isUnexpiredYuToken(stripped, nowSeconds)
+  }
+}
+
+function isUnexpiredYuToken(token: string, nowSeconds: number): boolean {
+  const parts = token.split('.')
+  if (parts.length !== 3 || parts.some((part) => part.length === 0)) {
     return false
   }
+  let payload: unknown
+  try {
+    payload = JSON.parse(decodeBase64UrlUtf8(parts[1]))
+  } catch {
+    return false
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return false
+  }
+  const claims = payload as Record<string, unknown>
+  if (claims.iss !== 'carelink-yu' || claims.roles !== undefined) {
+    return false
+  }
+  if (typeof claims.exp !== 'number' || claims.exp <= nowSeconds) {
+    return false
+  }
+  if (typeof claims.nbf === 'number' && claims.nbf > nowSeconds) {
+    return false
+  }
+  return true
 }
 
 export function decodeBase64UrlUtf8(segment: string): string {

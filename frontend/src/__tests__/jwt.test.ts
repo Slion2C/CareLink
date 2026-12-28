@@ -42,4 +42,24 @@ describe('jwt', () => {
     expect(sessionTokenUsable(tokenFor({ roles: ['ADMIN'], exp: now - 5 }), now)).toBe(false)
     expect(sessionTokenUsable('opaque-test-token', now)).toBe(true)
   })
+
+  it('accepts an unexpired Yu-issued role-less token for session restore only', () => {
+    const yuToken = tokenFor({ iss: 'carelink-yu', sub: '1001', username: '张三', exp: now + 3600 })
+    // 刷新恢复会话可用（角色来自登录响应并存于 sessionStorage）
+    expect(sessionTokenUsable(yuToken, now)).toBe(true)
+    expect(sessionTokenUsable(`Bearer ${yuToken}`, now)).toBe(true)
+    // 手动粘贴登录仍严格要求角色，不放行无角色令牌
+    expect(() => parseAccessToken(yuToken, now)).toThrow(/角色/)
+  })
+
+  it('rejects expired, not-yet-valid, foreign-issuer and exp-less role-less tokens', () => {
+    expect(sessionTokenUsable(tokenFor({ iss: 'carelink-yu', sub: '1', exp: now - 1 }), now)).toBe(false)
+    expect(sessionTokenUsable(tokenFor({ iss: 'carelink-yu', sub: '1', nbf: now + 30, exp: now + 60 }), now)).toBe(false)
+    expect(sessionTokenUsable(tokenFor({ iss: 'other-issuer', sub: '1', exp: now + 60 }), now)).toBe(false)
+    expect(sessionTokenUsable(tokenFor({ sub: '1', exp: now + 60 }), now)).toBe(false)
+    expect(sessionTokenUsable(tokenFor({ iss: 'carelink-yu', sub: '1' }), now)).toBe(false)
+    // 带 roles claim 但无有效角色的令牌不走余组放行路径
+    expect(sessionTokenUsable(tokenFor({ iss: 'carelink-yu', sub: '1', roles: [], exp: now + 60 }), now)).toBe(false)
+    expect(sessionTokenUsable(tokenFor({ iss: 'carelink-yu', sub: '1', roles: ['PATIENT'], exp: now + 60 }), now)).toBe(false)
+  })
 })

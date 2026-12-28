@@ -36,6 +36,13 @@ public interface CommonInternalFeignClient {
     @GetMapping("/api/v1/auth/me")
     RemoteEnvelope<YuAuthAccount> getAuthMe(@RequestHeader("Authorization") String authorization);
 
+    /**
+     * 余组真实登录（AUTH-02）：账号密码换取余组 JWT。仅供沈组登录代理转发，
+     * 调用方不得记录请求密码与返回 token，失败原文不得透传前端。
+     */
+    @PostMapping("/api/v1/auth/login")
+    RemoteEnvelope<YuLoginResult> login(@RequestBody YuLoginRequest request);
+
     @GetMapping("/internal/v1/departments")
     RemoteEnvelope<DepartmentItems> listDepartments(
             @RequestParam(value = "enabled", required = false) Boolean enabled,
@@ -167,6 +174,21 @@ public interface CommonInternalFeignClient {
             java.util.Map<String, String> params,
             String bizType,
             String bizId
+    ) {
+    }
+
+    /** AUTH-02 登录请求：明文密码仅在本次转发内存中存在，不落日志。 */
+    record YuLoginRequest(String username, String password) {
+    }
+
+    /** AUTH-02 登录结果：token 为余组 JWT，realName 可缺省，扩展字段忽略。 */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record YuLoginResult(
+            String token,
+            String userId,
+            String username,
+            String realName,
+            List<String> roles
     ) {
     }
 

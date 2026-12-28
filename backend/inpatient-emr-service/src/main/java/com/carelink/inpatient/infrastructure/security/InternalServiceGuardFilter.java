@@ -47,12 +47,15 @@ import java.util.Set;
  *    余组入站令牌（CARELINK_YU_INBOUND_TOKEN）仅病历/过敏读 + 开放只读 scope；
  *    李组入站令牌（CARELINK_LI_INBOUND_TOKEN）仅检查/处方回调读写 scope
  *    （shen.exam:read/write、shen.rx:read/write，覆盖检查签到/执行回写与
- *    处方签到/药房状态回调的下游 scope 校验，无病历读）；
+ *    处方签到/药房状态回调的下游 scope 校验，无病历读；仅当
+ *    CARELINK_LI_EMR_READ_ENABLED=true 显式开启时追加病历/过敏只读
+ *    shen.emr:read + inpatient.emr:read，不新增写权限，默认关）；
  *    旧共用入站令牌（CARELINK_INBOUND_SERVICE_TOKEN）与共享内部密钥头
  *    （X-Internal-Service-Secret，或值等于内部密钥的 X-Service-Token）保留
  *    兼容但 scope 收窄为只读（无 exam/rx 写），写回调须改用李组独立令牌。
  *    同一开关下 /open/inpatient/v1/** 只读（GET）仅对持有开放只读 scope 的
- *    调用方（余组/旧令牌/共享密钥）合成身份，李组令牌一律 403（下游病区
+ *    调用方（余组/旧令牌/共享密钥；李组仅病历只读开关开启后凭
+ *    inpatient.emr:read）合成身份，否则李组令牌 403（下游病区
  *    范围校验仍生效，合成 actor 无病区范围）；/api/inpatient/v1/** 仅白名单
  *    只读端点（health、bed-availability，后者还须 inpatient.bed:read scope）
  *    可合成身份，其余 /api GET（配置类等 staff 端点）带服务凭据一律 403
@@ -85,6 +88,15 @@ public class InternalServiceGuardFilter extends OncePerRequestFilter {
     public static final Set<String> LI_ACTOR_SCOPES = Set.of(
             "shen.exam:read", "shen.exam:write",
             "shen.rx:read", "shen.rx:write");
+    /**
+     * 李组病历只读开关（carelink.integration.li-emr-read-enabled，默认关）开启时
+     * 李组 scope 在回调读写之外追加病历/过敏只读（与余组同名 scope），无任何
+     * 新增写权限；审计仍记 service:li。关闭时李组 scope 与现状完全一致。
+     */
+    public static final Set<String> LI_ACTOR_SCOPES_WITH_EMR_READ = Set.of(
+            "shen.exam:read", "shen.exam:write",
+            "shen.rx:read", "shen.rx:write",
+            "shen.emr:read", "inpatient.emr:read");
     /**
      * 旧共用入站令牌与共享内部密钥的收窄 scope：只读兼容（病历/检查/处方读
      * + 开放只读），不含 exam/rx 写；写回调须使用李组独立入站令牌。
@@ -136,6 +148,7 @@ public class InternalServiceGuardFilter extends OncePerRequestFilter {
     private final String yuInboundToken;
     private final String liInboundToken;
     private final boolean serviceTokenActorEnabled;
+    private final boolean liEmrReadEnabled;
     private final boolean hmacEnabled;
     private final long hmacWindowSeconds;
     private final java.time.Clock clock;
@@ -228,6 +241,32 @@ public class InternalServiceGuardFilter extends OncePerRequestFilter {
             java.time.Clock clock,
             ObjectMapper objectMapper
     ) {
+        this(serviceSecret, aiToolEnabled, allowWithoutSecret, acceptServiceToken,
+                inboundServiceToken, yuInboundToken, liInboundToken,
+                serviceTokenActorEnabled, false,
+                hmacEnabled, hmacWindowSeconds, clock, objectMapper);
+    }
+
+    /**
+     * liEmrReadEnabled 开启时李组调用方 scope 追加病历/过敏只读
+     * （shen.emr:read + inpatient.emr:read，见 LI_ACTOR_SCOPES_WITH_EMR_READ），
+     * 默认关；其余调用方 scope 不受影响，不新增任何写权限。
+     */
+    public InternalServiceGuardFilter(
+            String serviceSecret,
+            boolean aiToolEnabled,
+            boolean allowWithoutSecret,
+            boolean acceptServiceToken,
+            String inboundServiceToken,
+            String yuInboundToken,
+            String liInboundToken,
+            boolean serviceTokenActorEnabled,
+            boolean liEmrReadEnabled,
+            boolean hmacEnabled,
+            long hmacWindowSeconds,
+            java.time.Clock clock,
+            ObjectMapper objectMapper
+    ) {
         this.serviceSecret = serviceSecret == null ? "" : serviceSecret.trim();
         this.aiToolEnabled = aiToolEnabled;
         this.allowWithoutSecret = allowWithoutSecret;
@@ -236,6 +275,7 @@ public class InternalServiceGuardFilter extends OncePerRequestFilter {
         this.yuInboundToken = yuInboundToken == null ? "" : yuInboundToken.trim();
         this.liInboundToken = liInboundToken == null ? "" : liInboundToken.trim();
         this.serviceTokenActorEnabled = serviceTokenActorEnabled;
+        this.liEmrReadEnabled = liEmrReadEnabled;
         this.hmacEnabled = hmacEnabled;
         this.hmacWindowSeconds = hmacWindowSeconds < 1
                 ? InternalHmacSigner.DEFAULT_WINDOW_SECONDS : Math.min(hmacWindowSeconds, 3600L);
@@ -372,7 +412,7 @@ public class InternalServiceGuardFilter extends OncePerRequestFilter {
             return;
         }
         if (path.startsWith(OPEN_PREFIX)) {
-            if (caller.scopes.stream().noneMatch(OPEN_READ_SCOPES::contains)) {
+            if (effectiveScopes(caller).stream().noneMatch(OPEN_READ_SCOPES::contains)) {
                 writeError(response, ErrorCode.FORBIDDEN,
                         "服务凭据无开放只读 scope，拒绝合成服务身份");
                 return;
@@ -391,13 +431,21 @@ public class InternalServiceGuardFilter extends OncePerRequestFilter {
                     "服务凭据仅可访问白名单只读端点，拒绝合成服务身份");
             return;
         }
-        if (entry.requiredScope() != null && !caller.scopes.contains(entry.requiredScope())) {
+        if (entry.requiredScope() != null && !effectiveScopes(caller).contains(entry.requiredScope())) {
             writeError(response, ErrorCode.FORBIDDEN,
                     "服务凭据缺少只读端点所需 scope，拒绝合成服务身份");
             return;
         }
         synthesizeServiceActor(caller);
         filterChain.doFilter(request, response);
+    }
+
+    /** 调用方有效 scope：仅李组受病历只读开关影响，其余与凭据固定 scope 一致。 */
+    private Set<String> effectiveScopes(Caller caller) {
+        if (caller == Caller.LI && liEmrReadEnabled) {
+            return LI_ACTOR_SCOPES_WITH_EMR_READ;
+        }
+        return caller.scopes;
     }
 
     private static boolean hasExistingActor() {
@@ -430,7 +478,7 @@ public class InternalServiceGuardFilter extends OncePerRequestFilter {
                 Set.of(),
                 null,
                 AUTH_SOURCE_SERVICE_TOKEN,
-                caller.scopes,
+                effectiveScopes(caller),
                 null);
         SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(actor));
     }

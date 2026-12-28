@@ -23,6 +23,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.core.Authentication;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -171,12 +172,13 @@ public class SecurityConfig {
             @Value("${carelink.integration.inbound-service-token:}") String inboundServiceToken,
             @Value("${carelink.integration.yu-inbound-token:}") String yuInboundToken,
             @Value("${carelink.integration.li-inbound-token:}") String liInboundToken,
-            @Value("${carelink.integration.service-token-actor-enabled:false}") boolean serviceTokenActorEnabled
+            @Value("${carelink.integration.service-token-actor-enabled:false}") boolean serviceTokenActorEnabled,
+            @Value("${carelink.integration.li-emr-read-enabled:false}") boolean liEmrReadEnabled
     ) {
         return new InternalServiceGuardFilter(
                 serviceSecret, aiToolEnabled, allowInternalWithoutSecret(environment),
                 acceptServiceToken, inboundServiceToken, yuInboundToken, liInboundToken,
-                serviceTokenActorEnabled,
+                serviceTokenActorEnabled, liEmrReadEnabled,
                 hmacEnabled, hmacWindowSeconds, java.time.Clock.systemUTC(), objectMapper);
     }
 
@@ -295,6 +297,12 @@ public class SecurityConfig {
                             "/swagger-ui/**",
                             "/swagger-ui.html"
                     ).permitAll();
+                    // 登录模式探活与真实登录代理免鉴权（登录本身由余组 AUTH-02
+                    // 校验账号密码，非 joint/未开桥接时控制器内 403 拒绝）。
+                    auth.requestMatchers(HttpMethod.GET, "/api/inpatient/v1/auth/mode")
+                            .permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/inpatient/v1/auth/login")
+                            .permitAll();
                     // metrics/prometheus/info 不公开：ADMIN / 内部密钥 / 抓取令牌三选一。
                     auth.requestMatchers("/actuator/**")
                             .access((authentication, context) ->

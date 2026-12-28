@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <ul>
  *   <li>范围：/api/** 与 /open/**。/internal/**（服务密钥保护的跨组调用）、
  *       /actuator/** 与健康检查、OPTIONS 预检不限流，避免误伤联调与探活。</li>
- *   <li>分档：普通请求 actor/ip 双限；演示登录令牌签发按 IP 收紧；AI 对话/生成按 actor 收紧。</li>
+ *   <li>分档：普通请求 actor/ip 双限；登录（演示签发/真实代理）按 IP 收紧；AI 对话/生成按 actor 收紧。</li>
  *   <li>Redis 不可用时降级为进程内固定窗口（单实例仍有效，多实例各算各的），不放行失控也不崩。</li>
  *   <li>超限返回 HTTP 429 + Retry-After + 中文友好提示。业务码空间 50001~50012 为跨组契约，
  *       429 暂以 code=429 镜像 HTTP 状态，待三组确认后再分配正式业务码。</li>
@@ -73,7 +73,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         Optional<String> actorId = ActorContext.currentActor().map(actor -> actor.userId());
 
         // 分档判定顺序：登录令牌（IP 收紧）> AI（actor 收紧）> 普通双维度。
-        if (uri.equals("/api/inpatient/v1/demo-auth/token")) {
+        // 演示登录签发与真实登录代理同档按 IP 收紧，防账号密码爆破。
+        if (uri.equals("/api/inpatient/v1/demo-auth/token")
+                || uri.equals("/api/inpatient/v1/auth/login")) {
             if (rejectIfOver(response, "auth-token-ip", ip, properties.getAuthTokenIpLimit())) {
                 return;
             }

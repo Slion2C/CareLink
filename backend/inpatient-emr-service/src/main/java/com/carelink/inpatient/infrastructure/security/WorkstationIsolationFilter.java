@@ -58,7 +58,9 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
 
     private static final List<String> BYPASS_PATTERNS = List.of(
             "/open/inpatient/v1/**",
-            "/internal/shen/v1/**"
+            "/internal/shen/v1/**",
+            // 登录模式探活/真实登录代理：会话建立前无工作站维度，豁免隔离。
+            "/api/inpatient/v1/auth/**"
     );
 
     private final ObjectMapper objectMapper;

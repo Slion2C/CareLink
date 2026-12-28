@@ -38,6 +38,7 @@ class JointDeployAssemblyTest {
             "CARELINK_LI_GRANT_KID",
             "CARELINK_YU_INBOUND_TOKEN",
             "CARELINK_LI_INBOUND_TOKEN",
+            "CARELINK_LI_EMR_READ_ENABLED",
             "CARELINK_INBOUND_SERVICE_TOKEN",
             "CARELINK_INTERNAL_ACCEPT_SERVICE_TOKEN",
             "CARELINK_INTERNAL_SERVICE_TOKEN_ACTOR_ENABLED",
@@ -86,6 +87,7 @@ class JointDeployAssemblyTest {
                 root.resolve("backend/.env.example"), StandardCharsets.UTF_8);
         for (String key : List.of("CARELINK_LI_BASE_URL",
                 "CARELINK_YU_INBOUND_TOKEN", "CARELINK_LI_INBOUND_TOKEN",
+                "CARELINK_LI_EMR_READ_ENABLED",
                 "CARELINK_INTERNAL_SERVICE_TOKEN_ACTOR_NOT_REQUIRED")) {
             assertThat(backendEnvExample).as("backend/.env.example 定义 %s", key)
                     .containsPattern("(?m)^" + key + "=");
