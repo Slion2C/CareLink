@@ -38,6 +38,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.lang.reflect.InvocationTargetException;
@@ -276,6 +277,111 @@ class EmrWriteAtomicityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status", is("SIGNED")));
         assertThat(count("SELECT COUNT(*) FROM emr_signature WHERE record_id = ?", prepared.recordKey)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("F-10 未确认审阅不得签名，补充确认后可正常签署")
+    void missingReviewConfirmationLeavesRecordPending() throws Exception {
+        Prepared p = pendingReview("REV");
+        sign(p, p.versionId, false, "idem-t4a-unreviewed")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(50001)));
+        assertUnsigned(p);
+        sign(p, p.versionId, true, "idem-t4a-reviewed")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("SIGNED")));
+    }
+
+    @Test
+    @DisplayName("F-10 提交审签后不能签署旧草稿，当前待签版本保持不变")
+    void staleDraftCannotBeSigned() throws Exception {
+        Prepared p = pendingReview("OLD");
+        Long oldVersion = jdbcTemplate.queryForObject(
+                "SELECT id FROM emr_record_version WHERE record_id = ? AND version_no = 1",
+                Long.class, p.recordKey);
+        assertThat(oldVersion.toString()).isNotEqualTo(p.versionId);
+        sign(p, oldVersion.toString(), true, "idem-t4a-stale-draft")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(50007)));
+        assertUnsigned(p);
+    }
+
+    @Test
+    @DisplayName("F-10 签名请求重试返回原签名，换键重复签名被拒绝")
+    void retryReturnsOriginalSignatureOnly() throws Exception {
+        Prepared p = pendingReview("REP");
+        String key = "idem-t4a-sign-replay";
+        String signatureId = text(sign(p, p.versionId, true, key)
+                .andExpect(status().isOk()).andReturn(), "signatureId");
+        sign(p, p.versionId, true, key)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.signatureId", is(signatureId)));
+        sign(p, p.versionId, true, key + "-new")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(50005)));
+        assertThat(jdbcTemplate.queryForList("SELECT id FROM emr_signature WHERE record_id = ?",
+                Long.class, p.recordKey)).containsExactly(Long.parseLong(signatureId));
+    }
+
+    @Test
+    @DisplayName("F-15 过期质控退回不影响签名，正确版本退回后原签名和已签版本同步失效")
+    void qcReturnRevokesSignatureOnlyForCurrentRecordVersion() throws Exception {
+        Prepared p = pendingReview("QC");
+        long before = recordVersion(p);
+        sign(p, p.versionId, true, "idem-t4a-qc-sign").andExpect(status().isOk());
+        long signed = recordVersion(p);
+        assertThat(signed).isGreaterThan(before);
+        qcReturn(p, before, "idem-t4a-qc-stale")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(50007)));
+        assertThat(recordVersion(p)).isEqualTo(signed);
+        assertSignedVersion(p, "SIGNED", "VALID");
+
+        qcReturn(p, signed, "idem-t4a-qc-current")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reviewStage", is("RETURNED_QC")));
+        assertSignedVersion(p, "SUPERSEDED", "REVOKED");
+    }
+
+    private Prepared pendingReview(String tag) throws Exception {
+        return prepareSignedDraft(token("9001", RoleCode.ADMIN), token("2001", RoleCode.RESIDENT),
+                token("2010", RoleCode.HEAD_NURSE), token("2003", RoleCode.ATTENDING), tag, "10001", true);
+    }
+
+    private ResultActions sign(Prepared p, String versionId, boolean reviewed, String key) throws Exception {
+        return mockMvc.perform(post("/api/inpatient/v1/emr-records/{id}/sign", p.recordId)
+                .header("Authorization", token("2003", RoleCode.ATTENDING))
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("versionId", versionId,
+                        "attestation", "本人已核对病历事实并确认签字。", "reviewed", reviewed))));
+    }
+
+    private ResultActions qcReturn(Prepared p, long version, String key) throws Exception {
+        return mockMvc.perform(post("/api/inpatient/v1/emr-records/{id}/qc-return", p.recordId)
+                .header("Authorization", token("8001", RoleCode.QC_OFFICER))
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("reason", "请补充检查记录", "version", version))));
+    }
+
+    private long recordVersion(Prepared p) {
+        return jdbcTemplate.queryForObject("SELECT version FROM emr_record WHERE id = ?", Long.class, p.recordKey);
+    }
+
+    private void assertUnsigned(Prepared p) {
+        assertThat(count("SELECT COUNT(*) FROM emr_signature WHERE record_id = ?", p.recordKey)).isZero();
+        assertThat(jdbcTemplate.queryForMap("SELECT status, current_version_id FROM emr_record WHERE id = ?", p.recordKey))
+                .containsEntry("status", "PENDING_SIGN").containsEntry("current_version_id", Long.parseLong(p.versionId));
+    }
+
+    private void assertSignedVersion(Prepared p, String versionStatus, String signatureStatus) {
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT v.version_status, s.status FROM emr_record_version v
+                JOIN emr_signature s ON s.version_id = v.id AND s.record_id = v.record_id
+                WHERE v.record_id = ? AND v.id = ?
+                """, p.recordKey, Long.parseLong(p.versionId)))
+                .containsEntry("version_status", versionStatus).containsEntry("status", signatureStatus);
     }
 
     private Prepared prepareSignedDraft(
