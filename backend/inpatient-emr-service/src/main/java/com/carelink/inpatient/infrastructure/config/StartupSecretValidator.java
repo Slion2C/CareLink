@@ -50,6 +50,7 @@ public class StartupSecretValidator implements InitializingBean {
             "carelink.integration.yu-inbound-token",
             "carelink.integration.li-inbound-token",
             "carelink.integration.shen-grant-key",
+            "carelink.security.yu-jwt-key",
             "carelink.emr.signature-secret",
             "spring.datasource.password",
             "spring.data.redis.password",
@@ -83,6 +84,7 @@ public class StartupSecretValidator implements InitializingBean {
             }
         }
         validateShenGrantKey(environment);
+        validateYuJwtKey(environment);
         String mode = requireValidMode(environment);
         if (!testProfile && MODE_JOINT.equals(mode)) {
             String secret = environment.getProperty("carelink.integration.internal-service-secret");
@@ -126,6 +128,29 @@ public class StartupSecretValidator implements InitializingBean {
         if (decoded.length < 32) {
             throw new IllegalStateException(
                     "余组联调住院授权签名密钥 CARELINK_SHEN_GRANT_KEY 解码长度不足 32 字节（当前 "
+                            + decoded.length + " 字节），拒绝启动");
+        }
+    }
+
+    /**
+     * 余组用户 JWT 验签密钥护栏：配置非空时（无论 profile）必须为合法 Base64
+     * 且解码长度至少 32 字节（HS256），否则拒绝启动；报错不回显密钥值。
+     */
+    private static void validateYuJwtKey(Environment environment) {
+        String value = trimToEmpty(environment.getProperty("carelink.security.yu-jwt-key"));
+        if (value.isEmpty()) {
+            return;
+        }
+        byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(value);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalStateException(
+                    "余组用户 JWT 验签密钥 CARELINK_YU_JWT_KEY 不是合法 Base64，拒绝启动", ex);
+        }
+        if (decoded.length < 32) {
+            throw new IllegalStateException(
+                    "余组用户 JWT 验签密钥 CARELINK_YU_JWT_KEY 解码长度不足 32 字节（当前 "
                             + decoded.length + " 字节），拒绝启动");
         }
     }

@@ -4,6 +4,7 @@ import com.carelink.inpatient.application.port.FilePort;
 import com.carelink.inpatient.application.port.NotificationPort;
 import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.application.port.StaffPort;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
@@ -30,6 +31,10 @@ public interface CommonInternalFeignClient {
 
     @GetMapping("/internal/v1/users/{userId}")
     RemoteEnvelope<StaffPort.UserBrief> getUser(@PathVariable("userId") String userId);
+
+    /** 余组实时登录账号资料（与余组 AuthController.me() 完全一致）。 */
+    @GetMapping("/api/v1/auth/me")
+    RemoteEnvelope<YuAuthAccount> getAuthMe(@RequestHeader("Authorization") String authorization);
 
     @GetMapping("/internal/v1/departments")
     RemoteEnvelope<DepartmentItems> listDepartments(
@@ -162,6 +167,16 @@ public interface CommonInternalFeignClient {
             java.util.Map<String, String> params,
             String bizType,
             String bizId
+    ) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record YuAuthAccount(
+            String userId,
+            String username,
+            String realName,
+            String status,
+            List<String> roles
     ) {
     }
 }

@@ -11,7 +11,10 @@ import com.carelink.inpatient.infrastructure.security.SecurityErrorResponseWrite
 import com.carelink.inpatient.infrastructure.security.SecurityProperties;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
 import com.carelink.inpatient.infrastructure.security.WorkstationIsolationFilter;
+import com.carelink.inpatient.infrastructure.security.YuJwtVerifier;
+import com.carelink.inpatient.infrastructure.security.YuUserProfileResolver;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -62,9 +65,26 @@ public class SecurityConfig {
             JwtTokenService jwtTokenService,
             SecurityProperties securityProperties,
             ObjectMapper objectMapper,
-            @Value("${carelink.metrics-token:}") String metricsToken
+            @Value("${carelink.metrics-token:}") String metricsToken,
+            ObjectProvider<YuUserProfileResolver> yuUserProfileResolverProvider
     ) {
-        return new InpatientAuthenticationFilter(jwtTokenService, securityProperties, objectMapper, metricsToken);
+        YuJwtVerifier yuJwtVerifier = buildYuJwtVerifier(securityProperties.getYuJwtKey());
+        YuUserProfileResolver yuUserProfileResolver = yuUserProfileResolverProvider.getIfAvailable();
+        return new InpatientAuthenticationFilter(
+                jwtTokenService, securityProperties, objectMapper, metricsToken,
+                yuJwtVerifier, yuUserProfileResolver);
+    }
+
+    private static YuJwtVerifier buildYuJwtVerifier(String yuJwtKey) {
+        if (yuJwtKey == null || yuJwtKey.isBlank()) {
+            return new YuJwtVerifier("", java.time.Clock.systemUTC());
+        }
+        try {
+            return new YuJwtVerifier(yuJwtKey, java.time.Clock.systemUTC());
+        } catch (RuntimeException ex) {
+            // 非法密钥由启动护栏拒绝；此处构造不可用验签器，桥接仅能由远端 /auth/me 复核。
+            return new YuJwtVerifier("", java.time.Clock.systemUTC());
+        }
     }
 
     @Bean
@@ -231,7 +251,7 @@ public class SecurityConfig {
         configuration.setAllowedOriginPatterns(origins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of(
-                "Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"));
+                "Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id", "X-User-Workstation"));
         configuration.setExposedHeaders(List.of("X-Request-Id"));
         configuration.setAllowCredentials(false);
         configuration.setMaxAge(3600L);

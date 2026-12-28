@@ -129,6 +129,11 @@ public interface StaffPort {
             String userId,
             String employeeNo
     ) {
+        /** 兼容精简构造（科室/角色回查场景）：无 specialty/tags/userId/employeeNo。 */
+        public DoctorBrief(String doctorId, String doctorName, String title, String status,
+                           List<DoctorDepartment> departments) {
+            this(doctorId, doctorName, title, null, null, status, departments, null, null);
+        }
     }
 
     record DoctorSearchQuery(
@@ -159,7 +164,22 @@ public interface StaffPort {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record DoctorIdentity(String doctorId, String status) {
+    record DoctorIdentity(
+            String doctorId,
+            String status,
+            String userId,
+            String doctorName,
+            String departmentId,
+            String departmentName
+    ) {
+        public DoctorIdentity(String doctorId, String status) {
+            this(doctorId, status, null, null, null, null);
+        }
+
+        public DoctorIdentity(String userId, String doctorId, String doctorName,
+                              String departmentId, String departmentName) {
+            this(doctorId, "ACTIVE", userId, doctorName, departmentId, departmentName);
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

@@ -22,4 +22,8 @@ public class InpatientException extends RuntimeException {
     public ErrorCode getErrorCode() {
         return errorCode;
     }
+
+    public ErrorCode errorCode() {
+        return errorCode;
+    }
 }

@@ -9,16 +9,18 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 
 /**
  * 安全过滤器/配置统一错误响应写出器：与 ApiResponse 保持字节级一致的错误信封。
+ * timestamp 直接输出 ISO-8601 带偏移字符串，兼容未注册 JavaTimeModule 的 ObjectMapper。
  */
 public final class SecurityErrorResponseWriter {
 
     private SecurityErrorResponseWriter() {
     }
 
-    record ErrorEnvelope(int code, String message, Object data, String traceId, OffsetDateTime timestamp) {
+    record ErrorEnvelope(int code, String message, Object data, String traceId, String timestamp) {
     }
 
     public static void write(
@@ -41,7 +43,8 @@ public final class SecurityErrorResponseWriter {
                         safeMessage,
                         null,
                         traceId,
-                        OffsetDateTime.now(ZoneOffset.UTC)
+                        DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(
+                                OffsetDateTime.now(ZoneOffset.UTC))
                 )
         );
     }

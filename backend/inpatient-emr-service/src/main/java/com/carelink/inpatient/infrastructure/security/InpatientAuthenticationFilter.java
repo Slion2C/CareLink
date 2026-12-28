@@ -15,6 +15,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -39,13 +40,15 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
     private final SecurityProperties properties;
     private final ObjectMapper objectMapper;
     private final String metricsToken;
+    private final YuJwtVerifier yuJwtVerifier;
+    private final YuUserProfileResolver yuUserProfileResolver;
 
     public InpatientAuthenticationFilter(
             JwtTokenService jwtTokenService,
             SecurityProperties properties,
             ObjectMapper objectMapper
     ) {
-        this(jwtTokenService, properties, objectMapper, "");
+        this(jwtTokenService, properties, objectMapper, "", null, null);
     }
 
     public InpatientAuthenticationFilter(
@@ -54,10 +57,23 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
             ObjectMapper objectMapper,
             String metricsToken
     ) {
+        this(jwtTokenService, properties, objectMapper, metricsToken, null, null);
+    }
+
+    public InpatientAuthenticationFilter(
+            JwtTokenService jwtTokenService,
+            SecurityProperties properties,
+            ObjectMapper objectMapper,
+            String metricsToken,
+            YuJwtVerifier yuJwtVerifier,
+            YuUserProfileResolver yuUserProfileResolver
+    ) {
         this.jwtTokenService = jwtTokenService;
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.metricsToken = metricsToken == null ? "" : metricsToken.trim();
+        this.yuJwtVerifier = yuJwtVerifier;
+        this.yuUserProfileResolver = yuUserProfileResolver;
     }
 
     @Override
@@ -79,8 +95,18 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
                 AuthenticatedActor actor = jwtTokenService.parseToken(token);
                 SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(actor));
             } catch (InpatientException ex) {
-                writeUnauthorized(response);
-                return;
+                if (!properties.isYuJwtEnabled() || yuUserProfileResolver == null) {
+                    writeUnauthorized(response);
+                    return;
+                }
+                try {
+                    if (!authenticateYuJwt(request, response, authorization, token)) {
+                        return;
+                    }
+                } catch (RuntimeException bridgeEx) {
+                    writeUnauthorized(response);
+                    return;
+                }
             }
             try {
                 BearerTokenContext.set(authorization.trim());
@@ -100,6 +126,32 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
             }
         }
         filterChain.doFilter(request, response);
+    }
+
+    private boolean authenticateYuJwt(HttpServletRequest request, HttpServletResponse response,
+                                      String authorization, String token) throws IOException {
+        String expectedUserId = null;
+        Instant expiresAt = null;
+        if (yuJwtVerifier != null && yuJwtVerifier.isLocalVerifyEnabled()) {
+            YuJwtVerifier.VerifiedYuToken verified = yuJwtVerifier.verify(token);
+            expectedUserId = verified.userId();
+            expiresAt = verified.expiresAt();
+        }
+        WorkstationMode workstation;
+        try {
+            workstation = WorkstationMode.parseOptional(request.getHeader(HEADER_USER_WORKSTATION));
+        } catch (IllegalArgumentException ex) {
+            writeUnauthorized(response);
+            return false;
+        }
+        AuthenticatedActor actor = yuUserProfileResolver.resolve(
+                authorization.trim(), expectedUserId, expiresAt, workstation);
+        if (actor == null) {
+            writeUnauthorized(response);
+            return false;
+        }
+        SecurityContextHolder.getContext().setAuthentication(new ActorAuthenticationToken(actor));
+        return true;
     }
 
     private boolean isMetricsScrape(HttpServletRequest request, String token) {
