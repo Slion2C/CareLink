@@ -4,6 +4,8 @@ import com.carelink.inpatient.application.port.LocalAllergyLookupPort;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.infrastructure.security.ActorContext;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -16,17 +18,26 @@ public class JointPatientAdapter implements PatientPort {
 
     private final CommonInternalFeignClient common;
     private final LocalAllergyLookupPort localAllergies;
+    private final ShenInpatientGrantSigner grantSigner;
 
-    public JointPatientAdapter(CommonInternalFeignClient common, LocalAllergyLookupPort localAllergies) {
+    @Autowired
+    public JointPatientAdapter(CommonInternalFeignClient common, LocalAllergyLookupPort localAllergies,
+                               ShenInpatientGrantSigner grantSigner) {
         this.common = common;
         this.localAllergies = localAllergies;
+        this.grantSigner = grantSigner;
+    }
+
+    public JointPatientAdapter(CommonInternalFeignClient common, LocalAllergyLookupPort localAllergies) {
+        this(common, localAllergies, null);
     }
 
     @Override
     public PatientBasic getPatientBasic(String patientId, PatientAccessContext access) {
         access.validate();
+        String grant = signGrantSingle(patientId, access);
         RemoteEnvelope<PatientBasic> envelope = common.getPatientBasic(
-                patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId()
+                patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId(), grant
         );
         return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
     }
@@ -34,10 +45,14 @@ public class JointPatientAdapter implements PatientPort {
     @Override
     public AccessCheckResult verifyAccess(String patientId, PatientAccessContext access) {
         access.validate();
+        String grant = signGrantSingle(patientId, access);
         try {
-            RemoteEnvelope<AccessCheckResult> envelope = common.verifyAccess(new CommonInternalFeignClient.PatientAccessRequest(
+            CommonInternalFeignClient.PatientAccessRequest request = new CommonInternalFeignClient.PatientAccessRequest(
                     patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId()
-            ));
+            );
+            RemoteEnvelope<AccessCheckResult> envelope = grant == null
+                    ? common.verifyAccess(request)
+                    : common.verifyAccess(request, grant);
             AccessCheckResult result = JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
             // 200+allowed=false 与 403 都按拒绝；patientId 缺失时回填请求值供调用方核对归属。
             return result.patientId() == null
@@ -50,11 +65,45 @@ public class JointPatientAdapter implements PatientPort {
 
     @Override
     public List<PatientBasic> batchGetBasic(String purpose, List<PatientBatchItem> items) {
-        RemoteEnvelope<CommonInternalFeignClient.PatientBatchData> envelope =
-                common.batchPatients(new CommonInternalFeignClient.PatientBatchRequest(purpose, items));
+        String grant = signGrantBatch(purpose, items);
+        CommonInternalFeignClient.PatientBatchRequest request =
+                new CommonInternalFeignClient.PatientBatchRequest(purpose, items);
+        RemoteEnvelope<CommonInternalFeignClient.PatientBatchData> envelope = grant == null
+                ? common.batchPatients(request)
+                : common.batchPatients(request, grant);
         CommonInternalFeignClient.PatientBatchData data =
                 JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         return data.items() == null ? List.of() : List.copyOf(data.items());
+    }
+
+    private String signGrantSingle(String patientId, PatientAccessContext access) {
+        if (grantSigner == null || !grantSigner.isEnabled()) {
+            return null;
+        }
+        String actorUserId = currentActorUserId();
+        if (actorUserId == null) {
+            return null;
+        }
+        return grantSigner.signSingle(actorUserId, patientId, access.purpose(),
+                access.registrationId(), access.encounterId(), access.applicationId());
+    }
+
+    private String signGrantBatch(String purpose, List<PatientBatchItem> items) {
+        if (grantSigner == null || !grantSigner.isEnabled()) {
+            return null;
+        }
+        String actorUserId = currentActorUserId();
+        if (actorUserId == null) {
+            return null;
+        }
+        return grantSigner.signBatch(actorUserId, purpose, items);
+    }
+
+    private static String currentActorUserId() {
+        return ActorContext.currentActor()
+                .map(actor -> actor.userId())
+                .filter(userId -> userId != null && !userId.isBlank())
+                .orElse(null);
     }
 
     @Override

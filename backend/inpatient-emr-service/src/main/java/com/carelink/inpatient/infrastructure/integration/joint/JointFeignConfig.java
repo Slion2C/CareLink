@@ -23,8 +23,8 @@ public class JointFeignConfig {
             @Value("${carelink.integration.internal-service-secret:}") String serviceSecret,
             @Value("${carelink.integration.yu-service-token:}") String yuServiceToken
     ) {
-        // 本配置仅供余组客户端（common/registration/pay）：只发余组凭据。
-        return new JointRequestInterceptor(serviceId, serviceSecret, yuServiceToken);
+        // 本配置仅供余组客户端（common/registration/pay）：只发余组凭据，并透传 /api/v1/** 用户 Bearer。
+        return new JointRequestInterceptor(serviceId, serviceSecret, yuServiceToken, true);
     }
 
     @Bean

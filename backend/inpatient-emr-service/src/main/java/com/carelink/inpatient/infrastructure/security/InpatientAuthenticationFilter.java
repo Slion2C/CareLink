@@ -82,7 +82,12 @@ public class InpatientAuthenticationFilter extends OncePerRequestFilter {
                 writeUnauthorized(response);
                 return;
             }
-            filterChain.doFilter(request, response);
+            try {
+                BearerTokenContext.set(authorization.trim());
+                filterChain.doFilter(request, response);
+            } finally {
+                BearerTokenContext.clear();
+            }
             return;
         }
         if (properties.isTrustGatewayHeaders() && hasGatewayHeaders(request)) {

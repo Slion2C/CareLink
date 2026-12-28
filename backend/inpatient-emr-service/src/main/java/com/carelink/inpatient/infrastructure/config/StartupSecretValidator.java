@@ -5,6 +5,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -48,6 +49,7 @@ public class StartupSecretValidator implements InitializingBean {
             "carelink.integration.inbound-service-token",
             "carelink.integration.yu-inbound-token",
             "carelink.integration.li-inbound-token",
+            "carelink.integration.shen-grant-key",
             "carelink.emr.signature-secret",
             "spring.datasource.password",
             "spring.data.redis.password",
@@ -80,6 +82,7 @@ public class StartupSecretValidator implements InitializingBean {
                 }
             }
         }
+        validateShenGrantKey(environment);
         String mode = requireValidMode(environment);
         if (!testProfile && MODE_JOINT.equals(mode)) {
             String secret = environment.getProperty("carelink.integration.internal-service-secret");
@@ -101,6 +104,29 @@ public class StartupSecretValidator implements InitializingBean {
         validateInboundCredentials(environment);
         if (!testProfile && MODE_JOINT.equals(mode)) {
             validateJointReadiness(environment);
+        }
+    }
+
+    /**
+     * 余组联调住院授权签名密钥护栏：配置非空时（无论 profile）必须为合法 Base64
+     * 且解码长度至少 32 字节（HS256），否则拒绝启动；报错不回显密钥值。
+     */
+    private static void validateShenGrantKey(Environment environment) {
+        String value = trimToEmpty(environment.getProperty("carelink.integration.shen-grant-key"));
+        if (value.isEmpty()) {
+            return;
+        }
+        byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(value);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalStateException(
+                    "余组联调住院授权签名密钥 CARELINK_SHEN_GRANT_KEY 不是合法 Base64，拒绝启动", ex);
+        }
+        if (decoded.length < 32) {
+            throw new IllegalStateException(
+                    "余组联调住院授权签名密钥 CARELINK_SHEN_GRANT_KEY 解码长度不足 32 字节（当前 "
+                            + decoded.length + " 字节），拒绝启动");
         }
     }
 

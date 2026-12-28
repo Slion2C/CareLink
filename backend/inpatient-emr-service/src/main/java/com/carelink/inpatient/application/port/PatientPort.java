@@ -55,6 +55,16 @@ public interface PatientPort {
             validate(purpose, encounterId, registrationId);
         }
 
+        /** 住院病历访问上下文（INPATIENT_RECORD，必须携带 encounterId）。 */
+        public static PatientAccessContext inpatientRecord(String encounterId) {
+            return new PatientAccessContext(PURPOSE_INPATIENT_RECORD, null, encounterId, null);
+        }
+
+        /** 门诊访问上下文（OUTPATIENT，必须携带 registrationId）。 */
+        public static PatientAccessContext outpatient(String registrationId) {
+            return new PatientAccessContext(PURPOSE_OUTPATIENT, null, null, registrationId);
+        }
+
         public void validate() {
             validate(purpose, encounterId, registrationId);
         }

@@ -75,14 +75,34 @@ public interface CommonInternalFeignClient {
             @RequestParam("purpose") String purpose,
             @RequestParam(value = "applicationId", required = false) String applicationId,
             @RequestParam(value = "encounterId", required = false) String encounterId,
-            @RequestParam(value = "registrationId", required = false) String registrationId
+            @RequestParam(value = "registrationId", required = false) String registrationId,
+            @RequestHeader(value = "X-CareLink-Grant", required = false) String grant
     );
 
+    default RemoteEnvelope<PatientPort.PatientBasic> getPatientBasic(
+            String patientId, String purpose, String applicationId, String encounterId, String registrationId) {
+        return getPatientBasic(patientId, purpose, applicationId, encounterId, registrationId, null);
+    }
+
     @PostMapping("/internal/v1/patients/verify-access")
-    RemoteEnvelope<PatientPort.AccessCheckResult> verifyAccess(@RequestBody PatientAccessRequest request);
+    RemoteEnvelope<PatientPort.AccessCheckResult> verifyAccess(
+            @RequestBody PatientAccessRequest request,
+            @RequestHeader(value = "X-CareLink-Grant", required = false) String grant
+    );
+
+    default RemoteEnvelope<PatientPort.AccessCheckResult> verifyAccess(PatientAccessRequest request) {
+        return verifyAccess(request, null);
+    }
 
     @PostMapping("/internal/v1/patients/batch")
-    RemoteEnvelope<PatientBatchData> batchPatients(@RequestBody PatientBatchRequest request);
+    RemoteEnvelope<PatientBatchData> batchPatients(
+            @RequestBody PatientBatchRequest request,
+            @RequestHeader(value = "X-CareLink-Grant", required = false) String grant
+    );
+
+    default RemoteEnvelope<PatientBatchData> batchPatients(PatientBatchRequest request) {
+        return batchPatients(request, null);
+    }
 
     @GetMapping("/internal/v1/patients/{patientId}/self")
     RemoteEnvelope<PatientPort.SelfCheckResult> verifySelf(

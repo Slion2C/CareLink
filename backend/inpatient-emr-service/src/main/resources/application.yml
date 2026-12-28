@@ -12,7 +12,7 @@ logging:
 
 spring:
   application:
-    name: inpatient-emr-service
+    name: ${CARELINK_APP_NAME:inpatient-emr-service}
   jackson:
     time-zone: UTC
     serialization:
@@ -43,15 +43,19 @@ spring:
     nacos:
       discovery:
         enabled: ${NACOS_ENABLED:false}
-        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
-        namespace: ${NACOS_NAMESPACE:carelink-dev}
-        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        server-addr: ${CARELINK_NACOS_ADDR:${NACOS_SERVER_ADDR:localhost:8848}}
+        namespace: ${CARELINK_NACOS_NAMESPACE:${NACOS_NAMESPACE:carelink-dev}}
+        group: ${CARELINK_NACOS_GROUP:${NACOS_GROUP:CARELINK}}
+        username: ${CARELINK_NACOS_USERNAME:}
+        password: ${CARELINK_NACOS_PASSWORD:}
         fail-fast: false
       config:
         enabled: ${NACOS_ENABLED:false}
-        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
-        namespace: ${NACOS_NAMESPACE:carelink-dev}
-        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        server-addr: ${CARELINK_NACOS_ADDR:${NACOS_SERVER_ADDR:localhost:8848}}
+        namespace: ${CARELINK_NACOS_NAMESPACE:${NACOS_NAMESPACE:carelink-dev}}
+        group: ${CARELINK_NACOS_GROUP:${NACOS_GROUP:CARELINK}}
+        username: ${CARELINK_NACOS_USERNAME:}
+        password: ${CARELINK_NACOS_PASSWORD:}
         file-extension: yaml
         import-check:
           enabled: false
@@ -194,6 +198,9 @@ carelink:
     # 回调读写 scope。身份只由命中的凭据决定，不信自报 X-Internal-Service-Id。
     yu-inbound-token: ${CARELINK_YU_INBOUND_TOKEN:}
     li-inbound-token: ${CARELINK_LI_INBOUND_TOKEN:}
+    # 余组第二阶段联调：沈组签发 X-CareLink-Grant 的 HS256 Base64 密钥（与余组
+    # CARELINK_SHEN_GRANT_KEY 同名，解码须 >= 32 字节）；留空则不签发授权令牌。
+    shen-grant-key: ${CARELINK_SHEN_GRANT_KEY:}
     # 旧共用入站令牌保留兼容，但合成 actor scope 收窄为只读（无检查/处方写）；
     # 共享内部密钥头同理。写回调须改用李组独立令牌。
     inbound-service-token: ${CARELINK_INBOUND_SERVICE_TOKEN:}

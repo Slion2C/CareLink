@@ -23,8 +23,8 @@ public class LiJointFeignConfig {
             @Value("${carelink.integration.internal-service-secret:}") String serviceSecret,
             @Value("${carelink.integration.li-service-token:}") String liServiceToken
     ) {
-        // 本配置仅供李组客户端：只发李组凭据，绝不转发余组 X-Service-Token。
-        return new JointRequestInterceptor(serviceId, serviceSecret, liServiceToken);
+        // 本配置仅供李组客户端：只发李组凭据，绝不转发余组 X-Service-Token 与用户 Bearer。
+        return new JointRequestInterceptor(serviceId, serviceSecret, liServiceToken, false);
     }
 
     @Bean

@@ -5,7 +5,8 @@ import com.carelink.inpatient.infrastructure.security.TraceContext;
 /**
  * 出站公共头。X-Request-Id 始终透传当前追踪号。
  * 内部服务标识按项写入：未配置或空白的 id / secret 不发对应头；本类不写日志。
- * 联合设计里的短期受信患者上下文（操作人、用途、就诊依据）仍由网关统一签发，这里不拼装、不签名。
+ * 短期住院授权令牌 X-CareLink-Grant 由 {@code ShenInpatientGrantSigner} 统一签发；
+ * 用户登录 Bearer 令牌仅向余组 /api/v1/** 透传，绝不转发至 /internal/** 或李组。
  */
 public final class JointOutboundHeaders {
 
@@ -13,6 +14,8 @@ public final class JointOutboundHeaders {
     public static final String HEADER_SERVICE_SECRET = "X-Internal-Service-Secret";
     public static final String HEADER_SERVICE_TOKEN = "X-Service-Token";
     public static final String HEADER_ACTOR_USER_ID = "X-Actor-User-Id";
+    public static final String HEADER_CARELINK_GRANT = "X-CareLink-Grant";
+    public static final String HEADER_AUTHORIZATION = "Authorization";
 
     private JointOutboundHeaders() {
     }

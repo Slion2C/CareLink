@@ -6,6 +6,7 @@ import com.carelink.inpatient.domain.exception.InpatientException;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.Jwts;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
@@ -31,6 +32,7 @@ public class JwtTokenService {
     private final Clock clock;
     private final SecretKey key;
 
+    @Autowired
     public JwtTokenService(Clock clock, SecurityProperties properties) {
         this.clock = clock;
         String secret = properties.getJwtSecret() == null ? "" : properties.getJwtSecret();
@@ -39,6 +41,15 @@ public class JwtTokenService {
             throw new IllegalStateException("carelink.security.jwt-secret 至少需要 32 字节");
         }
         this.key = new SecretKeySpec(bytes, "HmacSHA256");
+    }
+
+    public JwtTokenService(SecurityProperties properties) {
+        this(Clock.systemUTC(), properties);
+    }
+
+    /** 默认 8 小时有效期的签发便捷入口，语义与 issueToken 一致。 */
+    public String createToken(AuthenticatedActor actor) {
+        return issueToken(actor, Duration.ofHours(8));
     }
 
     public String issueToken(AuthenticatedActor actor, Duration ttl) {
