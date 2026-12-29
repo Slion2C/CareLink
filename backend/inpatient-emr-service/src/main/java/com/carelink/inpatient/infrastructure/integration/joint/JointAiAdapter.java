@@ -46,6 +46,7 @@ public class JointAiAdapter implements AiPort {
     private final String serviceId;
     private final String serviceSecret;
     private final String yuServiceToken;
+    private final JointAiPayloadAdapter payloadAdapter;
 
     @Autowired
     public JointAiAdapter(
@@ -85,6 +86,7 @@ public class JointAiAdapter implements AiPort {
         this.serviceId = serviceId;
         this.serviceSecret = serviceSecret;
         this.yuServiceToken = yuServiceToken;
+        this.payloadAdapter = new JointAiPayloadAdapter(objectMapper);
     }
 
     @Override
@@ -92,8 +94,8 @@ public class JointAiAdapter implements AiPort {
         // 流式调用在响应式线程执行，ThreadLocal 预算只做发起门禁；单次上限仍由 WebClient 60s 收敛。
         OutboundCallBudget.checkOrThrow("AI 流式调用");
         String traceId = TraceContext.currentTraceId();
-        AiChatRequest outbound = request == null ? null : new AiChatRequest(
-                newRequestId(), request.sceneCode(), request.messages(), request.promptVersion());
+        AiChatRequest outbound = request == null ? null
+                : payloadAdapter.prepareChat(request, newRequestId());
         return webClient.post()
                 .uri("/internal/v1/ai/chat/stream")
                 .headers(headers -> JointOutboundHeaders.apply(headers::set, serviceId, serviceSecret, yuServiceToken, traceId))
@@ -111,16 +113,25 @@ public class JointAiAdapter implements AiPort {
     @Override
     public AiStructuredResponse structured(AiStructuredRequest request) {
         String requestId = newRequestId();
+        JointAiPayloadAdapter.PreparedStructured prepared = request == null ? null
+                : payloadAdapter.prepareStructured(request.sceneCode(), request.input());
         AiStructuredRequest outbound = request == null ? null : new AiStructuredRequest(
-                requestId, request.sceneCode(), request.schemaVersion(), request.input());
+                requestId, request.sceneCode(), request.schemaVersion(),
+                prepared == null ? null : prepared.input());
         try {
             RemoteEnvelope<AiStructuredResponse> envelope = ai.structured(outbound);
             AiStructuredResponse response =
                     JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-            return response.requestId() == null
-                    ? new AiStructuredResponse(requestId, response.modelVersion(),
-                            response.promptVersion(), response.output())
-                    : response;
+            JsonNode output = prepared == null
+                    ? response.output()
+                    : payloadAdapter.adaptStructuredOutput(request.sceneCode(), response.output(),
+                            prepared.aliases());
+            return new AiStructuredResponse(
+                    response.requestId() == null ? requestId : response.requestId(),
+                    response.modelVersion(),
+                    response.promptVersion(),
+                    output
+            );
         } catch (RuntimeException ex) {
             if (request != null && (request.sceneCode() == InpatientAiScene.EMR_CHAT
                     || request.sceneCode() == InpatientAiScene.NURSE_TASK_ASSIGN)) {
