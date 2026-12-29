@@ -155,6 +155,42 @@ class JointAiOutboundSanitizerContractTest {
     }
 
     @Test
+    void emrGenerationPreservesStructuredSectionObjectsAndSanitizesContent() {
+        AiInternalFeignClient ai = mock(AiInternalFeignClient.class);
+        when(ai.structured(any())).thenAnswer(invocation -> {
+            AiStructuredRequest req = invocation.getArgument(0);
+            assertYuValidate(req.requestId(), req.input());
+            assertYuRequiredFields(req.input(), "recordType", "sections[]", "evidenceRefs[]");
+            JsonNode sections = req.input().path("sections");
+            assertThat(sections.size()).isEqualTo(2);
+            assertThat(sections.get(0).isObject()).isTrue();
+            assertThat(sections.get(0).path("code").asText()).isEqualTo("chiefComplaint");
+            assertThat(sections.get(0).path("title").asText()).isEqualTo("主诉");
+            assertThat(sections.get(0).path("content").asText()).contains("反复胸闷").doesNotContain("13812345678");
+            ObjectNode yuOut = objectMapper.createObjectNode();
+            yuOut.put("draft", "主诉：反复胸闷 3 天。");
+            yuOut.putArray("missingFields");
+            yuOut.putArray("warnings");
+            yuOut.putArray("evidenceRefs");
+            return ok(new AiStructuredResponse(req.requestId(), "deepseek-chat", "emr_generation-v2", yuOut));
+        });
+        JointAiAdapter adapter = new JointAiAdapter(ai, objectMapper, (WebClient) null, "", "");
+
+        ObjectNode input = objectMapper.createObjectNode();
+        input.put("consultationId", "2137800883052281858");
+        input.put("recordType", "DAILY_COURSE");
+        ArrayNode sections = input.putArray("sections");
+        sections.addObject().put("code", "chiefComplaint").put("title", "主诉").put("content", "反复胸闷，手机号：13812345678");
+        sections.addObject().put("code", "presentIllness").put("title", "现病史").put("content", "活动后加重");
+        input.putArray("evidenceRefs");
+
+        AiStructuredResponse response = adapter.structured(new AiStructuredRequest(
+                "tr-sections-obj", InpatientAiScene.EMR_GENERATION, "1", input));
+
+        assertThat(response.output().path("draftText").asText()).isEqualTo("主诉：反复胸闷 3 天。");
+    }
+
+    @Test
     void allOtherShenStructuredScenesMatchYuRequiredFieldsAndRestoreAliasedIds() {
         // 1) DOCTOR_INTENT
         AiInternalFeignClient intentClient = mock(AiInternalFeignClient.class);

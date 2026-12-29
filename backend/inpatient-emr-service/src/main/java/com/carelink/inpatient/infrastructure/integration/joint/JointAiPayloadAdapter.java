@@ -324,7 +324,12 @@ final class JointAiPayloadAdapter {
         JsonNode existingSections = out.get("sections");
         if (existingSections != null && existingSections.isArray()) {
             for (JsonNode section : existingSections) {
-                if (section != null && section.isTextual() && !section.textValue().isBlank()) {
+                if (section == null || section.isNull()) {
+                    continue;
+                }
+                if (section.isObject() && !section.isEmpty()) {
+                    sections.add(section);
+                } else if (section.isTextual() && !section.textValue().isBlank()) {
                     sections.add(section.textValue());
                 }
             }
