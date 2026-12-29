@@ -427,6 +427,14 @@ public class DischargeRefundRecoveryService {
                 actor, encounter, wardCode, staffPort, "无权访问该病区的出院流程");
     }
 
+    /** 出院流程只读入口（查询）：护士病区级读放行，发起/完成写仍走 assertWard。 */
+    void assertWardRead(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
+        String wardCode = ward == null ? null : ward.getWardCode();
+        ClinicalAccess.assertWardReadOrResponsible(
+                actor, encounter, wardCode, staffPort, "无权访问该病区的出院流程");
+    }
+
     DischargeProcess toView(InpatientDischargeEntity row) {
         return new DischargeProcess(
                 text(row.getId()),

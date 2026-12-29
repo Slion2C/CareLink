@@ -199,8 +199,8 @@ public class AdmissionApplicationService {
     private java.util.Set<Long> actorWardDepartmentIds(AuthenticatedActor actor) {
         java.util.Set<Long> departmentIds = new java.util.LinkedHashSet<>();
         if (wardRepository == null) { return departmentIds; }
-        if (ClinicalAccess.isHeadNurseWardManager(actor)) {
-            // 护士长 wardIds 未下发：入院申请队列按本地 ACTIVE 病区所属科室放行，
+        if (ClinicalAccess.isNurseWardReader(actor)) {
+            // 护士 wardIds 未下发：入院申请队列按本地 ACTIVE 病区所属科室病区级读放行（接收写仍限护士长），
             // 不因登录科室 201 与拟收治科室 1001 未对齐而恒不可见；不放大到无本地病区的科室。
             for (WardEntity ward : wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
                     .eq(WardEntity::getStatus, "ACTIVE")

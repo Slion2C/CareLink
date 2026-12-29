@@ -18,12 +18,15 @@ describe('ward scope', () => {
       .toEqual([wards[1]])
   })
 
-  it('ordinary nurse without wardIds falls back to department only, not all wards', () => {
+  it('ordinary nurse without wardIds sees all local ACTIVE wards (ward-level read)', () => {
     expect(visibleWardsForActor(wards, { wardIds: [], departmentId: '1001', roles: ['NURSE'] }))
-      .toEqual([wards[0]])
-    // 科室未对齐（201 vs 本地 1001）：无授权病区，页面显式提示不撞首病区
+      .toEqual([wards[0], wards[1]])
+    // 科室未对齐（201 vs 本地 1001）：病区级读仍可见本地 ACTIVE 病区
     expect(visibleWardsForActor(wards, { wardIds: [], departmentId: '201', roles: ['NURSE'] }))
-      .toEqual([])
+      .toEqual([wards[0], wards[1]])
+    // wardIds 非空尊重授权
+    expect(visibleWardsForActor(wards, { wardIds: ['W02'], departmentId: '201', roles: ['NURSE'] }))
+      .toEqual([wards[1]])
   })
 
   it('admin and QC see all wards', () => {

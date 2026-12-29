@@ -125,7 +125,7 @@ public class ChargeService {
     public PageResult<ChargeItem> list(String encounterId, String status, int page, int size) {
         AuthenticatedActor actor = ActorContext.requireStaff();
         InpatientEncounterEntity encounter = support.requireEncounter(encounterId);
-        support.assertWard(actor, encounter);
+        support.assertWardRead(actor, encounter);
         int safePage = Math.max(page, 1);
         int safeSize = size < 1 ? 50 : Math.min(size, 100);
         // 费用按计费日期降序（最新在前）：分页第一页即最新费用，
@@ -151,7 +151,7 @@ public class ChargeService {
     public AccountSummary account(String encounterId) {
         AuthenticatedActor actor = ActorContext.requireStaff();
         InpatientEncounterEntity encounter = support.requireEncounter(encounterId);
-        support.assertWard(actor, encounter);
+        support.assertWardRead(actor, encounter);
         List<InpatientChargeItemEntity> rows = support.chargeMapper.selectList(new LambdaQueryWrapper<InpatientChargeItemEntity>()
                 .eq(InpatientChargeItemEntity::getEncounterId, encounter.getId()));
         // GET 只读：汇总前内存投影已退服务费用（不计入应缴），不锁行改账。

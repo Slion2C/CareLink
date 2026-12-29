@@ -102,6 +102,19 @@ public record AuthenticatedActor(
                 && (wardIds == null || wardIds.isEmpty());
     }
 
+    /**
+     * 护士病区级读回落（用户 2026-12-29 定版）：普通 NURSE 与 HEAD_NURSE 在
+     * wardIds 未下发（为空）时可只读本地 ACTIVE 病区级数据（床位/护理/危急值/
+     * 交班/住院/病历/医嘱/费用/出院/过敏等读入口），不因责任护士未对齐整页 403；
+     * wardIds 非空时尊重授权范围。仅读不写：分床/派工/校对/签收/结算等写入口
+     * 仍走 isHeadNurseWardManager / 责任 / 指派判定，不随本回落放大。
+     */
+    public boolean isNurseWardReader() {
+        return isStaff() && !isOutpatientWorkstation()
+                && (hasRole(RoleCode.NURSE) || hasRole(RoleCode.HEAD_NURSE))
+                && (wardIds == null || wardIds.isEmpty());
+    }
+
     public boolean canSignEmr() {
         return roles.stream().anyMatch(RoleCode::canSignEmr);
     }

@@ -228,11 +228,15 @@ class DataScopeGuardrailTest {
                 support, mock(TemporaryBedService.class), mock(IdempotencyGuard.class),
                 mock(StaffPort.class));
 
-        // 本科室护士只看到本科室病区空床，跨科室空床被过滤
+        // 普通护士 wardIds 未下发：病区级读可见本地 ACTIVE 病区空床（跨科室亦然，只读）
         login(nurse("1001", Set.of()));
         var scoped = service.availability(null, null, null, null, false, 1, 20);
-        assertThat(scoped.items()).hasSize(1);
-        assertThat(scoped.items().get(0).bedId()).isEqualTo("31");
+        assertThat(scoped.items()).hasSize(2);
+        // wardIds 非空只认授权病区：W01 护士只看到本科室病区空床
+        login(nurse("1001", Set.of("W01")));
+        var restricted = service.availability(null, null, null, null, false, 1, 20);
+        assertThat(restricted.items()).hasSize(1);
+        assertThat(restricted.items().get(0).bedId()).isEqualTo("31");
 
         // ADMIN 不限
         login(new AuthenticatedActor("1", "admin", Set.of(RoleCode.ADMIN), Set.of(), null, "JWT"));

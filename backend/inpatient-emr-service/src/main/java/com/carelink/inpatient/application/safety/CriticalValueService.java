@@ -153,9 +153,9 @@ public class CriticalValueService {
         List<InpatientEncounterEntity> encounters = encounterRepository.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getWardId, wardKey));
-        if (!WardAccessGuard.canAccessLocalWard(actor, ward)) {
+        if (!WardAccessGuard.canReadLocalWard(actor, ward)) {
             // 病区未命中回落责任∪指派：只看本人责任/指派任务患者的危急值；
-            // 护士长 wardIds 未下发时管理本地 ACTIVE 病区，看全病区（canAccessLocalWard 已放行）
+            // 护士 wardIds 未下发时病区级读本地 ACTIVE 病区，看全病区（canReadLocalWard 已放行；签收写仍限责任/病区）
             java.util.Set<Long> visible = new java.util.LinkedHashSet<>(
                     com.carelink.inpatient.application.emr.ClinicalAccess
                             .responsibleEncounterIds(actor, encounters, staffPort));

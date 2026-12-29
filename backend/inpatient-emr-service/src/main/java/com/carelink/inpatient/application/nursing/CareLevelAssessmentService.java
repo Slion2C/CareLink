@@ -150,7 +150,7 @@ public class CareLevelAssessmentService {
     private SummaryData summaryLocked(AuthenticatedActor actor, long id) {
         sqlSession.clearCache();
         InpatientEncounterEntity encounter = requireEncounter(id);
-        assertWardScope(actor, encounter);
+        assertWardReadScope(actor, encounter);
         List<CareLevelAssessmentEntity> history = historyOf(id);
         LocalDate today = businessToday();
         syncEncounterCareLevel(encounter, history, today, actorIdOrNull(actor));
@@ -394,13 +394,25 @@ public class CareLevelAssessmentService {
 
     private void assertWardScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
-        // 护士长 wardIds 未下发：管理本地 ACTIVE 病区（护理入口）
+        // 护士长 wardIds 未下发：管理本地 ACTIVE 病区（护理评估写入口）
         if (ward != null && com.carelink.inpatient.application.emr.ClinicalAccess
                 .canManageLocalWard(actor, ward.getStatus())) {
             return;
         }
         String wardCode = ward == null ? null : ward.getWardCode();
         com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, wardCode, staffPort, "无权访问该病区患者的护理级别评估");
+    }
+
+    /** 护理级别汇总只读：护士病区级读放行，评估创建写仍走 assertWardScope。 */
+    private void assertWardReadScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
+        if (ward != null && com.carelink.inpatient.application.emr.ClinicalAccess
+                .canReadLocalWard(actor, ward.getStatus())) {
+            return;
+        }
+        String wardCode = ward == null ? null : ward.getWardCode();
+        com.carelink.inpatient.application.emr.ClinicalAccess.assertWardReadOrResponsible(
                 actor, encounter, wardCode, staffPort, "无权访问该病区患者的护理级别评估");
     }
 

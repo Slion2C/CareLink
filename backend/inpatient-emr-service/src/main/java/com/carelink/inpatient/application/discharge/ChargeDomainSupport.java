@@ -183,6 +183,14 @@ public class ChargeDomainSupport {
                 actor, encounter, wardCode, staffPort, "无权访问该病区的住院费用");
     }
 
+    /** 费用只读入口（列表/账户）：护士病区级读放行，写入口仍走 assertWard。 */
+    void assertWardRead(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
+        String wardCode = ward == null ? null : ward.getWardCode();
+        ClinicalAccess.assertWardReadOrResponsible(
+                actor, encounter, wardCode, staffPort, "无权访问该病区的住院费用");
+    }
+
     void requireChargeMutable(InpatientEncounterEntity encounter, String action) {
         if (!DischargeRules.inHospital(encounter.getStatus())) {
             throw new DomainExceptions.StateConflictException(

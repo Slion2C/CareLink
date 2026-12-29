@@ -99,15 +99,29 @@ public final class ClinicalAccess {
      * 与本地病区科室 1001 未对齐。HEAD_NURSE 视为本地病区管理角色，
      * 仅在 wardIds 为空时回落到本地病区级入口（调用方须确认目标为本地
      * ACTIVE 病区，或患者已落本地病区）；wardIds 非空时尊重既有授权范围，
-     * 不放大到全院。普通 NURSE 不走此回落，只认责任患者与指派任务。
+     * 不放大到全院。普通 NURSE 写入口不走此回落，只认责任患者与指派任务；
+     * 读入口走 isNurseWardReader 病区级读（见下）。
      */
     public static boolean isHeadNurseWardManager(AuthenticatedActor actor) {
         return actor != null && actor.isHeadNurseWardManager();
     }
 
-    /** 护士长管理回落 + 目标病区为本地 ACTIVE 病区时放行病区级入口。 */
+    /** 护士长管理回落 + 目标病区为本地 ACTIVE 病区时放行病区级入口（写）。 */
     public static boolean canManageLocalWard(AuthenticatedActor actor, String wardStatus) {
         return isHeadNurseWardManager(actor) && "ACTIVE".equals(wardStatus);
+    }
+
+    /**
+     * 护士病区级读回落：NURSE/HEAD_NURSE 且 wardIds 未下发时只读本地病区级
+     * 数据；wardIds 非空尊重授权。写入口不得用本判定放行。
+     */
+    public static boolean isNurseWardReader(AuthenticatedActor actor) {
+        return actor != null && actor.isNurseWardReader();
+    }
+
+    /** 护士病区级读 + 目标病区为本地 ACTIVE 病区时放行病区级读入口。 */
+    public static boolean canReadLocalWard(AuthenticatedActor actor, String wardStatus) {
+        return isNurseWardReader(actor) && "ACTIVE".equals(wardStatus);
     }
 
     public static void assertCanRead(AuthenticatedActor actor, Long departmentId, Long wardId, String wardCode) {
@@ -144,9 +158,10 @@ public final class ClinicalAccess {
         if (wardHit(actor, wardId, wardCode)) {
             return AccessBasis.WARD;
         }
-        // 护士长 wardIds 未下发：本地病区（wardId 非空即本地病区记录）管理读放行；
-        // 病区列表类调用方已按 ACTIVE 过滤候选，写入口另走 assertNurseWardScope 的 ACTIVE 校验。
-        if (wardId != null && isHeadNurseWardManager(actor)) {
+        // 护士 wardIds 未下发：本地病区（wardId 非空即本地病区记录）病区级读放行
+        // （普通护士与护士长同口径）；病区列表类调用方已按 ACTIVE 过滤候选，
+        // 写入口另走 assertNurseWardScope 的护士长管理回落 + ACTIVE 校验，不随读放大。
+        if (wardId != null && isNurseWardReader(actor)) {
             return AccessBasis.WARD;
         }
         if (sameDepartment(actor, departmentId)) {
@@ -195,9 +210,10 @@ public final class ClinicalAccess {
         if (wardHit(actor, encounter.getWardId(), wardCode)) {
             return AccessBasis.WARD;
         }
-        // 护士长 wardIds 未下发且患者已落本地病区：病区管理读放行（医嘱/病历/住院详情），
-        // 使校对、派工等写入口不因列表/详情先 403 而不可达；未落病区不放行。
-        if (encounter.getWardId() != null && isHeadNurseWardManager(actor)) {
+        // 护士 wardIds 未下发且患者已落本地病区：病区级读放行（医嘱/病历/住院
+        // 详情/过敏/AI 历史等读入口，普通护士与护士长同口径）；未落病区不放行。
+        // 写入口各自另有责任/指派/护士长判定，不因读放行而放大。
+        if (encounter.getWardId() != null && isNurseWardReader(actor)) {
             return AccessBasis.WARD;
         }
         if (sameDepartment(actor, encounter.getAdmittingDepartmentId())) {
@@ -344,7 +360,28 @@ public final class ClinicalAccess {
         return nurseId != null && nurseId.equals(encounter.getPrimaryNurseId());
     }
 
-    /** 病区命中（或管理员/质控）放行；未命中回落责任关系；均不命中拒绝。 */
+    /**
+     * 病区级读断言：病区命中、护士病区级读（wardIds 未下发且患者已落本地
+     * 病区）或责任关系任一放行。仅用于只读入口（费用列表/账户、出院流程
+     * 查询、护理级别汇总）；写入口仍用 assertWardOrResponsible。
+     */
+    public static void assertWardReadOrResponsible(
+            AuthenticatedActor actor,
+            InpatientEncounterEntity encounter,
+            String wardCode,
+            StaffPort staffPort,
+            String message
+    ) {
+        if (actor == null) {
+            throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
+        }
+        if (encounter != null && encounter.getWardId() != null && isNurseWardReader(actor)) {
+            return;
+        }
+        assertWardOrResponsible(actor, encounter, wardCode, staffPort, message);
+    }
+
+    /** 病区命中（或管理员/质控）放行；未命中回落责任关系；均不命中拒绝。写入口口径。 */
     public static void assertWardOrResponsible(
             AuthenticatedActor actor,
             InpatientEncounterEntity encounter,
@@ -429,7 +466,7 @@ public final class ClinicalAccess {
     /**
      * D-02 护士/护士长病区数据范围（写操作）：与既有读范围（assertCanRead）一致，
      * 目标病区命中其 wardIds（病区 ID 或编码任一）或病区所属科室与 actor 科室一致时放行；
-     * 普通护士 wardIds 为空 fail-closed（责任/指派回落由调用方判定）；护士长 wardIds 为空走本地 ACTIVE 病区管理回落（见重载）。
+     * 普通护士 wardIds 为空写入口 fail-closed（责任/指派回落由调用方判定，病区级读不放大写）；护士长 wardIds 为空走本地 ACTIVE 病区管理回落（见重载）。
      * 目标病区未知（wardId=null）时同样只认科室命中。主任/管理员/质控不受此限。
      */
     public static void assertNurseWardScope(

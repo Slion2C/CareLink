@@ -2,7 +2,7 @@
  * 病区可见范围（与后端 ClinicalAccess 同口径）：
  * - ADMIN/QC_OFFICER：全部病区；
  * - wardIds 非空：只认授权病区（数字 ID 或病区编码），护士长同样受限；
- * - wardIds 为空 + HEAD_NURSE：本地 ACTIVE 病区全部（病区管理角色）；
+ * - wardIds 为空 + NURSE/HEAD_NURSE：本地 ACTIVE 病区全部（护士病区级读，只读）；
  * - wardIds 为空 + 其他角色：只认登录科室所属病区，科室未对齐时为空，
  *   不再把 wardIds 空解释为全部病区（无授权由页面显式提示）。
  */
@@ -36,7 +36,7 @@ export function visibleWardsForActor<T extends WardScopeWard>(
     const allowed = new Set(wardIds)
     return wards.filter((ward) => allowed.has(ward.wardId) || allowed.has(ward.wardCode))
   }
-  if (roles.includes('HEAD_NURSE')) {
+  if (roles.includes('HEAD_NURSE') || roles.includes('NURSE')) {
     return wards.filter(isActiveWard)
   }
   const departmentId = actor.departmentId?.trim()

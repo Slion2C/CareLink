@@ -978,7 +978,7 @@ public class EncounterQueryService {
 
     /**
      * 住院列表数据范围过滤（SQL 层）：管理员/质控不限；其余只看本病区（wardIds 数字
-     * 编号或病区编码解析出的病区；护士长 wardIds 未下发时为本地 ACTIVE 病区）、
+     * 编号或病区编码解析出的病区；护士 wardIds 未下发时为本地 ACTIVE 病区病区级读）、
      * 本科室收治、本人责任（主治/住院医师/责任护士）或指派任务患者的住院记录，
      * 跨病区跨科室记录不出现在列表中。
      */
@@ -988,9 +988,9 @@ public class EncounterQueryService {
             return;
         }
         Set<Long> wardIds = actorWardIds(actor);
-        if (wardIds.isEmpty() && ClinicalAccess.isHeadNurseWardManager(actor)
+        if (wardIds.isEmpty() && ClinicalAccess.isNurseWardReader(actor)
                 && wardRepository != null) {
-            // 护士长 wardIds 未下发：住院列表按本地 ACTIVE 病区放行（床位看板患者加载），
+            // 护士 wardIds 未下发：住院列表按本地 ACTIVE 病区病区级读放行（床位看板患者加载），
             // 不因登录科室 201 与收治科室 1001 未对齐而恒空；无本地 ACTIVE 病区不放大。
             wardIds = new java.util.LinkedHashSet<>();
             for (WardEntity ward : wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()

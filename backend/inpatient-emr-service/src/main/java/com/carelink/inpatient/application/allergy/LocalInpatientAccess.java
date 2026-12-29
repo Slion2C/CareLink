@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.Objects;
 
-/** 本地住院责任关系判定，与 AllergyService 住院过敏读口径一致。 */
+/** 本地住院访问依据判定（责任关系 + 护士病区级读），与 AllergyService 住院过敏读口径一致。 */
 @Service
 public class LocalInpatientAccess implements LocalInpatientAccessPort {
 
@@ -37,6 +37,10 @@ public class LocalInpatientAccess implements LocalInpatientAccessPort {
             return false;
         }
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+            return true;
+        }
+        // 护士病区级读：已落本地病区的患者过敏/基本信息回落本地判定（只读）
+        if (encounter.getWardId() != null && ClinicalAccess.isNurseWardReader(actor)) {
             return true;
         }
         Long doctorId = ClinicalAccess.resolveDoctorId(actor, staffPort);

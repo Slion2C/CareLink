@@ -140,13 +140,13 @@ public class DischargeService {
         AuthenticatedActor actor = ActorContext.requireStaff();
         InpatientDischargeEntity discharge = refundRecoveryService.requireDischarge(dischargeId);
         InpatientEncounterEntity encounter = refundRecoveryService.requireEncounter(DischargeRefundRecoveryService.text(discharge.getEncounterId()));
-        refundRecoveryService.assertWard(actor, encounter);
+        refundRecoveryService.assertWardRead(actor, encounter);
         return refundRecoveryService.toView(discharge);
     }
     public DischargeProcess getByEncounter(String encounterId) {
         AuthenticatedActor actor = ActorContext.requireRole( RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER);
         InpatientEncounterEntity encounter = refundRecoveryService.requireEncounter(encounterId);
-        refundRecoveryService.assertWard(actor, encounter);
+        refundRecoveryService.assertWardRead(actor, encounter);
         InpatientDischargeEntity discharge = dischargeMapper.selectOne(new LambdaQueryWrapper<InpatientDischargeEntity>()
                 .eq(InpatientDischargeEntity::getEncounterId, encounter.getId()));
         return discharge == null ? null : refundRecoveryService.toView(discharge);

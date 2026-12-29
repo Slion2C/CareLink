@@ -716,7 +716,7 @@ public class EmrQueryService {
     }
 
     /**
-     * 非医生患者范围：授权病区（数字 ID 或编码）命中、护士长管理本地 ACTIVE 病区、
+     * 非医生患者范围：授权病区（数字 ID 或编码）命中、护士病区级读本地 ACTIVE 病区、
      * 责任护士或指派任务护士任一放行；其余跨病区拒绝，不放大到全院。
      */
     private boolean canAccessEncounter(
@@ -753,9 +753,9 @@ public class EmrQueryService {
             if (ward == null) {
                 return false;
             }
-            // 护士长 wardIds 未下发：管理本地 ACTIVE 病区，患者列表覆盖全病区
+            // 护士 wardIds 未下发：病区级读本地 ACTIVE 病区，患者列表覆盖全病区
             return actor.canAccessWard(ward.getWardCode())
-                    || ClinicalAccess.canManageLocalWard(actor, ward.getStatus());
+                    || ClinicalAccess.canReadLocalWard(actor, ward.getStatus());
         });
     }
 

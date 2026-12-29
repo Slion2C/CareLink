@@ -710,7 +710,7 @@ public class AllergyService {
         if (result == null || !result.allowed()) {
             // 过敏史为沈组主域：住院场景下本地住院记录与责任关系已确立访问依据，
             // 余组患者主数据未同步该患者时 verify-access 返回 allowed=false，
-            // 责任医生/护士与管理员/质控回落本地判定；仅科室/病区放行者仍以余组校验为准。
+            // 责任医生/护士、护士病区级读与管理员/质控回落本地判定；仅科室放行者仍以余组校验为准。
             if (!localResponsible) {
                 throw new DomainExceptions.AccessDeniedForResourceException("无权访问该患者过敏史");
             }
@@ -741,7 +741,7 @@ public class AllergyService {
             return;
         }
         if (actor.hasRole(RoleCode.NURSE) || actor.hasRole(RoleCode.HEAD_NURSE)) {
-            if (departmentMatch) {
+            if (departmentMatch || ClinicalAccess.isNurseWardReader(actor)) {
                 return;
             }
             if (application.getCurrentEncounterId() != null) {
@@ -757,9 +757,12 @@ public class AllergyService {
         throw new DomainExceptions.AccessDeniedForResourceException("当前角色无权访问该住院申请");
     }
 
-    /** 本地住院责任关系：管理员/质控，或责任主治/住院医师/责任护士本人。 */
+    /** 本地住院访问依据：管理员/质控、护士病区级读（已落本地病区），或责任主治/住院医师/责任护士本人。 */
     private boolean isLocalResponsible(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+            return true;
+        }
+        if (encounter.getWardId() != null && ClinicalAccess.isNurseWardReader(actor)) {
             return true;
         }
         Long doctorId = currentDoctorId(actor);

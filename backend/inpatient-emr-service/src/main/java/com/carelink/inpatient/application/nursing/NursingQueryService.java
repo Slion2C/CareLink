@@ -44,7 +44,7 @@ public class NursingQueryService {
     }
 
     /**
-     * 护理列表/工作量数据范围：授权病区命中或护士长管理本地 ACTIVE 病区时为全病区
+     * 护理列表/工作量数据范围：授权病区命中或护士病区级读本地 ACTIVE 病区时为全病区
      * （encounterIds=null）；未命中回落责任患者 + 指派给本人的任务（assignedNurseId），
      * 两者皆无拒绝。普通护士不再因非责任患者被整页 403，护士长可看全病区未分派任务并派工。
      */
@@ -59,7 +59,7 @@ public class NursingQueryService {
     }
 
     private WardScope wardScopeOrDeny(AuthenticatedActor actor, WardEntity ward) {
-        if (WardAccessGuard.canAccessLocalWard(actor, ward)) {
+        if (WardAccessGuard.canReadLocalWard(actor, ward)) {
             return WardScope.fullWard();
         }
         Long selfNurse = com.carelink.inpatient.application.emr.ClinicalAccess
@@ -132,8 +132,11 @@ public class NursingQueryService {
         sqlSession.clearCache();
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         WardScope scope = wardScopeOrDeny(actor, ward);
-        Long selfNurse = selfOnlyNurseId(actor);
-        // 全病区普通护士仍只看本人任务；回落范围已按责任∪指派收敛，不再叠加本人过滤，
+        // 病区级读（wardIds 未下发）普通护士看全病区任务（只读，执行仍限指派/责任）；
+        // wardIds 非空的授权普通护士仍只看本人任务。
+        Long selfNurse = com.carelink.inpatient.application.emr.ClinicalAccess
+                .isNurseWardReader(actor) ? null : selfOnlyNurseId(actor);
+        // 回落范围已按责任∪指派收敛，不再叠加本人过滤，
         // 否则责任患者的未分派/他人任务与指派任务会被双重过滤掉。
         Long nurse = scope.full() && selfNurse != null
                 ? selfNurse : NursingRules.optionalNurseFilter(nurseId);
@@ -163,7 +166,8 @@ public class NursingQueryService {
         sqlSession.clearCache();
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
         WardScope scope = wardScopeOrDeny(actor, ward);
-        Long selfNurse = selfOnlyNurseId(actor);
+        Long selfNurse = com.carelink.inpatient.application.emr.ClinicalAccess
+                .isNurseWardReader(actor) ? null : selfOnlyNurseId(actor);
         if (!scope.full() && selfNurse == null
                 && !com.carelink.inpatient.application.emr.ClinicalAccess.isHeadNurseWardManager(actor)) {
             // 授权病区受限的护士长回落责任范围时只看本人工作量；
