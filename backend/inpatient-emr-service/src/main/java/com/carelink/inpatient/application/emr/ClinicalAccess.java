@@ -519,7 +519,7 @@ public final class ClinicalAccess {
             StaffPort staffPort,
             OutpatientPort outpatientPort
     ) {
-        assertOutpatientRead(actor, record, staffPort, outpatientPort, OUTPATIENT_DENIED, false);
+        assertOutpatientRead(actor, record, staffPort, outpatientPort, OUTPATIENT_DENIED, true);
     }
 
     /**

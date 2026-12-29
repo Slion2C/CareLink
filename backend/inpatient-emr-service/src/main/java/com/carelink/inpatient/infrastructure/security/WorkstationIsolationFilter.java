@@ -22,6 +22,7 @@ import java.util.List;
 public class WorkstationIsolationFilter extends OncePerRequestFilter {
 
     private static final String OUTPATIENT_BLOCK_MESSAGE = "当前为门诊医生工作站会话，禁止访问住院业务接口";
+    private static final String OUTPATIENT_ROLE_BLOCK_MESSAGE = "仅门诊医生角色可访问门诊医生工作站接口";
     private static final String INPATIENT_BLOCK_MESSAGE = "当前为住院工作站会话，禁止访问门诊业务接口";
     private static final String CONFIG_EMR_TEMPLATES = "/api/inpatient/v1/config/emr-templates";
     private static final String EMR_PATIENTS = "/api/inpatient/v1/emr-patients";
@@ -88,9 +89,15 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
             return;
         }
-        if (actor.isOutpatientWorkstation() && !outpatientAllowed(request.getMethod(), path)) {
-            writeForbidden(response, OUTPATIENT_BLOCK_MESSAGE);
-            return;
+        if (actor.isOutpatientWorkstation()) {
+            if (!isOutpatientDoctorRole(actor)) {
+                writeForbidden(response, OUTPATIENT_ROLE_BLOCK_MESSAGE);
+                return;
+            }
+            if (!outpatientAllowed(request.getMethod(), path)) {
+                writeForbidden(response, OUTPATIENT_BLOCK_MESSAGE);
+                return;
+            }
         }
         // 入院申请自动带入门诊挂号单：住院会话允许只读按患者查询今日挂号
         boolean registrationLookup = "GET".equalsIgnoreCase(request.getMethod())
@@ -100,6 +107,16 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
             return;
         }
         filterChain.doFilter(request, response);
+    }
+
+    private static boolean isOutpatientDoctorRole(AuthenticatedActor actor) {
+        if (actor.hasRole(RoleCode.ADMIN)) {
+            return false;
+        }
+        return actor.hasRole(RoleCode.DOCTOR)
+                || actor.hasRole(RoleCode.RESIDENT)
+                || actor.hasRole(RoleCode.ATTENDING)
+                || actor.hasRole(RoleCode.CHIEF);
     }
 
     private boolean outpatientAllowed(String method, String path) {

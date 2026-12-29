@@ -174,7 +174,9 @@ public class EmrQueryService {
     }
 
     public List<EmrPatientBox> myPatients() {
-        AuthenticatedActor actor = ActorContext.requireStaff();
+        AuthenticatedActor actor = ActorContext.requireRole(
+                RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
+                RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER, RoleCode.ADMIN);
         flush();
         boolean doctorRole = isDoctorRole(actor);
         Long doctorId = doctorRole ? resolveDoctorId(actor) : null;

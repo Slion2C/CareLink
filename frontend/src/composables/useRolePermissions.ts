@@ -76,7 +76,7 @@ export function rolePermissions(
     navDischarge: doctor || has('HEAD_NURSE'),
     navHandover: doctor || nurseLine,
     showConfig: has('ADMIN'),
-    canCreateAdmission: has('RESIDENT', 'ATTENDING', 'CHIEF'),
+    canCreateAdmission: has('RESIDENT', 'ATTENDING', 'CHIEF') || (has('DOCTOR') && workspace === 'OUTPATIENT'),
     // 接收：护士长走旧路径/新路径；主任医师(Chief)可走新安置路径确认超限临时加床接收
     canAcceptAdmission: has('HEAD_NURSE', 'CHIEF'),
     canCancelAdmission: has('RESIDENT', 'ATTENDING', 'CHIEF', 'HEAD_NURSE'),

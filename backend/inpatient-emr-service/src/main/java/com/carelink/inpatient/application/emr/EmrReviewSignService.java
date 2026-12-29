@@ -516,8 +516,8 @@ public class EmrReviewSignService {
         if (!(actor.hasRole(RoleCode.DOCTOR) || actor.hasRole(RoleCode.RESIDENT) || actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF))) { throw new DomainExceptions.AccessDeniedForResourceException("当前角色不能签名"); }
         return actor;
     }
-    static AuthenticatedActor requireClinicalOrQc() {
-        return ActorContext.requireRole( RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER);
+    public static AuthenticatedActor requireClinicalOrQc() {
+        return ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER);
     }
     static String signerRole(AuthenticatedActor actor) {
         if (actor.hasRole(RoleCode.CHIEF)) { return "CHIEF"; }

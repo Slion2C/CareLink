@@ -19,6 +19,7 @@ import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
+import com.carelink.inpatient.application.port.OutpatientPort;
 import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.application.port.StaffPort;
@@ -86,10 +87,42 @@ public class AllergyService {
     private final WardRepository wardRepository;
     private final PatientPort patientPort;
     private final StaffPort staffPort;
+    private final OutpatientPort outpatientPort;
     private final IdempotencyGuard idempotencyGuard;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AllergyService(
+            AllergyProfileMapper profileMapper,
+            PatientAllergyMapper allergyMapper,
+            AllergyEventMapper eventMapper,
+            InpatientEncounterRepository encounterRepository,
+            InpatientApplicationMapper applicationMapper,
+            WardRepository wardRepository,
+            PatientPort patientPort,
+            StaffPort staffPort,
+            OutpatientPort outpatientPort,
+            IdempotencyGuard idempotencyGuard,
+            ObjectMapper objectMapper,
+            Clock clock,
+            PlatformTransactionManager transactionManager
+    ) {
+        this.profileMapper = profileMapper;
+        this.allergyMapper = allergyMapper;
+        this.eventMapper = eventMapper;
+        this.encounterRepository = encounterRepository;
+        this.applicationMapper = applicationMapper;
+        this.wardRepository = wardRepository;
+        this.patientPort = patientPort;
+        this.staffPort = staffPort;
+        this.outpatientPort = outpatientPort;
+        this.idempotencyGuard = idempotencyGuard;
+        this.objectMapper = objectMapper;
+        this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+    }
 
     public AllergyService(
             AllergyProfileMapper profileMapper,
@@ -105,18 +138,9 @@ public class AllergyService {
             Clock clock,
             PlatformTransactionManager transactionManager
     ) {
-        this.profileMapper = profileMapper;
-        this.allergyMapper = allergyMapper;
-        this.eventMapper = eventMapper;
-        this.encounterRepository = encounterRepository;
-        this.applicationMapper = applicationMapper;
-        this.wardRepository = wardRepository;
-        this.patientPort = patientPort;
-        this.staffPort = staffPort;
-        this.idempotencyGuard = idempotencyGuard;
-        this.objectMapper = objectMapper;
-        this.clock = clock;
-        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this(profileMapper, allergyMapper, eventMapper, encounterRepository, applicationMapper,
+                wardRepository, patientPort, staffPort, null, idempotencyGuard, objectMapper,
+                clock, transactionManager);
     }
 
     public AllergyProfileView getProfile(
@@ -159,7 +183,7 @@ public class AllergyService {
     public AllergyReviewView review(String patientId, String idempotencyKey, AllergyReviewRequest command) {
         AuthenticatedActor actor = ActorContext.requireActor();
         if (!isDoctor(actor)) {
-            throw new DomainExceptions.AccessDeniedForResourceException("仅医生三角色可以复核过敏史");
+            throw new DomainExceptions.AccessDeniedForResourceException("仅临床医生可以复核过敏史");
         }
         long pid = ClinicalIds.parsePositiveId(patientId, "患者编号");
         verifyStaffAccess(actor, patientId.trim(), command == null ? null : command.purpose(),
@@ -213,7 +237,7 @@ public class AllergyService {
     ) {
         AuthenticatedActor actor = ActorContext.requireActor();
         if (!isDoctor(actor)) {
-            throw new DomainExceptions.AccessDeniedForResourceException("仅医生三角色可以查询过敏史历史");
+            throw new DomainExceptions.AccessDeniedForResourceException("仅临床医生可以查询过敏史历史");
         }
         long pid = ClinicalIds.parsePositiveId(patientId, "患者编号");
         verifyStaffAccess(actor, patientId.trim(), purpose, encounterId, registrationId, applicationId);
@@ -678,6 +702,28 @@ public class AllergyService {
             }
             case PatientAccessContext.PURPOSE_OUTPATIENT -> {
                 String regText = ClinicalIds.requiredText(registrationId, "registrationId");
+                boolean privileged = actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER);
+                if (!privileged && !isDoctor(actor)) {
+                    throw new DomainExceptions.AccessDeniedForResourceException("当前角色无权访问门诊过敏史");
+                }
+                if (outpatientPort != null && !privileged) {
+                    OutpatientPort.RegistrationSummary summary =
+                            outpatientPort.getRegistrationSummary(regText, patientId);
+                    if (summary == null) {
+                        throw new DomainExceptions.AccessDeniedForResourceException("挂号单不存在或无权访问该患者过敏史");
+                    }
+                    if (summary.patientId() == null || !summary.patientId().trim().equals(patientId)) {
+                        throw new DomainExceptions.AccessDeniedForResourceException("挂号单与患者不匹配");
+                    }
+                    Long doctorId = ClinicalAccess.resolveDoctorId(actor, staffPort);
+                    if (doctorId == null || summary.doctorId() == null
+                            || !Long.toString(doctorId).equals(summary.doctorId().trim())) {
+                        throw new DomainExceptions.AccessDeniedForResourceException("当前医生不是该挂号单的接诊医生，无权访问门诊过敏史");
+                    }
+                    localResponsible = true;
+                } else if (privileged) {
+                    localResponsible = true;
+                }
                 context = new PatientAccessContext(normalizedPurpose, null, null, regText);
             }
             case PatientAccessContext.PURPOSE_INPATIENT_APPLICATION -> {

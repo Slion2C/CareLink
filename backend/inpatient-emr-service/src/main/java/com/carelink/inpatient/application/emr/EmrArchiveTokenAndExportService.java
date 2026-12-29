@@ -530,8 +530,8 @@ public class EmrArchiveTokenAndExportService {
     static AuthenticatedActor requireHuman() {
         return ActorContext.requireStaff();
     }
-    static AuthenticatedActor requireReader() {
-        return ActorContext.requireRole( RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER, RoleCode.ADMIN);
+    public static AuthenticatedActor requireReader() {
+        return ActorContext.requireRole(RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF, RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.QC_OFFICER, RoleCode.ADMIN);
     }
     String json(Object body) {
         try {

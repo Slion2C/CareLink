@@ -166,19 +166,23 @@ public class OutpatientCallService {
     }
 
     public RegistrationSummaryDto findTodayRegistrationByPatient(String patientId) {
-        // 门诊 by-patient 读范围：仅接诊医生本人可按患者查今日挂号（与叫号/签到责任
-        // 口径一致）；管理员/质控跨科室放行。挂号不存在返回 null，不泄露他人挂号。
+        // 门诊 by-patient 读范围：先鉴权再查远端，避免未授权角色探测患者今日是否挂号；
+        // 仅接诊医生本人或管理员/质控可查，挂号不存在返回 null。
         AuthenticatedActor actor = ActorContext.requireStaff();
+        boolean privileged = actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER);
+        String doctorId = null;
+        if (!privileged) {
+            ActorContext.requireRole(DOCTOR_ROLES);
+            doctorId = requireDoctorId(actor);
+        }
         OutpatientPort.RegistrationSummary summary =
                 outpatientPort.findTodayRegistrationByPatient(patientId);
         if (summary == null) {
             return null;
         }
-        if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+        if (privileged) {
             return RegistrationSummaryDto.from(summary);
         }
-        ActorContext.requireRole(DOCTOR_ROLES);
-        String doctorId = requireDoctorId(actor);
         if (summary.doctorId() == null || !summary.doctorId().trim().equals(doctorId)) {
             throw new DomainExceptions.AccessDeniedForResourceException("该患者今日挂号不属于当前医生");
         }
