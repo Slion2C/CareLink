@@ -330,10 +330,12 @@ public class AiGenerationService {
         var medContext = AiMedicationContextSupport.append(input, manifest,
                 consultationGenerationService.medicationContextPort.findOutpatientPrescriptions(encounter.getSourceRegistrationId(), encounter.getPatientId(), 5),
                 consultationGenerationService.medicationContextPort.findInpatientMedicationOrders(encounter.getId(), 10), secrets);
+        AiGenerationSectionBuilder.addGenerationSections(input, new String[][]{
+                {"diagnosis", "诊断", diagnosis}, {"instruction", "生成要求", instruction}});
         AiGenerationSectionBuilder.addGenerationTools(input);
         AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest( job.actor().traceId() + "-" + job.generationId(), InpatientAiScene.EMR_GENERATION, "1", input ));
         String warning = ai.output() == null ? "" : ai.output().path("warnings").toString();
-        String draftText = ai.output() == null ? "" : ai.output().path("draftText").asText("");
+        String draftText = AiGenerationSectionBuilder.draftTextOf(ai);
         EmrTemplateEntity template = templateMapper.selectById(job.templateId());
         List<SectionView> sections = sectionBuilder.sectionsFrom(template, diagnosis, instruction, EmrRedactor.redact(draftText, secrets), medContext.summaryText());
         manifest.put("ragDegraded", retrieval.degraded());

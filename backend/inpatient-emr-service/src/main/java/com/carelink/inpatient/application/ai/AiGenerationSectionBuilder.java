@@ -356,6 +356,28 @@ public class AiGenerationSectionBuilder {
         return "";
     }
 
+    /** 余组 AI-002 EMR_GENERATION 必填 sections[]/evidenceRefs[]（03 号契约），缺失整单 400。 */
+    static void addGenerationSections(ObjectNode input, String[][] sections) {
+        var node = input.putArray("sections");
+        for (String[] section : sections) {
+            var row = node.addObject();
+            row.put("code", section[0]);
+            row.put("title", section[1]);
+            row.put("content", section[2] == null ? "" : section[2]);
+        }
+        if (!input.has("evidenceRefs")) {
+            input.putArray("evidenceRefs");
+        }
+    }
+
+    static String draftTextOf(com.carelink.inpatient.application.port.AiPort.AiStructuredResponse ai) {
+        if (ai == null || ai.output() == null) {
+            return "";
+        }
+        String text = ai.output().path("draftText").asText("");
+        return text.isBlank() ? ai.output().path("draft").asText("") : text;
+    }
+
     static void addGenerationTools(ObjectNode input) {
         var allowed = input.putArray("allowedTools");
         for (String name : AiToolCatalog.emrGenerationTools()) {

@@ -261,11 +261,15 @@ public class AiConsultationGenerationService {
         var medContext = AiMedicationContextSupport.append(input, manifest, prescriptions, activeOrders, secrets);
         List<AiMedicationContextSupport.MedicationEvidence> allEvidences = new ArrayList<>(examContext.evidences());
         allEvidences.addAll(medContext.evidences());
+        AiGenerationSectionBuilder.addGenerationSections(input, new String[][]{
+                {"chiefComplaint", "主诉", chief}, {"presentIllness", "现病史", present},
+                {"pastHistory", "既往史", past}, {"physicalExam", "体格检查", exam},
+                {"initialDiagnosis", "初步诊断", diagnosis}, {"treatmentPlan", "处理计划", note}});
         AiGenerationSectionBuilder.addGenerationTools(input);
         AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest( job.actor().traceId() + "-" + job.generationId(), InpatientAiScene.EMR_GENERATION, "1", input
         ));
         String warning = ai.output() == null ? "" : ai.output().path("warnings").toString();
-        String draftText = ai.output() == null ? "" : ai.output().path("draftText").asText("");
+        String draftText = AiGenerationSectionBuilder.draftTextOf(ai);
         JsonNode aiSections = AiGenerationSectionBuilder.aiSections(ai);
         EmrTemplateEntity template = templateMapper.selectById(job.templateId());
         List<SectionView> sections = AiMedicationContextSupport.enrichSectionsWithFacts(

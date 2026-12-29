@@ -63,6 +63,15 @@ function resolveTocAlert(page: EmrBookPage): TocAlert {
   if ((page.item?.unresolvedConflictCount ?? 0) > 0) {
     return { danger: true, label: '有冲突' }
   }
+  // 与正文问题清单同源：即将超时/待补充章节等也标红，避免目录看不出问题页
+  const issues = resolveEmrRecordIssues(page.item, { highlightPendingSign: props.highlightPendingSign })
+  if (issues.length > 0) {
+    const labels: Record<string, string> = {
+      OVERDUE: '已超时', WARNING: '即将超时', CONFLICT: '有冲突',
+      PENDING_SIGN: '待审签', EMPTY_SECTIONS: '待补充',
+    }
+    return { danger: true, label: labels[issues[0].kind] ?? '有问题' }
+  }
   return { danger: false, label: '' }
 }
 
