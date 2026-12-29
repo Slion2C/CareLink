@@ -4,6 +4,7 @@ import com.carelink.inpatient.application.common.DisplayNameResolver;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallQueueDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCheckInDto;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.PayerAccountDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.RegistrationSummaryDto;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.application.port.PatientPort;
@@ -51,6 +52,7 @@ public class OutpatientCallService {
     private final ConsultationRecordMapper consultationMapper;
     private final ExamOrderMapper examOrderMapper;
     private final PrescriptionMapper prescriptionMapper;
+    private final PatientPort patientPort;
 
     @Autowired
     public OutpatientCallService(
@@ -61,7 +63,8 @@ public class OutpatientCallService {
             DisplayNameResolver displayNames,
             ConsultationRecordMapper consultationMapper,
             ExamOrderMapper examOrderMapper,
-            PrescriptionMapper prescriptionMapper
+            PrescriptionMapper prescriptionMapper,
+            PatientPort patientPort
     ) {
         this.outpatientPort = outpatientPort;
         this.staffPort = staffPort;
@@ -71,6 +74,7 @@ public class OutpatientCallService {
         this.consultationMapper = consultationMapper;
         this.examOrderMapper = examOrderMapper;
         this.prescriptionMapper = prescriptionMapper;
+        this.patientPort = patientPort;
     }
 
     /** 兼容既有单元测试直接构造：无姓名解析器时展示姓名为空，前端以编号副行兜底。 */
@@ -80,20 +84,77 @@ public class OutpatientCallService {
             IdempotencyGuard idempotencyGuard,
             Clock clock
     ) {
-        this(outpatientPort, staffPort, idempotencyGuard, clock, null, null, null, null);
+        this(outpatientPort, staffPort, idempotencyGuard, clock, null, null, null, null, null);
     }
 
     public OutpatientCheckInDto checkIn(String registrationId, String idempotencyKey) {
-        AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
+        return checkIn(registrationId, null, idempotencyKey);
+    }
+
+    /**
+     * N-01 签到双通道：患者本人自助签到（PATIENT + 本人 patientId，经 COM-18
+     * verifySelf 校验且挂号归属本人）与接诊医生代签（原口径不变）。
+     * R020 同步的操作人身份由适配器从登录上下文带出（X-Actor-User-Id +
+     * operatorId/remark 区分患者/医生），此处只决定队列归属医生。
+     */
+    public OutpatientCheckInDto checkIn(String registrationId, String patientId, String idempotencyKey) {
+        AuthenticatedActor actor = ActorContext.requireActor();
+        if (actor.hasRole(RoleCode.PATIENT)) {
+            String pid = required(patientId, "患者编号");
+            String body = canonical("N-01-PATIENT", pid, registrationId == null ? "" : registrationId.trim());
+            OutpatientCheckInDto view = OutpatientCheckInDto.from(idempotencyGuard.execute(
+                    actor.userId(), "N-01:" + (registrationId == null ? "" : registrationId.trim()),
+                    idempotencyKey, body, () -> {
+                        String regId = required(registrationId, "挂号单编号");
+                        String doctorId = requirePatientSelfRegistration(actor, regId, pid);
+                        return outpatientPort.checkIn(regId, doctorId, idempotencyKey);
+                    }));
+            return withPatientName(view);
+        }
+        ActorContext.requireRole(DOCTOR_ROLES);
         String doctorId = requireDoctorId(actor);
-        String body = canonical("N-01", doctorId, registrationId == null ? "" : registrationId.trim());
+        // 医生代签可带 patientId 提示（明日单/本地无记录时 R024 今日订单解析不到患者）：
+        // 提示只用于查余组摘要，摘要 patientId 与提示一致且 doctorId 为本人后才放行。
+        String hint = patientId == null || patientId.isBlank() ? null : patientId.trim();
+        String body = canonical("N-01", doctorId, registrationId == null ? "" : registrationId.trim(),
+                hint == null ? "" : hint);
         OutpatientCheckInDto view = OutpatientCheckInDto.from(idempotencyGuard.execute(
                 actor.userId(), "N-01:" + (registrationId == null ? "" : registrationId.trim()), idempotencyKey, body, () -> {
                     String regId = required(registrationId, "挂号单编号");
-                    requireRegistrationEligibility(regId, doctorId);
+                    requireRegistrationEligibility(regId, doctorId, hint);
                     return outpatientPort.checkIn(regId, doctorId, idempotencyKey);
                 }));
         return withPatientName(view);
+    }
+
+    /** 患者自助签到校验：本人关系 + 挂号归属本人，返回接诊医生编号（队列归属）。 */
+    private String requirePatientSelfRegistration(AuthenticatedActor actor, String registrationId, String patientId) {
+        if (patientPort == null) {
+            throw new DomainExceptions.AccessDeniedForResourceException("患者本人关系校验不可用");
+        }
+        PatientPort.SelfCheckResult self;
+        try {
+            self = patientPort.verifySelf(patientId, actor.userId());
+        } catch (DomainExceptions.ExternalServiceException | DomainExceptions.AccessDeniedForResourceException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            throw new DomainExceptions.ExternalServiceException("患者本人关系校验失败", ex);
+        }
+        if (self == null || !self.isSelf()) {
+            throw new DomainExceptions.AccessDeniedForResourceException("只能签到本人的挂号单");
+        }
+        OutpatientPort.RegistrationSummary summary =
+                outpatientPort.getRegistrationSummary(registrationId, patientId);
+        if (summary == null || summary.registrationId() == null || summary.registrationId().isBlank()) {
+            throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
+        }
+        if (summary.patientId() == null || !summary.patientId().trim().equals(patientId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前患者");
+        }
+        if (summary.doctorId() == null || summary.doctorId().isBlank()) {
+            throw new DomainExceptions.ResourceNotFoundException("挂号单缺少接诊医生");
+        }
+        return summary.doctorId().trim();
     }
 
     public OutpatientCallQueueDto getCallQueue(String visitDate) {
@@ -123,6 +184,74 @@ public class OutpatientCallService {
         }
         staffPort.requireOutpatientDoctor(doctorId, summary.departmentId());
         return RegistrationSummaryDto.from(summary);
+    }
+
+    /**
+     * 付款账号自动填入：优先余组挂号摘要/患者基本信息返回的 userId（现接口未返回，
+     * 字段已兼容解析，余组补返后自动生效）；其次同患者最近一次检查/处方已用付款账号。
+     * 均无则返回空，前端保留手填。仅接诊医生本人可查，挂号归属严格核对。
+     */
+    public PayerAccountDto resolvePayerAccount(String registrationId, String patientId) {
+        AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
+        String doctorId = requireDoctorId(actor);
+        String regId = required(registrationId, "挂号单编号");
+        String pid = required(patientId, "患者编号");
+        OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(regId, pid, doctorId);
+        if (summary == null || summary.patientId() == null || !summary.patientId().trim().equals(pid)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("挂号单患者不一致");
+        }
+        if (summary.doctorId() == null || !summary.doctorId().trim().equals(doctorId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
+        }
+        String fromYu = validPayer(summary.userId(), pid, actor.userId());
+        if (fromYu != null) return new PayerAccountDto(pid, regId, fromYu, "REGISTRATION");
+        if (patientPort != null) {
+            try {
+                PatientPort.PatientBasic basic = patientPort.getPatientBasic(pid,
+                        PatientPort.PatientAccessContext.outpatient(regId));
+                String fromBasic = basic == null ? null : validPayer(basic.userId(), pid, actor.userId());
+                if (fromBasic != null) return new PayerAccountDto(pid, regId, fromBasic, "PATIENT");
+            } catch (RuntimeException ignored) {
+                // 基本信息查不到不阻断自动填入，继续走历史记录兜底。
+            }
+        }
+        String history = historyPayer(pid, actor.userId());
+        return new PayerAccountDto(pid, regId, history, history == null ? null : "HISTORY");
+    }
+
+    private String historyPayer(String patientId, String actorUserId) {
+        long pid;
+        try { pid = Long.parseLong(patientId); } catch (NumberFormatException ex) { return null; }
+        try {
+            if (examOrderMapper != null) {
+                ExamOrderEntity exam = examOrderMapper.selectOne(new LambdaQueryWrapper<ExamOrderEntity>()
+                        .eq(ExamOrderEntity::getPatientId, pid)
+                        .isNotNull(ExamOrderEntity::getPayerUserId)
+                        .orderByDesc(ExamOrderEntity::getId).last("LIMIT 1"));
+                String v = exam == null || exam.getPayerUserId() == null ? null
+                        : validPayer(Long.toString(exam.getPayerUserId()), patientId, actorUserId);
+                if (v != null) return v;
+            }
+            if (prescriptionMapper != null) {
+                PrescriptionEntity rx = prescriptionMapper.selectOne(new LambdaQueryWrapper<PrescriptionEntity>()
+                        .eq(PrescriptionEntity::getPatientId, pid)
+                        .isNotNull(PrescriptionEntity::getPayerUserId)
+                        .orderByDesc(PrescriptionEntity::getId).last("LIMIT 1"));
+                if (rx != null && rx.getPayerUserId() != null) {
+                    return validPayer(Long.toString(rx.getPayerUserId()), patientId, actorUserId);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    private static String validPayer(String value, String patientId, String actorUserId) {
+        if (value == null) return null;
+        String v = value.trim();
+        if (!v.matches("[1-9][0-9]*") || v.equals(patientId) || v.equals(actorUserId)) return null;
+        return v;
     }
 
     public OutpatientCallDto callNext(String visitDate, String idempotencyKey) {
@@ -290,12 +419,24 @@ public class OutpatientCallService {
     }
 
     private void requireRegistrationEligibility(String registrationId, String doctorId) {
+        requireRegistrationEligibility(registrationId, doctorId, null);
+    }
+
+    private void requireRegistrationEligibility(String registrationId, String doctorId, String patientIdHint) {
         // 首次签到本地无问诊/检查/处方记录时 patientId 未知：带当前医生提示，
         // joint 经 R024 今日订单解析患者，避免 R035 patientId 必传死结。
+        // 医生带 patientId 提示时直接按提示查摘要（明日单亦可），并严格核对
+        // 摘要 patientId 与提示一致、doctorId 为接诊医生本人，提示本身不构成授权。
         OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(
-                registrationId, knownPatientId(registrationId), doctorId);
+                registrationId,
+                patientIdHint == null ? knownPatientId(registrationId) : patientIdHint,
+                doctorId);
         if (summary == null || summary.registrationId() == null || summary.registrationId().isBlank()) {
             throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
+        }
+        if (patientIdHint != null
+                && (summary.patientId() == null || !summary.patientId().trim().equals(patientIdHint))) {
+            throw new DomainExceptions.AccessDeniedForResourceException("挂号单患者与提示不一致");
         }
         if (summary.doctorId() == null || !summary.doctorId().trim().equals(doctorId)) {
             throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");

@@ -23,6 +23,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.core.Authentication;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -171,12 +172,13 @@ public class SecurityConfig {
             @Value("${carelink.integration.inbound-service-token:}") String inboundServiceToken,
             @Value("${carelink.integration.yu-inbound-token:}") String yuInboundToken,
             @Value("${carelink.integration.li-inbound-token:}") String liInboundToken,
-            @Value("${carelink.integration.service-token-actor-enabled:false}") boolean serviceTokenActorEnabled
+            @Value("${carelink.integration.service-token-actor-enabled:false}") boolean serviceTokenActorEnabled,
+            @Value("${carelink.integration.li-emr-read-enabled:false}") boolean liEmrReadEnabled
     ) {
         return new InternalServiceGuardFilter(
                 serviceSecret, aiToolEnabled, allowInternalWithoutSecret(environment),
                 acceptServiceToken, inboundServiceToken, yuInboundToken, liInboundToken,
-                serviceTokenActorEnabled,
+                serviceTokenActorEnabled, liEmrReadEnabled,
                 hmacEnabled, hmacWindowSeconds, java.time.Clock.systemUTC(), objectMapper);
     }
 
@@ -258,7 +260,42 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", configuration);
         source.registerCorsConfiguration("/open/**", configuration);
-        return source;
+        // 同主机前端经 nginx 反代时 Host 头丢端口（前端 8080、后端 8082），
+        // Spring 判为跨源且白名单无公网源会 403 Invalid CORS request。
+        // Origin 主机名与 Host/X-Forwarded-Host 相同视为同站部署，不走 CORS 校验；
+        // 真跨站仍按白名单。
+        return request -> isSameHostOrigin(request) ? null : source.getCorsConfiguration(request);
+    }
+
+    static boolean isSameHostOrigin(jakarta.servlet.http.HttpServletRequest request) {
+        String origin = request.getHeader("Origin");
+        if (origin == null || origin.isBlank()) {
+            return false;
+        }
+        String originHost;
+        try {
+            originHost = java.net.URI.create(origin.trim()).getHost();
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+        if (originHost == null) {
+            return false;
+        }
+        for (String header : List.of("X-Forwarded-Host", "Host")) {
+            String value = request.getHeader(header);
+            if (value == null || value.isBlank()) {
+                continue;
+            }
+            String host = value.split(",")[0].trim();
+            int colon = host.lastIndexOf(':');
+            if (colon > 0 && host.indexOf(']') < colon) {
+                host = host.substring(0, colon);
+            }
+            if (originHost.equalsIgnoreCase(host)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Bean
@@ -295,6 +332,16 @@ public class SecurityConfig {
                             "/swagger-ui/**",
                             "/swagger-ui.html"
                     ).permitAll();
+                    // 登录模式探活与真实登录代理免鉴权（登录本身由余组 AUTH-02
+                    // 校验账号密码，非 joint/未开桥接时控制器内 403 拒绝）。
+                    auth.requestMatchers(HttpMethod.GET, "/api/inpatient/v1/auth/mode")
+                            .permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/inpatient/v1/auth/login")
+                            .permitAll();
+                    // 统一登录跳转接收免鉴权（code 换码/桥接验签在控制器内完成，
+                    // 非 joint/未开桥接时控制器内 403 拒绝）。
+                    auth.requestMatchers(HttpMethod.POST, "/api/inpatient/v1/auth/callback")
+                            .permitAll();
                     // metrics/prometheus/info 不公开：ADMIN / 内部密钥 / 抓取令牌三选一。
                     auth.requestMatchers("/actuator/**")
                             .access((authentication, context) ->

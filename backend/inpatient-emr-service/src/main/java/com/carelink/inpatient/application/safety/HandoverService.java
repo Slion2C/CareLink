@@ -67,6 +67,12 @@ public class HandoverService {
     private static final Set<String> PENDING_TASK_STATUSES = Set.of("PENDING", "ASSIGNED", "IN_PROGRESS", "DELAYED");
 
     private final WardRepository wardRepository;
+    private com.carelink.inpatient.application.port.StaffPort staffPort;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setStaffPort(com.carelink.inpatient.application.port.StaffPort staffPort) {
+        this.staffPort = staffPort;
+    }
     private final InpatientEncounterRepository encounterRepository;
     private final BedRepository bedRepository;
     private final RoomMapper roomMapper;
@@ -119,12 +125,36 @@ public class HandoverService {
         if (ward == null) {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
-        assertWard(actor, ward);
         List<InpatientEncounterEntity> encounters = encounterRepository.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getWardId, wardKey)
                         .in(InpatientEncounterEntity::getStatus, "IN_HOSPITAL", "PENDING_DISCHARGE")
                         .orderByAsc(InpatientEncounterEntity::getId));
+        if (!com.carelink.inpatient.application.common.WardAccessGuard.canReadLocalWard(actor, ward)) {
+            // 病区未命中回落责任∪指派：交班只汇总本人责任/指派任务患者；
+            // 护士 wardIds 未下发时病区级读本地 ACTIVE 病区，汇总全病区（canReadLocalWard 已放行）
+            java.util.Set<Long> visible = new java.util.LinkedHashSet<>(
+                    com.carelink.inpatient.application.emr.ClinicalAccess
+                            .responsibleEncounterIds(actor, encounters, staffPort));
+            Long selfNurse = com.carelink.inpatient.application.emr.ClinicalAccess
+                    .resolveNurseId(actor, staffPort);
+            if (selfNurse != null && taskMapper != null) {
+                taskMapper.selectList(new LambdaQueryWrapper<ExecutionTaskEntity>()
+                                .eq(ExecutionTaskEntity::getWardId, wardKey)
+                                .eq(ExecutionTaskEntity::getAssignedNurseId, selfNurse)
+                                .select(ExecutionTaskEntity::getEncounterId))
+                        .forEach(task -> {
+                            if (task.getEncounterId() != null) {
+                                visible.add(task.getEncounterId());
+                            }
+                        });
+            }
+            if (visible.isEmpty()) {
+                throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+            }
+            encounters = encounters.stream()
+                    .filter(e -> visible.contains(e.getId())).toList();
+        }
         OffsetDateTime generatedAt = OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
         if (encounters.isEmpty()) {
             return new HandoverReport(Long.toString(wardKey), shift, generatedAt, 0, 0, List.of());
@@ -688,13 +718,6 @@ public class HandoverService {
             return LocalDate.parse(raw.trim());
         } catch (DateTimeParseException ex) {
             throw new DomainExceptions.ValidationException("日期格式必须为 YYYY-MM-DD");
-        }
-    }
-
-    private static void assertWard(AuthenticatedActor actor, WardEntity ward) {
-        String id = Long.toString(ward.getId());
-        if (!actor.canAccessWard(id) && !actor.canAccessWard(ward.getWardCode())) {
-            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
         }
     }
 

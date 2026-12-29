@@ -87,12 +87,17 @@ class LiDrugPortRegressionTest {
         assertThat(adapter.getDrug(" 5 ").drugId()).isEqualTo("5");
 
         when(li.listDrugs("阿莫西林")).thenReturn(
-                new RemoteEnvelope<>(200, "ok", List.of(item), "t", "2026-12-21T00:00:00Z"));
+                new RemoteEnvelope<>(200, "ok", new LiInternalFeignClient.DrugList(List.of(item)), "t", "2026-12-21T00:00:00Z"));
         assertThat(adapter.listDrugs(" 阿莫西林 ")).hasSize(1);
 
-        org.mockito.Mockito.doThrow(new IllegalStateException("feign timeout")).when(li).getDrug("40404");
-        assertThatThrownBy(() -> adapter.getDrug("40404"))
+        // 布洛芬沈组6→李组7 出站，远端异常统一映射 424
+        org.mockito.Mockito.doThrow(new IllegalStateException("feign timeout")).when(li).getDrug("7");
+        assertThatThrownBy(() -> adapter.getDrug("6"))
                 .isInstanceOf(DomainExceptions.ExternalServiceException.class);
+        // 未映射药品本地拦截（主数据映射），不把沈组 ID 发给李组
+        assertThatThrownBy(() -> adapter.getDrug("40404"))
+                .isInstanceOf(DomainExceptions.StateConflictException.class);
+        verify(li, never()).getDrug("40404");
         verify(li, never()).getDrug(" ");
     }
 

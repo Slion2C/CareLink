@@ -105,6 +105,9 @@ public class DemoSeedRunner implements ApplicationRunner {
         if (cardio != null && twin != null) {
             roomWithBeds(cardio, twin, "501", "5F", List.of("501-01", "501-02"));
         }
+        if (cardio != null && single != null) {
+            roomWithBeds(cardio, single, "502", "5F", List.of("502-01"));
+        }
         if (respiratory != null && single != null) {
             roomWithBeds(respiratory, single, "301", "3F", List.of("301-01"));
         }

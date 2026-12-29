@@ -157,7 +157,9 @@ public class AiConsultationGenerationService {
                 ? new PatientAccessContext( PatientAccessContext.PURPOSE_OUTPATIENT, null, null, ClinicalIds.text(consultation.getRegistrationId()))
                 : new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(consultation.getEncounterId()), null);
         String patientId = ClinicalIds.text(consultation.getPatientId());
-        PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
+        // 异步线程无 actor，本地责任回落不触发；患者基本信息仅作脱敏姓名，
+        // 余组未同步本地患者时占位继续生成，不让整单失败。
+        PatientPort.PatientBasic patient = patientBasicOrPlaceholder(patientId, access);
         PatientPort.AllergyProfile allergies;
         try {
             allergies = patientPort.getAllergies(patientId, access);
@@ -173,7 +175,7 @@ public class AiConsultationGenerationService {
         List<String> secrets = new ArrayList<>();
         if (patient.patientName() != null) { secrets.add(patient.patientName()); }
         String departmentId = consultation.getDepartmentId() == null ? null : Long.toString(consultation.getDepartmentId());
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), departmentId);
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), null);
         if (doctor.doctorName() != null) { secrets.add(doctor.doctorName()); }
         if (doctor.employeeNo() != null) { secrets.add(doctor.employeeNo()); }
         String chief = AiGenerationSectionBuilder.redactField(consultation.getChiefComplaint(), secrets);
@@ -259,11 +261,15 @@ public class AiConsultationGenerationService {
         var medContext = AiMedicationContextSupport.append(input, manifest, prescriptions, activeOrders, secrets);
         List<AiMedicationContextSupport.MedicationEvidence> allEvidences = new ArrayList<>(examContext.evidences());
         allEvidences.addAll(medContext.evidences());
+        AiGenerationSectionBuilder.addGenerationSections(input, new String[][]{
+                {"chiefComplaint", "主诉", chief}, {"presentIllness", "现病史", present},
+                {"pastHistory", "既往史", past}, {"physicalExam", "体格检查", exam},
+                {"initialDiagnosis", "初步诊断", diagnosis}, {"treatmentPlan", "处理计划", note}});
         AiGenerationSectionBuilder.addGenerationTools(input);
         AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest( job.actor().traceId() + "-" + job.generationId(), InpatientAiScene.EMR_GENERATION, "1", input
         ));
         String warning = ai.output() == null ? "" : ai.output().path("warnings").toString();
-        String draftText = ai.output() == null ? "" : ai.output().path("draftText").asText("");
+        String draftText = AiGenerationSectionBuilder.draftTextOf(ai);
         JsonNode aiSections = AiGenerationSectionBuilder.aiSections(ai);
         EmrTemplateEntity template = templateMapper.selectById(job.templateId());
         List<SectionView> sections = AiMedicationContextSupport.enrichSectionsWithFacts(
@@ -503,13 +509,23 @@ public class AiConsultationGenerationService {
         if (rows.isEmpty()) { throw new DomainExceptions.ResourceNotFoundException("问诊记录不存在"); }
         return rows.get(0);
     }
+    private PatientPort.PatientBasic patientBasicOrPlaceholder(String patientId, PatientAccessContext access) {
+        try {
+            PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
+            return patient == null
+                    ? new PatientPort.PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null)
+                    : patient;
+        } catch (RuntimeException ex) {
+            return new PatientPort.PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null);
+        }
+    }
     private List<String> consultationSecrets(ConsultationRecordEntity consultation, StaffPort.DoctorBrief doctor) {
         List<String> secrets = new ArrayList<>();
         boolean outpatient = ConsultationRules.OUTPATIENT.equals(consultation.getEmrCategory());
         PatientAccessContext access = outpatient
                 ? new PatientAccessContext( PatientAccessContext.PURPOSE_OUTPATIENT, null, null, ClinicalIds.text(consultation.getRegistrationId()))
                 : new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(consultation.getEncounterId()), null);
-        PatientPort.PatientBasic patient = patientPort.getPatientBasic(ClinicalIds.text(consultation.getPatientId()), access);
+        PatientPort.PatientBasic patient = patientBasicOrPlaceholder(ClinicalIds.text(consultation.getPatientId()), access);
         if (patient != null && patient.patientName() != null && !patient.patientName().isBlank()) { secrets.add(patient.patientName()); }
         if (doctor != null && doctor.doctorName() != null && !doctor.doctorName().isBlank()) { secrets.add(doctor.doctorName()); }
         if (doctor != null && doctor.employeeNo() != null && !doctor.employeeNo().isBlank()) { secrets.add(doctor.employeeNo()); }

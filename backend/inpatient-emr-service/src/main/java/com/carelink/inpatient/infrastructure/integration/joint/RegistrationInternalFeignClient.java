@@ -16,15 +16,12 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
- * R026、R035（内部版）+ R020 签到、R021 完成就诊、R024 订单查询（余组已有 Web 版）。
+ * R026、R035 + R020 签到、R021 完成就诊、R024 订单查询（均为余组内部版）。
  *
- * <p>R020/R021/R024 在三组 02/04 与余组预约挂号文档中只有 Web 路径
- * {@code /api/v1/registration/orders...}，无内部版；06 文档曾写内部路径但 10 文档注明
- * 未确认。沈组按已有 Web 路径调用以实现余组零新增接口，
- * <b>待余组确认服务身份调用</b>（鉴权头/可信上下文见变更说明 §3.1、§3.2 第 4 项）：
- * 未确认前调用失败时由 {@link JointOutpatientAdapter} 降级为本地队列状态，不阻断门诊流程。
- * R024 查询参数两版文档不一致（04：visitDate/departmentId；余组旧稿：visitDateStart/
- * visitDateEnd/deptId），此处同传两组参数，余组忽略未知参数即可。
+ * <p>余组私网入口仅暴露 {@code /internal/**}，R020/R021/R024 已上线内部版
+ * {@code /internal/v1/registration/orders...}，以服务令牌 + {@code X-Actor-User-Id}
+ * 判操作人（患者本人自助 / 接诊医生代签双通道，重复签到幂等 200）。
+ * 调用失败时由 {@link JointOutpatientAdapter} 降级为本地队列状态，不阻断门诊流程。
  */
 @FeignClient(
         name = "carelink-registration-internal",
@@ -48,7 +45,7 @@ public interface RegistrationInternalFeignClient {
     );
 
     /** R020 签到：仅 RESERVED → CHECKED_IN，返回 Order（含 queueNo、checkedInAt/checkInTime）。 */
-    @PostMapping("/api/v1/registration/orders/{id}/check-in")
+    @PostMapping("/internal/v1/registration/orders/{id}/check-in")
     RemoteEnvelope<RegistrationOrderView> checkInOrder(
             @PathVariable("id") String registrationId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
@@ -57,7 +54,7 @@ public interface RegistrationInternalFeignClient {
     );
 
     /** R021 完成就诊：RESERVED/CHECKED_IN → VISITED，返回 Order。 */
-    @PostMapping("/api/v1/registration/orders/{id}/visit-complete")
+    @PostMapping("/internal/v1/registration/orders/{id}/visit-complete")
     RemoteEnvelope<RegistrationOrderView> visitCompleteOrder(
             @PathVariable("id") String registrationId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
@@ -66,7 +63,7 @@ public interface RegistrationInternalFeignClient {
     );
 
     /** R024 订单查询：patientId/doctorId/visitDate 等过滤，返回 Page&lt;Order&gt;。 */
-    @GetMapping("/api/v1/registration/orders")
+    @GetMapping("/internal/v1/registration/orders")
     RemoteEnvelope<RegistrationOrderPage> orders(
             @RequestParam(value = "patientId", required = false) String patientId,
             @RequestParam(value = "doctorId", required = false) String doctorId,
@@ -101,8 +98,18 @@ public interface RegistrationInternalFeignClient {
             OffsetDateTime checkedInAt,
             OffsetDateTime checkInTime,
             OffsetDateTime visitFinishedAt,
-            OffsetDateTime visitFinishTime
+            OffsetDateTime visitFinishTime,
+            String userId
     ) {
+        public RegistrationOrderView(String registrationId, String patientId, String doctorId,
+                                     String departmentId, String deptId, LocalDate visitDate,
+                                     String startTime, String endTime, Integer queueNo, String status,
+                                     OffsetDateTime checkedInAt, OffsetDateTime checkInTime,
+                                     OffsetDateTime visitFinishedAt, OffsetDateTime visitFinishTime) {
+            this(registrationId, patientId, doctorId, departmentId, deptId, visitDate, startTime,
+                    endTime, queueNo, status, checkedInAt, checkInTime, visitFinishedAt, visitFinishTime, null);
+        }
+
         public String effectiveDepartmentId() {
             return departmentId != null && !departmentId.isBlank() ? departmentId : deptId;
         }

@@ -46,7 +46,9 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
             "/internal/inpatient/v1/ai/tools/emr_archive:execute",
             "/internal/inpatient/v1/ai/tools/propose_emr_archive:execute",
             "/internal/inpatient/v1/ai/tools/archive_emr_record:execute",
-            "/internal/inpatient/v1/ai/tools/get_emr_history:execute"
+            "/internal/inpatient/v1/ai/tools/get_emr_history:execute",
+            "/api/inpatient/v1/ai/tools/get_emr_history:execute",
+            "/api/inpatient/v1/ai/tools/propose_emr_archive:execute"
     );
 
     private static final List<String> INPATIENT_BLOCKED_PATTERNS = List.of(
@@ -58,7 +60,9 @@ public class WorkstationIsolationFilter extends OncePerRequestFilter {
 
     private static final List<String> BYPASS_PATTERNS = List.of(
             "/open/inpatient/v1/**",
-            "/internal/shen/v1/**"
+            "/internal/shen/v1/**",
+            // 登录模式探活/真实登录代理：会话建立前无工作站维度，豁免隔离。
+            "/api/inpatient/v1/auth/**"
     );
 
     private final ObjectMapper objectMapper;

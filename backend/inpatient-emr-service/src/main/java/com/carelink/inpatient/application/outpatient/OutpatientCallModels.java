@@ -22,7 +22,8 @@ public final class OutpatientCallModels {
             LocalDate visitDate,
             String startTime,
             String endTime,
-            String status
+            String status,
+            String payerUserId
     ) {
         public static RegistrationSummaryDto from(OutpatientPort.RegistrationSummary view) {
             if (view == null) {
@@ -36,9 +37,14 @@ public final class OutpatientCallModels {
                     view.visitDate(),
                     view.startTime(),
                     view.endTime(),
-                    view.status()
+                    view.status(),
+                    view.userId()
             );
         }
+    }
+
+    /** 付款账号自动填入结果：payerUserId 为空表示余组未提供且无历史记录，需手填。 */
+    public record PayerAccountDto(String patientId, String registrationId, String payerUserId, String source) {
     }
 
     public record OutpatientCheckInDto(

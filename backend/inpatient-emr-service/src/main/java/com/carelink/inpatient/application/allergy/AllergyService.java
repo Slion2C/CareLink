@@ -651,6 +651,7 @@ public class AllergyService {
         String normalizedPurpose = ClinicalIds.requiredText(purpose, "purpose");
         WorkstationGuard.assertAllergyPurposeAllowed(actor, normalizedPurpose);
         PatientAccessContext context;
+        boolean localResponsible = false;
         switch (normalizedPurpose) {
             case PatientAccessContext.PURPOSE_INPATIENT_RECORD, PatientAccessContext.PURPOSE_NURSING -> {
                 String encText = ClinicalIds.requiredText(encounterId, "encounterId");
@@ -663,12 +664,16 @@ public class AllergyService {
                     throw new DomainExceptions.AccessDeniedForResourceException("住院记录与患者不匹配");
                 }
                 WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
-                ClinicalAccess.assertCanRead(
+                // 与住院病历/医嘱读口径一致：责任主治/住院医师/责任护士放行，
+                // 不只按病区/科室（登录科室与本地病区科室主数据未对齐时责任医生会被误伤）。
+                ClinicalAccess.assertEncounterRead(
                         actor,
-                        encounter.getAdmittingDepartmentId(),
-                        encounter.getWardId(),
-                        ward == null ? null : ward.getWardCode()
+                        encounter,
+                        ward == null ? null : ward.getWardCode(),
+                        staffPort,
+                        "无权访问该患者的住院数据"
                 );
+                localResponsible = isLocalResponsible(actor, encounter);
                 context = new PatientAccessContext(normalizedPurpose, null, encText, null);
             }
             case PatientAccessContext.PURPOSE_OUTPATIENT -> {
@@ -687,6 +692,7 @@ public class AllergyService {
                     throw new DomainExceptions.AccessDeniedForResourceException("住院申请与患者不匹配");
                 }
                 assertApplicationAccess(actor, application);
+                localResponsible = true;
                 context = new PatientAccessContext(normalizedPurpose, appText, null, null);
             }
             default -> throw new DomainExceptions.ValidationException("不支持的患者访问 purpose: " + normalizedPurpose);
@@ -702,9 +708,14 @@ public class AllergyService {
             throw new DomainExceptions.ExternalServiceException("患者访问校验失败", ex);
         }
         if (result == null || !result.allowed()) {
-            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该患者过敏史");
+            // 过敏史为沈组主域：住院场景下本地住院记录与责任关系已确立访问依据，
+            // 余组患者主数据未同步该患者时 verify-access 返回 allowed=false，
+            // 责任医生/护士、护士病区级读与管理员/质控回落本地判定；仅科室放行者仍以余组校验为准。
+            if (!localResponsible) {
+                throw new DomainExceptions.AccessDeniedForResourceException("无权访问该患者过敏史");
+            }
         }
-        if (result.patientId() != null && !patientId.equals(result.patientId())) {
+        if (result != null && result.patientId() != null && !patientId.equals(result.patientId())) {
             throw new DomainExceptions.AccessDeniedForResourceException("患者访问校验结果不匹配");
         }
         return context;
@@ -730,19 +741,37 @@ public class AllergyService {
             return;
         }
         if (actor.hasRole(RoleCode.NURSE) || actor.hasRole(RoleCode.HEAD_NURSE)) {
-            if (departmentMatch) {
+            if (departmentMatch || ClinicalAccess.isNurseWardReader(actor)) {
                 return;
             }
             if (application.getCurrentEncounterId() != null) {
                 InpatientEncounterEntity encounter = encounterRepository.selectById(application.getCurrentEncounterId());
-                if (encounter != null && encounter.getWardId() != null
-                        && actor.canAccessWard(Long.toString(encounter.getWardId()))) {
+                if (encounter != null && ((encounter.getWardId() != null
+                        && actor.canAccessWard(Long.toString(encounter.getWardId())))
+                        || isLocalResponsible(actor, encounter))) {
                     return;
                 }
             }
             throw new DomainExceptions.AccessDeniedForResourceException("无权访问该住院申请");
         }
         throw new DomainExceptions.AccessDeniedForResourceException("当前角色无权访问该住院申请");
+    }
+
+    /** 本地住院访问依据：管理员/质控、护士病区级读（已落本地病区），或责任主治/住院医师/责任护士本人。 */
+    private boolean isLocalResponsible(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+            return true;
+        }
+        if (encounter.getWardId() != null && ClinicalAccess.isNurseWardReader(actor)) {
+            return true;
+        }
+        Long doctorId = currentDoctorId(actor);
+        if (doctorId != null && (doctorId.equals(encounter.getAttendingDoctorId())
+                || doctorId.equals(encounter.getResidentDoctorId()))) {
+            return true;
+        }
+        Long nurseId = ClinicalAccess.resolveNurseId(actor, staffPort);
+        return nurseId != null && nurseId.equals(encounter.getPrimaryNurseId());
     }
 
     private Long currentDoctorId(AuthenticatedActor actor) {

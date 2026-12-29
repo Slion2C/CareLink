@@ -175,6 +175,7 @@ public class EmrReviewSignService {
             if (!Objects.equals(record.getCurrentVersionId(), requestedVersionId)) { throw versionConflict(); }
             StaffPort.DoctorBrief doctor = requireDoctor(actor, record.getDepartmentId());
             long doctorId = EmrRules.parseId(doctor.doctorId(), "医生编号");
+            assertSignDepartment(record, doctor, doctorId);
             assertSignState(actor, record, doctorId);
             EmrRecordVersionEntity version = requireCurrent(record);
             assertDraftVersion(version);
@@ -188,6 +189,7 @@ public class EmrReviewSignService {
                 assertCanSign(actor, fresh);
                 if (terminal(fresh.getStatus())) { throw new DomainExceptions.StateConflictException("病历已签名、归档或作废，不能再次签名"); }
                 if (!Objects.equals(fresh.getCurrentVersionId(), requestedVersionId)) { throw versionConflict(); }
+                assertSignDepartment(fresh, doctor, doctorId);
                 assertSignState(actor, fresh, doctorId);
                 EmrRecordVersionEntity freshVersion = requireCurrent(fresh);
                 assertDraftVersion(freshVersion);
@@ -422,21 +424,36 @@ public class EmrReviewSignService {
         return EmrRules.SIGNED.equals(status) || EmrRules.ARCHIVED.equals(status) || EmrRules.VOID.equals(status);
     }
     StaffPort.DoctorBrief requireDoctor(AuthenticatedActor actor, Long departmentId) {
-        StaffPort.DoctorIdentity identity;
-        try {
-            identity = staffPort.getDoctorByUser(actor.userId());
-        } catch (DomainExceptions.ResourceNotFoundException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
+        // 档案核对不带病历科室过滤：医生不在病历科室时余组 COM-07 同样 404，
+        // 会被误报「没有医生档案」；科室归属由 assertSignDepartment 按业务规则判定。
+        return staffPort.requireActiveDoctorByUser(actor.userId());
+    }
+
+    /**
+     * 签审科室门禁：签名医生须属病历科室；作者本人或该住院记录的责任主治/住院医师
+     * 不受科室主数据口径差异阻断（本地病历科室与余组医生科室未对齐时仍可签审自己的病历），
+     * 非本科室且无责任关系的医生不能跨科室签审。
+     */
+    public void assertSignDepartment(EmrRecordEntity record, StaffPort.DoctorBrief doctor, long doctorId) {
+        Long departmentId = record.getDepartmentId();
+        if (departmentId == null) { return; }
+        String expected = Long.toString(departmentId);
+        if (doctor.departments() != null && doctor.departments().stream()
+                .anyMatch(department -> department != null && expected.equals(department.departmentId()))) {
+            return;
         }
-        if (identity == null || identity.doctorId() == null || identity.doctorId().isBlank()
-                || !"ACTIVE".equals(identity.status())) {
-            throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
+        if (Objects.equals(record.getAuthorDoctorId(), doctorId)
+                || Objects.equals(record.getSignedBy(), doctorId)) {
+            return;
         }
-        try {
-            return staffPort.getDoctor(identity.doctorId(), departmentId == null ? null : Long.toString(departmentId));
-        } catch (DomainExceptions.ResourceNotFoundException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
+        if (record.getEncounterId() != null) {
+            InpatientEncounterEntity encounter = encounterRepository.selectById(record.getEncounterId());
+            if (encounter != null && (Objects.equals(encounter.getAttendingDoctorId(), doctorId)
+                    || Objects.equals(encounter.getResidentDoctorId(), doctorId))) {
+                return;
+            }
         }
+        throw new DomainExceptions.AccessDeniedForResourceException("非本科室医生不能签审该病历");
     }
     EmrRecordEntity requireRecord(long id) {
         EmrRecordEntity entity = emrRecordRepository.selectById(id);

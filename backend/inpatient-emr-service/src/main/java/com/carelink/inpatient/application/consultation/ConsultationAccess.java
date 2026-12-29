@@ -132,12 +132,8 @@ public class ConsultationAccess {
             WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
-        ClinicalAccess.assertCanRead(
-                actor,
-                encounter.getAdmittingDepartmentId(),
-                encounter.getWardId(),
-                wardCode
-        );
+        ClinicalAccess.assertEncounterRead(
+                actor, encounter, wardCode, staffPort, "无权访问该患者的住院数据");
         return encounter;
     }
 
@@ -148,7 +144,8 @@ public class ConsultationAccess {
                 : Long.toString(encounter.getAdmittingDepartmentId());
         StaffPort.DoctorBrief doctor = requireDoctor(actor, departmentId);
         long doctorId = EmrIds.parse(doctor.doctorId(), "医生编号");
-        if (Objects.equals(encounter.getAttendingDoctorId(), doctorId)) {
+        if (Objects.equals(encounter.getAttendingDoctorId(), doctorId)
+                || Objects.equals(encounter.getResidentDoctorId(), doctorId)) {
             return doctor;
         }
         Long active = assignmentMapper.selectCount(new LambdaQueryWrapper<DoctorAssignmentEntity>()
@@ -208,7 +205,7 @@ public class ConsultationAccess {
     public StaffPort.DoctorBrief requireDoctor(AuthenticatedActor actor, String departmentId) {
         StaffPort.DoctorIdentity identity = requireIdentity(actor);
         try {
-            return staffPort.getDoctor(identity.doctorId(), departmentId);
+            return staffPort.getDoctor(identity.doctorId(), null);
         } catch (DomainExceptions.ResourceNotFoundException ex) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
         }

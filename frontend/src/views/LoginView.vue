@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { INPATIENT_LOGIN_ROLES, type RoleCode, type WorkstationMode } from '@/types/api'
 import { homePathFor, useAuthStore } from '@/stores/auth'
 import { useDemoAuth } from '@/composables/useDemoAuth'
+import { useRealAuth, type RealLoginSession } from '@/composables/useRealAuth'
+import RealLoginForm from '@/components/RealLoginForm.vue'
 import { JwtRejected, parseAccessToken } from '@/utils/jwt'
 import { inpatientManualTokenError } from '@/utils/workstation'
 import './LoginView.styles.scss'
@@ -60,6 +62,27 @@ const FEATURES = [
 
 const auth = useAuthStore()
 const demo = useDemoAuth()
+const realAuth = useRealAuth()
+
+const loginSubtitle = computed(() => {
+  switch (realAuth.display.value) {
+    case 'unified':
+      return '请前往统一登录入口登录，登录成功后将自动进入本工作台。'
+    case 'real':
+      return '入院、床位、医嘱、护理、问病与电子病历一站式住院工作台。请使用您的账号和密码登录。'
+    case 'unavailable':
+      return '入院、床位、医嘱、护理、问病与电子病历一站式住院工作台。当前暂无法登录，请联系管理员。'
+    case 'loading':
+      return '入院、床位、医嘱、护理、问病与电子病历一站式住院工作台。正在确认登录方式，请稍候。'
+    default:
+      return '入院、床位、医嘱、护理、问病与电子病历一站式住院工作台。请选择您的岗位登录。'
+  }
+})
+
+onMounted(() => {
+  void realAuth.loadMode()
+})
+
 const router = useRouter()
 const route = useRoute()
 const manualToken = ref('')
@@ -81,6 +104,19 @@ async function loginAs(role: RoleCode) {
   } catch (error) {
     ElMessage.error(demo.errorMessage.value || '登录失败，请重试')
   }
+}
+
+function loginWithRealSession(session: RealLoginSession) {
+  auth.setSession({
+    userId: session.userId,
+    username: session.username,
+    roles: session.roles,
+    token: session.token,
+    wardIds: session.wardIds,
+    departmentId: session.departmentId,
+    workspace: 'INPATIENT',
+  })
+  void goNext(session.roles, 'INPATIENT')
 }
 
 function loginWithToken() {
@@ -114,6 +150,12 @@ async function goNext(roles: readonly RoleCode[], workspace: WorkstationMode) {
     return
   }
   await router.replace(homePathFor(roles, workspace))
+}
+
+function goUnifiedLogin() {
+  if (!realAuth.goUnifiedLogin()) {
+    ElMessage.error('统一登录入口暂不可用，请联系管理员')
+  }
 }
 
 function goOutpatientLogin() {
@@ -163,9 +205,48 @@ function goOutpatientLogin() {
                 <span>住院工作站</span>
               </div>
               <h1>住院工作站 · 住院病历助手</h1>
-              <p>入院、床位、医嘱、护理、问病与电子病历一站式住院工作台。请选择您的岗位登录。</p>
+              <p>{{ loginSubtitle }}</p>
             </div>
 
+            <el-alert
+              v-if="realAuth.modeErrorMessage.value"
+              type="warning"
+              show-icon
+              :closable="false"
+              :title="realAuth.modeErrorMessage.value"
+              style="margin-bottom: 16px"
+            />
+
+            <p v-if="realAuth.display.value === 'loading'" role="status">正在确认登录方式，请稍候…</p>
+
+            <div v-else-if="realAuth.display.value === 'unified'" class="unified-login">
+              <el-alert
+                type="info"
+                show-icon
+                :closable="false"
+                title="本工作台已接入统一登录，请在统一登录入口完成登录，成功后将自动跳转回本工作台。"
+                style="margin-bottom: 16px"
+              />
+              <el-button type="primary" size="large" @click="goUnifiedLogin">
+                前往统一登录
+              </el-button>
+            </div>
+
+            <RealLoginForm
+              v-else-if="realAuth.display.value === 'real'"
+              workstation="INPATIENT"
+              @success="loginWithRealSession"
+            />
+
+            <el-alert
+              v-else-if="realAuth.display.value === 'unavailable'"
+              type="error"
+              show-icon
+              :closable="false"
+              title="当前登录方式暂不可用，请联系管理员开通或稍后重试。"
+            />
+
+            <template v-else>
             <div class="role-grid">
               <button
                 v-for="role in INPATIENT_LOGIN_ROLES"
@@ -197,6 +278,7 @@ function goOutpatientLogin() {
                 </el-button>
               </el-collapse-item>
             </el-collapse>
+            </template>
 
             <div class="login-footer">
               <el-button plain @click="goOutpatientLogin">前往门诊医生站登录</el-button>

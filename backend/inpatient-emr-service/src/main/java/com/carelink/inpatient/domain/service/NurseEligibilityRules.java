@@ -21,10 +21,10 @@ public final class NurseEligibilityRules {
         if (!"ACTIVE".equals(status)) {
             throw new DomainExceptions.AccessDeniedForResourceException("护士未启用");
         }
-        if (requestedDepartmentId != null && !requestedDepartmentId.isBlank()
-                && !requestedDepartmentId.equals(nurseDepartmentId)) {
-            throw new DomainExceptions.AccessDeniedForResourceException("护士不属于该科室");
-        }
+        // 科室编号两套未对齐（余组护士科室 201、本地病区科室 1001）：科室不一致
+        // 不再作为拒绝依据，否则责任护士在护理执行/派工/医嘱校对/皮试第二道门恒挂。
+        // 准入只保留 ACTIVE + INPATIENT/BOTH；数据范围由病区/责任/指派/护士长口径另行判定。
+        // nurseDepartmentId/requestedDepartmentId 保留入参兼容既有调用方，不参与判定。
         if (!inpatientCapable(nurseType)) {
             throw new DomainExceptions.AccessDeniedForResourceException("仅门诊护士不能承担住院护理");
         }

@@ -110,7 +110,8 @@ public class BedAllocationService {
         return new Components(
                 support,
                 temporaryBedService,
-                new BedRecommendationQueryService(support, temporaryBedService, idempotencyGuard),
+                // 旧构造路径无 StaffPort：空床责任回落不生效，病区/科室口径不变（Spring 路径注入真实 StaffPort）。
+                new BedRecommendationQueryService(support, temporaryBedService, idempotencyGuard, null),
                 idempotencyGuard);
     }
 

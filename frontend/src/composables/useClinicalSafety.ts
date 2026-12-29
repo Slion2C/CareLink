@@ -1,6 +1,7 @@
 import { getCurrentInstance, onUnmounted, ref } from 'vue'
 import { ApiError } from '../api/client'
 import * as configApi from '../api/config'
+import * as encounterApi from '../api/encounters'
 import * as safetyApi from '../api/clinicalSafety'
 import type { Ward } from '../api/config'
 import type {
@@ -74,6 +75,7 @@ export function useClinicalSafety() {
   const alerts = ref<CriticalValueAlert[]>([])
   const handover = ref<HandoverReport | null>(null)
   const wards = ref<Ward[]>([])
+  const wardScopeEncounters = ref<encounterApi.Encounter[]>([])
   const loadingAlerts = ref(false)
   const loadingHandover = ref(false)
   const acking = ref(false)
@@ -107,6 +109,19 @@ export function useClinicalSafety() {
       wards.value = rows
     }
     return rows
+  }
+
+  /**
+   * 拉本人可读的在院/待出院患者推导责任病区：医生科室未对齐、wardIds 未下发时，
+   * 后端危急值/交班按责任关系放行，前端默认病区须与之同口径，不能只按科室过滤。
+   */
+  async function loadWardScopeEncounters(): Promise<encounterApi.Encounter[]> {
+    const [inside, pending] = await Promise.all([
+      encounterApi.fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: encounterApi.PATIENT_LIST_PAGE_SIZE }),
+      encounterApi.fetchEncounters({ status: 'PENDING_DISCHARGE', page: 1, size: encounterApi.PATIENT_LIST_PAGE_SIZE }),
+    ])
+    wardScopeEncounters.value = [...inside.items, ...pending.items]
+    return wardScopeEncounters.value
   }
 
   async function loadAlerts(wardId: string, filter?: CriticalValueQuery): Promise<void> {
@@ -254,11 +269,13 @@ export function useClinicalSafety() {
     alerts,
     handover,
     wards,
+    wardScopeEncounters,
     loadingAlerts,
     loadingHandover,
     acking,
     errorMessage,
     loadWards,
+    loadWardScopeEncounters,
     loadAlerts,
     ackAlert,
     loadHandover,

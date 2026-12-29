@@ -1,6 +1,7 @@
 package com.carelink.inpatient.application.nursing;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.carelink.inpatient.application.admission.AdmissionRules;
 import com.carelink.inpatient.application.common.WardAccessGuard;
 import com.carelink.inpatient.application.common.ConfigJson;
@@ -17,6 +18,8 @@ import com.carelink.inpatient.application.nursing.InpatientNursePolicy;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.NurseZoneEntity;
@@ -62,6 +65,13 @@ public class NursingCommandService {
     private static final String DUPLICATE_CHARGE = "费用项已存在";
 
     private final ExecutionTaskMapper taskMapper;
+    private com.carelink.inpatient.application.port.InpatientEncounterRepository encounterRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setEncounterRepository(
+            com.carelink.inpatient.application.port.InpatientEncounterRepository encounterRepository) {
+        this.encounterRepository = encounterRepository;
+    }
     private final OrderExecutionPlanMapper planMapper;
     private final InpatientOrderMapper orderMapper;
     private final InpatientChargeItemMapper chargeMapper;
@@ -278,6 +288,12 @@ public class NursingCommandService {
             history.setUpdatedBy(NursingRules.actorId(actor));
             reassignHistoryMapper.insert(history);
         }
+        // 责任护士回填：首次派工且住院记录未设责任护士时同步，避免详情恒显示未分配。
+        sqlSession.getMapper(InpatientEncounterMapper.class).update(null,
+                new LambdaUpdateWrapper<InpatientEncounterEntity>()
+                        .eq(InpatientEncounterEntity::getId, task.getEncounterId())
+                        .isNull(InpatientEncounterEntity::getPrimaryNurseId)
+                        .set(InpatientEncounterEntity::getPrimaryNurseId, nurseId));
         refreshAssign(task, previousNurse, previousShift, actor);
         return present(task.getId());
     }
@@ -464,7 +480,22 @@ public class NursingCommandService {
         refreshSession();
         ExecutionTaskEntity task = requireTask(id);
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, task.getWardId());
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
+        if (!WardAccessGuard.canAccessLocalWard(actor, ward)) {
+            // 病区未命中回落：任务指派护士本人或责任护士可操作；
+            // 护士长 wardIds 未下发时管理本地 ACTIVE 病区，可派未分派任务（canAccessLocalWard 已放行）
+            Long nurseId = com.carelink.inpatient.application.emr.ClinicalAccess
+                    .resolveNurseId(actor, staffPort);
+            boolean assigned = nurseId != null && nurseId.equals(task.getAssignedNurseId());
+            boolean responsible = false;
+            if (!assigned && encounterRepository != null && task.getEncounterId() != null) {
+                var encounter = encounterRepository.selectById(task.getEncounterId());
+                responsible = encounter != null && com.carelink.inpatient.application.emr.ClinicalAccess
+                        .isResponsible(actor, encounter, staffPort);
+            }
+            if (!assigned && !responsible) {
+                throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+            }
+        }
         NursingRules.assertStatus(task, allowed, message);
         NursingRules.requireMatch(task.getVersion(), version);
         return new Loaded(task, ward);

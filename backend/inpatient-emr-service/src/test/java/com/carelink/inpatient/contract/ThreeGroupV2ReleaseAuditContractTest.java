@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * AGY Wave 7D-2 三组联合设计 v2.0 及后续增量全量端点覆盖审计契约测试：
  * 校验沈组 v2.0 基线 150 个三组联合契约接口（v1.4 120 + Wave 7A~7C 30）+ H-02b = 151 业务端点全部注册，
- * 并锁定含后续增量（助手/病历时间轴/推荐/护理评估/门诊叫号恢复与到诊/皮试与撤回审签/医生确认与拒接/药品目录透传）共 183 个业务端点。
+ * 并锁定含后续增量（助手/病历时间轴/推荐/护理评估/门诊叫号恢复与到诊/皮试与撤回审签/医生确认与拒接/药品目录透传）共 189 个业务端点。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -28,7 +28,7 @@ class ThreeGroupV2ReleaseAuditContractTest {
     private RequestMappingHandlerMapping handlerMapping;
 
     @Test
-    @DisplayName("全量业务端点覆盖审计：v2.0 151 基线 + 增量共 183 个业务端点全部准确注册，Wave 7 全部 30 个增量端点无遗漏")
+    @DisplayName("全量业务端点覆盖审计：v2.0 151 基线 + 增量共 189 个业务端点全部准确注册，Wave 7 全部 30 个增量端点无遗漏")
     void shouldRegisterAllThreeGroupV2BusinessEndpoints() {
         Set<String> businessRoutes = new HashSet<>();
         for (RequestMappingInfo info : handlerMapping.getHandlerMethods().keySet()) {
@@ -56,7 +56,7 @@ class ThreeGroupV2ReleaseAuditContractTest {
         // 165（既有基线）+ N-06 完成接诊 (1) + Phase1 申请级床位/医生推荐 (1)
         // + Phase2 跨病区调配推荐 (1) + Phase4 护理级别分期评估 (2) + 按病情服务推荐/确认 (2)
         // + Phase5 住院检查/检验回写 (1) + N-07 过号恢复 (1) + N-08 确认到诊 (1) = 精确共 176 个业务端点（+ 按挂号恢复检查单列表 1）
-        assertThat(businessRoutes).hasSize(183); // 180 + LI-DRUG-01 药房目录只读透传 (1) + 补偿死信管理 (2)
+        assertThat(businessRoutes).hasSize(189); // 183 + 后续增量 (5) + 浏览器面 AI 工具入口 (1，仅 get_emr_history/propose_emr_archive)
         assertThat(businessRoutes).contains(
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/complete",
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/restore-skipped",

@@ -1,8 +1,11 @@
 package com.carelink.inpatient.application.port;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -130,6 +133,72 @@ public interface LiDrugPort {
             if (unchecked == null) {
                 unchecked = Boolean.TRUE;
             }
+        }
+
+        /**
+         * 李组真实响应适配（2026-12-28 联调实测）：李组返回
+         * {@code interactions[]} + {@code uncheckedPairs[]}，沈组旧契约是
+         * {@code warnings[]} + {@code blocked/unchecked}，两种形状都解析：
+         * interactions 逐条映射为 warnings（字段名宽容匹配），
+         * uncheckedPairs 非空即 unchecked=true（未知组合不冒充安全，
+         * 即便李组同时给了 unchecked=false 也以安全侧为准）；
+         * interactions/uncheckedPairs 出现且无未检组合时 unchecked=false；
+         * 两组字段全缺失时维持原安全推导（unchecked 默认 true）。
+         */
+        @JsonCreator
+        public static InteractionCheckResult fromJson(JsonNode node) {
+            if (node == null || node.isNull() || !node.isObject()) {
+                return new InteractionCheckResult(null, null, List.of());
+            }
+            List<InteractionWarning> warnings = new ArrayList<>();
+            collectWarnings(node.get("warnings"), warnings);
+            collectWarnings(node.get("interactions"), warnings);
+            JsonNode uncheckedPairs = node.get("uncheckedPairs");
+            boolean hasUncheckedPairs = uncheckedPairs != null && uncheckedPairs.isArray()
+                    && !uncheckedPairs.isEmpty();
+            Boolean unchecked = boolField(node, "unchecked");
+            if (hasUncheckedPairs) {
+                unchecked = Boolean.TRUE;
+            } else if (unchecked == null
+                    && (node.has("interactions") || node.has("uncheckedPairs"))) {
+                unchecked = Boolean.FALSE;
+            }
+            return new InteractionCheckResult(unchecked, boolField(node, "blocked"), warnings);
+        }
+
+        private static void collectWarnings(JsonNode array, List<InteractionWarning> warnings) {
+            if (array == null || !array.isArray()) {
+                return;
+            }
+            for (JsonNode entry : array) {
+                if (entry == null || entry.isNull()) {
+                    continue;
+                }
+                if (entry.isTextual()) {
+                    warnings.add(new InteractionWarning(null, null, null, entry.asText()));
+                    continue;
+                }
+                warnings.add(new InteractionWarning(
+                        textField(entry, "drugId", "drugId1", "firstDrugId", "drugAId", "sourceDrugId"),
+                        textField(entry, "relatedDrugId", "drugId2", "secondDrugId", "drugBId", "targetDrugId"),
+                        textField(entry, "severity", "level", "riskLevel", "risk"),
+                        textField(entry, "message", "description", "detail", "advice", "warning")));
+            }
+        }
+
+        private static String textField(JsonNode node, String... names) {
+            for (String name : names) {
+                JsonNode value = node.get(name);
+                if (value != null && !value.isNull() && !value.asText().isBlank()) {
+                    return value.asText().trim();
+                }
+            }
+            return null;
+        }
+
+        private static Boolean boolField(JsonNode node, String name) {
+            JsonNode value = node.get(name);
+            return value != null && value.isBoolean() ? value.booleanValue() : null;
         }
 
         public boolean isBlocked() {

@@ -21,10 +21,13 @@ public class LiJointFeignConfig {
     public RequestInterceptor liRequestInterceptor(
             @Value("${carelink.integration.internal-service-id:}") String serviceId,
             @Value("${carelink.integration.internal-service-secret:}") String serviceSecret,
-            @Value("${carelink.integration.li-service-token:}") String liServiceToken
+            @Value("${carelink.integration.li-service-token:}") String liServiceToken,
+            @Value("${carelink.integration.li-exam-token:}") String liExamToken
     ) {
-        // 本配置仅供李组客户端：只发李组凭据，绝不转发余组 X-Service-Token 与用户 Bearer。
-        return new JointRequestInterceptor(serviceId, serviceSecret, liServiceToken, false);
+        // 本配置仅供李组客户端：目录/药品用 liServiceToken、检查推送/取消/报告
+        // 用 liExamToken，均以 Authorization: Bearer 发送并保留 X-Service-Token
+        // 同值兼容；绝不转发余组令牌与用户 Bearer。
+        return new JointRequestInterceptor(serviceId, serviceSecret, liServiceToken, liExamToken);
     }
 
     @Bean

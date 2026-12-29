@@ -21,6 +21,7 @@ import com.carelink.inpatient.application.port.PatientPort.AllergyItem;
 import com.carelink.inpatient.application.port.PatientPort.AllergyProfile;
 import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.application.port.PharmacyPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
@@ -57,6 +58,7 @@ public class OrderPreReviewService {
     private final WardRepository wardRepository;
     private final AiRecommendationMapper recommendationMapper;
     private final PatientPort patientPort;
+    private final StaffPort staffPort;
     private final PharmacyPort pharmacyPort;
     private final AiPort aiPort;
     private final RagKnowledgeService ragKnowledgeService;
@@ -70,6 +72,7 @@ public class OrderPreReviewService {
             WardRepository wardRepository,
             AiRecommendationMapper recommendationMapper,
             PatientPort patientPort,
+            StaffPort staffPort,
             PharmacyPort pharmacyPort,
             AiPort aiPort,
             RagKnowledgeService ragKnowledgeService,
@@ -82,6 +85,7 @@ public class OrderPreReviewService {
         this.wardRepository = wardRepository;
         this.recommendationMapper = recommendationMapper;
         this.patientPort = patientPort;
+        this.staffPort = staffPort;
         this.pharmacyPort = pharmacyPort;
         this.aiPort = aiPort;
         this.ragKnowledgeService = ragKnowledgeService;
@@ -339,7 +343,7 @@ public class OrderPreReviewService {
             WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
-        ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
+        ClinicalAccess.assertEncounterRead(actor, encounter, wardCode, staffPort, "无权访问该患者的住院数据");
     }
 
     private InpatientEncounterEntity requireEncounter(long id) {

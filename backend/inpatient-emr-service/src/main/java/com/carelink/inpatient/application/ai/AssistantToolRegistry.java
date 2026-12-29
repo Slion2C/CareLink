@@ -117,6 +117,14 @@ class AssistantToolRegistry {
                 return Long.toString(row.getId());
             }
         }
+        // 护士病区级读（wardIds 未下发）：默认本地首个 ACTIVE 病区（只读工具）
+        if (actor.isNurseWardReader()) {
+            for (var row : wardRepository.selectList(null)) {
+                if ("ACTIVE".equals(row.getStatus()) && row.getId() != null) {
+                    return Long.toString(row.getId());
+                }
+            }
+        }
         return null;
     }
 

@@ -71,6 +71,13 @@ public class EmrQueryService {
     private final OutpatientPort outpatientPort;
     private final ObjectMapper objectMapper;
     private final SqlSession sqlSession;
+    private com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper taskMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTaskMapper(
+            com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper taskMapper) {
+        this.taskMapper = taskMapper;
+    }
 
     @Autowired
     public EmrQueryService(
@@ -195,8 +202,10 @@ public class EmrQueryService {
         List<InpatientEncounterEntity> visible = new ArrayList<>();
         Set<Long> seenPatients = new LinkedHashSet<>();
         Map<Long, Boolean> wardAccessCache = new HashMap<>();
+        Long nurseId = doctorRole ? null : ClinicalAccess.resolveNurseId(actor, staffPort);
+        java.util.Set<Long> assignedEncounterIds = assignedEncounterIds(nurseId);
         for (InpatientEncounterEntity encounter : encounters) {
-            if (!doctorRole && !canAccessEncounter(actor, encounter, wardAccessCache)) {
+            if (!doctorRole && !canAccessEncounter(actor, encounter, wardAccessCache, nurseId, assignedEncounterIds)) {
                 continue;
             }
             Long patientId = encounter.getPatientId();
@@ -681,24 +690,58 @@ public class EmrQueryService {
         }
     }
 
+    /** 指派给本人的护理任务所属住院记录集合（一次查询，患者列表/时间轴共用）。 */
+    private java.util.Set<Long> assignedEncounterIds(Long nurseId) {
+        if (nurseId == null || taskMapper == null) {
+            return java.util.Set.of();
+        }
+        java.util.Set<Long> ids = new LinkedHashSet<>();
+        taskMapper.selectList(new LambdaQueryWrapper<
+                        com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity>()
+                        .eq(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getAssignedNurseId,
+                                nurseId)
+                        .select(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getEncounterId))
+                .forEach(task -> {
+                    if (task.getEncounterId() != null) {
+                        ids.add(task.getEncounterId());
+                    }
+                });
+        return ids;
+    }
+
     private boolean canAccessEncounter(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
-        return canAccessEncounter(actor, encounter, new HashMap<>());
+        Long nurseId = ClinicalAccess.resolveNurseId(actor, staffPort);
+        return canAccessEncounter(actor, encounter, new HashMap<>(), nurseId,
+                assignedEncounterIds(nurseId));
     }
 
     /**
-     * 病区范围校验与 Nursing/Charge/CareLevel 一致：授权范围可能是数字病区 ID，也可能是病区编码
-     * （演示登录护士/护士长 wardIds={"W01"}），两者任一命中才放行；跨病区仍拒绝，不放大权限。
-     * 只比数字 ID 会让编码授权的护士/护士长患者列表恒为空。
+     * 非医生患者范围：授权病区（数字 ID 或编码）命中、护士病区级读本地 ACTIVE 病区、
+     * 责任护士或指派任务护士任一放行；其余跨病区拒绝，不放大到全院。
      */
     private boolean canAccessEncounter(
             AuthenticatedActor actor,
             InpatientEncounterEntity encounter,
-            Map<Long, Boolean> wardAccessCache
+            Map<Long, Boolean> wardAccessCache,
+            Long nurseId,
+            java.util.Set<Long> assignedEncounterIds
     ) {
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return true;
         }
-        if (encounter == null || encounter.getWardId() == null) {
+        if (encounter == null) {
+            return false;
+        }
+        // 责任护士回落：wardIds 未下发/科室未对齐时，责任患者仍进患者列表与时间轴
+        // （连带 AI 患者列表不再恒空）；指派任务患者同理。
+        if (nurseId != null && nurseId.equals(encounter.getPrimaryNurseId())) {
+            return true;
+        }
+        if (encounter.getId() != null && assignedEncounterIds != null
+                && assignedEncounterIds.contains(encounter.getId())) {
+            return true;
+        }
+        if (encounter.getWardId() == null) {
             return false;
         }
         Long wardId = encounter.getWardId();
@@ -707,7 +750,12 @@ public class EmrQueryService {
                 return true;
             }
             WardEntity ward = wardRepository.selectById(id);
-            return ward != null && actor.canAccessWard(ward.getWardCode());
+            if (ward == null) {
+                return false;
+            }
+            // 护士 wardIds 未下发：病区级读本地 ACTIVE 病区，患者列表覆盖全病区
+            return actor.canAccessWard(ward.getWardCode())
+                    || ClinicalAccess.canReadLocalWard(actor, ward.getStatus());
         });
     }
 

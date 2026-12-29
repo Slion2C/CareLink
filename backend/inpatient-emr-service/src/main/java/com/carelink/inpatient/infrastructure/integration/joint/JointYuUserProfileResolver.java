@@ -28,7 +28,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 余组登录账号实时资料桥接（joint 模式）：
- * 调余组 GET /api/v1/auth/me 获取账号与实时角色，校验 ENABLED 与 token subject，
+ * 工作台 token 调余组内部 GET /internal/v1/auth/me（X-Workspace-Token）复核，
+ * 直登 JWT 回落公网 GET /api/v1/auth/me；校验状态、subject 与绑定 target，
  * 为医护补齐科室/病区范围，并按 token 的 SHA-256 hex 做短期内存缓存（不存明文 JWT，不写日志）。
  */
 @Component
@@ -37,7 +38,8 @@ public class JointYuUserProfileResolver implements YuUserProfileResolver {
 
     private static final int MAX_CACHE_ENTRIES = 1000;
 
-    private final CommonInternalFeignClient common;
+    private final YuAuthFeignClient yuAuth;
+    private final CommonInternalFeignClient commonInternal;
     private final StaffPort staffPort;
     private final WardRepository wardRepository;
     private final Clock clock;
@@ -46,24 +48,37 @@ public class JointYuUserProfileResolver implements YuUserProfileResolver {
 
     @Autowired
     public JointYuUserProfileResolver(
-            CommonInternalFeignClient common,
+            YuAuthFeignClient yuAuth,
+            CommonInternalFeignClient commonInternal,
             StaffPort staffPort,
             WardRepository wardRepository,
             Clock clock,
             SecurityProperties securityProperties
     ) {
-        this(common, staffPort, wardRepository, clock,
+        this(yuAuth, commonInternal, staffPort, wardRepository, clock,
                 securityProperties == null ? 30L : securityProperties.getYuJwtCacheTtlSeconds());
     }
 
     public JointYuUserProfileResolver(
-            CommonInternalFeignClient common,
+            YuAuthFeignClient yuAuth,
             StaffPort staffPort,
             WardRepository wardRepository,
             Clock clock,
             long cacheTtlSeconds
     ) {
-        this.common = common;
+        this(yuAuth, null, staffPort, wardRepository, clock, cacheTtlSeconds);
+    }
+
+    public JointYuUserProfileResolver(
+            YuAuthFeignClient yuAuth,
+            CommonInternalFeignClient commonInternal,
+            StaffPort staffPort,
+            WardRepository wardRepository,
+            Clock clock,
+            long cacheTtlSeconds
+    ) {
+        this.yuAuth = yuAuth;
+        this.commonInternal = commonInternal;
         this.staffPort = staffPort;
         this.wardRepository = wardRepository;
         this.clock = clock == null ? Clock.systemUTC() : clock;
@@ -91,26 +106,22 @@ public class JointYuUserProfileResolver implements YuUserProfileResolver {
             cache.remove(cacheKey, cached);
         }
 
-        RemoteEnvelope<CommonInternalFeignClient.YuAuthAccount> envelope;
-        try {
-            envelope = common.getAuthMe(authorization);
-        } catch (RuntimeException ex) {
-            throw unauthorized();
-        }
-        if (envelope == null || envelope.code() != 200 || envelope.data() == null) {
-            throw unauthorized();
-        }
-        CommonInternalFeignClient.YuAuthAccount account = envelope.data();
+        ProfileData account = fetchProfile(authorization);
         String userId = text(account.userId());
         if (userId == null || !matchesExpectedUser(expectedUserId, userId)) {
             throw unauthorized();
         }
         String status = text(account.status());
-        if (status == null || !"ENABLED".equalsIgnoreCase(status)) {
+        if (status != null && !"ENABLED".equalsIgnoreCase(status)) {
             throw unauthorized();
         }
         Set<RoleCode> roles = mapRoles(account.roles());
         if (roles.isEmpty()) {
+            throw unauthorized();
+        }
+        WorkstationMode boundWorkstation = parseTarget(account.target());
+        if (boundWorkstation != null && requestedWorkstation != null
+                && boundWorkstation != requestedWorkstation) {
             throw unauthorized();
         }
         String displayName = text(account.realName());
@@ -122,7 +133,7 @@ public class JointYuUserProfileResolver implements YuUserProfileResolver {
 
         Instant cacheUntil = cacheUntil(now, tokenExpiresAt);
         CachedProfile profile = new CachedProfile(
-                userId, displayName, roles, wardIds, departmentId, cacheUntil);
+                userId, displayName, roles, wardIds, departmentId, boundWorkstation, cacheUntil);
         if (cacheTtlSeconds > 0 && now.isBefore(cacheUntil)) {
             if (cache.size() >= MAX_CACHE_ENTRIES) {
                 cache.clear();
@@ -130,6 +141,60 @@ public class JointYuUserProfileResolver implements YuUserProfileResolver {
             cache.put(cacheKey, profile);
         }
         return profile.toActor(requestedWorkstation);
+    }
+
+    /** 内部 me 优先（工作台 token）；失败回落公网 me（直登 JWT）。 */
+    private ProfileData fetchProfile(String authorization) {
+        String token = authorization.substring(7).trim();
+        if (commonInternal != null) {
+            try {
+                RemoteEnvelope<CommonInternalFeignClient.YuWorkspaceUser> envelope =
+                        commonInternal.getWorkspaceMe(token);
+                if (envelope != null && envelope.code() == 200 && envelope.data() != null
+                        && text(envelope.data().userId()) != null) {
+                    CommonInternalFeignClient.YuWorkspaceUser user = envelope.data();
+                    return new ProfileData(user.userId(), user.username(), user.realName(),
+                            user.status(), user.roles(), user.target());
+                }
+            } catch (RuntimeException ignored) {
+                // 非工作台 token 或内部 me 不可用时回落公网复核。
+            }
+        }
+        RemoteEnvelope<YuAuthFeignClient.YuAuthAccount> envelope;
+        try {
+            envelope = yuAuth.getAuthMe(authorization);
+        } catch (RuntimeException ex) {
+            throw unauthorized();
+        }
+        if (envelope == null || envelope.code() != 200 || envelope.data() == null) {
+            throw unauthorized();
+        }
+        YuAuthFeignClient.YuAuthAccount account = envelope.data();
+        return new ProfileData(account.userId(), account.username(), account.realName(),
+                account.status(), account.roles(), null);
+    }
+
+    private static WorkstationMode parseTarget(String target) {
+        String value = text(target);
+        if (value == null) {
+            return null;
+        }
+        return switch (value.toLowerCase(Locale.ROOT)) {
+            case "outpatient" -> WorkstationMode.OUTPATIENT;
+            case "inpatient" -> WorkstationMode.INPATIENT;
+            default -> throw unauthorized();
+        };
+    }
+
+    @Override
+    public void evict(String rawAuthorization) {
+        if (rawAuthorization != null) {
+            cache.remove(sha256Hex(rawAuthorization.trim()));
+        }
+    }
+
+    private record ProfileData(String userId, String username, String realName,
+                               String status, List<String> roles, String target) {
     }
 
     private String resolveDepartmentId(String userId, Set<RoleCode> roles) {
@@ -309,9 +374,14 @@ public class JointYuUserProfileResolver implements YuUserProfileResolver {
             Set<RoleCode> roles,
             Set<String> wardIds,
             String departmentId,
+            WorkstationMode boundWorkstation,
             Instant cacheUntil
     ) {
         AuthenticatedActor toActor(WorkstationMode requestedWorkstation) {
+            if (boundWorkstation != null && requestedWorkstation != null
+                    && boundWorkstation != requestedWorkstation) {
+                throw unauthorized();
+            }
             return new AuthenticatedActor(
                     userId,
                     username,
@@ -320,7 +390,7 @@ public class JointYuUserProfileResolver implements YuUserProfileResolver {
                     departmentId,
                     YuUserProfileResolver.AUTH_SOURCE_YU_JWT,
                     Set.of(),
-                    requestedWorkstation
+                    boundWorkstation != null ? boundWorkstation : requestedWorkstation
             );
         }
     }

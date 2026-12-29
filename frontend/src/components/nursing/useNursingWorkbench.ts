@@ -18,7 +18,7 @@ export function useNursingWorkbench() {
   const nursing = useNursing()
   const auth = useAuthStore()
   const { canAssignNursingTasks, canExecuteNursingTasks, canManageCareAssessment } = useRolePermissions()
-  const wardOptions = computed(() => visibleWards(nursing.wards.value, auth.wardIds))
+  const wardOptions = computed(() => visibleWards(nursing.wards.value, auth.wardIds, { roles: auth.roles, departmentId: auth.departmentId }))
   const selfOnly = computed(() => isSelfOnlyNursingScope({
     canAssignNursingTasks: canAssignNursingTasks.value,
     canExecuteNursingTasks: canExecuteNursingTasks.value,
@@ -278,8 +278,9 @@ export function useNursingWorkbench() {
     try {
       await nursing.loadWards()
       const allowed = wardOptions.value
-      if (auth.wardIds.length > 0 && allowed.length === 0) {
-        ElMessage.error('当前账号没有授权病区')
+      if (allowed.length === 0) {
+        // wardIds 空不默认全部病区（护士长除外）：无授权显式提示，不撞首病区
+        ElMessage.error('当前账号没有授权病区：病区授权未下发且登录科室与本地病区科室不一致，请联系管理员确认病区授权')
         return
       }
       nursing.selectedWardId.value = allowed[0]?.wardId || ''

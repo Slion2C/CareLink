@@ -97,8 +97,15 @@ public interface OutpatientPort {
             LocalDate visitDate,
             String startTime,
             String endTime,
-            String status
+            String status,
+            // 挂号账号（余组若返回 userId 则为付款账号来源；现接口未返回时为 null）
+            String userId
     ) {
+        public RegistrationSummary(String registrationId, String patientId, String doctorId,
+                                   String departmentId, LocalDate visitDate, String startTime,
+                                   String endTime, String status) {
+            this(registrationId, patientId, doctorId, departmentId, visitDate, startTime, endTime, status, null);
+        }
     }
 
     record OutpatientCheckInView(

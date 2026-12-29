@@ -250,11 +250,19 @@ public class AiGenerationService {
         InpatientEncounterEntity encounter = requireEncounter(job.encounterId());
         String patientId = ClinicalIds.text(encounter.getPatientId());
         PatientAccessContext access = new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
-        PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
-        PatientPort.AllergyProfile allergies = patientPort.getAllergies(patientId, access);
+        // 异步线程无 actor，本地责任回落不触发；基本信息仅作脱敏姓名、过敏失败按未知，
+        // 余组未同步本地患者时占位继续生成，不让整单失败（与问诊生成同口径）。
+        PatientPort.PatientBasic patient = patientBasicOrPlaceholder(patientId, access);
+        PatientPort.AllergyProfile allergies;
+        try {
+            allergies = patientPort.getAllergies(patientId, access);
+            if (allergies == null) { allergies = new PatientPort.AllergyProfile("UNKNOWN", List.of()); }
+        } catch (RuntimeException ex) {
+            allergies = new PatientPort.AllergyProfile("UNKNOWN", List.of());
+        }
         List<String> secrets = new ArrayList<>();
         if (patient.patientName() != null) { secrets.add(patient.patientName()); }
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), ClinicalIds.text(encounter.getAdmittingDepartmentId()));
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), null);
         if (doctor.doctorName() != null) { secrets.add(doctor.doctorName()); }
         if (doctor.employeeNo() != null) { secrets.add(doctor.employeeNo()); }
         String instruction = EmrRedactor.redact(job.instruction(), secrets);
@@ -322,10 +330,12 @@ public class AiGenerationService {
         var medContext = AiMedicationContextSupport.append(input, manifest,
                 consultationGenerationService.medicationContextPort.findOutpatientPrescriptions(encounter.getSourceRegistrationId(), encounter.getPatientId(), 5),
                 consultationGenerationService.medicationContextPort.findInpatientMedicationOrders(encounter.getId(), 10), secrets);
+        AiGenerationSectionBuilder.addGenerationSections(input, new String[][]{
+                {"diagnosis", "诊断", diagnosis}, {"instruction", "生成要求", instruction}});
         AiGenerationSectionBuilder.addGenerationTools(input);
         AiStructuredResponse ai = aiPort.structured(new AiStructuredRequest( job.actor().traceId() + "-" + job.generationId(), InpatientAiScene.EMR_GENERATION, "1", input ));
         String warning = ai.output() == null ? "" : ai.output().path("warnings").toString();
-        String draftText = ai.output() == null ? "" : ai.output().path("draftText").asText("");
+        String draftText = AiGenerationSectionBuilder.draftTextOf(ai);
         EmrTemplateEntity template = templateMapper.selectById(job.templateId());
         List<SectionView> sections = sectionBuilder.sectionsFrom(template, diagnosis, instruction, EmrRedactor.redact(draftText, secrets), medContext.summaryText());
         manifest.put("ragDegraded", retrieval.degraded());
@@ -502,10 +512,20 @@ public class AiGenerationService {
         AiWrites.insert(() -> emrRecordRepository.insert(record), "病历已存在");
         return record;
     }
+    private PatientPort.PatientBasic patientBasicOrPlaceholder(String patientId, PatientAccessContext access) {
+        try {
+            PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
+            return patient == null
+                    ? new PatientPort.PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null)
+                    : patient;
+        } catch (RuntimeException ex) {
+            return new PatientPort.PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null);
+        }
+    }
     private List<String> generationSecrets(InpatientEncounterEntity encounter, StaffPort.DoctorBrief doctor) {
         List<String> secrets = new ArrayList<>();
         PatientAccessContext access = new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
-        PatientPort.PatientBasic patient = patientPort.getPatientBasic(ClinicalIds.text(encounter.getPatientId()), access);
+        PatientPort.PatientBasic patient = patientBasicOrPlaceholder(ClinicalIds.text(encounter.getPatientId()), access);
         if (patient != null && patient.patientName() != null) { secrets.add(patient.patientName()); }
         if (doctor.doctorName() != null) { secrets.add(doctor.doctorName()); }
         if (doctor.employeeNo() != null) { secrets.add(doctor.employeeNo()); }
@@ -525,7 +545,7 @@ public class AiGenerationService {
             WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
-        ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
+        ClinicalAccess.assertEncounterRead(actor, encounter, wardCode, staffPort, "无权访问该患者的住院数据");
     }
     private InpatientEncounterEntity requireEncounter(long id) {
         InpatientEncounterEntity encounter = encounterRepository.selectById(id);
@@ -562,7 +582,7 @@ public class AiGenerationService {
         }
         if (identity == null || identity.doctorId() == null || !"ACTIVE".equals(identity.status())) { throw new DomainExceptions.AccessDeniedForResourceException("医生未启用"); }
         try {
-            return staffPort.getDoctor(identity.doctorId(), departmentId == null ? null : Long.toString(departmentId));
+            return staffPort.getDoctor(identity.doctorId(), null);
         } catch (DomainExceptions.ResourceNotFoundException ex) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
         }

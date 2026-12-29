@@ -32,9 +32,48 @@ public interface CommonInternalFeignClient {
     @GetMapping("/internal/v1/users/{userId}")
     RemoteEnvelope<StaffPort.UserBrief> getUser(@PathVariable("userId") String userId);
 
-    /** 余组实时登录账号资料（与余组 AuthController.me() 完全一致）。 */
-    @GetMapping("/api/v1/auth/me")
-    RemoteEnvelope<YuAuthAccount> getAuthMe(@RequestHeader("Authorization") String authorization);
+    // 余组登录与 /api/v1/auth/me 不在本客户端：私网入口仅暴露 /internal/**，
+    // 认证走 YuAuthFeignClient 的独立地址（carelink.yu-auth-base-url）。
+
+    /**
+     * 统一登录跳转一次性 code 换 JWT（余组内部接口，私网 + 服务令牌由
+     * JointFeignConfig 注入）。余组尚未实现时调用方容错统一中文报错；
+     * code 单次使用、短过期，调用方不得记录 code 与返回 token。
+     */
+    @PostMapping("/internal/v1/auth/exchange")
+    RemoteEnvelope<YuExchangeResult> exchangeAuthCode(@RequestBody YuExchangeRequest request);
+
+    /** 工作台会话复核：X-Workspace-Token 直接填 token，无 Bearer 前缀。 */
+    @GetMapping("/internal/v1/auth/me")
+    RemoteEnvelope<YuWorkspaceUser> getWorkspaceMe(
+            @RequestHeader("X-Workspace-Token") String workspaceToken);
+
+    /** 工作台退出：注销本次余组登录会话。 */
+    @PostMapping("/internal/v1/auth/logout")
+    RemoteEnvelope<Object> logoutWorkspace(
+            @RequestHeader("X-Workspace-Token") String workspaceToken);
+
+    /** 换码请求：仅一次性 code，不带用户凭据。 */
+    record YuExchangeRequest(String code) {
+    }
+
+    /** 换码结果（15 号文档）：token 为工作台专用 JWT，user 含绑定 target。 */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record YuExchangeResult(String token, YuWorkspaceUser user) {
+    }
+
+    /** 工作台用户：userId 为账号 ID，target 为余组绑定的工作台。 */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record YuWorkspaceUser(
+            String userId,
+            String username,
+            String realName,
+            List<String> roles,
+            String target,
+            String expiresAt,
+            String status
+    ) {
+    }
 
     @GetMapping("/internal/v1/departments")
     RemoteEnvelope<DepartmentItems> listDepartments(
@@ -170,13 +209,4 @@ public interface CommonInternalFeignClient {
     ) {
     }
 
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    record YuAuthAccount(
-            String userId,
-            String username,
-            String realName,
-            String status,
-            List<String> roles
-    ) {
-    }
 }

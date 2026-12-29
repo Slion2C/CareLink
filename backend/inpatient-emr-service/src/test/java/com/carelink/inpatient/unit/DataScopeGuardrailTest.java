@@ -139,7 +139,8 @@ class DataScopeGuardrailTest {
         when(wardRepository.selectById(11L)).thenReturn(ward(11L, "W01", 1001L));
         WardConfigService service = new WardConfigService(
                 wardRepository, mock(RoomMapper.class), mock(BedRepository.class),
-                mock(RoomTypeMapper.class), mock(StaffPort.class), mock(IdempotencyGuard.class),
+                mock(RoomTypeMapper.class), mock(StaffPort.class),
+                mock(InpatientEncounterRepository.class), mock(IdempotencyGuard.class),
                 new ObjectMapper(), mock(SqlSession.class), mock(PlatformTransactionManager.class));
 
         login(nurse("1002", Set.of("W02")));
@@ -224,13 +225,18 @@ class DataScopeGuardrailTest {
                 mock(SqlSession.class), Clock.systemUTC(), mock(PlatformTransactionManager.class),
                 mock(BedProperties.class), mock(InpatientApplicationMapper.class));
         BedRecommendationQueryService service = new BedRecommendationQueryService(
-                support, mock(TemporaryBedService.class), mock(IdempotencyGuard.class));
+                support, mock(TemporaryBedService.class), mock(IdempotencyGuard.class),
+                mock(StaffPort.class));
 
-        // 本科室护士只看到本科室病区空床，跨科室空床被过滤
+        // 普通护士 wardIds 未下发：病区级读可见本地 ACTIVE 病区空床（跨科室亦然，只读）
         login(nurse("1001", Set.of()));
         var scoped = service.availability(null, null, null, null, false, 1, 20);
-        assertThat(scoped.items()).hasSize(1);
-        assertThat(scoped.items().get(0).bedId()).isEqualTo("31");
+        assertThat(scoped.items()).hasSize(2);
+        // wardIds 非空只认授权病区：W01 护士只看到本科室病区空床
+        login(nurse("1001", Set.of("W01")));
+        var restricted = service.availability(null, null, null, null, false, 1, 20);
+        assertThat(restricted.items()).hasSize(1);
+        assertThat(restricted.items().get(0).bedId()).isEqualTo("31");
 
         // ADMIN 不限
         login(new AuthenticatedActor("1", "admin", Set.of(RoleCode.ADMIN), Set.of(), null, "JWT"));

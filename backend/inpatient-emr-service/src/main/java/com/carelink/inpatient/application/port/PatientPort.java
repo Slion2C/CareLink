@@ -111,8 +111,14 @@ public interface PatientPort {
             LocalDate birthDate,
             Integer age,
             String ageUnit,
-            String insuranceType
+            String insuranceType,
+            // 患者本人登录账号（余组若返回 userId 则可作付款账号；现接口未返回时为 null）
+            String userId
     ) {
+        public PatientBasic(String patientId, String patientNo, String patientName, String gender,
+                            LocalDate birthDate, Integer age, String ageUnit, String insuranceType) {
+            this(patientId, patientNo, patientName, gender, birthDate, age, ageUnit, insuranceType, null);
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

@@ -135,14 +135,15 @@ public class OpenShareService {
                 OpenShareRules.offset(encounter.getAdmissionTime()),
                 OpenShareRules.offset(encounter.getDischargeTime()),
                 diagnosis,
-                List.of(),
+                encounterQueryService.dischargeDiagnosisOf(encounter.getId()),
                 new ArrayList<>(activeOrders),
                 new ArrayList<>(emrRecords),
                 timeline,
                 OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC),
                 actor.userId(),
                 qcNotice,
-                List.of()
+                encounterQueryService.sourceManifestOf(
+                        encounter.getId(), activeOrders.size(), emrRecords.size())
         );
     }
 
@@ -430,7 +431,8 @@ public class OpenShareService {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, encounter.getWardId());
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
+        com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, ward.getWardCode(), staffPort, "无权访问该病区");
     }
 
     private void requireActiveCareLevel(long careLevelId) {

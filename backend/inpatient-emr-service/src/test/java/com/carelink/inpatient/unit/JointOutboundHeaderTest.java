@@ -148,21 +148,22 @@ class JointOutboundHeaderTest {
             assertThat(header(captured.get(), "Idempotency-Key")).isEqualTo("li-cancel-key-01");
             assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
 
-            li.getExamRequestResult("701");
+            li.getExamRequestResult("701", "grant-test");
+            assertThat(header(captured.get(), "X-CareLink-Grant")).isEqualTo("grant-test");
             assertThat(captured.get().url()).contains("/internal/li/v1/exam-requests/701/result");
-            li.getDiagnosisAdvice("7001");
+            li.getDiagnosisAdvice("7001", null);
             assertThat(captured.get().url()).contains("/internal/li/v1/exam-orders/7001/diagnosis-advice");
-            li.listExamReports("60001");
+            li.listExamReports("60001", null);
             assertThat(captured.get().url()).contains("/internal/li/v1/exam-reports");
             assertThat(captured.get().url()).contains("registrationId=60001");
-            li.listLisResults("60001");
+            li.listLisResults("60001", null);
             assertThat(captured.get().url()).contains("/internal/li/v1/lis-results");
 
             // LI-DRUG-01：GET /internal/li/v1/drugs?keyword=... 与 X-Request-Id
             var drugs = li.listDrugs("阿莫西林");
             assertThat(drugs.code()).isEqualTo(200);
-            assertThat(drugs.data()).hasSize(1);
-            assertThat(drugs.data().get(0).drugId()).isEqualTo("5");
+            assertThat(drugs.data().items()).hasSize(1);
+            assertThat(drugs.data().items().get(0).drugId()).isEqualTo("5");
             assertThat(captured.get().url()).contains("/internal/li/v1/drugs");
             assertThat(captured.get().url()).contains("keyword=");
             assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
@@ -183,9 +184,8 @@ class JointOutboundHeaderTest {
             assertThat(header(captured.get(), "X-Request-Id")).isEqualTo("tr-feign-01");
 
             // LI-DRUG-04：POST /internal/li/v1/drugs/interaction-check
-            var interactions = li.checkInteractions(new LiDrugPort.InteractionCheckRequest(List.of(
-                    new LiDrugPort.InteractionCheckItem("7", "华法林钠片"),
-                    new LiDrugPort.InteractionCheckItem("8", "阿司匹林肠溶片"))));
+            var interactions = li.checkInteractions(
+                    new LiInternalFeignClient.LiInteractionCheckRequest(List.of("7", "8")));
             assertThat(interactions.code()).isEqualTo(200);
             assertThat(interactions.data().blocked()).isTrue();
             assertThat(captured.get().url()).contains("/internal/li/v1/drugs/interaction-check");

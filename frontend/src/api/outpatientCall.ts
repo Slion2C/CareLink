@@ -45,6 +45,22 @@ export function checkInOutpatientVisit(
   return apiPost<OutpatientCheckInView>(`/outpatient-visits/${registrationId}/check-in`, {}, idempotencyKey)
 }
 
+/**
+ * 患者自助签到（双通道）：带本人 patientId，服务端经本人关系校验放行；
+ * 医生代签走 checkInOutpatientVisit 不带 patientId。
+ */
+export function patientSelfCheckIn(
+  registrationId: string,
+  patientId: string,
+  idempotencyKey?: string,
+): Promise<OutpatientCheckInView> {
+  return apiPost<OutpatientCheckInView>(
+    `/outpatient-visits/${registrationId}/check-in`,
+    { patientId },
+    idempotencyKey,
+  )
+}
+
 export function getOutpatientCallQueue(visitDate?: string | null): Promise<OutpatientCallQueueView> {
   return apiGet<OutpatientCallQueueView>('/outpatient-visits/call-queue', {
     params: visitDate ? { visitDate } : {},
@@ -88,6 +104,19 @@ export interface RegistrationSummary {
   departmentId: string
   visitDate: string
   status: string
+  payerUserId?: string | null
+}
+
+export interface PayerAccount {
+  patientId: string
+  registrationId: string
+  payerUserId: string | null
+  source: string | null
+}
+
+/** 付款账号自动填入：后端按挂号/患者解析，查不到 payerUserId 为空需手填。 */
+export function getPayerAccount(registrationId: string, patientId: string): Promise<PayerAccount> {
+  return apiGet<PayerAccount>('/outpatient-visits/payer-account', { params: { registrationId, patientId } })
 }
 
 export function findTodayRegistrationByPatient(patientId: string): Promise<RegistrationSummary | null> {

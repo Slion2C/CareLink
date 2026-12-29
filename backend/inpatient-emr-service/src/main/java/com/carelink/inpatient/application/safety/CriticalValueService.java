@@ -94,6 +94,14 @@ public class CriticalValueService {
     private final TransactionTemplate transactionTemplate;
     private com.carelink.inpatient.application.compensation.CompensationEnqueuer compensationEnqueuer;
 
+    private com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper taskMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTaskMapper(
+            com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper taskMapper) {
+        this.taskMapper = taskMapper;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setCompensationEnqueuer(
             com.carelink.inpatient.application.compensation.CompensationEnqueuer compensationEnqueuer) {
@@ -142,10 +150,35 @@ public class CriticalValueService {
         Long encounterFilter = optionalId(encounterId, "住院记录编号");
         flush();
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         List<InpatientEncounterEntity> encounters = encounterRepository.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getWardId, wardKey));
+        if (!WardAccessGuard.canReadLocalWard(actor, ward)) {
+            // 病区未命中回落责任∪指派：只看本人责任/指派任务患者的危急值；
+            // 护士 wardIds 未下发时病区级读本地 ACTIVE 病区，看全病区（canReadLocalWard 已放行；签收写仍限责任/病区）
+            java.util.Set<Long> visible = new java.util.LinkedHashSet<>(
+                    com.carelink.inpatient.application.emr.ClinicalAccess
+                            .responsibleEncounterIds(actor, encounters, staffPort));
+            Long selfNurse = com.carelink.inpatient.application.emr.ClinicalAccess
+                    .resolveNurseId(actor, staffPort);
+            if (selfNurse != null && taskMapper != null) {
+                taskMapper.selectList(new LambdaQueryWrapper<
+                                com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity>()
+                                .eq(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getWardId, wardKey)
+                                .eq(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getAssignedNurseId, selfNurse)
+                                .select(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getEncounterId))
+                        .forEach(task -> {
+                            if (task.getEncounterId() != null) {
+                                visible.add(task.getEncounterId());
+                            }
+                        });
+            }
+            if (visible.isEmpty()) {
+                throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+            }
+            encounters = encounters.stream()
+                    .filter(e -> visible.contains(e.getId())).toList();
+        }
         List<Long> encounterIds = encounters.stream().map(InpatientEncounterEntity::getId).toList();
         if (encounterIds.isEmpty()) {
             return List.of();
@@ -237,7 +270,8 @@ public class CriticalValueService {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, encounter.getWardId());
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
+        com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, ward.getWardCode(), staffPort, "无权访问该病区");
         long doctorId = resolveDoctorId(actor);
         Long wardId = ward.getId();
         Long encounterId = encounter.getId();
@@ -290,7 +324,8 @@ public class CriticalValueService {
         if (!Objects.equals(encounter.getWardId(), wardId)) {
             throw new DomainExceptions.StateConflictException("患者病区已变更，请刷新后重试");
         }
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
+        com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, ward.getWardCode(), staffPort, "无权访问该病区");
         if (!UNACKED.equals(alert.getStatus())) {
             throw new DomainExceptions.StateConflictException("危急值已签收或已关闭，不能重复签收");
         }

@@ -259,15 +259,15 @@ class DemoInpatientBaseSeeder {
         LocalDateTime admission3 = DemoSeedSqlSupport.shanghaiAt(today.minusDays(4), 11, 0);
         long e1 = upsertEncounter(1, "IP-DEMO-001", app1, 10001L, wardId, roomIds.get("501"), bed50101,
                 DemoSeedSqlSupport.DEMO_DOCTOR_ID, null, DemoSeedSqlSupport.DEMO_NURSE_ID, careLevel1,
-                "ELECTIVE", "J18.9", "社区获得性肺炎", "IN_HOSPITAL",
+                "TRANSFER", "J18.9", "社区获得性肺炎", "IN_HOSPITAL",
                 admission1, today.plusDays(3), "EMPLOYEE_MI", "STABLE", now);
         long pre = upsertEncounter(4, "IP-DEMO-PRE-001", app4, 10002L, wardId, roomIds.get("503"), bed50301,
                 3002L, null, 4012L, careLevel2,
-                "ELECTIVE", "J18.9", "社区获得性肺炎", "PRE_ADMISSION",
+                "TRANSFER", "J18.9", "社区获得性肺炎", "PRE_ADMISSION",
                 null, today.plusDays(3), null, "STABLE", now);
         long e2 = upsertEncounter(2, "IP-DEMO-002", app7, 10005L, wardId, roomIds.get("502"), bed50201,
                 DemoSeedSqlSupport.DEMO_DOCTOR_ID, 3002L, 4012L, careLevel2,
-                "EMERGENCY", "J44.1", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL",
+                "TRANSFER", "J44.1", "慢性阻塞性肺疾病急性加重", "IN_HOSPITAL",
                 admission2, today.plusDays(4), "RESIDENT_MI", "SERIOUS", now);
         long e3 = upsertEncounter(3, "IP-DEMO-003", app8, 10004L, wardId, roomIds.get("502"), bed50202,
                 DemoSeedSqlSupport.DEMO_DOCTOR_ID, null, DemoSeedSqlSupport.DEMO_NURSE_ID, careLevel1,

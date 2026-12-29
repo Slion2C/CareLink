@@ -95,6 +95,42 @@ class OrderSafetyRulesTest {
                 .andExpect(jsonPath("$.data.executionPlans.length()", is(1)));
     }
 
+    @Test
+    @DisplayName("执行计划抽屉数据源：待校对详情计划为空属正常，校对通过后详情可查到已生成计划")
+    void executionPlansEmptyWhilePendingAndPresentAfterVerify() throws Exception {
+        String admin = token("9001", RoleCode.ADMIN);
+        String doctor = token("2001", RoleCode.RESIDENT);
+        String headNurse = token("2010", RoleCode.HEAD_NURSE);
+        String nurse = token("2011", RoleCode.NURSE);
+        String encounterId = admit(admin, doctor, headNurse, "10001", "PLAN", "803");
+        String orderId = createAndSubmit(doctor, encounterId, "STAT", "LAB", "LAB-PLAN", "执行计划检验", "idem-plan");
+
+        // 待校对：计划尚未物化，详情（前端抽屉数据源）明确为空，前端据此提示「待护士校对」。
+        mockMvc.perform(get("/api/inpatient/v1/orders/" + orderId)
+                        .header("Authorization", doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("PENDING_VERIFY")))
+                .andExpect(jsonPath("$.data.executionPlans.length()", is(0)));
+
+        long version = versionOf(orderId);
+        mockMvc.perform(post("/api/inpatient/v1/orders/" + orderId + "/verify")
+                        .header("Authorization", nurse)
+                        .header("Idempotency-Key", "idem-plan-ver")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":" + version + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("ACTIVE")))
+                .andExpect(jsonPath("$.data.executionPlans.length()", is(1)));
+
+        // 校对后详情查询只按医嘱编号取计划（无日期/状态过滤），抽屉应能查到该计划。
+        mockMvc.perform(get("/api/inpatient/v1/orders/" + orderId)
+                        .header("Authorization", doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status", is("ACTIVE")))
+                .andExpect(jsonPath("$.data.executionPlans.length()", is(1)))
+                .andExpect(jsonPath("$.data.executionPlans[0].orderId", is(orderId)));
+    }
+
     private long versionOf(String orderId) {
         Integer version = jdbcTemplate.queryForObject(
                 "SELECT version FROM inpatient_order WHERE id = ?", Integer.class, Long.parseLong(orderId));

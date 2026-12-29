@@ -467,12 +467,64 @@ describe('QC gating workbench behavior', () => {
       signedAt: '2026-12-23T07:00:00Z',
       archivedAt: null,
     })
-    expect(wardsSpy).toHaveBeenCalledTimes(1)
-    expect(encountersSpy).toHaveBeenCalledTimes(1)
+    // 不再按病区逐个拉患者：后端住院列表已按读范围过滤，在院+待出院各一次
+    expect(wardsSpy).not.toHaveBeenCalled()
+    expect(encountersSpy).toHaveBeenCalledTimes(2)
     expect(recordsSpy).toHaveBeenCalledTimes(1)
     expect(conflictsSpy).toHaveBeenCalledTimes(1)
 
     await qc.reload()
     expect(qc.notice.value).toBe('')
+  })
+
+  it('医生科室未对齐且病区授权未下发时按后端责任范围加载质控病历', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      userId: '1003',
+      username: 'demo_doctor',
+      roles: ['ATTENDING', 'DOCTOR'],
+      token: 'test-token',
+      wardIds: [],
+      departmentId: '201',
+      workspace: 'INPATIENT',
+    })
+    vi.spyOn(configApi, 'fetchWards').mockResolvedValue([{
+      wardId: 'W1',
+      wardCode: 'W1',
+      wardName: '心内科一病区',
+      departmentId: '1001',
+      genderPolicy: 'MIXED',
+      isolationSupported: false,
+      status: 'ACTIVE',
+    }])
+    const encountersSpy = vi.spyOn(encounterApi, 'fetchEncounters').mockImplementation(async (query) => (
+      query?.status === 'IN_HOSPITAL'
+        ? pageOf([{
+          encounterId: 'E1',
+          inpatientNo: 'IP1',
+          applicationId: 'A1',
+          patientId: 'P1',
+          status: 'IN_HOSPITAL',
+          admittingDepartmentId: '1001',
+          wardId: 'W1',
+          bedId: 'B1',
+          admissionType: 'ELECTIVE',
+          admissionDiagnosisName: '社区获得性肺炎',
+          version: 1,
+          createdAt: '2026-12-23T00:00:00Z',
+        }])
+        : pageOf([])
+    ))
+    vi.spyOn(emrApi, 'fetchInpatientRecords').mockResolvedValue(pageOf([recordOf()]))
+    vi.spyOn(emrApi, 'fetchEmrConflicts').mockResolvedValue([])
+
+    const qc = useQualityControl()
+    await qc.reload()
+
+    expect(qc.errorMessage.value).toBe('')
+    expect(qc.rows.value).toHaveLength(1)
+    expect(qc.rows.value[0]).toMatchObject({ encounterId: 'E1', wardId: 'W1', recordId: 'R1' })
+    // 住院列表由后端按责任/病区/质控范围过滤，前端不再按登录科室筛病区
+    expect(encountersSpy.mock.calls.every(([query]) => !query?.wardId)).toBe(true)
   })
 })

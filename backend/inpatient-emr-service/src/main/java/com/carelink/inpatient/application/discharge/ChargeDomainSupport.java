@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.carelink.inpatient.application.discharge.DischargeModels.ChargeItem;
 import com.carelink.inpatient.application.discharge.DischargeModels.GenerateChargeRequest;
+import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.application.port.BillingPort;
@@ -178,14 +179,16 @@ public class ChargeDomainSupport {
     void assertWard(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
         String wardCode = ward == null ? null : ward.getWardCode();
-        String wardId = encounter.getWardId() == null ? null : Long.toString(encounter.getWardId());
-        if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
-            return;
-        }
-        if ((wardCode != null && actor.canAccessWard(wardCode)) || (wardId != null && actor.canAccessWard(wardId))) {
-            return;
-        }
-        throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区的住院费用");
+        ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, wardCode, staffPort, "无权访问该病区的住院费用");
+    }
+
+    /** 费用只读入口（列表/账户）：护士病区级读放行，写入口仍走 assertWard。 */
+    void assertWardRead(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
+        String wardCode = ward == null ? null : ward.getWardCode();
+        ClinicalAccess.assertWardReadOrResponsible(
+                actor, encounter, wardCode, staffPort, "无权访问该病区的住院费用");
     }
 
     void requireChargeMutable(InpatientEncounterEntity encounter, String action) {

@@ -46,10 +46,12 @@ public class StartupSecretValidator implements InitializingBean {
             "carelink.integration.internal-service-secret",
             "carelink.integration.yu-service-token",
             "carelink.integration.li-service-token",
+            "carelink.integration.li-exam-token",
             "carelink.integration.inbound-service-token",
             "carelink.integration.yu-inbound-token",
             "carelink.integration.li-inbound-token",
             "carelink.integration.shen-grant-key",
+            "carelink.integration.li-grant-private-key",
             "carelink.security.yu-jwt-key",
             "carelink.emr.signature-secret",
             "spring.datasource.password",
@@ -84,6 +86,10 @@ public class StartupSecretValidator implements InitializingBean {
             }
         }
         validateShenGrantKey(environment);
+        // 李组 Grant 私钥配置非空时必须可解析为 >=2048 位 RSA 私钥（空=不签发降级）。
+        com.carelink.inpatient.infrastructure.integration.joint.LiExamGrantSigner
+                .validateConfigured(environment.getProperty(
+                        "carelink.integration.li-grant-private-key"));
         validateYuJwtKey(environment);
         String mode = requireValidMode(environment);
         if (!testProfile && MODE_JOINT.equals(mode)) {
@@ -189,6 +195,21 @@ public class StartupSecretValidator implements InitializingBean {
                             + " host.docker.internal/localhost/127.0.0.1 或地址格式非法："
                             + String.join("、", missing)
                             + "），拒绝启动；请填对方私网/实际根地址");
+        }
+        // 余组认证入口（可选）：未单独配置时回落 common 地址不阻断；已配置则
+        // 须为服务根地址（不含 /internal、/api/v1，末尾无斜杠），格式非法拒绝启动，
+        // 避免登录/auth-me 静默打到错误路径只剩 401 难排查。
+        String yuAuthUrl = environment.getProperty("carelink.yu-auth-base-url");
+        String authUrl = yuAuthUrl == null ? "" : yuAuthUrl.trim();
+        if (!authUrl.isEmpty()
+                && (isLocalDefaultOrInvalidHost(authUrl) && !authUrl.equals(
+                        trimToEmpty(environment.getProperty("carelink.common-base-url")))
+                        || authUrl.endsWith("/") || authUrl.contains("/internal")
+                        || authUrl.contains("/api/v1"))) {
+            throw new IllegalStateException(
+                    "余组认证入口 CARELINK_YU_AUTH_BASE_URL 须为余组服务根地址"
+                            + "（不含 /internal、/api/v1、末尾无斜杠），当前值："
+                            + authUrl + "，拒绝启动");
         }
         String yuToken = environment.getProperty("carelink.integration.yu-service-token");
         if (yuToken == null || yuToken.isBlank()) {

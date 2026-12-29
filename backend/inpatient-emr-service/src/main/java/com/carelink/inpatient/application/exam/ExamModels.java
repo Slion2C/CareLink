@@ -20,7 +20,9 @@ public final class ExamModels {
 
     public record ExamOrderCreateRequest(
             @Size(max = 1000, message = "临床诊断不能超过1000字") String clinicalDiagnosis,
-            @Valid @Size(max = 50, message = "检查明细不能超过50条") List<ExamItemCreate> items
+            @Valid @Size(max = 50, message = "检查明细不能超过50条") List<ExamItemCreate> items,
+            // 可选患者提示：本地无记录/明日单时用于查余组摘要，须与摘要患者一致且挂号属本人
+            String patientId
     ) {
     }
 

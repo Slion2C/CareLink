@@ -198,7 +198,18 @@ public class AdmissionApplicationService {
     }
     private java.util.Set<Long> actorWardDepartmentIds(AuthenticatedActor actor) {
         java.util.Set<Long> departmentIds = new java.util.LinkedHashSet<>();
-        if (actor.wardIds().isEmpty() || wardRepository == null) { return departmentIds; }
+        if (wardRepository == null) { return departmentIds; }
+        if (ClinicalAccess.isNurseWardReader(actor)) {
+            // 护士 wardIds 未下发：入院申请队列按本地 ACTIVE 病区所属科室病区级读放行（接收写仍限护士长），
+            // 不因登录科室 201 与拟收治科室 1001 未对齐而恒不可见；不放大到无本地病区的科室。
+            for (WardEntity ward : wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
+                    .eq(WardEntity::getStatus, "ACTIVE")
+                    .select(WardEntity::getDepartmentId))) {
+                if (ward.getDepartmentId() != null) { departmentIds.add(ward.getDepartmentId()); }
+            }
+            return departmentIds;
+        }
+        if (actor.wardIds().isEmpty()) { return departmentIds; }
         List<Long> numericIds = new ArrayList<>();
         List<String> codes = new ArrayList<>();
         for (String wardId : actor.wardIds()) {
@@ -292,7 +303,7 @@ public class AdmissionApplicationService {
     }
     private PreparedCreate prepareCreate(AuthenticatedActor actor, CreateApplicationCommand command) {
         StaffPort.DoctorIdentity identity = requireActiveDoctor(actor.userId());
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(identity.doctorId(), command.applicantDepartmentId().trim());
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(identity.doctorId(), null);
         if (doctor == null || !"ACTIVE".equals(doctor.status())) { throw new DomainExceptions.AccessDeniedForResourceException("医生未启用"); }
         StaffPort.DepartmentBrief department = staffPort.getDepartment(command.targetDepartmentId().trim());
         if (department == null || !department.enabled()) { throw new DomainExceptions.StateConflictException("拟收治科室未启用"); }
@@ -392,10 +403,14 @@ public class AdmissionApplicationService {
         StaffPort.DoctorIdentity identity = requireActiveDoctor(actor.userId());
         if (identity.doctorId().equals(AdmissionRules.text(entity.getApplicantDoctorId()))) { return; }
         if (!(actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF))) { throw new DomainExceptions.AccessDeniedForResourceException("只有申请医生本人或同科室上级医生可以" + action); }
-        try {
-            staffPort.getDoctor(identity.doctorId(), AdmissionRules.text(entity.getApplicantDepartmentId()));
-        } catch (DomainExceptions.ResourceNotFoundException | DomainExceptions.AccessDeniedForResourceException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("只有申请医生本人或同科室上级医生可以" + action);
+        boolean sameDepartment = actor.departmentId() != null
+                && actor.departmentId().trim().equals(AdmissionRules.text(entity.getApplicantDepartmentId()));
+        if (!sameDepartment && !actor.hasRole(RoleCode.CHIEF)) {
+            try {
+                staffPort.getDoctor(identity.doctorId(), AdmissionRules.text(entity.getApplicantDepartmentId()));
+            } catch (DomainExceptions.ResourceNotFoundException | DomainExceptions.AccessDeniedForResourceException ex) {
+                throw new DomainExceptions.AccessDeniedForResourceException("只有申请医生本人或同科室上级医生可以" + action);
+            }
         }
     }
     private void requireCanceller(AuthenticatedActor actor, InpatientApplicationEntity entity) {

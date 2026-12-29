@@ -20,7 +20,9 @@ import com.carelink.inpatient.application.config.ConfigModels.WardView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.application.port.StaffPort;
+import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.RoomTypeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
@@ -43,6 +45,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -62,6 +65,7 @@ public class WardConfigService {
     private final BedRepository bedRepository;
     private final RoomTypeMapper roomTypeMapper;
     private final StaffPort staffPort;
+    private final InpatientEncounterRepository encounterRepository;
     private final IdempotencyGuard idempotencyGuard;
     private final ObjectMapper objectMapper;
     private final SqlSession sqlSession;
@@ -73,6 +77,7 @@ public class WardConfigService {
             BedRepository bedRepository,
             RoomTypeMapper roomTypeMapper,
             StaffPort staffPort,
+            InpatientEncounterRepository encounterRepository,
             IdempotencyGuard idempotencyGuard,
             ObjectMapper objectMapper,
             SqlSession sqlSession,
@@ -83,6 +88,7 @@ public class WardConfigService {
         this.bedRepository = bedRepository;
         this.roomTypeMapper = roomTypeMapper;
         this.staffPort = staffPort;
+        this.encounterRepository = encounterRepository;
         this.idempotencyGuard = idempotencyGuard;
         this.objectMapper = objectMapper;
         this.sqlSession = sqlSession;
@@ -149,9 +155,7 @@ public class WardConfigService {
         AuthenticatedActor actor = ActorContext.requireStaff();
         long id = ConfigChecks.requiredId(wardId, "病区编号");
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, id);
-        // 床位列表含占用住院编号：按病区/科室数据范围断言（ADMIN/QC 放行），
-        // 与 WardAdvancedConfigService 的病区断言及费用模块口径一致。
-        ClinicalAccess.assertCanRead(actor, ward.getDepartmentId(), ward.getId(), ward.getWardCode());
+        assertBedBoardRead(actor, ward);
         Long typeFilter = roomTypeId == null || roomTypeId.isBlank() ? null : ConfigChecks.requiredId(roomTypeId, "房型编号");
         Map<Long, RoomEntity> rooms = roomsOf(id);
         Map<Long, RoomTypeEntity> types = roomTypes(rooms.values());
@@ -163,6 +167,64 @@ public class WardConfigService {
                         .thenComparing(BedEntity::getRoomId, Comparator.nullsLast(Long::compareTo)))
                 .map(bed -> toBed(bed, rooms, types))
                 .toList();
+    }
+
+    /**
+     * 床位看板只读范围：病区/科室命中（ADMIN/QC 放行，科室单独放行走 assertCanRead 审计）
+     * 为既有口径；未命中时按全站同一口径回落责任关系——本人为该病区在院/预住院/待出院
+     * 患者的责任主治、住院医师或责任护士，或为拟入本科室病区的待分床（预住院且尚未
+     * 落病区）患者的责任人时，可只读查看该病区床位（含空床，供医生推荐空床）。
+     * 联调下登录科室与本地病区科室编号未对齐、wardIds 未下发时责任关系是唯一可靠依据；
+     * 不放大到同科室非责任人，分床/转床等写操作权限不在此处放宽。
+     */
+    private void assertBedBoardRead(AuthenticatedActor actor, WardEntity ward) {
+        try {
+            ClinicalAccess.assertCanRead(actor, ward.getDepartmentId(), ward.getId(), ward.getWardCode());
+            return;
+        } catch (DomainExceptions.AccessDeniedForResourceException denied) {
+            if (!responsibleForWard(actor, ward)) {
+                throw new DomainExceptions.AccessDeniedForResourceException("无权查看该病区床位");
+            }
+        }
+    }
+
+    private boolean responsibleForWard(AuthenticatedActor actor, WardEntity ward) {
+        if (encounterRepository == null || ward.getId() == null || actor.isOutpatientWorkstation()) {
+            return false;
+        }
+        List<InpatientEncounterEntity> encounters = encounterRepository.selectList(
+                new LambdaQueryWrapper<InpatientEncounterEntity>()
+                        .in(InpatientEncounterEntity::getStatus,
+                                "PRE_ADMISSION", "IN_HOSPITAL", "PENDING_DISCHARGE")
+                        .and(wrapper -> wrapper
+                                .eq(InpatientEncounterEntity::getWardId, ward.getId())
+                                .or(inner -> inner
+                                        .eq(InpatientEncounterEntity::getStatus, "PRE_ADMISSION")
+                                        .eq(ward.getDepartmentId() != null,
+                                                InpatientEncounterEntity::getAdmittingDepartmentId,
+                                                ward.getDepartmentId()))));
+        if (encounters == null || encounters.isEmpty()) {
+            return false;
+        }
+        // 查询条件之外再按病区/拟入科室过滤一遍，避免查询口径漂移时误放行。
+        List<InpatientEncounterEntity> inScope = encounters.stream()
+                .filter(encounter -> encounter != null && inWardScope(encounter, ward))
+                .toList();
+        return !ClinicalAccess.responsibleEncounterIds(actor, inScope, staffPort).isEmpty();
+    }
+
+    private static boolean inWardScope(InpatientEncounterEntity encounter, WardEntity ward) {
+        String status = encounter.getStatus();
+        if (!"PRE_ADMISSION".equals(status) && !"IN_HOSPITAL".equals(status)
+                && !"PENDING_DISCHARGE".equals(status)) {
+            return false;
+        }
+        if (Objects.equals(encounter.getWardId(), ward.getId())) {
+            return true;
+        }
+        return "PRE_ADMISSION".equals(status)
+                && ward.getDepartmentId() != null
+                && Objects.equals(encounter.getAdmittingDepartmentId(), ward.getDepartmentId());
     }
 
     private WardEntity insertWard(AuthenticatedActor actor, WardCommand command) {

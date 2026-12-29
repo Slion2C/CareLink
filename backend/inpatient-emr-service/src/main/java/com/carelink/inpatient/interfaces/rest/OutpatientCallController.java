@@ -3,6 +3,7 @@ package com.carelink.inpatient.interfaces.rest;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallQueueDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCheckInDto;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.PayerAccountDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.RegistrationSummaryDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallService;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
@@ -28,12 +29,23 @@ public class OutpatientCallController {
         this.calls = calls;
     }
 
+    /**
+     * N-01 签到双通道：医生代签不带 patientId；患者自助签到带本人 patientId
+     * （query 或 body 均可），服务端经本人关系校验后放行。
+     */
     @PostMapping("/{registrationId}/check-in")
     public ApiResponse<OutpatientCheckInDto> checkIn(
             @PathVariable String registrationId,
+            @RequestParam(required = false) String patientId,
+            @RequestBody(required = false) CheckInRequest body,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
-        return ok(calls.checkIn(registrationId, idempotencyKey));
+        String pid = patientId != null && !patientId.isBlank() ? patientId
+                : body == null ? null : body.patientId();
+        return ok(calls.checkIn(registrationId, pid, idempotencyKey));
+    }
+
+    public record CheckInRequest(String patientId) {
     }
 
     @GetMapping("/call-queue")
@@ -48,6 +60,15 @@ public class OutpatientCallController {
             @RequestParam String patientId
     ) {
         return ok(calls.findTodayRegistrationByPatient(patientId));
+    }
+
+    /** 付款账号自动填入：按挂号/患者解析，查不到返回空 payerUserId 由前端手填。 */
+    @GetMapping("/payer-account")
+    public ApiResponse<PayerAccountDto> payerAccount(
+            @RequestParam String registrationId,
+            @RequestParam String patientId
+    ) {
+        return ok(calls.resolvePayerAccount(registrationId, patientId));
     }
 
     @PostMapping("/call-next")

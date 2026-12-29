@@ -10,19 +10,37 @@ import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
 import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.emr.EmrModels.EmrRecord;
 import com.carelink.inpatient.application.encounter.EncounterModels.Encounter;
 import com.carelink.inpatient.application.encounter.EncounterModels.InpatientSummary;
 import com.carelink.inpatient.application.encounter.EncounterModels.TimelineEvent;
+import com.carelink.inpatient.application.order.OrderQueryService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedAssignmentEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.DoctorAssignmentEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrArchiveEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordVersionEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientDischargeEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.OrderItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
 import com.carelink.inpatient.application.port.BedRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientDischargeMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientOrderMapper;
+import com.carelink.inpatient.infrastructure.persistence.mapper.OrderItemMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
@@ -40,8 +58,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class EncounterQueryService {
@@ -57,6 +77,23 @@ public class EncounterQueryService {
     private final DisplayNameResolver displayNames;
     private final WardRepository wardRepository;
     private final StaffPort staffPort;
+    // summary 汇总与时间线临床/财务事件的只读来源；兼容构造下为 null，对应域跳过不报错。
+    private final OrderQueryService orderQueryService;
+    private final InpatientOrderMapper orderMapper;
+    private final OrderItemMapper orderItemMapper;
+    private final EmrRecordMapper emrRecordMapper;
+    private final EmrRecordVersionMapper emrVersionMapper;
+    private final EmrArchiveMapper emrArchiveMapper;
+    private final InpatientChargeItemMapper chargeMapper;
+    private final InpatientDischargeMapper dischargeMapper;
+    private final ObjectMapper objectMapper;
+    private com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper taskMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTaskMapper(
+            com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper taskMapper) {
+        this.taskMapper = taskMapper;
+    }
 
     @Autowired
     public EncounterQueryService(
@@ -67,7 +104,16 @@ public class EncounterQueryService {
             BedRepository bedRepository,
             DisplayNameResolver displayNames,
             WardRepository wardRepository,
-            StaffPort staffPort
+            StaffPort staffPort,
+            OrderQueryService orderQueryService,
+            InpatientOrderMapper orderMapper,
+            OrderItemMapper orderItemMapper,
+            EmrRecordMapper emrRecordMapper,
+            EmrRecordVersionMapper emrVersionMapper,
+            EmrArchiveMapper emrArchiveMapper,
+            InpatientChargeItemMapper chargeMapper,
+            InpatientDischargeMapper dischargeMapper,
+            ObjectMapper objectMapper
     ) {
         this.encounterRepository = encounterRepository;
         this.applicationMapper = applicationMapper;
@@ -77,6 +123,31 @@ public class EncounterQueryService {
         this.displayNames = displayNames;
         this.wardRepository = wardRepository;
         this.staffPort = staffPort;
+        this.orderQueryService = orderQueryService;
+        this.orderMapper = orderMapper;
+        this.orderItemMapper = orderItemMapper;
+        this.emrRecordMapper = emrRecordMapper;
+        this.emrVersionMapper = emrVersionMapper;
+        this.emrArchiveMapper = emrArchiveMapper;
+        this.chargeMapper = chargeMapper;
+        this.dischargeMapper = dischargeMapper;
+        this.objectMapper = objectMapper;
+    }
+
+    /** 兼容既有构造：无临床/财务来源时 summary 对应域为空、时间线只含入院/床位/医生事件。 */
+    public EncounterQueryService(
+            InpatientEncounterRepository encounterRepository,
+            InpatientApplicationMapper applicationMapper,
+            BedAssignmentMapper assignmentMapper,
+            DoctorAssignmentMapper doctorMapper,
+            BedRepository bedRepository,
+            DisplayNameResolver displayNames,
+            WardRepository wardRepository,
+            StaffPort staffPort
+    ) {
+        this(encounterRepository, applicationMapper, assignmentMapper, doctorMapper, bedRepository,
+                displayNames, wardRepository, staffPort,
+                null, null, null, null, null, null, null, null, null);
     }
 
     /** 兼容既有构造：无病区/员工端口时住院读范围只按科室与数字病区编号判。 */
@@ -108,6 +179,15 @@ public class EncounterQueryService {
         this.displayNames = null;
         this.wardRepository = null;
         this.staffPort = null;
+        this.orderQueryService = null;
+        this.orderMapper = null;
+        this.orderItemMapper = null;
+        this.emrRecordMapper = null;
+        this.emrVersionMapper = null;
+        this.emrArchiveMapper = null;
+        this.chargeMapper = null;
+        this.dischargeMapper = null;
+        this.objectMapper = null;
     }
 
     public PageResult<Encounter> list(
@@ -288,9 +368,28 @@ public class EncounterQueryService {
     public InpatientSummary summary(String encounterId) {
         AuthenticatedActor actor = ActorContext.requireStaff();
         Encounter encounter = get(encounterId);
+        long id = requiredId(encounterId, "住院记录编号");
         List<String> diagnosis = encounter.admissionDiagnosisName() == null || encounter.admissionDiagnosisName().isBlank()
                 ? List.of()
                 : List.of(encounter.admissionDiagnosisName());
+        // 汇总各域真实数据（此前 dischargeDiagnosis/orders/emrRecords/sourceManifest 恒空）：
+        // 医嘱走 OrderQueryService（同住院读范围断言），病历只露元数据不出正文。
+        var orderPage = orderQueryService == null
+                ? null
+                : orderQueryService.list(encounterId, null, null, 1, 100);
+        List<Object> orders = orderPage == null ? List.of() : new ArrayList<>(orderPage.items());
+        long orderTotal = orderPage == null ? 0 : orderPage.total();
+        List<EmrRecordEntity> emrRows = emrRows(id);
+        Set<Long> qcRecordIds = qcRecordIds(emrRows);
+        List<Object> emrRecords = new ArrayList<>();
+        for (EmrRecordEntity row : emrRows) {
+            emrRecords.add(toEmrRecord(row, qcRecordIds.contains(row.getId())
+                    || "RETURNED_QC".equals(row.getReviewStage())));
+        }
+        boolean qcNotice = emrRecords.stream()
+                .anyMatch(row -> ((EmrRecord) row).qcRevisionNotice());
+        List<InpatientChargeItemEntity> charges = chargeRows(id);
+        List<InpatientDischargeEntity> discharges = dischargeRows(id);
         List<TimelineEvent> recent = timeline(encounterId, null, null, null, 1, 20).items();
         return new InpatientSummary(
                 encounter.encounterId(),
@@ -300,15 +399,190 @@ public class EncounterQueryService {
                 encounter.admissionTime(),
                 encounter.dischargeTime(),
                 diagnosis,
-                List.of(),
-                List.of(),
-                List.of(),
+                dischargeDiagnosis(emrRows),
+                orders,
+                emrRecords,
                 recent,
                 OffsetDateTime.now(ZoneOffset.UTC),
                 actor.userId(),
-                false,
-                List.of()
+                qcNotice,
+                sourceManifest(orderTotal, emrRows.size(),
+                        emrRows.isEmpty() ? null : emrRows.get(0).getCreatedAt(), charges, discharges)
         );
+    }
+
+    /** 对外 summary 复用：调用方已做病区/范围断言，此处只读汇总出院诊断。 */
+    public List<String> dischargeDiagnosisOf(long encounterId) {
+        return dischargeDiagnosis(emrRows(encounterId));
+    }
+
+    /** 对外 summary 复用：来源清单（医嘱/病历计数由调用方按其可见范围传入）。 */
+    public List<Object> sourceManifestOf(long encounterId, long orderCount, int emrCount) {
+        return sourceManifest(orderCount, emrCount, null, chargeRows(encounterId), dischargeRows(encounterId));
+    }
+
+    private List<EmrRecordEntity> emrRows(long encounterId) {
+        if (emrRecordMapper == null) {
+            return List.of();
+        }
+        List<EmrRecordEntity> rows = emrRecordMapper.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
+                .eq(EmrRecordEntity::getEncounterId, encounterId)
+                .orderByDesc(EmrRecordEntity::getCreatedAt)
+                .orderByDesc(EmrRecordEntity::getId));
+        return rows == null ? List.of() : rows;
+    }
+
+    private List<InpatientChargeItemEntity> chargeRows(long encounterId) {
+        if (chargeMapper == null) {
+            return List.of();
+        }
+        List<InpatientChargeItemEntity> rows = chargeMapper.selectList(
+                new LambdaQueryWrapper<InpatientChargeItemEntity>()
+                        .eq(InpatientChargeItemEntity::getEncounterId, encounterId)
+                        .orderByAsc(InpatientChargeItemEntity::getCreatedAt)
+                        .orderByAsc(InpatientChargeItemEntity::getId));
+        return rows == null ? List.of() : rows;
+    }
+
+    private List<InpatientDischargeEntity> dischargeRows(long encounterId) {
+        if (dischargeMapper == null) {
+            return List.of();
+        }
+        List<InpatientDischargeEntity> rows = dischargeMapper.selectList(
+                new LambdaQueryWrapper<InpatientDischargeEntity>()
+                        .eq(InpatientDischargeEntity::getEncounterId, encounterId)
+                        .orderByAsc(InpatientDischargeEntity::getCreatedAt)
+                        .orderByAsc(InpatientDischargeEntity::getId));
+        return rows == null ? List.of() : rows;
+    }
+
+    /** 质控修订提醒：存在 qcRevisionNotice 归档的病历（与对外 summary 口径一致）。 */
+    private Set<Long> qcRecordIds(List<EmrRecordEntity> emrRows) {
+        if (emrArchiveMapper == null || emrRows.isEmpty()) {
+            return Set.of();
+        }
+        List<Long> recordIds = emrRows.stream().map(EmrRecordEntity::getId)
+                .filter(Objects::nonNull).toList();
+        if (recordIds.isEmpty()) {
+            return Set.of();
+        }
+        List<EmrArchiveEntity> archives = emrArchiveMapper.selectList(new LambdaQueryWrapper<EmrArchiveEntity>()
+                .in(EmrArchiveEntity::getRecordId, recordIds)
+                .eq(EmrArchiveEntity::getQcRevisionNotice, 1));
+        if (archives == null) {
+            return Set.of();
+        }
+        return archives.stream().map(EmrArchiveEntity::getRecordId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+    }
+
+    private static EmrRecord toEmrRecord(EmrRecordEntity row, boolean qcRevisionNotice) {
+        return new EmrRecord(
+                EncounterModels.text(row.getId()),
+                row.getRecordNo(),
+                row.getEmrCategory(),
+                EncounterModels.text(row.getEncounterId()),
+                EncounterModels.text(row.getRegistrationId()),
+                EncounterModels.text(row.getPatientId()),
+                row.getRecordType(),
+                row.getTitle(),
+                row.getRecordDate(),
+                row.getRecordSeq(),
+                EncounterModels.text(row.getTemplateId()),
+                row.getTemplateVersion(),
+                EncounterModels.text(row.getAuthorDoctorId()),
+                EncounterModels.text(row.getDepartmentId()),
+                row.getStatus(),
+                row.getReviewStage(),
+                row.getDueRule(),
+                EncounterModels.utc(row.getDueAt()),
+                row.getQcStatus(),
+                row.getQcReturnReason(),
+                qcRevisionNotice,
+                EncounterModels.text(row.getCurrentVersionId()),
+                row.getCreationSource(),
+                EncounterModels.utc(row.getSignedAt()),
+                EncounterModels.text(row.getSignedBy()),
+                EncounterModels.utc(row.getArchivedAt()),
+                row.getVersion(),
+                EncounterModels.utc(row.getCreatedAt())
+        );
+    }
+
+    /** 出院诊断取最新出院小结（recordType=DISCHARGE）当前版本的出院诊断章节，无小结则为空。 */
+    private List<String> dischargeDiagnosis(List<EmrRecordEntity> emrRows) {
+        if (emrVersionMapper == null) {
+            return List.of();
+        }
+        EmrRecordEntity dischargeRecord = null;
+        for (EmrRecordEntity row : emrRows) {
+            if ("DISCHARGE".equals(row.getRecordType()) && row.getCurrentVersionId() != null) {
+                dischargeRecord = row;
+                break;
+            }
+        }
+        if (dischargeRecord == null) {
+            return List.of();
+        }
+        EmrRecordVersionEntity version = emrVersionMapper.selectById(dischargeRecord.getCurrentVersionId());
+        if (version == null || version.getContentJson() == null || version.getContentJson().isBlank()) {
+            return List.of();
+        }
+        try {
+            ObjectMapper mapper = objectMapper == null ? new ObjectMapper() : objectMapper;
+            JsonNode sections = mapper.readTree(version.getContentJson()).path("sections");
+            if (!sections.isArray()) {
+                return List.of();
+            }
+            for (JsonNode section : sections) {
+                String code = section.path("code").asText("");
+                String title = section.path("title").asText("");
+                if ("dischargeDiagnosis".equals(code)
+                        || ("diagnosis".equals(code) && title.contains("出院诊断"))) {
+                    String content = section.path("content").asText("").trim();
+                    if (content.isBlank()) {
+                        return List.of();
+                    }
+                    return java.util.Arrays.stream(content.split("[；;、\\n]"))
+                            .map(String::trim)
+                            .filter(text -> !text.isEmpty())
+                            .toList();
+                }
+            }
+        } catch (Exception ignored) {
+            // 章节 JSON 损坏时出院诊断留空，不阻断 summary 其余汇总。
+            return List.of();
+        }
+        return List.of();
+    }
+
+    /** 来源域与版本清单：各域记录数与最新时间，供调用方判断汇总完整度。 */
+    private static List<Object> sourceManifest(
+            long orderCount,
+            int emrCount,
+            LocalDateTime emrLatestAt,
+            List<InpatientChargeItemEntity> charges,
+            List<InpatientDischargeEntity> discharges
+    ) {
+        List<Object> manifest = new ArrayList<>();
+        manifest.add(manifestRow("ENCOUNTER", 1, null));
+        manifest.add(manifestRow("ORDER", orderCount, null));
+        manifest.add(manifestRow("EMR", emrCount, emrLatestAt));
+        manifest.add(manifestRow("CHARGE", charges.size(),
+                charges.isEmpty() ? null : charges.get(charges.size() - 1).getCreatedAt()));
+        manifest.add(manifestRow("DISCHARGE", discharges.size(),
+                discharges.isEmpty() ? null : discharges.get(discharges.size() - 1).getCreatedAt()));
+        return manifest;
+    }
+
+    private static Map<String, Object> manifestRow(String domain, long count, LocalDateTime latestAt) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("domain", domain);
+        row.put("count", count);
+        if (latestAt != null) {
+            row.put("latestAt", EncounterModels.utc(latestAt).toString());
+        }
+        return row;
     }
 
     private List<TimelineEvent> collectEvents(InpatientEncounterEntity encounter) {
@@ -416,7 +690,215 @@ public class EncounterQueryService {
                 ));
             }
         }
+        // 临床与财务事件（契约 TimelineEvent：ORDER/LAB/EXAM/EMR/SIGN/ARCHIVE/DISCHARGE/CHARGE），
+        // 此前时间线只有 ADMISSION/BED/DOCTOR，全病程视图缺临床与费用过程。
+        collectOrderEvents(encounter, events);
+        collectEmrEvents(encounter, events);
+        collectChargeEvents(encounter, events);
+        collectDischargeEvents(encounter, events);
         return events;
+    }
+
+    private void collectOrderEvents(InpatientEncounterEntity encounter, List<TimelineEvent> events) {
+        if (orderMapper == null) {
+            return;
+        }
+        List<InpatientOrderEntity> orders = orderMapper.selectList(new LambdaQueryWrapper<InpatientOrderEntity>()
+                .eq(InpatientOrderEntity::getEncounterId, encounter.getId()));
+        if (orders == null || orders.isEmpty()) {
+            return;
+        }
+        Map<Long, InpatientOrderEntity> byId = new HashMap<>();
+        for (InpatientOrderEntity order : orders) {
+            byId.put(order.getId(), order);
+            Map<String, String> payload = new LinkedHashMap<>();
+            payload.put("status", order.getStatus() == null ? "" : order.getStatus());
+            payload.put("orderType", order.getOrderType() == null ? "" : order.getOrderType());
+            events.add(event(
+                    "order-create-" + order.getId(), "ORDER",
+                    firstTime(order.getSubmittedAt(), order.getCreatedAt()),
+                    order.getSubmittedAt() == null ? "开立医嘱" : "提交医嘱",
+                    order.getOrderNo(), "ORDER", order.getId(), order.getDoctorId(), payload));
+            if (order.getVerifiedAt() != null) {
+                events.add(event(
+                        "order-verify-" + order.getId(), "ORDER", order.getVerifiedAt(),
+                        "医嘱校对", order.getOrderNo(), "ORDER", order.getId(),
+                        order.getVerifiedBy(), payload));
+            }
+            if (order.getRejectedAt() != null) {
+                events.add(event(
+                        "order-reject-" + order.getId(), "ORDER", order.getRejectedAt(),
+                        "医嘱驳回", order.getRejectReason(), "ORDER", order.getId(),
+                        order.getRejectedBy(), payload));
+            }
+            if (order.getStopTime() != null) {
+                events.add(event(
+                        "order-stop-" + order.getId(), "ORDER", order.getStopTime(),
+                        "停止医嘱", order.getStopReason(), "ORDER", order.getId(),
+                        order.getStoppedBy(), payload));
+            }
+            if (order.getCancelledAt() != null) {
+                events.add(event(
+                        "order-cancel-" + order.getId(), "ORDER", order.getCancelledAt(),
+                        "取消医嘱", order.getCancelReason(), "ORDER", order.getId(),
+                        order.getDoctorId(), payload));
+            }
+        }
+        if (orderItemMapper == null) {
+            return;
+        }
+        List<OrderItemEntity> items = orderItemMapper.selectList(new LambdaQueryWrapper<OrderItemEntity>()
+                .in(OrderItemEntity::getOrderId, byId.keySet())
+                .in(OrderItemEntity::getItemType, List.of("LAB", "EXAM")));
+        if (items == null) {
+            return;
+        }
+        for (OrderItemEntity item : items) {
+            InpatientOrderEntity order = byId.get(item.getOrderId());
+            boolean lab = "LAB".equals(item.getItemType());
+            Map<String, String> payload = new LinkedHashMap<>();
+            payload.put("status", item.getStatus() == null ? "" : item.getStatus());
+            payload.put("itemType", item.getItemType());
+            if (item.getOrderId() != null) {
+                payload.put("orderId", Long.toString(item.getOrderId()));
+            }
+            events.add(event(
+                    (lab ? "lab-" : "exam-") + item.getId(),
+                    lab ? "LAB" : "EXAM",
+                    firstTime(item.getCreatedAt(), order == null ? null : order.getCreatedAt()),
+                    lab ? "开立检验" : "开立检查",
+                    item.getItemName(), "ORDER_ITEM", item.getId(),
+                    order == null ? null : order.getDoctorId(), payload));
+        }
+    }
+
+    private void collectEmrEvents(InpatientEncounterEntity encounter, List<TimelineEvent> events) {
+        List<EmrRecordEntity> rows = emrRows(encounter.getId());
+        if (rows.isEmpty()) {
+            return;
+        }
+        Set<Long> archivedRecordIds = new HashSet<>();
+        if (emrArchiveMapper != null) {
+            List<Long> recordIds = rows.stream().map(EmrRecordEntity::getId)
+                    .filter(Objects::nonNull).toList();
+            List<EmrArchiveEntity> archives = recordIds.isEmpty() ? List.of()
+                    : emrArchiveMapper.selectList(new LambdaQueryWrapper<EmrArchiveEntity>()
+                            .in(EmrArchiveEntity::getRecordId, recordIds));
+            if (archives != null) {
+                for (EmrArchiveEntity archive : archives) {
+                    archivedRecordIds.add(archive.getRecordId());
+                    events.add(event(
+                            "emr-archive-" + archive.getId(), "ARCHIVE",
+                            firstTime(archive.getArchivedAt(), archive.getCreatedAt()),
+                            "病历归档", archive.getArchiveNo(), "EMR_ARCHIVE", archive.getId(),
+                            archive.getArchivedBy(),
+                            Map.of("status", archive.getStatus() == null ? "" : archive.getStatus(),
+                                    "recordId", EncounterModels.text(archive.getRecordId()) == null
+                                            ? "" : EncounterModels.text(archive.getRecordId()))));
+                }
+            }
+        }
+        for (EmrRecordEntity row : rows) {
+            Map<String, String> payload = new LinkedHashMap<>();
+            payload.put("status", row.getStatus() == null ? "" : row.getStatus());
+            payload.put("recordType", row.getRecordType() == null ? "" : row.getRecordType());
+            events.add(event(
+                    "emr-create-" + row.getId(), "EMR", row.getCreatedAt(),
+                    "创建病历", row.getTitle(), "EMR_RECORD", row.getId(),
+                    row.getAuthorDoctorId(), payload));
+            if (row.getSignedAt() != null) {
+                events.add(event(
+                        "emr-sign-" + row.getId(), "SIGN", row.getSignedAt(),
+                        "病历签名", row.getTitle(), "EMR_RECORD", row.getId(),
+                        row.getSignedBy(), payload));
+            }
+            if (row.getArchivedAt() != null && !archivedRecordIds.contains(row.getId())) {
+                events.add(event(
+                        "emr-archive-record-" + row.getId(), "ARCHIVE", row.getArchivedAt(),
+                        "病历归档", row.getTitle(), "EMR_RECORD", row.getId(),
+                        row.getSignedBy(), payload));
+            }
+        }
+    }
+
+    private void collectChargeEvents(InpatientEncounterEntity encounter, List<TimelineEvent> events) {
+        for (InpatientChargeItemEntity charge : chargeRows(encounter.getId())) {
+            Map<String, String> payload = new LinkedHashMap<>();
+            payload.put("status", charge.getStatus() == null ? "" : charge.getStatus());
+            payload.put("category", charge.getCategory() == null ? "" : charge.getCategory());
+            if (charge.getAmount() != null) {
+                payload.put("amount", charge.getAmount().toPlainString());
+            }
+            String summary = charge.getItemName() == null ? "" : charge.getItemName();
+            if (charge.getAmount() != null) {
+                summary = summary + " " + charge.getAmount().toPlainString() + "元";
+            }
+            if (charge.getSubmittedAt() == null && charge.getSettledAt() == null) {
+                events.add(event(
+                        "charge-create-" + charge.getId(), "CHARGE", charge.getCreatedAt(),
+                        "费用记账", summary, "CHARGE_ITEM", charge.getId(),
+                        charge.getCreatedBy(), payload));
+            }
+            if (charge.getSubmittedAt() != null) {
+                events.add(event(
+                        "charge-submit-" + charge.getId(), "CHARGE", charge.getSubmittedAt(),
+                        "费用提交", summary, "CHARGE_ITEM", charge.getId(),
+                        charge.getUpdatedBy(), payload));
+            }
+            if (charge.getSettledAt() != null) {
+                events.add(event(
+                        "charge-settle-" + charge.getId(), "CHARGE", charge.getSettledAt(),
+                        "费用结算", summary, "CHARGE_ITEM", charge.getId(),
+                        charge.getUpdatedBy(), payload));
+            }
+        }
+    }
+
+    private void collectDischargeEvents(InpatientEncounterEntity encounter, List<TimelineEvent> events) {
+        boolean completed = false;
+        for (InpatientDischargeEntity discharge : dischargeRows(encounter.getId())) {
+            Map<String, String> payload = new LinkedHashMap<>();
+            payload.put("status", discharge.getStatus() == null ? "" : discharge.getStatus());
+            if (discharge.getDischargeType() != null) {
+                payload.put("dischargeType", discharge.getDischargeType());
+            }
+            if (discharge.getInitiatedAt() != null) {
+                events.add(event(
+                        "discharge-initiate-" + discharge.getId(), "DISCHARGE",
+                        discharge.getInitiatedAt(), "发起出院", discharge.getDischargeNo(),
+                        "DISCHARGE", discharge.getId(), discharge.getInitiatedBy(), payload));
+            }
+            if (discharge.getSettledAt() != null) {
+                Map<String, String> settlePayload = new LinkedHashMap<>(payload);
+                if (discharge.getSettlementAmount() != null) {
+                    settlePayload.put("amount", discharge.getSettlementAmount().toPlainString());
+                }
+                events.add(event(
+                        "discharge-settle-" + discharge.getId(), "CHARGE",
+                        discharge.getSettledAt(), "出院结算", discharge.getSettlementNo(),
+                        "DISCHARGE", discharge.getId(), discharge.getCompletedBy(), settlePayload));
+            }
+            if (discharge.getCompletedAt() != null) {
+                completed = true;
+                events.add(event(
+                        "discharge-complete-" + discharge.getId(), "DISCHARGE",
+                        discharge.getCompletedAt(), "完成出院", discharge.getDischargeNo(),
+                        "DISCHARGE", discharge.getId(), discharge.getCompletedBy(), payload));
+            }
+            if (discharge.getLastCancelledAt() != null) {
+                events.add(event(
+                        "discharge-cancel-" + discharge.getId(), "DISCHARGE",
+                        discharge.getLastCancelledAt(), "取消出院", discharge.getLastCancelReason(),
+                        "DISCHARGE", discharge.getId(), discharge.getLastCancelledBy(), payload));
+            }
+        }
+        if (!completed && encounter.getDischargeTime() != null) {
+            events.add(event(
+                    "encounter-discharge-" + encounter.getId(), "DISCHARGE",
+                    encounter.getDischargeTime(), "出院", encounter.getInpatientNo(),
+                    "ENCOUNTER", encounter.getId(), encounter.getUpdatedBy(),
+                    Map.of("status", encounter.getStatus() == null ? "" : encounter.getStatus())));
+        }
     }
 
     private static TimelineEvent bedEvent(BedAssignmentEntity row) {
@@ -496,8 +978,9 @@ public class EncounterQueryService {
 
     /**
      * 住院列表数据范围过滤（SQL 层）：管理员/质控不限；其余只看本病区（wardIds 数字
-     * 编号或病区编码解析出的病区）、本科室收治、或本人责任（主治/住院医师/责任护士）
-     * 的住院记录，跨病区跨科室记录不出现在列表中。
+     * 编号或病区编码解析出的病区；护士 wardIds 未下发时为本地 ACTIVE 病区病区级读）、
+     * 本科室收治、本人责任（主治/住院医师/责任护士）或指派任务患者的住院记录，
+     * 跨病区跨科室记录不出现在列表中。
      */
     private void applyReadScope(
             LambdaQueryWrapper<InpatientEncounterEntity> query, AuthenticatedActor actor) {
@@ -505,13 +988,43 @@ public class EncounterQueryService {
             return;
         }
         Set<Long> wardIds = actorWardIds(actor);
+        if (wardIds.isEmpty() && ClinicalAccess.isNurseWardReader(actor)
+                && wardRepository != null) {
+            // 护士 wardIds 未下发：住院列表按本地 ACTIVE 病区病区级读放行（床位看板患者加载），
+            // 不因登录科室 201 与收治科室 1001 未对齐而恒空；无本地 ACTIVE 病区不放大。
+            wardIds = new java.util.LinkedHashSet<>();
+            for (WardEntity ward : wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
+                    .eq(WardEntity::getStatus, "ACTIVE")
+                    .select(WardEntity::getId))) {
+                if (ward.getId() != null) {
+                    wardIds.add(ward.getId());
+                }
+            }
+        }
         Long departmentId = parseLongOrNull(actor.departmentId());
         Long doctorId = ClinicalAccess.resolveDoctorId(actor, staffPort);
         Long nurseId = doctorId == null ? ClinicalAccess.resolveNurseId(actor, staffPort) : null;
+        java.util.Set<Long> assignedEncounterIds = java.util.Set.of();
+        if (nurseId != null && taskMapper != null) {
+            java.util.Set<Long> assigned = new java.util.LinkedHashSet<>();
+            taskMapper.selectList(new LambdaQueryWrapper<
+                            com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity>()
+                            .eq(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getAssignedNurseId,
+                                    nurseId)
+                            .select(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getEncounterId))
+                    .forEach(task -> {
+                        if (task.getEncounterId() != null) {
+                            assigned.add(task.getEncounterId());
+                        }
+                    });
+            assignedEncounterIds = assigned;
+        }
+        java.util.Set<Long> assignedScope = assignedEncounterIds;
+        java.util.Set<Long> wardScope = wardIds;
         query.and(wrapper -> {
             boolean started = false;
-            if (!wardIds.isEmpty()) {
-                wrapper.in(InpatientEncounterEntity::getWardId, wardIds);
+            if (!wardScope.isEmpty()) {
+                wrapper.in(InpatientEncounterEntity::getWardId, wardScope);
                 started = true;
             }
             if (departmentId != null) {
@@ -535,6 +1048,13 @@ public class EncounterQueryService {
                     wrapper.or();
                 }
                 wrapper.eq(InpatientEncounterEntity::getPrimaryNurseId, nurseId);
+                started = true;
+            }
+            if (!assignedScope.isEmpty()) {
+                if (started) {
+                    wrapper.or();
+                }
+                wrapper.in(InpatientEncounterEntity::getId, assignedScope);
                 started = true;
             }
             if (!started) {

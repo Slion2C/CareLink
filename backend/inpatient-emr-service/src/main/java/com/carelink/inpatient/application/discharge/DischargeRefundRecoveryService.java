@@ -12,7 +12,9 @@ import com.carelink.inpatient.application.port.BillingPort.RefundRequest;
 import com.carelink.inpatient.application.port.BillingPort.RefundView;
 import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.application.port.IdempotencyKeys;
+import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.port.InpatientEncounterRepository;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
@@ -102,6 +104,13 @@ public class DischargeRefundRecoveryService {
     @Autowired(required = false)
     public void setCompensationEnqueuer(CompensationEnqueuer compensationEnqueuer) {
         this.compensationEnqueuer = compensationEnqueuer;
+    }
+
+    private StaffPort staffPort;
+
+    @Autowired(required = false)
+    public void setStaffPort(StaffPort staffPort) {
+        this.staffPort = staffPort;
     }
 
     @Autowired(required = false)
@@ -414,14 +423,16 @@ public class DischargeRefundRecoveryService {
     void assertWard(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
         String wardCode = ward == null ? null : ward.getWardCode();
-        String wardId = encounter.getWardId() == null ? null : Long.toString(encounter.getWardId());
-        if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
-            return;
-        }
-        if ((wardCode != null && actor.canAccessWard(wardCode)) || (wardId != null && actor.canAccessWard(wardId))) {
-            return;
-        }
-        throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区的出院流程");
+        ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, wardCode, staffPort, "无权访问该病区的出院流程");
+    }
+
+    /** 出院流程只读入口（查询）：护士病区级读放行，发起/完成写仍走 assertWard。 */
+    void assertWardRead(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
+        String wardCode = ward == null ? null : ward.getWardCode();
+        ClinicalAccess.assertWardReadOrResponsible(
+                actor, encounter, wardCode, staffPort, "无权访问该病区的出院流程");
     }
 
     DischargeProcess toView(InpatientDischargeEntity row) {

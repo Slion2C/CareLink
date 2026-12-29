@@ -202,14 +202,16 @@ class YuPhase2AlignmentContractTest {
                 "carelink-shen", "secret-val", "yu-svc-token");
         LiJointFeignConfig liConfig = new LiJointFeignConfig();
         JointRequestInterceptor liInterceptor = (JointRequestInterceptor) liConfig.liRequestInterceptor(
-                "carelink-shen", "secret-val", "li-svc-token");
+                "carelink-shen", "secret-val", "li-svc-token", "li-exam-token");
 
-        // 1. 余组 /api/v1/registration/**（R020/R021/R024）必须转发用户 Bearer
+        // 1. 余组内部版 /internal/v1/registration/**（R020/R021/R024）走服务令牌，不转发用户 Bearer
         RequestTemplate checkIn = new RequestTemplate().method(feign.Request.HttpMethod.POST)
-                .uri("/api/v1/registration/orders/61001/check-in");
+                .uri("/internal/v1/registration/orders/61001/check-in");
         yuInterceptor.apply(checkIn);
         assertThat(checkIn.headers().get(JointOutboundHeaders.HEADER_AUTHORIZATION))
-                .containsExactly("Bearer yu-user-jwt-token-demo");
+                .isNull();
+        assertThat(checkIn.headers().get(JointOutboundHeaders.HEADER_SERVICE_TOKEN))
+                .containsExactly("yu-svc-token");
 
         // 2. 余组 /internal/v1/files 必须补齐 X-Actor-User-Id，且不误发用户 Bearer
         RequestTemplate fileUpload = new RequestTemplate().method(feign.Request.HttpMethod.POST)

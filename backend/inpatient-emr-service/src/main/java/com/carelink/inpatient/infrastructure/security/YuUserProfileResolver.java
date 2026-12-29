@@ -15,4 +15,8 @@ public interface YuUserProfileResolver {
             Instant tokenExpiresAt,
             WorkstationMode requestedWorkstation
     );
+
+    /** 退出时清除短期缓存，使注销后复核立即失败。 */
+    default void evict(String rawAuthorization) {
+    }
 }

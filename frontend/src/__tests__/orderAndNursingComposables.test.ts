@@ -248,7 +248,10 @@ describe('order and nursing composables', () => {
     ]
     expect(visibleWards(wards, ['W-B'])).toEqual([{ wardId: '22', wardCode: 'W-B' }])
     expect(visibleWards(wards, ['11'])).toEqual([{ wardId: '11', wardCode: 'W-A' }])
-    expect(visibleWards(wards, [])).toEqual(wards)
+    // wardIds 空：无角色/科室信息时为空，护士/护士长病区级读可见全部本地病区
+    expect(visibleWards(wards, [])).toEqual([])
+    expect(visibleWards(wards, [], { roles: ['HEAD_NURSE'], departmentId: '201' })).toEqual(wards)
+    expect(visibleWards(wards, [], { roles: ['NURSE'], departmentId: '201' })).toEqual(wards)
     expect(visibleWards(wards, ['W-MISSING'])).toEqual([])
   })
 

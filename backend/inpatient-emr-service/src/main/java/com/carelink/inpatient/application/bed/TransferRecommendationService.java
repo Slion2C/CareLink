@@ -76,6 +76,12 @@ public class TransferRecommendationService {
     private final InpatientEncounterRepository encounterRepository;
     private final InpatientApplicationMapper applicationMapper;
     private final WardRepository wardRepository;
+    private com.carelink.inpatient.application.port.StaffPort staffPort;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setStaffPort(com.carelink.inpatient.application.port.StaffPort staffPort) {
+        this.staffPort = staffPort;
+    }
     private final RoomMapper roomMapper;
     private final BedRepository bedRepository;
     private final RoomTypeMapper roomTypeMapper;
@@ -587,13 +593,14 @@ public class TransferRecommendationService {
             InpatientEncounterEntity encounter,
             WardEntity currentWard
     ) {
-        String wardId = currentWard == null ? text(encounter.getWardId()) : text(currentWard.getId());
-        String wardCode = currentWard == null ? null : currentWard.getWardCode();
-        if ((wardId != null && actor.canAccessWard(wardId))
-                || (wardCode != null && actor.canAccessWard(wardCode))) {
+        // 护士长 wardIds 未下发：管理本地 ACTIVE 病区（床位调配入口）
+        if (currentWard != null && com.carelink.inpatient.application.emr.ClinicalAccess
+                .canManageLocalWard(actor, currentWard.getStatus())) {
             return;
         }
-        throw new DomainExceptions.AccessDeniedForResourceException("无权为该病区患者生成调配推荐");
+        String wardCode = currentWard == null ? null : currentWard.getWardCode();
+        com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, wardCode, staffPort, "无权为该病区患者生成调配推荐");
     }
 
     private BigDecimal dailyFeeOfBed(Long bedId) {

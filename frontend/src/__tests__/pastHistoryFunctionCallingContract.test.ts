@@ -9,7 +9,7 @@ import { useConsultations } from '../composables/useConsultations'
 
 /**
  * AGY 问诊「既往史」AI Function Calling 前端红灯契约测试（严禁编码实现方删改断言）：
- * 1. executeEmrHistoryTool 调用 /internal/inpatient/v1/ai/tools/get_emr_history:execute 并携带 Idempotency-Key；
+ * 1. executeEmrHistoryTool 调用 /ai/tools/get_emr_history:execute 并携带 Idempotency-Key；
  * 2. useConsultations.extractPastHistory 支持空表单自动填入+撤销、已有手填绝不静默覆盖（仅追加/替换）、切挂号/切患者丢弃迟到响应；
  * 3. OutpatientConsultationSection 与 ConsultationView 提供“AI 调取历史病历填写”与溯源呈现，0 storageUri / 0 baseURL:''。
  */
@@ -43,7 +43,7 @@ describe('Past History AI Function Calling Frontend Contract', () => {
     http.defaults.adapter = undefined
   })
 
-  it('calls K-02 get_emr_history tool via apiInternalPost and handles auto-fill, undo, and non-overwrite safely', async () => {
+  it('calls K-02 get_emr_history tool via browser apiPost and handles auto-fill, undo, and non-overwrite safely', async () => {
     const captured: Array<{ method: string; url: string; body: unknown; idempotencyKey: string }> = []
     http.defaults.adapter = async (config) => {
       const headers = config.headers as Record<string, string> | undefined
@@ -91,7 +91,7 @@ describe('Past History AI Function Calling Frontend Contract', () => {
     expect(direct.toolName).toBe('get_emr_history')
     expect(captured[0]).toMatchObject({
       method: 'POST',
-      url: '/internal/inpatient/v1/ai/tools/get_emr_history:execute',
+      url: '/ai/tools/get_emr_history:execute',
       idempotencyKey: 'idem-direct-fc-1',
     })
 
@@ -139,7 +139,7 @@ describe('Past History AI Function Calling Frontend Contract', () => {
     expect(view).not.toContain('get_emr_history')
     expect(view).not.toContain('调用编号')
     expect(view).not.toContain('AI 调取历史病历填写')
-    expect(aiApi).toContain('/internal/inpatient/v1/ai/tools/get_emr_history:execute')
+    expect(aiApi).toContain('/ai/tools/get_emr_history:execute')
 
     for (const content of [section, view, aiApi]) {
       expect(content).not.toContain('storageUri')

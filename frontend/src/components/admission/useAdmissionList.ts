@@ -29,7 +29,7 @@ const STATUS_LABELS: Record<string, string> = {
   ADMITTED: '已入院', REJECTED: '已拒收', CANCELLED: '已取消',
 }
 const SOURCE_LABELS: Record<string, string> = {
-  OUTPATIENT: '门诊', EMERGENCY: '急诊', INTERNAL: '院内转入', TRANSFER: '转院',
+  OUTPATIENT: '门诊', EMERGENCY: '急诊', INTERNAL: '院内转入',
 }
 function flowOf(row: AdmissionApplication) {
   return admissionFlow(row)

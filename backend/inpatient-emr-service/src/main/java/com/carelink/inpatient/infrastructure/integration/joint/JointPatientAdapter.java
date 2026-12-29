@@ -1,6 +1,7 @@
 package com.carelink.inpatient.infrastructure.integration.joint;
 
 import com.carelink.inpatient.application.port.LocalAllergyLookupPort;
+import com.carelink.inpatient.application.port.LocalInpatientAccessPort;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.application.port.PatientPort;
@@ -19,27 +20,46 @@ public class JointPatientAdapter implements PatientPort {
     private final CommonInternalFeignClient common;
     private final LocalAllergyLookupPort localAllergies;
     private final ShenInpatientGrantSigner grantSigner;
+    private final LocalInpatientAccessPort localInpatientAccess;
 
     @Autowired
     public JointPatientAdapter(CommonInternalFeignClient common, LocalAllergyLookupPort localAllergies,
-                               ShenInpatientGrantSigner grantSigner) {
+                               ShenInpatientGrantSigner grantSigner,
+                               LocalInpatientAccessPort localInpatientAccess) {
         this.common = common;
         this.localAllergies = localAllergies;
         this.grantSigner = grantSigner;
+        this.localInpatientAccess = localInpatientAccess;
+    }
+
+    public JointPatientAdapter(CommonInternalFeignClient common, LocalAllergyLookupPort localAllergies,
+                               ShenInpatientGrantSigner grantSigner) {
+        this(common, localAllergies, grantSigner, null);
     }
 
     public JointPatientAdapter(CommonInternalFeignClient common, LocalAllergyLookupPort localAllergies) {
-        this(common, localAllergies, null);
+        this(common, localAllergies, null, null);
     }
 
     @Override
     public PatientBasic getPatientBasic(String patientId, PatientAccessContext access) {
         access.validate();
         String grant = signGrantSingle(patientId, access);
-        RemoteEnvelope<PatientBasic> envelope = common.getPatientBasic(
-                patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId(), grant
-        );
-        return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+        try {
+            RemoteEnvelope<PatientBasic> envelope = common.getPatientBasic(
+                    patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId(), grant
+            );
+            return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+        } catch (DomainExceptions.AccessDeniedForResourceException
+                 | DomainExceptions.ResourceNotFoundException ex) {
+            // 余组未同步本地住院患者时基本信息 403/404：责任医生/护士与管理员/质控
+            // 凭本地住院记录回落占位（姓名未记录，不冒充真实主数据），与过敏回落同口径；
+            // 非责任人及其余用途仍拒绝。否则 AI 生成仅为收集脱敏姓名即被 403 挡死。
+            if (canReadLocalInpatientAllergy(patientId, access)) {
+                return new PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null);
+            }
+            throw ex;
+        }
     }
 
     @Override
@@ -58,7 +78,9 @@ public class JointPatientAdapter implements PatientPort {
             return result.patientId() == null
                     ? new AccessCheckResult(result.allowed(), patientId, result.relationType())
                     : result;
-        } catch (DomainExceptions.AccessDeniedForResourceException ex) {
+        } catch (DomainExceptions.AccessDeniedForResourceException
+                 | DomainExceptions.ResourceNotFoundException ex) {
+            // 余组未同步本地患者时可能 403 或 404，均归一为拒绝，本地责任关系再回落判定。
             return new AccessCheckResult(false, patientId, null);
         }
     }
@@ -111,11 +133,30 @@ public class JointPatientAdapter implements PatientPort {
         access.validate();
         String pid = positivePatientId(patientId);
         AccessCheckResult check = externalCall(() -> verifyAccess(pid, access), "患者访问校验");
-        if (check == null || !check.allowed() || !pid.equals(check.patientId())) {
+        if (check == null || !pid.equals(check.patientId())) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权查询患者过敏 " + pid);
+        }
+        if (!check.allowed() && !canReadLocalInpatientAllergy(pid, access)) {
             throw new DomainExceptions.AccessDeniedForResourceException("无权查询患者过敏 " + pid);
         }
         AllergyProfile local = externalCall(() -> localAllergies.lookup(pid), "本地过敏史查询");
         return local == null ? new AllergyProfile("UNKNOWN", List.of()) : local;
+    }
+
+    /**
+     * 过敏史为沈组主域：住院场景余组未同步本地住院患者时 verify 返回拒绝，
+     * 责任医生/护士与管理员/质控凭本地住院记录回落读本地档案（与 AllergyService 口径一致，
+     * 覆盖签名预检/医嘱/AI 等内部 getAllergies 调用方）；其余场景仍以余组校验为准。
+     */
+    private boolean canReadLocalInpatientAllergy(String pid, PatientAccessContext access) {
+        if (localInpatientAccess == null) {
+            return false;
+        }
+        if (!PatientAccessContext.PURPOSE_INPATIENT_RECORD.equals(access.purpose())
+                && !PatientAccessContext.PURPOSE_NURSING.equals(access.purpose())) {
+            return false;
+        }
+        return localInpatientAccess.isResponsibleForEncounter(pid, access.encounterId());
     }
 
     @Override

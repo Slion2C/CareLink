@@ -94,6 +94,36 @@ public final class ClinicalAccess {
                 || (wardCode != null && actor.canAccessWard(wardCode));
     }
 
+    /**
+     * 护士长病区管理回落：联调下余组护士科室 201、wardIds 未下发（为空），
+     * 与本地病区科室 1001 未对齐。HEAD_NURSE 视为本地病区管理角色，
+     * 仅在 wardIds 为空时回落到本地病区级入口（调用方须确认目标为本地
+     * ACTIVE 病区，或患者已落本地病区）；wardIds 非空时尊重既有授权范围，
+     * 不放大到全院。普通 NURSE 写入口不走此回落，只认责任患者与指派任务；
+     * 读入口走 isNurseWardReader 病区级读（见下）。
+     */
+    public static boolean isHeadNurseWardManager(AuthenticatedActor actor) {
+        return actor != null && actor.isHeadNurseWardManager();
+    }
+
+    /** 护士长管理回落 + 目标病区为本地 ACTIVE 病区时放行病区级入口（写）。 */
+    public static boolean canManageLocalWard(AuthenticatedActor actor, String wardStatus) {
+        return isHeadNurseWardManager(actor) && "ACTIVE".equals(wardStatus);
+    }
+
+    /**
+     * 护士病区级读回落：NURSE/HEAD_NURSE 且 wardIds 未下发时只读本地病区级
+     * 数据；wardIds 非空尊重授权。写入口不得用本判定放行。
+     */
+    public static boolean isNurseWardReader(AuthenticatedActor actor) {
+        return actor != null && actor.isNurseWardReader();
+    }
+
+    /** 护士病区级读 + 目标病区为本地 ACTIVE 病区时放行病区级读入口。 */
+    public static boolean canReadLocalWard(AuthenticatedActor actor, String wardStatus) {
+        return isNurseWardReader(actor) && "ACTIVE".equals(wardStatus);
+    }
+
     public static void assertCanRead(AuthenticatedActor actor, Long departmentId, Long wardId, String wardCode) {
         if (actor == null) {
             throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
@@ -126,6 +156,12 @@ public final class ClinicalAccess {
             return AccessBasis.ADMIN_QC;
         }
         if (wardHit(actor, wardId, wardCode)) {
+            return AccessBasis.WARD;
+        }
+        // 护士 wardIds 未下发：本地病区（wardId 非空即本地病区记录）病区级读放行
+        // （普通护士与护士长同口径）；病区列表类调用方已按 ACTIVE 过滤候选，
+        // 写入口另走 assertNurseWardScope 的护士长管理回落 + ACTIVE 校验，不随读放大。
+        if (wardId != null && isNurseWardReader(actor)) {
             return AccessBasis.WARD;
         }
         if (sameDepartment(actor, departmentId)) {
@@ -172,6 +208,12 @@ public final class ClinicalAccess {
             return AccessBasis.RESPONSIBLE;
         }
         if (wardHit(actor, encounter.getWardId(), wardCode)) {
+            return AccessBasis.WARD;
+        }
+        // 护士 wardIds 未下发且患者已落本地病区：病区级读放行（医嘱/病历/住院
+        // 详情/过敏/AI 历史等读入口，普通护士与护士长同口径）；未落病区不放行。
+        // 写入口各自另有责任/指派/护士长判定，不因读放行而放大。
+        if (encounter.getWardId() != null && isNurseWardReader(actor)) {
             return AccessBasis.WARD;
         }
         if (sameDepartment(actor, encounter.getAdmittingDepartmentId())) {
@@ -292,10 +334,99 @@ public final class ClinicalAccess {
             return;
         }
         Long doctorId = resolveDoctorId(actor, staffPort);
-        Long nurseId = doctorId == null ? resolveNurseId(actor, staffPort) : null;
+        Long nurseId = resolveNurseId(actor, staffPort);
         if (!canReadEncounter(actor, encounter, wardCode, doctorId, nurseId)) {
             throw new DomainExceptions.AccessDeniedForResourceException(message);
         }
+    }
+
+    /**
+     * 本人是否为该住院记录责任人：责任主治/住院医师（doctorId）或责任护士（nurseId）。
+     * 联调口径下登录科室/病区编号与本地主数据未对齐、wardIds 未下发时，
+     * 责任关系是唯一可靠依据，全站病区校验统一以此回落（不放大到同科室）。
+     */
+    public static boolean isResponsible(
+            AuthenticatedActor actor, InpatientEncounterEntity encounter, StaffPort staffPort) {
+        if (actor == null || encounter == null || !actor.isStaff()
+                || actor.isOutpatientWorkstation()) {
+            return false;
+        }
+        Long doctorId = resolveDoctorId(actor, staffPort);
+        if (doctorId != null && (doctorId.equals(encounter.getAttendingDoctorId())
+                || doctorId.equals(encounter.getResidentDoctorId()))) {
+            return true;
+        }
+        Long nurseId = resolveNurseId(actor, staffPort);
+        return nurseId != null && nurseId.equals(encounter.getPrimaryNurseId());
+    }
+
+    /**
+     * 病区级读断言：病区命中、护士病区级读（wardIds 未下发且患者已落本地
+     * 病区）或责任关系任一放行。仅用于只读入口（费用列表/账户、出院流程
+     * 查询、护理级别汇总）；写入口仍用 assertWardOrResponsible。
+     */
+    public static void assertWardReadOrResponsible(
+            AuthenticatedActor actor,
+            InpatientEncounterEntity encounter,
+            String wardCode,
+            StaffPort staffPort,
+            String message
+    ) {
+        if (actor == null) {
+            throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
+        }
+        if (encounter != null && encounter.getWardId() != null && isNurseWardReader(actor)) {
+            return;
+        }
+        assertWardOrResponsible(actor, encounter, wardCode, staffPort, message);
+    }
+
+    /** 病区命中（或管理员/质控）放行；未命中回落责任关系；均不命中拒绝。写入口口径。 */
+    public static void assertWardOrResponsible(
+            AuthenticatedActor actor,
+            InpatientEncounterEntity encounter,
+            String wardCode,
+            StaffPort staffPort,
+            String message
+    ) {
+        if (actor == null) {
+            throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
+        }
+        if (encounter != null && wardHit(actor, encounter.getWardId(), wardCode)) {
+            return;
+        }
+        if (isResponsible(actor, encounter, staffPort)) {
+            return;
+        }
+        throw new DomainExceptions.AccessDeniedForResourceException(message);
+    }
+
+    /** 病区级列表回落：返回本人责任的住院记录编号集合（无责任关系为空集）。 */
+    public static java.util.Set<Long> responsibleEncounterIds(
+            AuthenticatedActor actor,
+            Collection<InpatientEncounterEntity> encounters,
+            StaffPort staffPort
+    ) {
+        java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
+        if (actor == null || encounters == null || encounters.isEmpty()) {
+            return ids;
+        }
+        Long doctorId = resolveDoctorId(actor, staffPort);
+        Long nurseId = resolveNurseId(actor, staffPort);
+        if (doctorId == null && nurseId == null) {
+            return ids;
+        }
+        for (InpatientEncounterEntity encounter : encounters) {
+            if (encounter == null || encounter.getId() == null) {
+                continue;
+            }
+            if ((doctorId != null && (doctorId.equals(encounter.getAttendingDoctorId())
+                    || doctorId.equals(encounter.getResidentDoctorId())))
+                    || (nurseId != null && nurseId.equals(encounter.getPrimaryNurseId()))) {
+                ids.add(encounter.getId());
+            }
+        }
+        return ids;
     }
 
     /** 当前登录人的医生编号；非医生角色或档案不可用返回 null（不抛错，交由范围判定拒绝）。 */
@@ -335,11 +466,23 @@ public final class ClinicalAccess {
     /**
      * D-02 护士/护士长病区数据范围（写操作）：与既有读范围（assertCanRead）一致，
      * 目标病区命中其 wardIds（病区 ID 或编码任一）或病区所属科室与 actor 科室一致时放行；
-     * wardIds 为空 fail-closed：不再视为不限范围，仅科室命中可放行，两者皆不命中拒绝。
+     * 普通护士 wardIds 为空写入口 fail-closed（责任/指派回落由调用方判定，病区级读不放大写）；护士长 wardIds 为空走本地 ACTIVE 病区管理回落（见重载）。
      * 目标病区未知（wardId=null）时同样只认科室命中。主任/管理员/质控不受此限。
      */
     public static void assertNurseWardScope(
             AuthenticatedActor actor, Long wardId, String wardCode, Long wardDepartmentId) {
+        assertNurseWardScope(actor, wardId, wardCode, wardDepartmentId, false);
+    }
+
+    /**
+     * 同上，另加护士长管理回落：HEAD_NURSE 且 wardIds 未下发（为空）、目标为
+     * 本地 ACTIVE 病区（localActiveWard 由调用方按病区状态/本地存在性确认）时放行
+     * 病区级写入口（分床/加床/入院接收/医嘱校对等）。wardIds 非空的护士长仍只认
+     * 授权病区/科室；普通护士的责任/指派回落由调用方在进入本校验前判定。
+     */
+    public static void assertNurseWardScope(
+            AuthenticatedActor actor, Long wardId, String wardCode, Long wardDepartmentId,
+            boolean localActiveWard) {
         if (actor == null) {
             throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
         }
@@ -350,6 +493,9 @@ public final class ClinicalAccess {
         }
         if (wardId != null && (actor.canAccessWard(Long.toString(wardId))
                 || (wardCode != null && actor.canAccessWard(wardCode)))) {
+            return;
+        }
+        if (localActiveWard && isHeadNurseWardManager(actor)) {
             return;
         }
         if (sameDepartment(actor, wardDepartmentId)) {
@@ -420,20 +566,8 @@ public final class ClinicalAccess {
     }
 
     private static StaffPort.DoctorBrief requireDoctor(AuthenticatedActor actor, Long departmentId, StaffPort staffPort) {
-        StaffPort.DoctorIdentity identity;
-        try {
-            identity = staffPort.getDoctorByUser(actor.userId());
-        } catch (DomainExceptions.ResourceNotFoundException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
-        }
-        if (identity == null || identity.doctorId() == null || !"ACTIVE".equals(identity.status())) {
-            throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
-        }
-        try {
-            return staffPort.getDoctor(identity.doctorId(), departmentId == null ? null : Long.toString(departmentId));
-        } catch (DomainExceptions.ResourceNotFoundException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
-        }
+        // 档案核对不带科室过滤（COM-07 科室不匹配同样 404）；科室归属由 sameDepartment 显式判定。
+        return staffPort.requireActiveDoctorByUser(actor.userId());
     }
 
     private static boolean sameDepartment(StaffPort.DoctorBrief doctor, Long departmentId) {
