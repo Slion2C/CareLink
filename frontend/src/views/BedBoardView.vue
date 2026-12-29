@@ -35,11 +35,22 @@ import { emptyWriteKey, resetWriteKey, stableWriteKey } from '@/utils/stableWrit
 import BedBoardTempDialog from '@/components/beds/BedBoardTempDialog.vue'
 import BedBoardTransferRecommendDialog from '@/components/beds/BedBoardTransferRecommendDialog.vue'
 import { useBedBoardViewState } from '@/components/beds/useBedBoardViewState'
+import { useAuthStore } from '@/stores/auth'
+import { NO_AUTHORIZED_WARD_MESSAGE, visibleWardsForActor } from '@/utils/wardScope'
 import type { BedBoardViewCtx } from '@/components/beds/bedBoardViewContext'
 import './BedBoardView.styles.scss'
 
 const CanvasBedMap = defineAsyncComponent(() => import('@/components/CanvasBedMap.vue'))
 const route = useRoute()
+const auth = useAuthStore()
+// 床位页只选授权病区：wardIds 命中优先，护士长 wardIds 空可见全部本地 ACTIVE 病区，
+// 其他角色按登录科室过滤；无授权显式提示，不默认撞首病区吃 403 整页坏。
+const authorizedWards = computed(() => visibleWardsForActor(board.wards.value, {
+  wardIds: auth.wardIds,
+  departmentId: auth.departmentId,
+  roles: auth.roles,
+}))
+const noAuthorizedWard = computed(() => board.wards.value.length > 0 && authorizedWards.value.length === 0)
 const state = useBedBoardViewState()
 const {
   board, canManageBed, statusFilter, selectedEncounterId, selectedBed, releaseReason, transferReason, targetBedId, tempOpen, tempRoomId, tempBedCode, tempReason, tempDailyFee, recommendKey, assignKey, releaseKey, transferKey, tempKey,
@@ -68,25 +79,33 @@ watch(() => board.beds.value, (beds) => {
 })
 
 onMounted(async () => {
+  const preset = typeof route.query.encounterId === 'string' ? route.query.encounterId : ''
+  selectedEncounterId.value = preset
   try {
     await board.loadWards()
-    const preset = typeof route.query.encounterId === 'string' ? route.query.encounterId : ''
-    selectedEncounterId.value = preset
-    if (board.wards.value[0]) {
-      await board.selectWard(board.wards.value[0].wardId)
-    }
-    await board.loadEncounters()
-    if (preset) {
-      selectedEncounterId.value = resolveBedBoardEncounterId(board.beds.value, board.encounters.value, preset)
-      if (selectedEncounterId.value) {
-        const matched = board.beds.value.find((b) => b.currentEncounterId === selectedEncounterId.value)
-        if (matched) {
-          pickBed(matched)
-        }
-      }
-    }
   } catch {
     ElMessage.error(board.errorMessage.value || '床位看板加载失败')
+  }
+  const firstAuthorized = authorizedWards.value[0]
+  if (firstAuthorized) {
+    // 选病区失败不中断患者加载：床位区报错，患者列表照常拉取
+    await board.selectWard(firstAuthorized.wardId).catch(() => {
+      ElMessage.error(board.errorMessage.value || '病区床位加载失败')
+    })
+  } else if (board.wards.value.length > 0) {
+    ElMessage.error(NO_AUTHORIZED_WARD_MESSAGE)
+  }
+  await board.loadEncounters().catch(() => {
+    ElMessage.error(board.errorMessage.value || '患者列表加载失败')
+  })
+  if (preset) {
+    selectedEncounterId.value = resolveBedBoardEncounterId(board.beds.value, board.encounters.value, preset)
+    if (selectedEncounterId.value) {
+      const matched = board.beds.value.find((b) => b.currentEncounterId === selectedEncounterId.value)
+      if (matched) {
+        pickBed(matched)
+      }
+    }
   }
 })
 
@@ -129,12 +148,13 @@ async function changeWard(wardId: string) {
   selectedEncounterId.value = ''
   selectedBed.value = null
   targetBedId.value = ''
-  try {
-    await board.selectWard(wardId)
-    await board.loadEncounters()
-  } catch {
+  // 选病区失败不中断患者加载
+  await board.selectWard(wardId).catch(() => {
     ElMessage.error(board.errorMessage.value || '病区床位加载失败')
-  }
+  })
+  await board.loadEncounters().catch(() => {
+    ElMessage.error(board.errorMessage.value || '患者列表加载失败')
+  })
 }
 
 function pickBed(bed: BedResource) {
@@ -325,7 +345,7 @@ const ctx: BedBoardViewCtx = {
       <section>
         <div class="toolbar">
           <el-select :model-value="board.selectedWardId.value" placeholder="选择病区" @change="changeWard">
-            <el-option v-for="ward in board.wards.value" :key="ward.wardId" :label="ward.wardName" :value="ward.wardId" />
+            <el-option v-for="ward in authorizedWards" :key="ward.wardId" :label="ward.wardName" :value="ward.wardId" />
           </el-select>
           <el-radio-group v-model="statusFilter">
             <el-radio-button v-for="item in statusOptions" :key="item || 'all'" :value="item">{{ item ? bedStatusLabel(item) : '全部' }}</el-radio-button>
@@ -338,6 +358,7 @@ const ctx: BedBoardViewCtx = {
           占用 {{ board.beds.value.filter(b => b.status === 'OCCUPIED').length }}
           <span v-if="!canManageBed">（分床/转床由护士长操作，医生可查看与推荐空床）</span>
         </p>
+        <el-alert v-if="noAuthorizedWard" type="warning" show-icon :closable="false" :title="NO_AUTHORIZED_WARD_MESSAGE" />
         <p v-if="board.errorMessage.value" class="error">{{ board.errorMessage.value }}</p>
         <div class="canvas-shell">
           <CanvasBedMap

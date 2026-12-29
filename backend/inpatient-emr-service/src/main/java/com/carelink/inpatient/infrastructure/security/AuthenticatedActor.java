@@ -91,6 +91,17 @@ public record AuthenticatedActor(
         return wardIds.contains(wardId);
     }
 
+    /**
+     * 护士长病区管理回落：HEAD_NURSE 且 wardIds 未下发（为空）时视为本地病区
+     * 管理角色（联调科室编号未对齐）；wardIds 非空时尊重授权范围。目标病区是否
+     * 本地 ACTIVE 由调用方确认。普通 NURSE 不走此回落。
+     */
+    public boolean isHeadNurseWardManager() {
+        return isStaff() && !isOutpatientWorkstation()
+                && hasRole(RoleCode.HEAD_NURSE)
+                && (wardIds == null || wardIds.isEmpty());
+    }
+
     public boolean canSignEmr() {
         return roles.stream().anyMatch(RoleCode::canSignEmr);
     }

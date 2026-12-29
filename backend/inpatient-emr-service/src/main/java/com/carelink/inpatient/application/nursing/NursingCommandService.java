@@ -480,8 +480,9 @@ public class NursingCommandService {
         refreshSession();
         ExecutionTaskEntity task = requireTask(id);
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, task.getWardId());
-        if (!WardAccessGuard.canAccessWard(actor, ward)) {
-            // 病区未命中回落：任务指派护士本人或责任护士可操作
+        if (!WardAccessGuard.canAccessLocalWard(actor, ward)) {
+            // 病区未命中回落：任务指派护士本人或责任护士可操作；
+            // 护士长 wardIds 未下发时管理本地 ACTIVE 病区，可派未分派任务（canAccessLocalWard 已放行）
             Long nurseId = com.carelink.inpatient.application.emr.ClinicalAccess
                     .resolveNurseId(actor, staffPort);
             boolean assigned = nurseId != null && nurseId.equals(task.getAssignedNurseId());

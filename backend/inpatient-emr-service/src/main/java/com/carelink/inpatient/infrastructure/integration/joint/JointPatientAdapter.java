@@ -45,10 +45,21 @@ public class JointPatientAdapter implements PatientPort {
     public PatientBasic getPatientBasic(String patientId, PatientAccessContext access) {
         access.validate();
         String grant = signGrantSingle(patientId, access);
-        RemoteEnvelope<PatientBasic> envelope = common.getPatientBasic(
-                patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId(), grant
-        );
-        return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+        try {
+            RemoteEnvelope<PatientBasic> envelope = common.getPatientBasic(
+                    patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId(), grant
+            );
+            return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+        } catch (DomainExceptions.AccessDeniedForResourceException
+                 | DomainExceptions.ResourceNotFoundException ex) {
+            // 余组未同步本地住院患者时基本信息 403/404：责任医生/护士与管理员/质控
+            // 凭本地住院记录回落占位（姓名未记录，不冒充真实主数据），与过敏回落同口径；
+            // 非责任人及其余用途仍拒绝。否则 AI 生成仅为收集脱敏姓名即被 403 挡死。
+            if (canReadLocalInpatientAllergy(patientId, access)) {
+                return new PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null);
+            }
+            throw ex;
+        }
     }
 
     @Override

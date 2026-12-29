@@ -248,18 +248,24 @@ public class BedDomainSupport {
         return id;
     }
 
-    /** D-02 床位写：护士长只能操作本病区床位（主任不受限）。 */
+    /**
+     * D-02 床位写：护士长操作授权病区床位；wardIds 未下发时管理本地 ACTIVE 病区
+     * （分床/释放/预留/加床），wardIds 非空仍只认授权病区/科室（主任不受限）。
+     */
     void assertNurseWardScope(AuthenticatedActor actor, Long wardId) {
         String wardCode = null;
         Long wardDepartmentId = null;
+        boolean localActiveWard = false;
         if (wardId != null) {
             WardEntity ward = wardRepository.selectById(wardId);
             if (ward != null) {
                 wardCode = ward.getWardCode();
                 wardDepartmentId = ward.getDepartmentId();
+                localActiveWard = "ACTIVE".equals(ward.getStatus());
             }
         }
-        ClinicalAccess.assertNurseWardScope(actor, wardId, wardCode, wardDepartmentId);
+        ClinicalAccess.assertNurseWardScope(actor, wardId, wardCode, wardDepartmentId,
+                localActiveWard);
     }
 
     void lockWardThenEncounter(Collection<Long> wardIds, long encounterId) {

@@ -593,6 +593,11 @@ public class TransferRecommendationService {
             InpatientEncounterEntity encounter,
             WardEntity currentWard
     ) {
+        // 护士长 wardIds 未下发：管理本地 ACTIVE 病区（床位调配入口）
+        if (currentWard != null && com.carelink.inpatient.application.emr.ClinicalAccess
+                .canManageLocalWard(actor, currentWard.getStatus())) {
+            return;
+        }
         String wardCode = currentWard == null ? null : currentWard.getWardCode();
         com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
                 actor, encounter, wardCode, staffPort, "无权为该病区患者生成调配推荐");

@@ -94,6 +94,14 @@ public class CriticalValueService {
     private final TransactionTemplate transactionTemplate;
     private com.carelink.inpatient.application.compensation.CompensationEnqueuer compensationEnqueuer;
 
+    private com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper taskMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTaskMapper(
+            com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper taskMapper) {
+        this.taskMapper = taskMapper;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setCompensationEnqueuer(
             com.carelink.inpatient.application.compensation.CompensationEnqueuer compensationEnqueuer) {
@@ -145,15 +153,31 @@ public class CriticalValueService {
         List<InpatientEncounterEntity> encounters = encounterRepository.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getWardId, wardKey));
-        if (!WardAccessGuard.canAccessWard(actor, ward)) {
-            // 病区未命中回落责任关系：只看本人责任患者的危急值
-            java.util.Set<Long> responsible = com.carelink.inpatient.application.emr.ClinicalAccess
-                    .responsibleEncounterIds(actor, encounters, staffPort);
-            if (responsible.isEmpty()) {
+        if (!WardAccessGuard.canAccessLocalWard(actor, ward)) {
+            // 病区未命中回落责任∪指派：只看本人责任/指派任务患者的危急值；
+            // 护士长 wardIds 未下发时管理本地 ACTIVE 病区，看全病区（canAccessLocalWard 已放行）
+            java.util.Set<Long> visible = new java.util.LinkedHashSet<>(
+                    com.carelink.inpatient.application.emr.ClinicalAccess
+                            .responsibleEncounterIds(actor, encounters, staffPort));
+            Long selfNurse = com.carelink.inpatient.application.emr.ClinicalAccess
+                    .resolveNurseId(actor, staffPort);
+            if (selfNurse != null && taskMapper != null) {
+                taskMapper.selectList(new LambdaQueryWrapper<
+                                com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity>()
+                                .eq(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getWardId, wardKey)
+                                .eq(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getAssignedNurseId, selfNurse)
+                                .select(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getEncounterId))
+                        .forEach(task -> {
+                            if (task.getEncounterId() != null) {
+                                visible.add(task.getEncounterId());
+                            }
+                        });
+            }
+            if (visible.isEmpty()) {
                 throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
             }
             encounters = encounters.stream()
-                    .filter(e -> responsible.contains(e.getId())).toList();
+                    .filter(e -> visible.contains(e.getId())).toList();
         }
         List<Long> encounterIds = encounters.stream().map(InpatientEncounterEntity::getId).toList();
         if (encounterIds.isEmpty()) {

@@ -391,14 +391,23 @@ public class AdmissionAcceptOrchestrator {
             AuthenticatedActor actor, Long resolvedWardId, Long targetDepartmentId) {
         String wardCode = null;
         Long wardDepartmentId = targetDepartmentId;
+        boolean localActiveWard = false;
         if (resolvedWardId != null) {
             WardEntity ward = wardRepository.selectById(resolvedWardId);
             if (ward != null) {
                 wardCode = ward.getWardCode();
                 wardDepartmentId = ward.getDepartmentId();
+                localActiveWard = "ACTIVE".equals(ward.getStatus());
             }
+        } else if (wardRepository != null) {
+            // 未指定病区/床位接收：本地存在 ACTIVE 病区时护士长可接收（待分床），
+            // 无本地病区仍拒绝，不放大到全院。
+            Long active = wardRepository.selectCount(new LambdaQueryWrapper<WardEntity>()
+                    .eq(WardEntity::getStatus, "ACTIVE"));
+            localActiveWard = active != null && active > 0;
         }
-        ClinicalAccess.assertNurseWardScope(actor, resolvedWardId, wardCode, wardDepartmentId);
+        ClinicalAccess.assertNurseWardScope(actor, resolvedWardId, wardCode, wardDepartmentId,
+                localActiveWard);
     }
 
     private Long requirePlacement(Long targetDepartmentId, Long wardId, Long bedId) {

@@ -198,7 +198,18 @@ public class AdmissionApplicationService {
     }
     private java.util.Set<Long> actorWardDepartmentIds(AuthenticatedActor actor) {
         java.util.Set<Long> departmentIds = new java.util.LinkedHashSet<>();
-        if (actor.wardIds().isEmpty() || wardRepository == null) { return departmentIds; }
+        if (wardRepository == null) { return departmentIds; }
+        if (ClinicalAccess.isHeadNurseWardManager(actor)) {
+            // 护士长 wardIds 未下发：入院申请队列按本地 ACTIVE 病区所属科室放行，
+            // 不因登录科室 201 与拟收治科室 1001 未对齐而恒不可见；不放大到无本地病区的科室。
+            for (WardEntity ward : wardRepository.selectList(new LambdaQueryWrapper<WardEntity>()
+                    .eq(WardEntity::getStatus, "ACTIVE")
+                    .select(WardEntity::getDepartmentId))) {
+                if (ward.getDepartmentId() != null) { departmentIds.add(ward.getDepartmentId()); }
+            }
+            return departmentIds;
+        }
+        if (actor.wardIds().isEmpty()) { return departmentIds; }
         List<Long> numericIds = new ArrayList<>();
         List<String> codes = new ArrayList<>();
         for (String wardId : actor.wardIds()) {

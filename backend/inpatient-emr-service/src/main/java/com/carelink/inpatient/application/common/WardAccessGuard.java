@@ -32,6 +32,18 @@ public final class WardAccessGuard {
         return actor.canAccessWard(id) || actor.canAccessWard(ward.getWardCode());
     }
 
+    /**
+     * 病区级入口访问：授权病区命中，或护士长 wardIds 未下发时管理本地 ACTIVE 病区
+     * （护理/交班/危急值/床位等入口专用；高级配置/对外共享仍走 canAccessWard，不放大）。
+     */
+    public static boolean canAccessLocalWard(AuthenticatedActor actor, WardEntity ward) {
+        if (canAccessWard(actor, ward)) {
+            return true;
+        }
+        return ward != null && actor != null && actor.isHeadNurseWardManager()
+                && "ACTIVE".equals(ward.getStatus());
+    }
+
     public static void assertWardAccess(AuthenticatedActor actor, WardEntity ward, String message) {
         if (!canAccessWard(actor, ward)) {
             throw new DomainExceptions.AccessDeniedForResourceException(message);

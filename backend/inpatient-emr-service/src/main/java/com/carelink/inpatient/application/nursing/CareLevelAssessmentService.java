@@ -394,6 +394,11 @@ public class CareLevelAssessmentService {
 
     private void assertWardScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
+        // 护士长 wardIds 未下发：管理本地 ACTIVE 病区（护理入口）
+        if (ward != null && com.carelink.inpatient.application.emr.ClinicalAccess
+                .canManageLocalWard(actor, ward.getStatus())) {
+            return;
+        }
         String wardCode = ward == null ? null : ward.getWardCode();
         com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
                 actor, encounter, wardCode, staffPort, "无权访问该病区患者的护理级别评估");

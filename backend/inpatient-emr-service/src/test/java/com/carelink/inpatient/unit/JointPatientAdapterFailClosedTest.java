@@ -133,4 +133,24 @@ class JointPatientAdapterFailClosedTest {
                 .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class)
                 .hasMessage("无权查询患者过敏 10004");
     }
+
+    @Test
+    void getPatientBasicFallsBackToPlaceholderForResponsibleInpatientDoctorWhenYuDenies() {
+        LocalInpatientAccessPort localAccess = mock(LocalInpatientAccessPort.class);
+        JointPatientAdapter joint = new JointPatientAdapter(common, local, null, localAccess);
+        PatientPort.PatientAccessContext inpatient = new PatientPort.PatientAccessContext(
+                PatientPort.PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, "9001", null);
+        when(common.getPatientBasic(eq("10004"), any(), any(), eq("9001"), any(), any()))
+                .thenReturn(new RemoteEnvelope<>(45003, "权限不足", null, "t", "2026-12-21T00:00:00Z"));
+
+        when(localAccess.isResponsibleForEncounter("10004", "9001")).thenReturn(true);
+        PatientPort.PatientBasic basic = joint.getPatientBasic("10004", inpatient);
+        assertThat(basic.patientId()).isEqualTo("10004");
+        assertThat(basic.patientName()).isNull();
+        assertThat(basic.gender()).isEqualTo("UNKNOWN");
+
+        when(localAccess.isResponsibleForEncounter("10004", "9001")).thenReturn(false);
+        assertThatThrownBy(() -> joint.getPatientBasic("10004", inpatient))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+    }
 }

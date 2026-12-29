@@ -1,4 +1,4 @@
-import { apiGet, apiInternalPost, apiPost } from './client'
+import { apiGet, apiPost } from './client'
 
 const DEGRADED_MODEL_NAMES = new Set(['stub', 'rule', 'local-stub', 'unknown', 'none'])
 
@@ -144,11 +144,7 @@ export function executeEmrHistoryTool(
   body: EmrHistoryToolRequestBody,
   idempotencyKey: string,
 ): Promise<ToolExecutionResult> {
-  return apiInternalPost(
-    '/internal/inpatient/v1/ai/tools/get_emr_history:execute',
-    body,
-    idempotencyKey,
-  )
+  return apiPost('/ai/tools/get_emr_history:execute', body, idempotencyKey)
 }
 
 export function startEncounterGeneration(
@@ -220,5 +216,5 @@ export function proposeEmrArchiveTool(
   body: { encounterId?: string | null; args: { recordId: string; versionId: string; archiveType: string } },
   idempotencyKey: string,
 ): Promise<ToolExecutionResult> {
-  return apiInternalPost('/internal/inpatient/v1/ai/tools/propose_emr_archive:execute', body, idempotencyKey)
+  return apiPost('/ai/tools/propose_emr_archive:execute', body, idempotencyKey)
 }

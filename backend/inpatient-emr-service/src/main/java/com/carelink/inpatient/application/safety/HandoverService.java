@@ -130,16 +130,30 @@ public class HandoverService {
                         .eq(InpatientEncounterEntity::getWardId, wardKey)
                         .in(InpatientEncounterEntity::getStatus, "IN_HOSPITAL", "PENDING_DISCHARGE")
                         .orderByAsc(InpatientEncounterEntity::getId));
-        if (!actor.canAccessWard(Long.toString(ward.getId()))
-                && !actor.canAccessWard(ward.getWardCode())) {
-            // 病区未命中回落责任关系：交班只汇总本人责任患者
-            java.util.Set<Long> responsible = com.carelink.inpatient.application.emr.ClinicalAccess
-                    .responsibleEncounterIds(actor, encounters, staffPort);
-            if (responsible.isEmpty()) {
+        if (!com.carelink.inpatient.application.common.WardAccessGuard.canAccessLocalWard(actor, ward)) {
+            // 病区未命中回落责任∪指派：交班只汇总本人责任/指派任务患者；
+            // 护士长 wardIds 未下发时管理本地 ACTIVE 病区，汇总全病区（canAccessLocalWard 已放行）
+            java.util.Set<Long> visible = new java.util.LinkedHashSet<>(
+                    com.carelink.inpatient.application.emr.ClinicalAccess
+                            .responsibleEncounterIds(actor, encounters, staffPort));
+            Long selfNurse = com.carelink.inpatient.application.emr.ClinicalAccess
+                    .resolveNurseId(actor, staffPort);
+            if (selfNurse != null && taskMapper != null) {
+                taskMapper.selectList(new LambdaQueryWrapper<ExecutionTaskEntity>()
+                                .eq(ExecutionTaskEntity::getWardId, wardKey)
+                                .eq(ExecutionTaskEntity::getAssignedNurseId, selfNurse)
+                                .select(ExecutionTaskEntity::getEncounterId))
+                        .forEach(task -> {
+                            if (task.getEncounterId() != null) {
+                                visible.add(task.getEncounterId());
+                            }
+                        });
+            }
+            if (visible.isEmpty()) {
                 throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
             }
             encounters = encounters.stream()
-                    .filter(e -> responsible.contains(e.getId())).toList();
+                    .filter(e -> visible.contains(e.getId())).toList();
         }
         OffsetDateTime generatedAt = OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
         if (encounters.isEmpty()) {

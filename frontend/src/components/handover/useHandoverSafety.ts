@@ -12,6 +12,7 @@ import { useAuthStore } from '@/stores/auth'
 import { consumePendingAiPrefill } from '@/stores/aiPrefill'
 import type { Ward } from '@/api/config'
 import type { CriticalValueAlert } from '@/api/clinicalSafety'
+import { NO_AUTHORIZED_WARD_MESSAGE, visibleWardsForActor } from '@/utils/wardScope'
 
 export function useHandoverSafety() {
 
@@ -34,13 +35,12 @@ const lastAcked = ref<CriticalValueAlert | null>(null)
 const unackedCount = computed(() => safety.alerts.value.filter((a) => a.status === 'UNACKED').length)
 const escalatedCount = computed(() => safety.alerts.value.filter((a) => a.escalated).length)
 const closedCount = computed(() => safety.alerts.value.filter((a) => a.status === 'CLOSED').length)
-const visibleWards = computed<Ward[]>(() => {
-  if (auth.wardIds.length === 0) {
-    return safety.wards.value
-  }
-  const allowed = new Set(auth.wardIds)
-  return safety.wards.value.filter((ward) => allowed.has(ward.wardId) || allowed.has(ward.wardCode))
-})
+// wardIds 空不默认全部病区：护士长可见全部本地 ACTIVE 病区，其他角色按科室过滤
+const visibleWards = computed<Ward[]>(() => visibleWardsForActor(safety.wards.value, {
+  wardIds: auth.wardIds,
+  departmentId: auth.departmentId,
+  roles: auth.roles,
+}))
 
 function normalizeStatusFilter(raw: unknown): '' | 'UNACKED' | 'CLOSED' | null {
   const normalized = String(raw ?? '').trim().toUpperCase()
@@ -101,6 +101,8 @@ onMounted(async () => {
     selectedWardId.value = first?.wardId ?? ''
     if (selectedWardId.value) {
       await reloadAll()
+    } else {
+      safeMessage('error', NO_AUTHORIZED_WARD_MESSAGE)
     }
   } catch {
     safeMessage('error', safety.errorMessage.value || '病区列表加载失败')

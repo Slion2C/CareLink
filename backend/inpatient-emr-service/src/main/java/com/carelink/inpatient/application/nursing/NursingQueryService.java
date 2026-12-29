@@ -43,24 +43,45 @@ public class NursingQueryService {
         this.encounterRepository = encounterRepository;
     }
 
-    /** 病区未命中回落责任护士：返回本人责任住院编号集合，无责任关系拒绝。 */
-    private java.util.Set<Long> responsibleOrDeny(AuthenticatedActor actor, WardEntity ward) {
-        if (WardAccessGuard.canAccessWard(actor, ward)) {
-            return null;
+    /**
+     * 护理列表/工作量数据范围：授权病区命中或护士长管理本地 ACTIVE 病区时为全病区
+     * （encounterIds=null）；未命中回落责任患者 + 指派给本人的任务（assignedNurseId），
+     * 两者皆无拒绝。普通护士不再因非责任患者被整页 403，护士长可看全病区未分派任务并派工。
+     */
+    private record WardScope(java.util.Set<Long> encounterIds, Long assignedNurseId) {
+        static WardScope fullWard() {
+            return new WardScope(null, null);
         }
+
+        boolean full() {
+            return encounterIds == null;
+        }
+    }
+
+    private WardScope wardScopeOrDeny(AuthenticatedActor actor, WardEntity ward) {
+        if (WardAccessGuard.canAccessLocalWard(actor, ward)) {
+            return WardScope.fullWard();
+        }
+        Long selfNurse = com.carelink.inpatient.application.emr.ClinicalAccess
+                .resolveNurseId(actor, staffPort);
+        java.util.Set<Long> responsible = java.util.Set.of();
         if (encounterRepository != null) {
             java.util.List<com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity> encounters =
                     encounterRepository.selectList(new LambdaQueryWrapper<
                             com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity>()
                             .eq(com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity::getWardId,
                                     ward.getId()));
-            java.util.Set<Long> responsible = com.carelink.inpatient.application.emr.ClinicalAccess
+            responsible = com.carelink.inpatient.application.emr.ClinicalAccess
                     .responsibleEncounterIds(actor, encounters, staffPort);
-            if (!responsible.isEmpty()) {
-                return responsible;
-            }
         }
-        throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+        boolean hasAssigned = selfNurse != null && taskMapper.selectCount(
+                new LambdaQueryWrapper<ExecutionTaskEntity>()
+                        .eq(ExecutionTaskEntity::getWardId, ward.getId())
+                        .eq(ExecutionTaskEntity::getAssignedNurseId, selfNurse)) > 0;
+        if (responsible.isEmpty() && !hasAssigned) {
+            throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+        }
+        return new WardScope(responsible, selfNurse);
     }
     private final WardRepository wardRepository;
     private final NursingWorkloadService workload;
@@ -110,14 +131,20 @@ public class NursingQueryService {
         sqlSession.flushStatements();
         sqlSession.clearCache();
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
-        java.util.Set<Long> responsible = responsibleOrDeny(actor, ward);
+        WardScope scope = wardScopeOrDeny(actor, ward);
         Long selfNurse = selfOnlyNurseId(actor);
-        Long nurse = selfNurse != null ? selfNurse : NursingRules.optionalNurseFilter(nurseId);
+        // 全病区普通护士仍只看本人任务；回落范围已按责任∪指派收敛，不再叠加本人过滤，
+        // 否则责任患者的未分派/他人任务与指派任务会被双重过滤掉。
+        Long nurse = scope.full() && selfNurse != null
+                ? selfNurse : NursingRules.optionalNurseFilter(nurseId);
+        if (!scope.full() && selfNurse != null) {
+            nurse = null;
+        }
         // DB 分页：状态权重（逾期→待执行→执行中→已完成沉底）+ 计划时间升序
         // 全部下推 SQL 排序分页，不再全量载入内存排序截页。
         LocalDateTime nowUtc = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
         Page<ExecutionTaskEntity> result = taskMapper.selectPage(
-                new Page<>(pageNo, pageSize), taskQuery(wardKey, day, shift, taskStatus, nurse, nowUtc, responsible));
+                new Page<>(pageNo, pageSize), taskQuery(wardKey, day, shift, taskStatus, nurse, nowUtc, scope));
         Map<Long, String> names = new HashMap<>();
         List<ExecutionTask> items = new ArrayList<>();
         for (ExecutionTaskEntity entity : result.getRecords()) {
@@ -135,13 +162,13 @@ public class NursingQueryService {
         sqlSession.flushStatements();
         sqlSession.clearCache();
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
-        java.util.Set<Long> responsible = responsibleOrDeny(actor, ward);
+        WardScope scope = wardScopeOrDeny(actor, ward);
         Long selfNurse = selfOnlyNurseId(actor);
-        if (responsible != null && selfNurse == null) {
-            // 责任回落的护士长只看本人工作量
-            Long resolved = com.carelink.inpatient.application.emr.ClinicalAccess
-                    .resolveNurseId(actor, staffPort);
-            selfNurse = resolved;
+        if (!scope.full() && selfNurse == null
+                && !com.carelink.inpatient.application.emr.ClinicalAccess.isHeadNurseWardManager(actor)) {
+            // 授权病区受限的护士长回落责任范围时只看本人工作量；
+            // wardIds 未下发的护士长走全病区（scope.full），工作量不再收窄。
+            selfNurse = scope.assignedNurseId();
         }
         // GET 只读：内存聚合不锁行重算、不落库；落库统计由任务写路径 refreshBucket 维护。
         List<NurseWorkload> rows = workload.preview(wardKey, day, shift);
@@ -178,7 +205,7 @@ public class NursingQueryService {
             String status,
             Long nurseId,
             LocalDateTime nowUtc,
-            java.util.Set<Long> encounterIds
+            WardScope scope
     ) {
         // 状态权重与 NursingRules.taskOrderWeight 同口径：逾期开放任务 0，
         // 待执行 1，执行中 2，其余（已完成等）3 沉底；再计划时间、编号升序。
@@ -201,8 +228,27 @@ public class NursingQueryService {
         if (nurseId != null) {
             query.eq("assigned_nurse_id", nurseId);
         }
-        if (encounterIds != null) {
-            query.in("encounter_id", encounterIds);
+        if (scope != null && !scope.full()) {
+            // 回落范围：责任患者任务 ∪ 指派给本人的任务
+            java.util.Set<Long> encounterIds = scope.encounterIds();
+            Long assignedNurseId = scope.assignedNurseId();
+            query.and(wrapper -> {
+                boolean started = false;
+                if (encounterIds != null && !encounterIds.isEmpty()) {
+                    wrapper.in("encounter_id", encounterIds);
+                    started = true;
+                }
+                if (assignedNurseId != null) {
+                    if (started) {
+                        wrapper.or();
+                    }
+                    wrapper.eq("assigned_nurse_id", assignedNurseId);
+                    started = true;
+                }
+                if (!started) {
+                    wrapper.eq("id", -1L);
+                }
+            });
         }
         return query;
     }

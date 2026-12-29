@@ -10,6 +10,7 @@ import type { RolePermissionFlags } from './useRolePermissions'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
 import { sortNursingTasks } from '../utils/listOrdering'
 import { SHIFT_LABELS } from '../utils/labels'
+import { visibleWardsForActor, type WardScopeActor } from '../utils/wardScope'
 
 const ASSIGNABLE = ['PENDING', 'ASSIGNED', 'DELAYED']
 const STARTABLE = ['PENDING', 'ASSIGNED', 'DELAYED']
@@ -25,15 +26,16 @@ export interface CompleteInput {
   doubleCheckBy: string
 }
 
+/**
+ * 病区可见范围：wardIds 空不再默认全部病区。护士长（wardIds 空）可见全部本地
+ * ACTIVE 病区，其他角色按登录科室过滤；actor 缺省时 wardIds 空返回空集。
+ */
 export function visibleWards<T extends { wardId: string; wardCode: string }>(
   wards: readonly T[],
   wardIds: readonly string[],
+  actor?: Omit<WardScopeActor, 'wardIds'>,
 ): T[] {
-  if (wardIds.length === 0) {
-    return [...wards]
-  }
-  const allowed = new Set(wardIds)
-  return wards.filter((ward) => allowed.has(ward.wardId) || allowed.has(ward.wardCode))
+  return visibleWardsForActor(wards, { wardIds, roles: actor?.roles, departmentId: actor?.departmentId })
 }
 
 export function workloadRowKey(row: { nurseId?: string | null; shiftCode?: string | null }): string {

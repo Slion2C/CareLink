@@ -54,6 +54,9 @@ public class OrderValidationGuard {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LocalAllergyLookup localAllergies;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.carelink.inpatient.infrastructure.persistence.mapper.ExecutionTaskMapper taskMapper;
+
     public OrderValidationGuard(
             PatientPort patientPort,
             InpatientChargeItemMapper chargeMapper,
@@ -200,16 +203,42 @@ public class OrderValidationGuard {
     }
 
     void assertNurseWardScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
+        assertNurseWardScope(actor, encounter, ClinicalAccess.resolveNurseId(actor, staffPort));
+    }
+
+    /**
+     * 医嘱校对/驳回/皮试护士写范围：授权病区/科室命中放行；未命中时责任护士、
+     * 指派任务护士、或 wardIds 未下发的护士长管理本地 ACTIVE 病区任一放行。
+     * 普通非责任非指派护士仍拒绝，不放大到全院。
+     */
+    void assertNurseWardScope(AuthenticatedActor actor, InpatientEncounterEntity encounter, Long nurseId) {
+        if (nurseId != null && nurseId.equals(encounter.getPrimaryNurseId())) {
+            return;
+        }
+        if (nurseId != null && taskMapper != null && encounter.getId() != null) {
+            Long assigned = taskMapper.selectCount(new LambdaQueryWrapper<
+                    com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity>()
+                    .eq(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getEncounterId,
+                            encounter.getId())
+                    .eq(com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity::getAssignedNurseId,
+                            nurseId));
+            if (assigned != null && assigned > 0) {
+                return;
+            }
+        }
         String wardCode = null;
         Long wardDepartmentId = encounter.getAdmittingDepartmentId();
+        boolean localActiveWard = false;
         if (encounter.getWardId() != null && wardRepository != null) {
             WardEntity ward = wardRepository.selectById(encounter.getWardId());
             if (ward != null) {
                 wardCode = ward.getWardCode();
                 wardDepartmentId = ward.getDepartmentId();
+                localActiveWard = "ACTIVE".equals(ward.getStatus());
             }
         }
-        ClinicalAccess.assertNurseWardScope(actor, encounter.getWardId(), wardCode, wardDepartmentId);
+        ClinicalAccess.assertNurseWardScope(actor, encounter.getWardId(), wardCode, wardDepartmentId,
+                localActiveWard);
     }
 
     void assertDoctorOrderScope(

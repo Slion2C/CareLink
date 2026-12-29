@@ -324,7 +324,7 @@ export function useQualityControl() {
       notice.value = ''
     }
     try {
-      const wards = visibleWards(await fetchWards({ status: 'ACTIVE' }), auth.wardIds)
+      const wards = visibleWards(await fetchWards({ status: 'ACTIVE' }), auth.wardIds, { roles: auth.roles, departmentId: auth.departmentId })
       const collected: QcRow[] = []
       for (const ward of wards) {
         const page = await fetchEncounters({ wardId: ward.wardId, status: 'IN_HOSPITAL', page: 1, size: 50 })

@@ -183,7 +183,7 @@ public class OrderCommandService {
             StaffPort.NurseIdentity nurse = validationGuard.nurseOf(actor);
             long nurseId = OrderValidationGuard.numericNurseId(nurse);
             nursePolicy.requireEligibleInpatientNurse(nurse.nurseId(), OrderRules.text(encounter.getAdmittingDepartmentId()));
-            validationGuard.assertNurseWardScope(actor, encounter);
+            validationGuard.assertNurseWardScope(actor, encounter, nurseId);
             OrderValidationGuard.assertStatus(order, OrderRules.PENDING_VERIFY, "只有待校对医嘱可以校对通过");
             OrderRules.requireMatch(order.getVersion(), command.version());
             if (encounter.getWardId() == null) {
@@ -236,7 +236,7 @@ public class OrderCommandService {
             StaffPort.NurseIdentity nurse = validationGuard.nurseOf(actor);
             long nurseId = OrderValidationGuard.numericNurseId(nurse);
             nursePolicy.requireEligibleInpatientNurse(nurse.nurseId(), OrderRules.text(encounter.getAdmittingDepartmentId()));
-            validationGuard.assertNurseWardScope(actor, encounter);
+            validationGuard.assertNurseWardScope(actor, encounter, nurseId);
             OrderValidationGuard.assertRejectable(order, command);
             write(() -> {
                 InpatientOrderEntity current = requireOrder(id);
@@ -332,7 +332,8 @@ public class OrderCommandService {
             InpatientEncounterEntity encounter = requireEncounter(order.getEncounterId());
             StaffPort.NurseIdentity nurse = validationGuard.nurseOf(actor);
             nursePolicy.requireEligibleInpatientNurse(nurse.nurseId(), OrderRules.text(encounter.getAdmittingDepartmentId()));
-            validationGuard.assertNurseWardScope(actor, encounter);
+            validationGuard.assertNurseWardScope(actor, encounter,
+                    OrderValidationGuard.numericNurseId(nurse));
             OrderValidationGuard.assertSkinTestRecordable(order);
             OrderItemEntity item = requireOrderItem(id, itemKey);
             OrderValidationGuard.assertSkinTestItem(item);

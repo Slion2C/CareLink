@@ -157,7 +157,9 @@ public class AiConsultationGenerationService {
                 ? new PatientAccessContext( PatientAccessContext.PURPOSE_OUTPATIENT, null, null, ClinicalIds.text(consultation.getRegistrationId()))
                 : new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(consultation.getEncounterId()), null);
         String patientId = ClinicalIds.text(consultation.getPatientId());
-        PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
+        // 异步线程无 actor，本地责任回落不触发；患者基本信息仅作脱敏姓名，
+        // 余组未同步本地患者时占位继续生成，不让整单失败。
+        PatientPort.PatientBasic patient = patientBasicOrPlaceholder(patientId, access);
         PatientPort.AllergyProfile allergies;
         try {
             allergies = patientPort.getAllergies(patientId, access);
@@ -503,13 +505,23 @@ public class AiConsultationGenerationService {
         if (rows.isEmpty()) { throw new DomainExceptions.ResourceNotFoundException("问诊记录不存在"); }
         return rows.get(0);
     }
+    private PatientPort.PatientBasic patientBasicOrPlaceholder(String patientId, PatientAccessContext access) {
+        try {
+            PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
+            return patient == null
+                    ? new PatientPort.PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null)
+                    : patient;
+        } catch (RuntimeException ex) {
+            return new PatientPort.PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null);
+        }
+    }
     private List<String> consultationSecrets(ConsultationRecordEntity consultation, StaffPort.DoctorBrief doctor) {
         List<String> secrets = new ArrayList<>();
         boolean outpatient = ConsultationRules.OUTPATIENT.equals(consultation.getEmrCategory());
         PatientAccessContext access = outpatient
                 ? new PatientAccessContext( PatientAccessContext.PURPOSE_OUTPATIENT, null, null, ClinicalIds.text(consultation.getRegistrationId()))
                 : new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(consultation.getEncounterId()), null);
-        PatientPort.PatientBasic patient = patientPort.getPatientBasic(ClinicalIds.text(consultation.getPatientId()), access);
+        PatientPort.PatientBasic patient = patientBasicOrPlaceholder(ClinicalIds.text(consultation.getPatientId()), access);
         if (patient != null && patient.patientName() != null && !patient.patientName().isBlank()) { secrets.add(patient.patientName()); }
         if (doctor != null && doctor.doctorName() != null && !doctor.doctorName().isBlank()) { secrets.add(doctor.doctorName()); }
         if (doctor != null && doctor.employeeNo() != null && !doctor.employeeNo().isBlank()) { secrets.add(doctor.employeeNo()); }

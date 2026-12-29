@@ -13,7 +13,11 @@ import com.carelink.inpatient.application.ai.AiModels.OrderPreReviewRequest;
 import com.carelink.inpatient.application.ai.AiModels.ParseIntentRequest;
 import com.carelink.inpatient.application.ai.AiModels.ReasonRequest;
 import com.carelink.inpatient.application.ai.AiModels.VersionedActionRequest;
+import com.carelink.inpatient.application.ai.AiModels.ToolExecuteRequest;
+import com.carelink.inpatient.application.ai.AiModels.ToolExecutionResult;
+import com.carelink.inpatient.application.ai.AiToolService;
 import com.carelink.inpatient.application.ai.DoctorIntentService;
+import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.application.ai.OrderPreReviewService;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
@@ -38,16 +42,18 @@ public class AiController {
     private final DoctorIntentService intents;
     private final OrderPreReviewService preReviews;
     private final AssistantChatService assistantChat;
+    private final AiToolService aiTools;
     private final IdempotencyGuard idempotencyGuard;
     private final ObjectMapper objectMapper;
 
     public AiController(AiGenerationService generations, DoctorIntentService intents, OrderPreReviewService preReviews,
-                        AssistantChatService assistantChat, IdempotencyGuard idempotencyGuard,
+                        AssistantChatService assistantChat, AiToolService aiTools, IdempotencyGuard idempotencyGuard,
                         ObjectMapper objectMapper) {
         this.generations = generations;
         this.intents = intents;
         this.preReviews = preReviews;
         this.assistantChat = assistantChat;
+        this.aiTools = aiTools;
         this.idempotencyGuard = idempotencyGuard;
         this.objectMapper = objectMapper;
     }
@@ -208,6 +214,23 @@ public class AiController {
                 idempotent("AI-ASSISTANT-MEMORY-UPDATE", idempotencyKey, request,
                         () -> assistantChat.updateLongTermMemory(request.oldEntry(), request.newEntry())),
                 TraceContext.currentTraceId());
+    }
+
+    /**
+     * 浏览器面 AI 工具入口：仅开放前端实际调用的只读病史与归档提议两工具。
+     * 内部面 /internal/.../ai/tools 默认关闭且 nginx 对 /internal/ 返回 404，
+     * 浏览器直调必然失败；此处走用户 JWT + 工具内权限校验，内部面保持不变。
+     */
+    @PostMapping("/ai/tools/{toolName}:execute")
+    public ApiResponse<ToolExecutionResult> executeBrowserTool(
+            @PathVariable String toolName,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestBody(required = false) ToolExecuteRequest command
+    ) {
+        if (!"get_emr_history".equals(toolName) && !"propose_emr_archive".equals(toolName)) {
+            throw new DomainExceptions.ResourceNotFoundException("AI 工具不存在");
+        }
+        return ApiResponse.ok(aiTools.execute(toolName, idempotencyKey, command), TraceContext.currentTraceId());
     }
 
     @PostMapping("/encounters/{encounterId}/ai/emr-generations")
