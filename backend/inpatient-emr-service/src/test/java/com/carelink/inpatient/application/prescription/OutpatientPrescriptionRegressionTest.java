@@ -203,6 +203,51 @@ class OutpatientPrescriptionRegressionTest {
     }
 
     @Test
+    @DisplayName("药品相互作用服务异常时拒绝开方，不留处方头或明细")
+    void interactionFailureDoesNotPersistPrescription() throws Exception {
+        String doctor = token("2001", RoleCode.ATTENDING, Set.of());
+        String sql = """
+                SELECT p.id, i.id AS item_id FROM prescription p
+                LEFT JOIN prescription_item i ON i.prescription_id = p.id
+                WHERE p.registration_id = 60001 ORDER BY p.id, i.id
+                """;
+        var before = jdbcTemplate.queryForList(sql);
+        doThrow(new IllegalStateException("interaction service unavailable")).when(liDrugPort).checkInteractions(any());
+        mockMvc.perform(post("/api/inpatient/v1/outpatient-visits/60001/prescriptions")
+                        .header("Authorization", doctor)
+                        .header("Idempotency-Key", "rx-unavailable-" + tag())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(singleDrugBody("5", "1")))
+                .andExpect(status().isFailedDependency())
+                .andExpect(jsonPath("$.code", is(ErrorCode.EXTERNAL_DEPENDENCY_UNAVAILABLE.getCode())));
+        Mockito.verify(liDrugPort).checkInteractions(any());
+        assertThat(jdbcTemplate.queryForList(sql)).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("已取消的处方不能触发门诊病历归档")
+    void cancelledPrescriptionCannotArchiveSignedRecord() throws Exception {
+        String tag = tag();
+        String doctor = token("2001", RoleCode.ATTENDING, Set.of());
+        String id = createPrescription(doctor, "60001", "rx-before-cancel-" + tag, singleDrugBody("5", "1"))
+                .path("prescriptionId").asText();
+        EmrRecordEntity record = insertEmr(60001L, 10001L, "SIGNED", tag + "C");
+        mockMvc.perform(post("/api/inpatient/v1/prescriptions/{id}/cancel", id)
+                        .header("Authorization", doctor)
+                        .header("Idempotency-Key", "rx-before-archive-" + tag)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"暂缓取药\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/inpatient/v1/prescriptions/{id}/archive-emr", id)
+                        .header("Authorization", doctor).header("Idempotency-Key", "rx-after-cancel-" + tag))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM emr_record WHERE id = ?",
+                String.class, record.getId())).isEqualTo("SIGNED");
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM emr_archive WHERE record_id = ?",
+                Integer.class, record.getId())).isZero();
+    }
+
+    @Test
     @DisplayName("幂等重放/50008、SH-RX-01 跨医生 403、unchecked 警告透出、权限矩阵与内部缺 scope/纯 PATIENT 403")
     void idempotencyAuthMatrixAndUncheckedWarnings() throws Exception {
         String doctor = token("2001", RoleCode.ATTENDING, Set.of());

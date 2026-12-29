@@ -100,6 +100,28 @@ class AdvancedConfigRegressionTest {
     }
 
     @Test
+    @DisplayName("楼层布局按病区授权和楼层筛选，越区写入不产生新版本")
+    void floorLayoutHistoryIsWardScopedAndFiltered() throws Exception {
+        String tag = tag();
+        String ward = "WFL" + tag;
+        long id = insertWard(ward);
+        String url = "/api/inpatient/v1/config/wards/" + id + "/floor-layouts";
+        String owner = tokenFor("2010", RoleCode.HEAD_NURSE, Set.of(ward));
+        String other = tokenFor("2012", RoleCode.HEAD_NURSE, Set.of("OTHER"));
+        String body = "{\"layout\":{\"scale\":1},\"active\":true}";
+        for (String floor : List.of("1F", "2F")) {
+            perform(put(url + "/" + floor), owner, "layout-" + tag + floor, body).andExpect(status().isOk());
+        }
+        mockMvc.perform(get(url).header("Authorization", other)).andExpect(status().isForbidden());
+        perform(put(url + "/1F"), other, "layout-other-" + tag, body).andExpect(status().isForbidden());
+        mockMvc.perform(get(url).param("floorCode", "1F").header("Authorization", owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()", is(1)))
+                .andExpect(jsonPath("$.data[0].floorCode", is("1F")))
+                .andExpect(jsonPath("$.data[0].layoutVersion", is(1)));
+    }
+
+    @Test
     @DisplayName("I-16/I-17：边界校验、历史版本保留、激活切换与并发写入版本串行递增")
     void floorLayoutValidatesBoundaryKeepsHistoryAndSerializesConcurrentWrites() throws Exception {
         String tag = tag();

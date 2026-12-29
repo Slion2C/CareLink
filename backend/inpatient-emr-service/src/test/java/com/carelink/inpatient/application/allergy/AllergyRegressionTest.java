@@ -91,6 +91,39 @@ class AllergyRegressionTest {
     }
 
     @Test
+    @DisplayName("过敏档案过期修改不覆盖最新反应记录，也不追加审计事件")
+    void staleAllergyUpdateLeavesHistoryIntact() throws Exception {
+        patientIdsToClean.add(10001L);
+        String patient = bearer(actor("10001", RoleCode.PATIENT, Set.of(), null));
+        String url = "/api/inpatient/v1/patients/10001/allergies";
+        String key = "allergy-edit-" + System.nanoTime();
+        MvcResult created = mockMvc.perform(post(url).header("Authorization", patient)
+                        .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"allergyType":"FOOD","allergenName":"花生","reaction":"皮疹","severity":"MILD"}
+                                """))
+                .andExpect(status().isCreated()).andReturn();
+        JsonNode data = objectMapper.readTree(created.getResponse().getContentAsString()).path("data");
+        long id = data.path("allergyId").asLong();
+        int version = data.path("version").asInt();
+        mockMvc.perform(patch(url + "/" + id).header("Authorization", patient)
+                        .header("Idempotency-Key", key + "-ok").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":" + version + ",\"reaction\":\"全身皮疹\"}"))
+                .andExpect(status().isOk());
+        String events = "SELECT COUNT(*) FROM allergy_event WHERE patient_id = 10001";
+        Integer before = jdbcTemplate.queryForObject(events, Integer.class);
+        mockMvc.perform(patch(url + "/" + id).header("Authorization", patient)
+                        .header("Idempotency-Key", key + "-stale").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":" + version + ",\"reaction\":\"局部皮疹\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code", is(50007)));
+        assertThat(jdbcTemplate.queryForObject(events, Integer.class)).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForObject("SELECT reaction FROM patient_allergy WHERE id = ?",
+                String.class, id)).isEqualTo("全身皮疹");
+        assertThat(jdbcTemplate.queryForObject("SELECT version FROM allergy_profile WHERE patient_id = 10001",
+                Integer.class)).isEqualTo(version + 1);
+    }
+
+    @Test
     @DisplayName("PATIENT 角色及伪造 wards/departmentId 令牌访问既有工作人员接口全部 403/50003")
     void patientRoleDeniedAcrossStaffEndpointsEvenWithForgedClaims() throws Exception {
         AuthenticatedActor forged = new AuthenticatedActor(

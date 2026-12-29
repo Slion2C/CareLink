@@ -153,6 +153,29 @@ class OutpatientExamWorkflowRegressionTest {
     }
 
     @Test
+    @DisplayName("检查申请版本过期不生成缴费单，原版本仍可正常提交")
+    void staleSubmissionLeavesExamOrderPayable() throws Exception {
+        String tag = tag();
+        String doctor = tokenFor("2001", RoleCode.ATTENDING);
+        JsonNode order = createSingleOrder(doctor, "60001", tag);
+        String id = order.path("examOrderId").asText();
+        mockMvc.perform(post("/api/inpatient/v1/exam-orders/{id}/submit", id)
+                        .header("Authorization", doctor)
+                        .header("Idempotency-Key", "exam-stale-" + tag)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":99,\"payerUserId\":\"10001\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code", is(ErrorCode.VERSION_CONFLICT.getCode())));
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM exam_order WHERE id = ? AND version = 0 AND pay_order_no IS NULL
+                """, Integer.class, Long.parseLong(id))).isOne();
+        String payment = submitOrder(doctor, id, 0, tag);
+        assertThat(payment).isNotBlank();
+        assertThat(jdbcTemplate.queryForObject("SELECT pay_order_no FROM exam_order WHERE id = ?",
+                String.class, Long.parseLong(id))).isEqualTo(payment);
+    }
+
+    @Test
     @DisplayName("幂等与冲突：创建/提交/同步/签到/回写同键重放，同键异体 50008，回写新键重复提交 409")
     void idempotencyReplayAndConflictsAcrossWorkflow() throws Exception {
         String doctor = tokenFor("2001", RoleCode.ATTENDING);

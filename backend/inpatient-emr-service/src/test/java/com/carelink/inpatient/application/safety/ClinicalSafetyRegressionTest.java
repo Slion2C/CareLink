@@ -98,6 +98,40 @@ class ClinicalSafetyRegressionTest {
     }
 
     @Test
+    @DisplayName("L-02 危急值处置重试只生成一份病程草稿，同键不能改写处置意见")
+    void ackReplayDoesNotDuplicateClinicalDraft() throws Exception {
+        String tag = tag();
+        String ward = "WR" + tag;
+        long wardId = insertWard(ward);
+        long encounter = insertEncounter(wardId, 10001, "IPR" + tag, "STABLE", 3001L, 3003L);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        long alert = insertAlert(encounter, "IPR" + tag, "CVR" + tag, "A201-01", "血清钾", "6.8 mmol/L",
+                now.minusMinutes(5), now.plusMinutes(20), "UNACKED", 0, null);
+        String resident = "Bearer " + jwtTokenService.issueToken(new AuthenticatedActor(
+                "2001", "resident", Set.of(RoleCode.RESIDENT), Set.of(ward), "1001", "JWT"), Duration.ofMinutes(10));
+        String url = "/api/inpatient/v1/critical-values/" + alert + "/ack";
+        String key = "ack-replay-" + tag;
+        String body = "{\"actionNote\":\"已安排复查\",\"version\":0}";
+        MvcResult first = mockMvc.perform(post(url).header("Authorization", resident)
+                        .header("Idempotency-Key", key).contentType("application/json").content(body))
+                .andExpect(status().isOk()).andReturn();
+        String record = objectMapper.readTree(first.getResponse().getContentAsString())
+                .path("data").path("linkedEmrRecordId").asText();
+        mockMvc.perform(post(url).header("Authorization", resident)
+                        .header("Idempotency-Key", key).contentType("application/json").content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.linkedEmrRecordId", is(record)));
+        mockMvc.perform(post(url).header("Authorization", resident)
+                        .header("Idempotency-Key", key).contentType("application/json")
+                        .content("{\"actionNote\":\"更改处置意见\",\"version\":0}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code", is(50008)));
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT id FROM emr_record WHERE encounter_id = ? AND creation_source = 'CRITICAL_VALUE'
+                """, Long.class, encounter)).containsExactly(Long.parseLong(record));
+        assertThat(jdbcTemplate.queryForObject("SELECT action_note FROM critical_value_alert WHERE id = ?",
+                String.class, alert)).isEqualTo("已安排复查");
+    }
+
+    @Test
     @DisplayName("escalateOverdue：超时未签收置 escalated=1，仅通知责任/主治账号且参数不含病历原文，通知失败不回滚")
     void escalateOverdueMarksEscalatedAndSendsPrivacySafeNotification() throws Exception {
         String tag = tag();

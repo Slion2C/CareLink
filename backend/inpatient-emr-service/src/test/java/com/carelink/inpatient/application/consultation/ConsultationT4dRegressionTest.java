@@ -117,6 +117,33 @@ class ConsultationT4dRegressionTest {
     }
 
     @Test
+    @DisplayName("两次编辑同一问诊：旧版本不能覆盖已保存的主诉")
+    void staleConsultationEditPreservesLatestComplaint() throws Exception {
+        String doctor = token("2001", RoleCode.RESIDENT, Set.of("W01"), "1001");
+        String url = "/api/inpatient/v1/outpatient-visits/50001/consultation";
+        String key = "consult-edit-" + System.nanoTime();
+        MvcResult first = mockMvc.perform(put(url).header("Authorization", doctor)
+                        .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"chiefComplaint\":\"初次记录\"}"))
+                .andExpect(status().isOk()).andReturn();
+        long id = Long.parseLong(text(first, "consultationId"));
+        consultationIds.add(id);
+        int version = Integer.parseInt(text(first, "version"));
+        mockMvc.perform(put(url).header("Authorization", doctor)
+                        .header("Idempotency-Key", key + "-update").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"chiefComplaint\":\"复核记录\",\"version\":" + version + "}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put(url).header("Authorization", doctor)
+                        .header("Idempotency-Key", key + "-late").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"chiefComplaint\":\"过期记录\",\"version\":" + version + "}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code", is(50007)));
+        mockMvc.perform(get(url).header("Authorization", doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.chiefComplaint", is("复核记录")))
+                .andExpect(jsonPath("$.data.version", is(version + 1)));
+    }
+
+    @Test
     @DisplayName("EMR_GENERATION 白名单拒绝写工具和床位候选")
     void emrGenerationWhitelistBlocksWriteAndBedTools() {
         tools.assertEmrGenerationAllowed("get_emr_history");
