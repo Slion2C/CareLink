@@ -12,7 +12,11 @@ import { useAuthStore } from '@/stores/auth'
 import { consumePendingAiPrefill } from '@/stores/aiPrefill'
 import type { Ward } from '@/api/config'
 import type { CriticalValueAlert } from '@/api/clinicalSafety'
-import { NO_AUTHORIZED_WARD_MESSAGE, visibleWardsForActor } from '@/utils/wardScope'
+import {
+  NO_AUTHORIZED_WARD_MESSAGE,
+  visibleWardsWithResponsible,
+  wardCandidatesForActor,
+} from '@/utils/wardScope'
 
 export function useHandoverSafety() {
 
@@ -35,12 +39,11 @@ const lastAcked = ref<CriticalValueAlert | null>(null)
 const unackedCount = computed(() => safety.alerts.value.filter((a) => a.status === 'UNACKED').length)
 const escalatedCount = computed(() => safety.alerts.value.filter((a) => a.escalated).length)
 const closedCount = computed(() => safety.alerts.value.filter((a) => a.status === 'CLOSED').length)
-// wardIds 空不默认全部病区：护士长可见全部本地 ACTIVE 病区，其他角色按科室过滤
-const visibleWards = computed<Ward[]>(() => visibleWardsForActor(safety.wards.value, {
-  wardIds: auth.wardIds,
-  departmentId: auth.departmentId,
-  roles: auth.roles,
-}))
+// 可选病区 = 授权 ∪ 责任：医生科室未对齐、wardIds 未下发时后端危急值/交班
+// 按责任关系放行，前端须纳入责任病区并默认选中，不能误报无授权病区。
+const wardActor = computed(() => ({ wardIds: auth.wardIds, departmentId: auth.departmentId, roles: auth.roles }))
+const visibleWards = computed<Ward[]>(() =>
+  visibleWardsWithResponsible(safety.wards.value, wardActor.value, safety.wardScopeEncounters.value))
 
 function normalizeStatusFilter(raw: unknown): '' | 'UNACKED' | 'CLOSED' | null {
   const normalized = String(raw ?? '').trim().toUpperCase()
@@ -97,15 +100,32 @@ onMounted(async () => {
   }
   try {
     await safety.loadWards()
-    const first = visibleWards.value[0]
-    selectedWardId.value = first?.wardId ?? ''
-    if (selectedWardId.value) {
-      await reloadAll()
-    } else {
-      safeMessage('error', NO_AUTHORIZED_WARD_MESSAGE)
-    }
   } catch {
     safeMessage('error', safety.errorMessage.value || '病区列表加载失败')
+    return
+  }
+  // 推导责任病区失败时回落授权病区，不阻断页面
+  await safety.loadWardScopeEncounters().catch(() => [])
+  const candidates = wardCandidatesForActor(
+    safety.wards.value, wardActor.value, safety.wardScopeEncounters.value)
+  let selected = false
+  for (const candidate of candidates) {
+    selectedWardId.value = candidate.wardId
+    const results = await Promise.all([reloadAlerts(true), reloadHandover(true)])
+    if (results.some(Boolean)) {
+      selected = true
+      if (!results.every(Boolean)) {
+        safeMessage('error', safety.errorMessage.value || '危急值/交接班加载失败')
+      }
+      break
+    }
+    // 该病区无权时顺延下一个可选病区，不整页坏
+  }
+  if (!selected) {
+    selectedWardId.value = candidates[0]?.wardId ?? ''
+    safeMessage('error', candidates.length === 0
+      ? NO_AUTHORIZED_WARD_MESSAGE
+      : safety.errorMessage.value || '危急值/交接班加载失败')
   }
 })
 
@@ -133,28 +153,32 @@ function currentAlertFilter() {
   }
 }
 
-async function reloadAlerts() {
+async function reloadAlerts(quiet = false): Promise<boolean> {
   if (!selectedWardId.value) {
-    return
+    return false
   }
   try {
     await safety.loadAlerts(selectedWardId.value, currentAlertFilter())
+    return true
   } catch {
-    safeMessage('error', safety.errorMessage.value || '危急值队列加载失败')
+    if (!quiet) safeMessage('error', safety.errorMessage.value || '危急值队列加载失败')
+    return false
   }
 }
 
-async function reloadHandover() {
+async function reloadHandover(quiet = false): Promise<boolean> {
   if (!selectedWardId.value) {
-    return
+    return false
   }
   try {
     await safety.loadHandover(selectedWardId.value, {
       shiftCode: shiftCode.value,
       date: handoverDate.value || undefined,
     })
+    return true
   } catch {
-    safeMessage('error', safety.errorMessage.value || '交接班报告加载失败')
+    if (!quiet) safeMessage('error', safety.errorMessage.value || '交接班报告加载失败')
+    return false
   }
 }
 

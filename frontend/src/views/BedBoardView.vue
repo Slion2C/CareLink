@@ -36,21 +36,26 @@ import BedBoardTempDialog from '@/components/beds/BedBoardTempDialog.vue'
 import BedBoardTransferRecommendDialog from '@/components/beds/BedBoardTransferRecommendDialog.vue'
 import { useBedBoardViewState } from '@/components/beds/useBedBoardViewState'
 import { useAuthStore } from '@/stores/auth'
-import { NO_AUTHORIZED_WARD_MESSAGE, visibleWardsForActor } from '@/utils/wardScope'
+import {
+  wardCandidatesForActor, visibleWardsWithResponsible, NO_AUTHORIZED_WARD_MESSAGE, type WardScopeEncounter,
+} from '@/utils/wardScope'
 import type { BedBoardViewCtx } from '@/components/beds/bedBoardViewContext'
 import './BedBoardView.styles.scss'
 
 const CanvasBedMap = defineAsyncComponent(() => import('@/components/CanvasBedMap.vue'))
 const route = useRoute()
 const auth = useAuthStore()
-// 床位页只选授权病区：wardIds 命中优先，护士长 wardIds 空可见全部本地 ACTIVE 病区，
-// 其他角色按登录科室过滤；无授权显式提示，不默认撞首病区吃 403 整页坏。
-const authorizedWards = computed(() => visibleWardsForActor(board.wards.value, {
-  wardIds: auth.wardIds,
-  departmentId: auth.departmentId,
-  roles: auth.roles,
-}))
-const noAuthorizedWard = computed(() => board.wards.value.length > 0 && authorizedWards.value.length === 0)
+// 可选病区 = 授权 ∪ 责任：医生科室未对齐、wardIds 未下发时后端按责任关系
+// 放行责任病区，前端须纳入可选并默认选中，不能误报无授权病区。
+const wardActor = computed(() => ({ wardIds: auth.wardIds, departmentId: auth.departmentId, roles: auth.roles }))
+// 责任病区按首次未收窄患者列表固定，选中后列表收窄不让其他责任病区消失。
+const wardScopeEncounters = ref<WardScopeEncounter[]>([])
+const authorizedWards = computed(() => visibleWardsWithResponsible(
+  board.wards.value, wardActor.value,
+  wardScopeEncounters.value.length > 0 ? wardScopeEncounters.value : board.encounters.value))
+const initialLoaded = ref(false)
+const noAuthorizedWard = computed(() =>
+  initialLoaded.value && board.wards.value.length > 0 && authorizedWards.value.length === 0)
 const state = useBedBoardViewState()
 const {
   board, canManageBed, statusFilter, selectedEncounterId, selectedBed, releaseReason, transferReason, targetBedId, tempOpen, tempRoomId, tempBedCode, tempReason, tempDailyFee, recommendKey, assignKey, releaseKey, transferKey, tempKey,
@@ -86,18 +91,22 @@ onMounted(async () => {
   } catch {
     ElMessage.error(board.errorMessage.value || '床位看板加载失败')
   }
-  const firstAuthorized = authorizedWards.value[0]
-  if (firstAuthorized) {
-    // 选病区失败不中断患者加载：床位区报错，患者列表照常拉取
-    await board.selectWard(firstAuthorized.wardId).catch(() => {
-      ElMessage.error(board.errorMessage.value || '病区床位加载失败')
-    })
-  } else if (board.wards.value.length > 0) {
-    ElMessage.error(NO_AUTHORIZED_WARD_MESSAGE)
+  // 先拉患者列表推导责任病区（未选病区时后端按本人读范围过滤），默认选责任病区。
+  await board.loadEncounters().catch(() => ElMessage.error(board.errorMessage.value || '患者列表加载失败'))
+  wardScopeEncounters.value = [...board.encounters.value]
+  const presetEncounter = board.encounters.value.find((item) => item.encounterId === preset)
+  const candidates = wardCandidatesForActor(board.wards.value, wardActor.value, board.encounters.value, presetEncounter)
+  let selected = false
+  for (const candidate of candidates) {
+    try { await board.selectWard(candidate.wardId); selected = true; break } catch { /* 无权顺延下一病区 */ }
   }
-  await board.loadEncounters().catch(() => {
-    ElMessage.error(board.errorMessage.value || '患者列表加载失败')
-  })
+  initialLoaded.value = true
+  if (!selected && board.wards.value.length > 0) {
+    ElMessage.error(candidates.length === 0 ? NO_AUTHORIZED_WARD_MESSAGE : board.errorMessage.value || '病区床位加载失败')
+  }
+  if (selected) { // 按选中病区收窄在院患者列表，与切病区口径一致
+    await board.loadEncounters().catch(() => ElMessage.error(board.errorMessage.value || '患者列表加载失败'))
+  }
   if (preset) {
     selectedEncounterId.value = resolveBedBoardEncounterId(board.beds.value, board.encounters.value, preset)
     if (selectedEncounterId.value) {
