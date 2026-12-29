@@ -338,8 +338,9 @@ final class JointAiPayloadAdapter {
             sections.add("GENERAL");
         }
         out.set("sections", sections);
+        out.remove("allowedTools");
         JsonNode evidenceRefs = out.get("evidenceRefs");
-        if (evidenceRefs == null || evidenceRefs.isNull() || !evidenceRefs.isArray()) {
+        if (evidenceRefs == null || evidenceRefs.isNull() || !evidenceRefs.isArray() || evidenceRefs.isEmpty()) {
             out.set("evidenceRefs", extractEvidenceRefs(out));
         }
     }
@@ -348,8 +349,10 @@ final class JointAiPayloadAdapter {
         LinkedHashSet<String> refs = new LinkedHashSet<>();
         collectRefs(input.get("guidelineHits"), List.of("docCode", "title"), refs);
         collectRefs(input.get("history"), List.of("ref", "kind"), refs);
-        collectRefs(input.get("exams"), List.of("sourceLabel", "itemName"), refs);
+        collectRefs(input.get("exams"), List.of("orderNo", "sourceLabel", "itemName"), refs);
         collectRefs(input.get("labs"), List.of("sourceLabel", "itemName"), refs);
+        collectRefs(input.get("inpatientOrders"), List.of("orderNo", "itemName"), refs);
+        collectRefs(input.get("prescriptions"), List.of("prescriptionNo", "summary"), refs);
         collectRefs(input.get("sources"), List.of("recordId", "title", "recordType"), refs);
         ArrayNode array = objectMapper.createArrayNode();
         int count = 0;
@@ -961,38 +964,22 @@ final class JointAiPayloadAdapter {
     }
 
     private static final class StringLeaf {
-        private final ObjectNode objectParent;
-        private final String field;
-        private final ArrayNode arrayParent;
-        private final int index;
-        private final String value;
-
+        final ObjectNode objectParent; final String field;
+        final ArrayNode arrayParent; final int index; final String value;
         private StringLeaf(ObjectNode objectParent, String field, ArrayNode arrayParent, int index, String value) {
-            this.objectParent = objectParent;
-            this.field = field;
-            this.arrayParent = arrayParent;
-            this.index = index;
-            this.value = value;
+            this.objectParent = objectParent; this.field = field;
+            this.arrayParent = arrayParent; this.index = index; this.value = value;
         }
-
         void replace(String nextValue) {
-            if (objectParent != null) {
-                objectParent.put(field, nextValue);
-            } else if (arrayParent != null) {
-                arrayParent.set(index, TextNode.valueOf(nextValue));
-            }
+            if (objectParent != null) { objectParent.put(field, nextValue); }
+            else if (arrayParent != null) { arrayParent.set(index, TextNode.valueOf(nextValue)); }
         }
     }
 
     private static final class ArrayRef {
-        private final ArrayNode array;
-        private final int minSize;
-        private final int serializedSize;
-
+        final ArrayNode array; final int minSize; final int serializedSize;
         private ArrayRef(ArrayNode array, int minSize, int serializedSize) {
-            this.array = array;
-            this.minSize = minSize;
-            this.serializedSize = serializedSize;
+            this.array = array; this.minSize = minSize; this.serializedSize = serializedSize;
         }
     }
 }

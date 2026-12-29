@@ -167,11 +167,13 @@ class JointAiOutboundSanitizerContractTest {
             assertThat(sections.get(0).path("code").asText()).isEqualTo("chiefComplaint");
             assertThat(sections.get(0).path("title").asText()).isEqualTo("主诉");
             assertThat(sections.get(0).path("content").asText()).contains("反复胸闷").doesNotContain("13812345678");
+            assertThat(req.input().has("allowedTools")).isFalse();
+            assertThat(req.input().path("evidenceRefs").size()).isGreaterThanOrEqualTo(2);
             ObjectNode yuOut = objectMapper.createObjectNode();
             yuOut.put("draft", "主诉：反复胸闷 3 天。");
             yuOut.putArray("missingFields");
             yuOut.putArray("warnings");
-            yuOut.putArray("evidenceRefs");
+            yuOut.putArray("evidenceRefs").add(req.input().path("evidenceRefs").get(0).asText());
             return ok(new AiStructuredResponse(req.requestId(), "deepseek-chat", "emr_generation-v2", yuOut));
         });
         JointAiAdapter adapter = new JointAiAdapter(ai, objectMapper, (WebClient) null, "", "");
@@ -182,6 +184,9 @@ class JointAiOutboundSanitizerContractTest {
         ArrayNode sections = input.putArray("sections");
         sections.addObject().put("code", "chiefComplaint").put("title", "主诉").put("content", "反复胸闷，手机号：13812345678");
         sections.addObject().put("code", "presentIllness").put("title", "现病史").put("content", "活动后加重");
+        input.putArray("guidelineHits").addObject().put("docCode", "CAP-2026").put("title", "肺炎指南");
+        input.putArray("history").addObject().put("kind", "EMR").put("ref", "EMR-1").put("excerpt", "既往体健");
+        input.putArray("allowedTools").add("get_patient_allergies");
         input.putArray("evidenceRefs");
 
         AiStructuredResponse response = adapter.structured(new AiStructuredRequest(
