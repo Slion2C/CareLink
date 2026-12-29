@@ -83,6 +83,12 @@ public class ServiceRecommendationService {
     private final InsuranceSplitService insuranceSplit;
     private final AiRecommendationMapper recommendationMapper;
     private final WardRepository wardRepository;
+    private com.carelink.inpatient.application.port.StaffPort staffPort;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setStaffPort(com.carelink.inpatient.application.port.StaffPort staffPort) {
+        this.staffPort = staffPort;
+    }
     private final AiPort aiPort;
     private final IdempotencyGuard idempotencyGuard;
     private final ObjectMapper objectMapper;
@@ -655,13 +661,9 @@ public class ServiceRecommendationService {
 
     private void assertWardScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
-        String wardId = CareLevelAssessmentService.text(encounter.getWardId());
         String wardCode = ward == null ? null : ward.getWardCode();
-        if ((wardId != null && actor.canAccessWard(wardId))
-                || (wardCode != null && actor.canAccessWard(wardCode))) {
-            return;
-        }
-        throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区患者的服务推荐");
+        com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, wardCode, staffPort, "无权访问该病区患者的服务推荐");
     }
 
     private InpatientEncounterEntity requireEncounter(long id) {

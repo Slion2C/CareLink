@@ -295,7 +295,7 @@ class DischargeReviewFixesTest {
     }
 
     @Test
-    @DisplayName("MAJOR-4：前导零付款账号与跨病区请求都不调用医护目录")
+    @DisplayName("MAJOR-4：前导零付款账号不调用医护目录；跨病区非责任人拒绝（责任回落需查目录）")
     void payerCanonicalizationAndWardCheckHappenBeforeStaffLookup() throws Exception {
         String tag = tag();
         Admitted ctx = admit(tag);
@@ -311,7 +311,10 @@ class DischargeReviewFixesTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code", is(ErrorCode.INVALID_PARAMETER.getCode())));
 
-        String outsider = token("2001", RoleCode.RESIDENT, "W_OTHER");
+        verify(staffPort, never()).getDoctorByUser(anyString());
+        verify(staffPort, never()).getNurseByUser(anyString());
+        Mockito.clearInvocations(staffPort);
+        String outsider = token("2002", RoleCode.RESIDENT, "W_OTHER");
         mockMvc.perform(post("/api/inpatient/v1/encounters/" + ctx.encounterId() + "/charges/submit")
                         .header("Authorization", outsider)
                         .header("Idempotency-Key", "idem-m4-ward-" + tag)
@@ -319,8 +322,6 @@ class DischargeReviewFixesTest {
                         .content("{\"payerUserId\":\"88001\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code", is(ErrorCode.FORBIDDEN.getCode())));
-        verify(staffPort, never()).getDoctorByUser(anyString());
-        verify(staffPort, never()).getNurseByUser(anyString());
 
         mockMvc.perform(post("/api/inpatient/v1/discharges/" + dischargeIdOf(ctx.encounterId()) + "/cancel")
                         .header("Authorization", resident)
@@ -729,7 +730,7 @@ class DischargeReviewFixesTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code", is(ErrorCode.FORBIDDEN.getCode())));
 
-        String outsider = token("2001", RoleCode.RESIDENT, "W_OTHER");
+        String outsider = token("2002", RoleCode.RESIDENT, "W_OTHER");
         mockMvc.perform(get("/api/inpatient/v1/encounters/" + ctx.encounterId() + "/discharge")
                         .header("Authorization", outsider))
                 .andExpect(status().isForbidden())

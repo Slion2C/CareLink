@@ -35,6 +35,33 @@ import java.util.Map;
 public class NursingQueryService {
 
     private final ExecutionTaskMapper taskMapper;
+    private com.carelink.inpatient.application.port.InpatientEncounterRepository encounterRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setEncounterRepository(
+            com.carelink.inpatient.application.port.InpatientEncounterRepository encounterRepository) {
+        this.encounterRepository = encounterRepository;
+    }
+
+    /** 病区未命中回落责任护士：返回本人责任住院编号集合，无责任关系拒绝。 */
+    private java.util.Set<Long> responsibleOrDeny(AuthenticatedActor actor, WardEntity ward) {
+        if (WardAccessGuard.canAccessWard(actor, ward)) {
+            return null;
+        }
+        if (encounterRepository != null) {
+            java.util.List<com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity> encounters =
+                    encounterRepository.selectList(new LambdaQueryWrapper<
+                            com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity>()
+                            .eq(com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity::getWardId,
+                                    ward.getId()));
+            java.util.Set<Long> responsible = com.carelink.inpatient.application.emr.ClinicalAccess
+                    .responsibleEncounterIds(actor, encounters, staffPort);
+            if (!responsible.isEmpty()) {
+                return responsible;
+            }
+        }
+        throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+    }
     private final WardRepository wardRepository;
     private final NursingWorkloadService workload;
     private final StaffPort staffPort;
@@ -83,14 +110,14 @@ public class NursingQueryService {
         sqlSession.flushStatements();
         sqlSession.clearCache();
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
+        java.util.Set<Long> responsible = responsibleOrDeny(actor, ward);
         Long selfNurse = selfOnlyNurseId(actor);
         Long nurse = selfNurse != null ? selfNurse : NursingRules.optionalNurseFilter(nurseId);
         // DB 分页：状态权重（逾期→待执行→执行中→已完成沉底）+ 计划时间升序
         // 全部下推 SQL 排序分页，不再全量载入内存排序截页。
         LocalDateTime nowUtc = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
         Page<ExecutionTaskEntity> result = taskMapper.selectPage(
-                new Page<>(pageNo, pageSize), taskQuery(wardKey, day, shift, taskStatus, nurse, nowUtc));
+                new Page<>(pageNo, pageSize), taskQuery(wardKey, day, shift, taskStatus, nurse, nowUtc, responsible));
         Map<Long, String> names = new HashMap<>();
         List<ExecutionTask> items = new ArrayList<>();
         for (ExecutionTaskEntity entity : result.getRecords()) {
@@ -108,8 +135,14 @@ public class NursingQueryService {
         sqlSession.flushStatements();
         sqlSession.clearCache();
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
+        java.util.Set<Long> responsible = responsibleOrDeny(actor, ward);
         Long selfNurse = selfOnlyNurseId(actor);
+        if (responsible != null && selfNurse == null) {
+            // 责任回落的护士长只看本人工作量
+            Long resolved = com.carelink.inpatient.application.emr.ClinicalAccess
+                    .resolveNurseId(actor, staffPort);
+            selfNurse = resolved;
+        }
         // GET 只读：内存聚合不锁行重算、不落库；落库统计由任务写路径 refreshBucket 维护。
         List<NurseWorkload> rows = workload.preview(wardKey, day, shift);
         List<NurseWorkload> named = workload.withNurseNames(rows);
@@ -144,7 +177,8 @@ public class NursingQueryService {
             String shift,
             String status,
             Long nurseId,
-            LocalDateTime nowUtc
+            LocalDateTime nowUtc,
+            java.util.Set<Long> encounterIds
     ) {
         // 状态权重与 NursingRules.taskOrderWeight 同口径：逾期开放任务 0，
         // 待执行 1，执行中 2，其余（已完成等）3 沉底；再计划时间、编号升序。
@@ -166,6 +200,9 @@ public class NursingQueryService {
         }
         if (nurseId != null) {
             query.eq("assigned_nurse_id", nurseId);
+        }
+        if (encounterIds != null) {
+            query.in("encounter_id", encounterIds);
         }
         return query;
     }

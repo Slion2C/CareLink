@@ -431,7 +431,8 @@ public class OpenShareService {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, encounter.getWardId());
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
+        com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, ward.getWardCode(), staffPort, "无权访问该病区");
     }
 
     private void requireActiveCareLevel(long careLevelId) {

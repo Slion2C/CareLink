@@ -746,8 +746,9 @@ public class AllergyService {
             }
             if (application.getCurrentEncounterId() != null) {
                 InpatientEncounterEntity encounter = encounterRepository.selectById(application.getCurrentEncounterId());
-                if (encounter != null && encounter.getWardId() != null
-                        && actor.canAccessWard(Long.toString(encounter.getWardId()))) {
+                if (encounter != null && ((encounter.getWardId() != null
+                        && actor.canAccessWard(Long.toString(encounter.getWardId())))
+                        || isLocalResponsible(actor, encounter))) {
                     return;
                 }
             }

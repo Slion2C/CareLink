@@ -144,7 +144,8 @@ public class ConsultationAccess {
                 : Long.toString(encounter.getAdmittingDepartmentId());
         StaffPort.DoctorBrief doctor = requireDoctor(actor, departmentId);
         long doctorId = EmrIds.parse(doctor.doctorId(), "医生编号");
-        if (Objects.equals(encounter.getAttendingDoctorId(), doctorId)) {
+        if (Objects.equals(encounter.getAttendingDoctorId(), doctorId)
+                || Objects.equals(encounter.getResidentDoctorId(), doctorId)) {
             return doctor;
         }
         Long active = assignmentMapper.selectCount(new LambdaQueryWrapper<DoctorAssignmentEntity>()

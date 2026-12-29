@@ -394,13 +394,9 @@ public class CareLevelAssessmentService {
 
     private void assertWardScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
-        String wardId = text(encounter.getWardId());
         String wardCode = ward == null ? null : ward.getWardCode();
-        if ((wardId != null && actor.canAccessWard(wardId))
-                || (wardCode != null && actor.canAccessWard(wardCode))) {
-            return;
-        }
-        throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区患者的护理级别评估");
+        com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, wardCode, staffPort, "无权访问该病区患者的护理级别评估");
     }
 
     private InpatientEncounterEntity requireEncounter(long id) {

@@ -142,10 +142,19 @@ public class CriticalValueService {
         Long encounterFilter = optionalId(encounterId, "住院记录编号");
         flush();
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, wardKey);
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
         List<InpatientEncounterEntity> encounters = encounterRepository.selectList(
                 new LambdaQueryWrapper<InpatientEncounterEntity>()
                         .eq(InpatientEncounterEntity::getWardId, wardKey));
+        if (!WardAccessGuard.canAccessWard(actor, ward)) {
+            // 病区未命中回落责任关系：只看本人责任患者的危急值
+            java.util.Set<Long> responsible = com.carelink.inpatient.application.emr.ClinicalAccess
+                    .responsibleEncounterIds(actor, encounters, staffPort);
+            if (responsible.isEmpty()) {
+                throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+            }
+            encounters = encounters.stream()
+                    .filter(e -> responsible.contains(e.getId())).toList();
+        }
         List<Long> encounterIds = encounters.stream().map(InpatientEncounterEntity::getId).toList();
         if (encounterIds.isEmpty()) {
             return List.of();
@@ -237,7 +246,8 @@ public class CriticalValueService {
             throw new DomainExceptions.ResourceNotFoundException("病区不存在");
         }
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, encounter.getWardId());
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
+        com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, ward.getWardCode(), staffPort, "无权访问该病区");
         long doctorId = resolveDoctorId(actor);
         Long wardId = ward.getId();
         Long encounterId = encounter.getId();
@@ -290,7 +300,8 @@ public class CriticalValueService {
         if (!Objects.equals(encounter.getWardId(), wardId)) {
             throw new DomainExceptions.StateConflictException("患者病区已变更，请刷新后重试");
         }
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
+        com.carelink.inpatient.application.emr.ClinicalAccess.assertWardOrResponsible(
+                actor, encounter, ward.getWardCode(), staffPort, "无权访问该病区");
         if (!UNACKED.equals(alert.getStatus())) {
             throw new DomainExceptions.StateConflictException("危急值已签收或已关闭，不能重复签收");
         }

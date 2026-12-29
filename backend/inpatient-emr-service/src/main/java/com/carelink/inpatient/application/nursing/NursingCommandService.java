@@ -65,6 +65,13 @@ public class NursingCommandService {
     private static final String DUPLICATE_CHARGE = "费用项已存在";
 
     private final ExecutionTaskMapper taskMapper;
+    private com.carelink.inpatient.application.port.InpatientEncounterRepository encounterRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setEncounterRepository(
+            com.carelink.inpatient.application.port.InpatientEncounterRepository encounterRepository) {
+        this.encounterRepository = encounterRepository;
+    }
     private final OrderExecutionPlanMapper planMapper;
     private final InpatientOrderMapper orderMapper;
     private final InpatientChargeItemMapper chargeMapper;
@@ -473,7 +480,21 @@ public class NursingCommandService {
         refreshSession();
         ExecutionTaskEntity task = requireTask(id);
         WardEntity ward = WardAccessGuard.requireWard(wardRepository, task.getWardId());
-        WardAccessGuard.assertWardAccess(actor, ward, "无权访问该病区");
+        if (!WardAccessGuard.canAccessWard(actor, ward)) {
+            // 病区未命中回落：任务指派护士本人或责任护士可操作
+            Long nurseId = com.carelink.inpatient.application.emr.ClinicalAccess
+                    .resolveNurseId(actor, staffPort);
+            boolean assigned = nurseId != null && nurseId.equals(task.getAssignedNurseId());
+            boolean responsible = false;
+            if (!assigned && encounterRepository != null && task.getEncounterId() != null) {
+                var encounter = encounterRepository.selectById(task.getEncounterId());
+                responsible = encounter != null && com.carelink.inpatient.application.emr.ClinicalAccess
+                        .isResponsible(actor, encounter, staffPort);
+            }
+            if (!assigned && !responsible) {
+                throw new DomainExceptions.AccessDeniedForResourceException("无权访问该病区");
+            }
+        }
         NursingRules.assertStatus(task, allowed, message);
         NursingRules.requireMatch(task.getVersion(), version);
         return new Loaded(task, ward);

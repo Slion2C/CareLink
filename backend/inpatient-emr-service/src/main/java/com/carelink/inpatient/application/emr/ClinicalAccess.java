@@ -298,6 +298,74 @@ public final class ClinicalAccess {
         }
     }
 
+    /**
+     * 本人是否为该住院记录责任人：责任主治/住院医师（doctorId）或责任护士（nurseId）。
+     * 联调口径下登录科室/病区编号与本地主数据未对齐、wardIds 未下发时，
+     * 责任关系是唯一可靠依据，全站病区校验统一以此回落（不放大到同科室）。
+     */
+    public static boolean isResponsible(
+            AuthenticatedActor actor, InpatientEncounterEntity encounter, StaffPort staffPort) {
+        if (actor == null || encounter == null || !actor.isStaff()
+                || actor.isOutpatientWorkstation()) {
+            return false;
+        }
+        Long doctorId = resolveDoctorId(actor, staffPort);
+        if (doctorId != null && (doctorId.equals(encounter.getAttendingDoctorId())
+                || doctorId.equals(encounter.getResidentDoctorId()))) {
+            return true;
+        }
+        Long nurseId = resolveNurseId(actor, staffPort);
+        return nurseId != null && nurseId.equals(encounter.getPrimaryNurseId());
+    }
+
+    /** 病区命中（或管理员/质控）放行；未命中回落责任关系；均不命中拒绝。 */
+    public static void assertWardOrResponsible(
+            AuthenticatedActor actor,
+            InpatientEncounterEntity encounter,
+            String wardCode,
+            StaffPort staffPort,
+            String message
+    ) {
+        if (actor == null) {
+            throw new DomainExceptions.AccessDeniedForResourceException("未登录或登录已失效");
+        }
+        if (encounter != null && wardHit(actor, encounter.getWardId(), wardCode)) {
+            return;
+        }
+        if (isResponsible(actor, encounter, staffPort)) {
+            return;
+        }
+        throw new DomainExceptions.AccessDeniedForResourceException(message);
+    }
+
+    /** 病区级列表回落：返回本人责任的住院记录编号集合（无责任关系为空集）。 */
+    public static java.util.Set<Long> responsibleEncounterIds(
+            AuthenticatedActor actor,
+            Collection<InpatientEncounterEntity> encounters,
+            StaffPort staffPort
+    ) {
+        java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
+        if (actor == null || encounters == null || encounters.isEmpty()) {
+            return ids;
+        }
+        Long doctorId = resolveDoctorId(actor, staffPort);
+        Long nurseId = resolveNurseId(actor, staffPort);
+        if (doctorId == null && nurseId == null) {
+            return ids;
+        }
+        for (InpatientEncounterEntity encounter : encounters) {
+            if (encounter == null || encounter.getId() == null) {
+                continue;
+            }
+            if ((doctorId != null && (doctorId.equals(encounter.getAttendingDoctorId())
+                    || doctorId.equals(encounter.getResidentDoctorId())))
+                    || (nurseId != null && nurseId.equals(encounter.getPrimaryNurseId()))) {
+                ids.add(encounter.getId());
+            }
+        }
+        return ids;
+    }
+
     /** 当前登录人的医生编号；非医生角色或档案不可用返回 null（不抛错，交由范围判定拒绝）。 */
     public static Long resolveDoctorId(AuthenticatedActor actor, StaffPort staffPort) {
         if (actor == null || staffPort == null
