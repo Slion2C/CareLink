@@ -8,14 +8,13 @@ import { InpatientErrorCode } from '@/types/api'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import {
   createPayerUserIdState,
-  payerUserIdForPatientChange,
 } from './outpatientPanelHelpers'
 import type { OutpatientExamPanelProps } from './outpatientExamPanelContext'
 
 export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
   const { canAccessOutpatientStation, canCheckInOutpatientOrder } = useRolePermissions()
   const loadOrderId = ref('')
-  const payerState = reactive(createPayerUserIdState(props.patientId))
+  const payerState = reactive(createPayerUserIdState(''))
   const cancelReason = ref('')
   const currentOrder = computed(() => props.station.currentOrder.value)
   const activeOrderId = computed(() => currentOrder.value?.examOrderId ?? loadOrderId.value.trim())
@@ -38,11 +37,19 @@ export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
     payerState.manuallyEdited = true
   }
 
-  watch(() => props.patientId, (next, prev) => {
-    const nextPayer = payerUserIdForPatientChange(prev ?? '', next ?? '', payerState)
-    payerState.payerUserId = nextPayer.payerUserId
-    payerState.manuallyEdited = nextPayer.manuallyEdited
+  watch(() => props.patientId, () => {
+    // 付款账号是患者登录账号（userId），不是患者编号（patientId），换患者必须重新填写。
+    payerState.payerUserId = ''
+    payerState.manuallyEdited = false
   }, { flush: 'sync' })
+
+  function validatePayerUserId(): string | null {
+    const payerUserId = payerState.payerUserId.trim()
+    if (!payerUserId) return '请填写付款账号（患者登录账号，不是患者编号）'
+    if (!/^\d+$/.test(payerUserId)) return '付款账号必须是数字账号'
+    if (payerUserId === props.patientId.trim()) return '付款账号不能填患者编号，请填患者登录账号'
+    return null
+  }
 
   const createForm = reactive({
     clinicalDiagnosis: '',
@@ -186,6 +193,8 @@ export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
       ElMessage.warning(message)
       return
     }
+    const payerError = validatePayerUserId()
+    if (payerError) { submitBlockMessage.value = payerError; ElMessage.warning(payerError); return }
     try {
       const created = await props.station.createOrder(props.registrationId.trim(), {
         clinicalDiagnosis: createForm.clinicalDiagnosis.trim() || null,
@@ -200,7 +209,7 @@ export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
       // 医生确认开单后系统自动生成待缴费单，缴费由患者完成，医生不参与缴费动作。
       await props.station.submitOrder(created.examOrderId, {
         version: created.version,
-        payerUserId: props.patientId.trim(),
+        payerUserId: payerState.payerUserId.trim(),
       })
       ElMessage.success('检查申请已确认，待患者缴费')
     } catch (error) {
@@ -240,7 +249,9 @@ export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
       return
     }
     const version = currentOrder.value?.version ?? 0
-    const payerUserId = (props.patientId || props.station.currentOrder.value?.patientId || '').trim()
+    const payerError = validatePayerUserId()
+    if (payerError) { ElMessage.warning(payerError); return }
+    const payerUserId = payerState.payerUserId.trim()
 
     try {
       await props.station.submitOrder(activeOrderId.value, {
