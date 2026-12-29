@@ -52,6 +52,27 @@ describe('jwt', () => {
     expect(() => parseAccessToken(yuToken, now)).toThrow(/角色/)
   })
 
+  it('accepts an unexpired Yu SSO workspace token for session restore only', () => {
+    const workspaceToken = tokenFor({
+      iss: 'carelink-yu-sso',
+      aud: ['SHEN'],
+      sub: '1003',
+      target: 'outpatient',
+      exp: now + 7200,
+    })
+    expect(sessionTokenUsable(workspaceToken, now)).toBe(true)
+    expect(sessionTokenUsable(tokenFor({
+      iss: 'carelink-yu-sso', sub: '1003', target: 'inpatient', exp: now + 7200,
+    }), now)).toBe(true)
+    expect(sessionTokenUsable(tokenFor({
+      iss: 'carelink-yu-sso', sub: '1003', target: 'exam', exp: now + 7200,
+    }), now)).toBe(false)
+    expect(sessionTokenUsable(tokenFor({
+      iss: 'carelink-yu-sso', sub: '1003', target: 'outpatient', exp: now - 1,
+    }), now)).toBe(false)
+    expect(() => parseAccessToken(workspaceToken, now)).toThrow(/角色/)
+  })
+
   it('rejects expired, not-yet-valid, foreign-issuer and exp-less role-less tokens', () => {
     expect(sessionTokenUsable(tokenFor({ iss: 'carelink-yu', sub: '1', exp: now - 1 }), now)).toBe(false)
     expect(sessionTokenUsable(tokenFor({ iss: 'carelink-yu', sub: '1', nbf: now + 30, exp: now + 60 }), now)).toBe(false)

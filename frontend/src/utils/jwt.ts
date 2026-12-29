@@ -63,8 +63,9 @@ export function sessionTokenUsable(token: string, nowSeconds = Date.now() / 1000
     parseAccessToken(stripped, nowSeconds)
     return true
   } catch {
-    // 联合环境真实登录下发的是余组令牌：不含角色，角色随登录响应存入 sessionStorage。
-    // 仅为刷新恢复会话放行未过期的余组令牌；手动粘贴登录仍走 parseAccessToken 严格校验。
+    // 联合环境真实登录下发的是余组令牌：直登 JWT 与 SSO 工作台 token 均不含角色，
+    // 角色随登录响应存入 sessionStorage。仅为刷新恢复会话放行未过期的余组令牌；
+    // 手动粘贴登录仍走 parseAccessToken 严格校验，真实身份由后端复核。
     return isUnexpiredYuToken(stripped, nowSeconds)
   }
 }
@@ -84,7 +85,15 @@ function isUnexpiredYuToken(token: string, nowSeconds: number): boolean {
     return false
   }
   const claims = payload as Record<string, unknown>
-  if (claims.iss !== 'carelink-yu' || claims.roles !== undefined) {
+  if (claims.roles !== undefined) {
+    return false
+  }
+  if (claims.iss === 'carelink-yu-sso') {
+    // SSO 工作台 token 绑定目标工作台；target 不在白名单时不恢复会话。
+    if (claims.target !== 'outpatient' && claims.target !== 'inpatient') {
+      return false
+    }
+  } else if (claims.iss !== 'carelink-yu') {
     return false
   }
   if (typeof claims.exp !== 'number' || claims.exp <= nowSeconds) {

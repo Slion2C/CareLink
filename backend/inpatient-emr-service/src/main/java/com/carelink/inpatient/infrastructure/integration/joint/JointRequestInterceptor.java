@@ -86,7 +86,8 @@ public final class JointRequestInterceptor implements RequestInterceptor {
                     "Bearer " + selectedToken.trim());
         }
         // 患者查询与文件接口补操作人头（第二阶段清单）：显式 @RequestHeader 已传的不覆盖。
-        boolean needsActor = path.contains("/patients/") || path.contains("/files");
+        boolean needsActor = path.contains("/patients/") || path.contains("/files")
+                || path.contains("/registration/orders");
         if (needsActor
                 && !template.headers().containsKey(JointOutboundHeaders.HEADER_ACTOR_USER_ID)) {
             ActorContext.currentActor().ifPresent(actor -> {

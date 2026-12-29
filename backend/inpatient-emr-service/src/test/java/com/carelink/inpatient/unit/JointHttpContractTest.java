@@ -60,7 +60,7 @@ class JointHttpContractTest {
             } else if (url.contains("/check-in") || url.contains("/visit-complete")) {
                 data = "{\"registrationId\":\"60001\",\"patientId\":\"100060001\",\"doctorId\":\"3001\","
                         + "\"status\":\"CHECKED_IN\",\"queueNo\":1}";
-            } else if (url.contains("/api/v1/registration/orders")) {
+            } else if (url.contains("/internal/v1/registration/orders")) {
                 data = "{\"items\":[],\"page\":1,\"size\":100,\"total\":0}";
             } else if (url.contains("/patients/")) {
                 data = "{\"patientId\":\"100060001\"}";
@@ -165,7 +165,7 @@ class JointHttpContractTest {
                 new RegistrationInternalFeignClient.OperatorRequest("3001", null));
         Request request = yuTransport.last();
         assertThat(request.httpMethod()).isEqualTo(Request.HttpMethod.POST);
-        assertThat(request.url()).isEqualTo("http://yu.internal/api/v1/registration/orders/60001/check-in");
+        assertThat(request.url()).isEqualTo("http://yu.internal/internal/v1/registration/orders/60001/check-in");
         assertThat(header(request, "X-Service-Token")).isEqualTo("yu-token");
         assertThat(header(request, "X-Actor-User-Id")).isEqualTo("90001");
         assertThat(header(request, "Idempotency-Key")).isEqualTo("shen-check-in-60001");
@@ -177,7 +177,7 @@ class JointHttpContractTest {
         LocalDate today = LocalDate.of(2026, 12, 27);
         registration.orders("100060001", "3001", today, today, today, null, 1, 100);
         Request request = yuTransport.last();
-        assertThat(request.url()).startsWith("http://yu.internal/api/v1/registration/orders?")
+        assertThat(request.url()).startsWith("http://yu.internal/internal/v1/registration/orders?")
                 .contains("patientId=100060001")
                 .contains("doctorId=3001")
                 .contains("visitDate=2026-12-27");
