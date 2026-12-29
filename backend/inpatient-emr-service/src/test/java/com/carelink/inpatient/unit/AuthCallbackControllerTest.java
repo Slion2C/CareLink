@@ -78,8 +78,10 @@ class AuthCallbackControllerTest {
     @Test
     void codeExchangeSuccessBridgesActorAndReturnsLoginView() {
         when(commonInternal.exchangeAuthCode(any())).thenReturn(new RemoteEnvelope<>(200, "成功",
-                new CommonInternalFeignClient.YuExchangeResult(
-                        "yu-token", "42", "doctor01", "林知夏", List.of("DOCTOR")),
+                new CommonInternalFeignClient.YuExchangeResult("yu-token",
+                        new CommonInternalFeignClient.YuWorkspaceUser(
+                                "42", "doctor01", "林知夏", List.of("DOCTOR"),
+                                "outpatient", "2026-12-29T08:00:00Z", null)),
                 "trace", "2026-12-28T00:00:00Z"));
         stubActor("yu-token", "42", Set.of(RoleCode.DOCTOR), WorkstationMode.OUTPATIENT);
 
@@ -115,7 +117,7 @@ class AuthCallbackControllerTest {
     @Test
     void fragmentTokenBridgesWithSubjectAsExpectedUser() {
         String token = jwtWithSubject("42");
-        stubActor(token, "42", Set.of(RoleCode.ATTENDING), WorkstationMode.INPATIENT);
+        stubActor(token, "42", Set.of(RoleCode.DOCTOR, RoleCode.ATTENDING), WorkstationMode.INPATIENT);
 
         AuthController.LoginView view = joint()
                 .callback(new AuthController.CallbackCommand(null, token, "inpatient"))
@@ -162,7 +164,29 @@ class AuthCallbackControllerTest {
         assertThatThrownBy(() -> joint()
                 .callback(new AuthController.CallbackCommand(null, token, "inpatient")))
                 .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class)
-                .hasMessage("患者角色不能登录住院工作站");
+                .hasMessage("当前账号无权进入该工作台");
+    }
+
+    @Test
+    void exchangeTargetMismatchWithUrlRejected() {
+        when(commonInternal.exchangeAuthCode(any())).thenReturn(new RemoteEnvelope<>(200, "成功",
+                new CommonInternalFeignClient.YuExchangeResult("yu-token",
+                        new CommonInternalFeignClient.YuWorkspaceUser(
+                                "42", "doctor01", "林知夏", List.of("DOCTOR"),
+                                "inpatient", null, null)),
+                "trace", "ts"));
+        assertThatThrownBy(() -> joint()
+                .callback(new AuthController.CallbackCommand("code", null, "outpatient")))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class)
+                .hasMessage("当前账号无权进入该工作台");
+        verifyNoInteractions(resolver);
+    }
+
+    @Test
+    void logoutCallsYuInternalAndEvictsCache() {
+        joint().logout("Bearer workspace-token");
+        verify(commonInternal).logoutWorkspace("workspace-token");
+        verify(resolver).evict("Bearer workspace-token");
     }
 
     @Test

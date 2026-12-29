@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { INPATIENT_LOGIN_ROLES, OUTPATIENT_LOGIN_ROLES, type RoleCode, type WorkstationMode } from '@/types/api'
 import { homePathFor, useAuthStore } from '@/stores/auth'
 import { useDemoAuth } from '@/composables/useDemoAuth'
+import { logoutSession } from '@/api/auth'
 import { useRolePermissions } from '@/composables/useRolePermissions'
 import { useUiPrefsStore } from '@/stores/uiPrefs'
 import UnifiedAiAssistant from '@/components/UnifiedAiAssistant.vue'
@@ -78,8 +79,13 @@ async function switchRole(role: RoleCode) {
   }
 }
 
-function logout() {
+async function logout() {
   const target = auth.isOutpatientWorkspace ? '/login/outpatient' : '/login'
+  try {
+    await logoutSession()
+  } catch {
+    // 远端注销失败仍清本地会话。
+  }
   auth.clearSession()
   void router.replace(target)
 }

@@ -75,7 +75,7 @@ export function useAuthCallback() {
         token: parsed.token,
         target: parsed.target,
       })
-      return { session, workstation: parsed.workstation }
+      return { session, workstation: session.workstation }
     } catch (error) {
       throw new Error(callbackErrorMessage(error))
     }

@@ -48,3 +48,8 @@ export function exchangeAuthCallback(payload: {
 }): Promise<RealLoginSession> {
   return apiPost<RealLoginSession>('/auth/callback', payload)
 }
+
+/** 退出：后端调余组内部 logout 注销工作台会话；失败由调用方仍清本地。 */
+export function logoutSession(): Promise<null> {
+  return apiPost<null>('/auth/logout', {})
+}

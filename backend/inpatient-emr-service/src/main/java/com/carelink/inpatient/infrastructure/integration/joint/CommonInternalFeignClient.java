@@ -43,18 +43,35 @@ public interface CommonInternalFeignClient {
     @PostMapping("/internal/v1/auth/exchange")
     RemoteEnvelope<YuExchangeResult> exchangeAuthCode(@RequestBody YuExchangeRequest request);
 
+    /** 工作台会话复核：X-Workspace-Token 直接填 token，无 Bearer 前缀。 */
+    @GetMapping("/internal/v1/auth/me")
+    RemoteEnvelope<YuWorkspaceUser> getWorkspaceMe(
+            @RequestHeader("X-Workspace-Token") String workspaceToken);
+
+    /** 工作台退出：注销本次余组登录会话。 */
+    @PostMapping("/internal/v1/auth/logout")
+    RemoteEnvelope<Object> logoutWorkspace(
+            @RequestHeader("X-Workspace-Token") String workspaceToken);
+
     /** 换码请求：仅一次性 code，不带用户凭据。 */
     record YuExchangeRequest(String code) {
     }
 
-    /** 换码结果：与余组登录结果同形（token 为余组 JWT），扩展字段忽略。 */
+    /** 换码结果（15 号文档）：token 为工作台专用 JWT，user 含绑定 target。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record YuExchangeResult(
-            String token,
+    record YuExchangeResult(String token, YuWorkspaceUser user) {
+    }
+
+    /** 工作台用户：userId 为账号 ID，target 为余组绑定的工作台。 */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record YuWorkspaceUser(
             String userId,
             String username,
             String realName,
-            List<String> roles
+            List<String> roles,
+            String target,
+            String expiresAt,
+            String status
     ) {
     }
 

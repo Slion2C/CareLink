@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -125,7 +126,7 @@ public class AuthController {
         if (command == null) {
             throw new DomainExceptions.ValidationException("登录跳转参数不能为空");
         }
-        WorkstationMode workstation = parseTarget(command.target());
+        WorkstationMode requested = parseTarget(command.target());
         boolean hasCode = command.code() != null && !command.code().isBlank();
         boolean hasToken = command.token() != null && !command.token().isBlank();
         if (hasCode == hasToken) {
@@ -135,18 +136,27 @@ public class AuthController {
         if (hasCode) {
             CommonInternalFeignClient.YuExchangeResult exchanged =
                     exchangeCode(command.code().trim());
+            CommonInternalFeignClient.YuWorkspaceUser user = exchanged.user();
+            // 以换码返回的 user.target 为准，不采信地址栏 target；不一致拒绝。
+            WorkstationMode workstation = parseTarget(user.target());
+            if (workstation == null || (requested != null && requested != workstation)) {
+                throw new DomainExceptions.AccessDeniedForResourceException(
+                        "当前账号无权进入该工作台");
+            }
             return ApiResponse.ok(buildLoginView(
-                    exchanged.token().trim(), exchanged.userId(),
-                    firstNonBlank(exchanged.realName(), exchanged.username()),
-                    workstation, AuthController::callbackInvalid),
+                    exchanged.token().trim(), user.userId(),
+                    firstNonBlank(user.realName(), user.username()),
+                    workstation, AuthController::callbackInvalid, true),
                     TraceContext.currentTraceId());
         }
+        WorkstationMode workstation = requested == null
+                ? WorkstationMode.INPATIENT : requested;
         String token = command.token().trim();
         // 仅取未验签 subject 作为桥接期望账号，身份以桥接验签 + auth/me 实时复核为准，
         // 不信任前端传的角色/科室；subject 缺失时由桥接以 auth/me 结果为准。
         return ApiResponse.ok(buildLoginView(
                 token, jwtSubject(token), null,
-                workstation, AuthController::callbackInvalid),
+                workstation, AuthController::callbackInvalid, true),
                 TraceContext.currentTraceId());
     }
 
@@ -155,8 +165,20 @@ public class AuthController {
             String token, String userId, String fallbackName,
             WorkstationMode workstation,
             java.util.function.Supplier<DomainExceptions.ServiceAuthException> failure) {
+        return buildLoginView(token, userId, fallbackName, workstation, failure, false);
+    }
+
+    private LoginView buildLoginView(
+            String token, String userId, String fallbackName,
+            WorkstationMode workstation,
+            java.util.function.Supplier<DomainExceptions.ServiceAuthException> failure,
+            boolean strictTargetAdmission) {
         AuthenticatedActor actor = resolveActor(token, userId, workstation, failure);
-        requireWorkstationAdmission(actor, workstation);
+        if (strictTargetAdmission) {
+            requireTargetAdmission(actor, workstation);
+        } else {
+            requireWorkstationAdmission(actor, workstation);
+        }
         String displayName = actor.username();
         if (displayName == null || displayName.isBlank()) {
             displayName = fallbackName;
@@ -176,7 +198,7 @@ public class AuthController {
     /** target 白名单：outpatient/inpatient（兼容大写枚举名），其余拒绝，防开放重定向。 */
     private static WorkstationMode parseTarget(String target) {
         if (target == null || target.isBlank()) {
-            return WorkstationMode.INPATIENT;
+            return null;
         }
         return switch (target.trim().toLowerCase(java.util.Locale.ROOT)) {
             case "outpatient" -> WorkstationMode.OUTPATIENT;
@@ -202,7 +224,9 @@ public class AuthController {
         }
         if (envelope == null || envelope.code() != 200 || envelope.data() == null
                 || envelope.data().token() == null || envelope.data().token().isBlank()
-                || envelope.data().userId() == null || envelope.data().userId().isBlank()) {
+                || envelope.data().user() == null
+                || envelope.data().user().userId() == null
+                || envelope.data().user().userId().isBlank()) {
             throw callbackInvalid();
         }
         return envelope.data();
@@ -252,6 +276,44 @@ public class AuthController {
             throw failure.get();
         }
         return actor;
+    }
+
+    /** 15 号文档 target 准入：门诊须 DOCTOR；住院须 DOCTOR+职级、护士或质控。 */
+    private static void requireTargetAdmission(
+            AuthenticatedActor actor, WorkstationMode workstation) {
+        java.util.Set<RoleCode> roles = actor.roles();
+        boolean admitted = workstation == WorkstationMode.OUTPATIENT
+                ? roles.contains(RoleCode.DOCTOR)
+                : (roles.contains(RoleCode.DOCTOR) && (roles.contains(RoleCode.RESIDENT)
+                        || roles.contains(RoleCode.ATTENDING) || roles.contains(RoleCode.CHIEF)))
+                        || roles.contains(RoleCode.NURSE) || roles.contains(RoleCode.HEAD_NURSE)
+                        || roles.contains(RoleCode.QC_OFFICER);
+        if (!admitted) {
+            throw new DomainExceptions.AccessDeniedForResourceException(
+                    "当前账号无权进入该工作台");
+        }
+    }
+
+    /** 退出：调余组内部 logout 注销会话并清本地缓存；远端失败仍清本地。 */
+    @PostMapping("/logout")
+    public ApiResponse<Object> logout(
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        if (authorization != null && authorization.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            String token = authorization.substring(7).trim();
+            if (!token.isBlank() && realLoginEnabled()) {
+                try {
+                    commonInternal.logoutWorkspace(token);
+                } catch (RuntimeException ignored) {
+                    // 远端已失效/不可达时仍允许本地退出。
+                }
+                YuUserProfileResolver resolver = yuUserProfileResolverProvider == null
+                        ? null : yuUserProfileResolverProvider.getIfAvailable();
+                if (resolver != null) {
+                    resolver.evict(authorization.trim());
+                }
+            }
+        }
+        return ApiResponse.ok(null, TraceContext.currentTraceId());
     }
 
     private static void requireWorkstationAdmission(
