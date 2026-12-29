@@ -114,11 +114,17 @@ final class BedOccupantGenderSupport {
             if (genders.containsKey(encounter.getPatientId())) {
                 continue;
             }
-            PatientPort.PatientBasic basic = patientPort.getPatientBasic(
-                    BedDomainSupport.text(encounter.getPatientId()),
-                    new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_RECORD, null,
-                            BedDomainSupport.text(encounter.getId()), null));
-            genders.put(encounter.getPatientId(), basic == null ? null : basic.gender());
+            try {
+                PatientPort.PatientBasic basic = patientPort.getPatientBasic(
+                        BedDomainSupport.text(encounter.getPatientId()),
+                        new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_RECORD, null,
+                                BedDomainSupport.text(encounter.getId()), null));
+                genders.put(encounter.getPatientId(), basic == null ? null : basic.gender());
+            } catch (com.carelink.inpatient.domain.exception.DomainExceptions.AccessDeniedForResourceException
+                     | com.carelink.inpatient.domain.exception.DomainExceptions.ResourceNotFoundException ignored) {
+                // 跨病区调配推荐检查他区同房占用者性别时，无权读取他区患者按性别未知处理，不误伤本区推荐。
+                genders.put(encounter.getPatientId(), null);
+            }
         }
         return genders;
     }

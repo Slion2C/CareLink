@@ -4,24 +4,43 @@ import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.application.port.LocalInpatientAccessPort;
 import com.carelink.inpatient.application.port.StaffPort;
+import com.carelink.inpatient.application.port.WardRepository;
+import com.carelink.inpatient.infrastructure.persistence.entity.InpatientApplicationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
+import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
+import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.Objects;
 
-/** 本地住院访问依据判定（责任关系 + 护士病区级读），与 AllergyService 住院过敏读口径一致。 */
+/** 本地住院访问依据判定（授权病区 + 责任关系 + 护士病区级读），与 AllergyService 住院读口径一致。 */
 @Service
 public class LocalInpatientAccess implements LocalInpatientAccessPort {
 
     private final InpatientEncounterRepository encounterRepository;
     private final StaffPort staffPort;
+    private final InpatientApplicationMapper applicationMapper;
+    private final WardRepository wardRepository;
 
-    public LocalInpatientAccess(InpatientEncounterRepository encounterRepository, StaffPort staffPort) {
+    @Autowired
+    public LocalInpatientAccess(
+            InpatientEncounterRepository encounterRepository,
+            StaffPort staffPort,
+            @Autowired(required = false) InpatientApplicationMapper applicationMapper,
+            @Autowired(required = false) WardRepository wardRepository
+    ) {
         this.encounterRepository = encounterRepository;
         this.staffPort = staffPort;
+        this.applicationMapper = applicationMapper;
+        this.wardRepository = wardRepository;
+    }
+
+    public LocalInpatientAccess(InpatientEncounterRepository encounterRepository, StaffPort staffPort) {
+        this(encounterRepository, staffPort, null, null);
     }
 
     @Override
@@ -29,7 +48,7 @@ public class LocalInpatientAccess implements LocalInpatientAccessPort {
         AuthenticatedActor actor = ActorContext.currentActor().orElse(null);
         Long pid = parseId(patientId);
         Long encId = parseId(encounterId);
-        if (actor == null || pid == null || encId == null) {
+        if (actor == null || !actor.isStaff() || actor.isOutpatientWorkstation() || pid == null || encId == null) {
             return false;
         }
         InpatientEncounterEntity encounter = encounterRepository.selectById(encId);
@@ -39,8 +58,8 @@ public class LocalInpatientAccess implements LocalInpatientAccessPort {
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return true;
         }
-        // 护士病区级读：已落本地病区的患者过敏/基本信息回落本地判定（只读）
-        if (encounter.getWardId() != null && ClinicalAccess.isNurseWardReader(actor)) {
+        // 已获该病区授权（wardIds 显式命中）或护士无 wardIds 时的病区级只读回落
+        if (encounter.getWardId() != null && canReadEncounterWard(actor, encounter.getWardId())) {
             return true;
         }
         Long doctorId = ClinicalAccess.resolveDoctorId(actor, staffPort);
@@ -50,6 +69,69 @@ public class LocalInpatientAccess implements LocalInpatientAccessPort {
         }
         Long nurseId = ClinicalAccess.resolveNurseId(actor, staffPort);
         return nurseId != null && nurseId.equals(encounter.getPrimaryNurseId());
+    }
+
+    @Override
+    public boolean canAccessApplication(String patientId, String applicationId) {
+        AuthenticatedActor actor = ActorContext.currentActor().orElse(null);
+        Long pid = parseId(patientId);
+        Long appId = parseId(applicationId);
+        if (actor == null || !actor.isStaff() || actor.isOutpatientWorkstation()
+                || pid == null || appId == null || applicationMapper == null) {
+            return false;
+        }
+        InpatientApplicationEntity app = applicationMapper.selectById(appId);
+        if (app == null || !Objects.equals(app.getPatientId(), pid)) {
+            return false;
+        }
+        if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+            return true;
+        }
+        String dept = actor.departmentId() == null ? "" : actor.departmentId().trim();
+        if (!dept.isEmpty() && (matchesId(dept, app.getTargetDepartmentId())
+                || matchesId(dept, app.getApplicantDepartmentId()))) {
+            return true;
+        }
+        if (ClinicalAccess.isNurseWardReader(actor)) {
+            return true;
+        }
+        if (wardRepository != null && app.getTargetDepartmentId() != null && !actor.wardIds().isEmpty()) {
+            for (WardEntity ward : wardRepository.selectList(null)) {
+                if (ward != null && Objects.equals(ward.getDepartmentId(), app.getTargetDepartmentId())
+                        && canReadWardEntity(actor, ward)) {
+                    return true;
+                }
+            }
+        }
+        Long actorUserId = parseId(actor.userId());
+        if (actorUserId != null && (actorUserId.equals(app.getCreatedBy())
+                || actorUserId.equals(app.getApplicantDoctorId()))) {
+            return true;
+        }
+        Long doctorId = ClinicalAccess.resolveDoctorId(actor, staffPort);
+        return doctorId != null && doctorId.equals(app.getApplicantDoctorId());
+    }
+
+    private boolean canReadEncounterWard(AuthenticatedActor actor, Long wardId) {
+        if (actor.canAccessWard(Long.toString(wardId)) || ClinicalAccess.isNurseWardReader(actor)) {
+            return true;
+        }
+        if (wardRepository != null) {
+            WardEntity ward = wardRepository.selectById(wardId);
+            if (ward != null && ward.getWardCode() != null && actor.canAccessWard(ward.getWardCode())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean canReadWardEntity(AuthenticatedActor actor, WardEntity ward) {
+        return (ward.getId() != null && actor.canAccessWard(Long.toString(ward.getId())))
+                || (ward.getWardCode() != null && actor.canAccessWard(ward.getWardCode()));
+    }
+
+    private static boolean matchesId(String text, Long value) {
+        return value != null && text.equals(Long.toString(value));
     }
 
     private static Long parseId(String text) {

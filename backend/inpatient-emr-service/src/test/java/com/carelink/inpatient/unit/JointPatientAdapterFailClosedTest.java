@@ -153,4 +153,55 @@ class JointPatientAdapterFailClosedTest {
         assertThatThrownBy(() -> joint.getPatientBasic("10004", inpatient))
                 .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
     }
+
+    @Test
+    void getPatientBasicFallsBackForAuthorizedApplicationAndStaysFailClosedOtherwise() {
+        LocalInpatientAccessPort localAccess = mock(LocalInpatientAccessPort.class);
+        JointPatientAdapter joint = new JointPatientAdapter(common, local, null, localAccess);
+        PatientPort.PatientAccessContext appCtx = new PatientPort.PatientAccessContext(
+                PatientPort.PatientAccessContext.PURPOSE_INPATIENT_APPLICATION, "8001", null, null);
+        when(common.getPatientBasic(eq("10006"), any(), eq("8001"), any(), any(), any()))
+                .thenReturn(new RemoteEnvelope<>(45003, "权限不足", null, "t", "2026-12-29T00:00:00Z"));
+
+        when(localAccess.canAccessApplication("10006", "8001")).thenReturn(true);
+        PatientPort.PatientBasic fallback = joint.getPatientBasic("10006", appCtx);
+        assertThat(fallback.patientId()).isEqualTo("10006");
+        assertThat(fallback.patientName()).isNull();
+        assertThat(fallback.gender()).isEqualTo("UNKNOWN");
+
+        when(localAccess.canAccessApplication("10006", "8001")).thenReturn(false);
+        assertThatThrownBy(() -> joint.getPatientBasic("10006", appCtx))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+
+        PatientPort.PatientAccessContext createCtx = new PatientPort.PatientAccessContext(
+                PatientPort.PatientAccessContext.PURPOSE_INPATIENT_APPLICATION, null, null, null);
+        when(common.getPatientBasic(eq("10006"), any(), eq(null), any(), any(), any()))
+                .thenReturn(new RemoteEnvelope<>(45003, "权限不足", null, "t", "2026-12-29T00:00:00Z"));
+        assertThatThrownBy(() -> joint.getPatientBasic("10006", createCtx))
+                .isInstanceOf(DomainExceptions.AccessDeniedForResourceException.class);
+    }
+
+    @Test
+    void nurseSessionAdaptsInpatientRecordPurposeToNursingForYuCom02() {
+        var nurseActor = new com.carelink.inpatient.infrastructure.security.AuthenticatedActor(
+                "2137887609777201154", "演示护士长",
+                java.util.Set.of(com.carelink.inpatient.infrastructure.security.RoleCode.HEAD_NURSE,
+                        com.carelink.inpatient.infrastructure.security.RoleCode.NURSE),
+                java.util.Set.of("2136419946375458818"), "211", "JWT");
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken(nurseActor));
+        try {
+            PatientPort.PatientAccessContext ctx = new PatientPort.PatientAccessContext(
+                    PatientPort.PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, "9001", null);
+            when(common.getPatientBasic(eq("2001"), eq("NURSING"), eq(null), eq("9001"), eq(null), eq(null)))
+                    .thenReturn(new RemoteEnvelope<>(200, "ok",
+                            new PatientPort.PatientBasic("2001", "DEMO-P001", "演示患者甲", "FEMALE", null, null, null, null),
+                            "t", "2026-12-29T00:00:00Z"));
+            PatientPort.PatientBasic basic = adapter.getPatientBasic("2001", ctx);
+            assertThat(basic.patientName()).isEqualTo("演示患者甲");
+            verify(common).getPatientBasic(eq("2001"), eq("NURSING"), eq(null), eq("9001"), eq(null), eq(null));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
 }

@@ -6,6 +6,8 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
+import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -44,10 +46,11 @@ public class JointPatientAdapter implements PatientPort {
     @Override
     public PatientBasic getPatientBasic(String patientId, PatientAccessContext access) {
         access.validate();
-        String grant = signGrantSingle(patientId, access);
+        String outboundPurpose = outboundPurpose(access.purpose());
+        String grant = signGrantSingle(patientId, access, outboundPurpose);
         try {
             RemoteEnvelope<PatientBasic> envelope = common.getPatientBasic(
-                    patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId(), grant
+                    patientId, outboundPurpose, access.applicationId(), access.encounterId(), access.registrationId(), grant
             );
             return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
         } catch (DomainExceptions.AccessDeniedForResourceException
@@ -65,10 +68,11 @@ public class JointPatientAdapter implements PatientPort {
     @Override
     public AccessCheckResult verifyAccess(String patientId, PatientAccessContext access) {
         access.validate();
-        String grant = signGrantSingle(patientId, access);
+        String outboundPurpose = outboundPurpose(access.purpose());
+        String grant = signGrantSingle(patientId, access, outboundPurpose);
         try {
             CommonInternalFeignClient.PatientAccessRequest request = new CommonInternalFeignClient.PatientAccessRequest(
-                    patientId, access.purpose(), access.applicationId(), access.encounterId(), access.registrationId()
+                    patientId, outboundPurpose, access.applicationId(), access.encounterId(), access.registrationId()
             );
             RemoteEnvelope<AccessCheckResult> envelope = grant == null
                     ? common.verifyAccess(request)
@@ -87,9 +91,10 @@ public class JointPatientAdapter implements PatientPort {
 
     @Override
     public List<PatientBasic> batchGetBasic(String purpose, List<PatientBatchItem> items) {
-        String grant = signGrantBatch(purpose, items);
+        String outboundPurpose = outboundPurpose(purpose);
+        String grant = signGrantBatch(outboundPurpose, items);
         CommonInternalFeignClient.PatientBatchRequest request =
-                new CommonInternalFeignClient.PatientBatchRequest(purpose, items);
+                new CommonInternalFeignClient.PatientBatchRequest(outboundPurpose, items);
         RemoteEnvelope<CommonInternalFeignClient.PatientBatchData> envelope = grant == null
                 ? common.batchPatients(request)
                 : common.batchPatients(request, grant);
@@ -98,7 +103,26 @@ public class JointPatientAdapter implements PatientPort {
         return data.items() == null ? List.of() : List.copyOf(data.items());
     }
 
-    private String signGrantSingle(String patientId, PatientAccessContext access) {
+    /**
+     * 余组 COM-02/03/04 严格按角色校验 purpose：护士与护士长仅允许 NURSING，
+     * 医生查住院病历允许 INPATIENT_RECORD。公共查询服务统一传 INPATIENT_RECORD，
+     * 此处针对纯护士/护士长会话自动切换为 NURSING，避免余组 403 误拒。
+     */
+    private static String outboundPurpose(String purpose) {
+        if (!PatientAccessContext.PURPOSE_INPATIENT_RECORD.equals(purpose)) {
+            return purpose;
+        }
+        AuthenticatedActor actor = ActorContext.currentActor().orElse(null);
+        if (actor == null) {
+            return purpose;
+        }
+        boolean isNurse = actor.hasRole(RoleCode.NURSE) || actor.hasRole(RoleCode.HEAD_NURSE);
+        boolean isDoctorOrAdmin = actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)
+                || actor.roles().stream().anyMatch(RoleCode::isClinicalDoctor);
+        return isNurse && !isDoctorOrAdmin ? PatientAccessContext.PURPOSE_NURSING : purpose;
+    }
+
+    private String signGrantSingle(String patientId, PatientAccessContext access, String purpose) {
         if (grantSigner == null || !grantSigner.isEnabled()) {
             return null;
         }
@@ -106,7 +130,7 @@ public class JointPatientAdapter implements PatientPort {
         if (actorUserId == null) {
             return null;
         }
-        return grantSigner.signSingle(actorUserId, patientId, access.purpose(),
+        return grantSigner.signSingle(actorUserId, patientId, purpose,
                 access.registrationId(), access.encounterId(), access.applicationId());
     }
 
@@ -152,11 +176,15 @@ public class JointPatientAdapter implements PatientPort {
         if (localInpatientAccess == null) {
             return false;
         }
-        if (!PatientAccessContext.PURPOSE_INPATIENT_RECORD.equals(access.purpose())
-                && !PatientAccessContext.PURPOSE_NURSING.equals(access.purpose())) {
-            return false;
+        if (PatientAccessContext.PURPOSE_INPATIENT_RECORD.equals(access.purpose())
+                || PatientAccessContext.PURPOSE_NURSING.equals(access.purpose())) {
+            return localInpatientAccess.isResponsibleForEncounter(pid, access.encounterId());
         }
-        return localInpatientAccess.isResponsibleForEncounter(pid, access.encounterId());
+        if (PatientAccessContext.PURPOSE_INPATIENT_APPLICATION.equals(access.purpose())
+                && access.applicationId() != null && !access.applicationId().isBlank()) {
+            return localInpatientAccess.canAccessApplication(pid, access.applicationId());
+        }
+        return false;
     }
 
     @Override

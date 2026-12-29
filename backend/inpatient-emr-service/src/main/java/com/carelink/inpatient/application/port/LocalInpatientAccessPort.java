@@ -7,4 +7,8 @@ package com.carelink.inpatient.application.port;
 public interface LocalInpatientAccessPort {
 
     boolean isResponsibleForEncounter(String patientId, String encounterId);
+
+    default boolean canAccessApplication(String patientId, String applicationId) {
+        return false;
+    }
 }

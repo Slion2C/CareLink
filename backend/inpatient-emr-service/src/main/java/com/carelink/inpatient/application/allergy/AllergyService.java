@@ -757,13 +757,20 @@ public class AllergyService {
         throw new DomainExceptions.AccessDeniedForResourceException("当前角色无权访问该住院申请");
     }
 
-    /** 本地住院访问依据：管理员/质控、护士病区级读（已落本地病区），或责任主治/住院医师/责任护士本人。 */
+    /** 本地住院访问依据：管理员/质控、显式授权病区或护士病区级读（已落本地病区），或责任主治/住院医师/责任护士本人。 */
     private boolean isLocalResponsible(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return true;
         }
-        if (encounter.getWardId() != null && ClinicalAccess.isNurseWardReader(actor)) {
-            return true;
+        if (encounter.getWardId() != null) {
+            if (actor.canAccessWard(Long.toString(encounter.getWardId()))
+                    || ClinicalAccess.isNurseWardReader(actor)) {
+                return true;
+            }
+            WardEntity ward = wardRepository.selectById(encounter.getWardId());
+            if (ward != null && ward.getWardCode() != null && actor.canAccessWard(ward.getWardCode())) {
+                return true;
+            }
         }
         Long doctorId = currentDoctorId(actor);
         if (doctorId != null && (doctorId.equals(encounter.getAttendingDoctorId())
