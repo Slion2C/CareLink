@@ -173,7 +173,7 @@ public class AiConsultationGenerationService {
         List<String> secrets = new ArrayList<>();
         if (patient.patientName() != null) { secrets.add(patient.patientName()); }
         String departmentId = consultation.getDepartmentId() == null ? null : Long.toString(consultation.getDepartmentId());
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), departmentId);
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), null);
         if (doctor.doctorName() != null) { secrets.add(doctor.doctorName()); }
         if (doctor.employeeNo() != null) { secrets.add(doctor.employeeNo()); }
         String chief = AiGenerationSectionBuilder.redactField(consultation.getChiefComplaint(), secrets);

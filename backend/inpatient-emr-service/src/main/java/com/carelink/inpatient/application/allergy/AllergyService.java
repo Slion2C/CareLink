@@ -692,6 +692,7 @@ public class AllergyService {
                     throw new DomainExceptions.AccessDeniedForResourceException("住院申请与患者不匹配");
                 }
                 assertApplicationAccess(actor, application);
+                localResponsible = true;
                 context = new PatientAccessContext(normalizedPurpose, appText, null, null);
             }
             default -> throw new DomainExceptions.ValidationException("不支持的患者访问 purpose: " + normalizedPurpose);
@@ -714,7 +715,7 @@ public class AllergyService {
                 throw new DomainExceptions.AccessDeniedForResourceException("无权访问该患者过敏史");
             }
         }
-        if (result.patientId() != null && !patientId.equals(result.patientId())) {
+        if (result != null && result.patientId() != null && !patientId.equals(result.patientId())) {
             throw new DomainExceptions.AccessDeniedForResourceException("患者访问校验结果不匹配");
         }
         return context;

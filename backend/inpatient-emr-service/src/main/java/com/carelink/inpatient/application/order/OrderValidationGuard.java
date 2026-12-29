@@ -264,7 +264,7 @@ public class OrderValidationGuard {
             throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
         }
         try {
-            return staffPort.getDoctor(identity.doctorId(), departmentId == null ? null : Long.toString(departmentId));
+            return staffPort.getDoctor(identity.doctorId(), null);
         } catch (DomainExceptions.ResourceNotFoundException ex) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
         }

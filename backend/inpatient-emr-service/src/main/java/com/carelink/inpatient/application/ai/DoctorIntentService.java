@@ -410,7 +410,7 @@ public class DoctorIntentService {
         if (patient != null && patient.patientName() != null) {
             secrets.add(patient.patientName());
         }
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(doctorId), ClinicalIds.text(encounter.getAdmittingDepartmentId()));
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(doctorId), null);
         if (doctor.doctorName() != null) {
             secrets.add(doctor.doctorName());
         }
@@ -572,7 +572,7 @@ public class DoctorIntentService {
             WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
-        ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
+        ClinicalAccess.assertEncounterRead(actor, encounter, wardCode, staffPort, "无权访问该患者的住院数据");
     }
 
     private long doctorId(AuthenticatedActor actor, Long departmentId) {
@@ -581,7 +581,7 @@ public class DoctorIntentService {
             if (identity == null || identity.doctorId() == null || !"ACTIVE".equals(identity.status())) {
                 throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
             }
-            staffPort.getDoctor(identity.doctorId(), departmentId == null ? null : Long.toString(departmentId));
+            staffPort.getDoctor(identity.doctorId(), null);
             return ClinicalIds.parseId(identity.doctorId(), "医生编号");
         } catch (DomainExceptions.ResourceNotFoundException ex) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");

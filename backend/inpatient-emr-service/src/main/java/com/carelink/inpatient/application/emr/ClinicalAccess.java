@@ -292,7 +292,7 @@ public final class ClinicalAccess {
             return;
         }
         Long doctorId = resolveDoctorId(actor, staffPort);
-        Long nurseId = doctorId == null ? resolveNurseId(actor, staffPort) : null;
+        Long nurseId = resolveNurseId(actor, staffPort);
         if (!canReadEncounter(actor, encounter, wardCode, doctorId, nurseId)) {
             throw new DomainExceptions.AccessDeniedForResourceException(message);
         }

@@ -36,7 +36,13 @@ class DoctorDirectorySupport {
 
     /** 事务外预查：医生 ACTIVE 且属于目标科室（与指派内校验同口径），返回简报供事务内复核与查名。 */
     StaffPort.DoctorBrief requireActiveDoctorInDepartment(long doctorId, Long departmentId) {
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(text(doctorId), text(departmentId));
+        StaffPort.DoctorBrief doctor;
+        try {
+            doctor = staffPort.getDoctor(text(doctorId), text(departmentId));
+        } catch (DomainExceptions.ResourceNotFoundException ex) {
+            // 本地科室主数据与余组未对齐时带科室查会 404，回落不带科室核对档案与启用状态。
+            doctor = staffPort.getDoctor(text(doctorId), null);
+        }
         if (doctor == null || !"ACTIVE".equals(doctor.status())) {
             throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
         }

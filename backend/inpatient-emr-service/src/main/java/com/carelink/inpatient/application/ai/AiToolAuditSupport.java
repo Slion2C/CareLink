@@ -9,6 +9,7 @@ import com.carelink.inpatient.application.emr.EmrRedactor;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.application.port.PatientPort;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiToolCallEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.EmrRecordEntity;
@@ -37,6 +38,7 @@ public class AiToolAuditSupport {
     private final WardRepository wardRepository;
     private final EmrRecordRepository emrRecordRepository;
     private final PatientPort patientPort;
+    private final StaffPort staffPort;
     private final AiWrites writes;
 
     public AiToolAuditSupport(
@@ -45,6 +47,7 @@ public class AiToolAuditSupport {
             WardRepository wardRepository,
             EmrRecordRepository emrRecordRepository,
             PatientPort patientPort,
+            StaffPort staffPort,
             AiWrites writes
     ) {
         this.toolCallMapper = toolCallMapper;
@@ -52,6 +55,7 @@ public class AiToolAuditSupport {
         this.wardRepository = wardRepository;
         this.emrRecordRepository = emrRecordRepository;
         this.patientPort = patientPort;
+        this.staffPort = staffPort;
         this.writes = writes;
     }
 
@@ -157,7 +161,7 @@ public class AiToolAuditSupport {
             WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
-        ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
+        ClinicalAccess.assertEncounterRead(actor, encounter, wardCode, staffPort, "无权访问该患者的住院数据");
         return encounter;
     }
 

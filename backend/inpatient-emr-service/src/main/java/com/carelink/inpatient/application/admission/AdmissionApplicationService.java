@@ -292,7 +292,7 @@ public class AdmissionApplicationService {
     }
     private PreparedCreate prepareCreate(AuthenticatedActor actor, CreateApplicationCommand command) {
         StaffPort.DoctorIdentity identity = requireActiveDoctor(actor.userId());
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(identity.doctorId(), command.applicantDepartmentId().trim());
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(identity.doctorId(), null);
         if (doctor == null || !"ACTIVE".equals(doctor.status())) { throw new DomainExceptions.AccessDeniedForResourceException("医生未启用"); }
         StaffPort.DepartmentBrief department = staffPort.getDepartment(command.targetDepartmentId().trim());
         if (department == null || !department.enabled()) { throw new DomainExceptions.StateConflictException("拟收治科室未启用"); }
@@ -392,10 +392,14 @@ public class AdmissionApplicationService {
         StaffPort.DoctorIdentity identity = requireActiveDoctor(actor.userId());
         if (identity.doctorId().equals(AdmissionRules.text(entity.getApplicantDoctorId()))) { return; }
         if (!(actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF))) { throw new DomainExceptions.AccessDeniedForResourceException("只有申请医生本人或同科室上级医生可以" + action); }
-        try {
-            staffPort.getDoctor(identity.doctorId(), AdmissionRules.text(entity.getApplicantDepartmentId()));
-        } catch (DomainExceptions.ResourceNotFoundException | DomainExceptions.AccessDeniedForResourceException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("只有申请医生本人或同科室上级医生可以" + action);
+        boolean sameDepartment = actor.departmentId() != null
+                && actor.departmentId().trim().equals(AdmissionRules.text(entity.getApplicantDepartmentId()));
+        if (!sameDepartment && !actor.hasRole(RoleCode.CHIEF)) {
+            try {
+                staffPort.getDoctor(identity.doctorId(), AdmissionRules.text(entity.getApplicantDepartmentId()));
+            } catch (DomainExceptions.ResourceNotFoundException | DomainExceptions.AccessDeniedForResourceException ex) {
+                throw new DomainExceptions.AccessDeniedForResourceException("只有申请医生本人或同科室上级医生可以" + action);
+            }
         }
     }
     private void requireCanceller(AuthenticatedActor actor, InpatientApplicationEntity entity) {

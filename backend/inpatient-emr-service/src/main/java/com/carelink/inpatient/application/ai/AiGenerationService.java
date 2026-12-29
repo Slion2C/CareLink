@@ -254,7 +254,7 @@ public class AiGenerationService {
         PatientPort.AllergyProfile allergies = patientPort.getAllergies(patientId, access);
         List<String> secrets = new ArrayList<>();
         if (patient.patientName() != null) { secrets.add(patient.patientName()); }
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), ClinicalIds.text(encounter.getAdmittingDepartmentId()));
+        StaffPort.DoctorBrief doctor = staffPort.getDoctor(Long.toString(job.actor().doctorId()), null);
         if (doctor.doctorName() != null) { secrets.add(doctor.doctorName()); }
         if (doctor.employeeNo() != null) { secrets.add(doctor.employeeNo()); }
         String instruction = EmrRedactor.redact(job.instruction(), secrets);
@@ -525,7 +525,7 @@ public class AiGenerationService {
             WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
-        ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
+        ClinicalAccess.assertEncounterRead(actor, encounter, wardCode, staffPort, "无权访问该患者的住院数据");
     }
     private InpatientEncounterEntity requireEncounter(long id) {
         InpatientEncounterEntity encounter = encounterRepository.selectById(id);
@@ -562,7 +562,7 @@ public class AiGenerationService {
         }
         if (identity == null || identity.doctorId() == null || !"ACTIVE".equals(identity.status())) { throw new DomainExceptions.AccessDeniedForResourceException("医生未启用"); }
         try {
-            return staffPort.getDoctor(identity.doctorId(), departmentId == null ? null : Long.toString(departmentId));
+            return staffPort.getDoctor(identity.doctorId(), null);
         } catch (DomainExceptions.ResourceNotFoundException ex) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
         }

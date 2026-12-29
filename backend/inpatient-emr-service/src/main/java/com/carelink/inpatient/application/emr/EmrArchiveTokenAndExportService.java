@@ -368,7 +368,7 @@ public class EmrArchiveTokenAndExportService {
             WardEntity ward = wardRepository.selectById(encounter.getWardId());
             wardCode = ward == null ? null : ward.getWardCode();
         }
-        ClinicalAccess.assertCanRead(actor, encounter.getAdmittingDepartmentId(), encounter.getWardId(), wardCode);
+        ClinicalAccess.assertEncounterRead(actor, encounter, wardCode, staffPort, "无权访问该患者的住院数据");
     }
     void assertOutpatientScope(AuthenticatedActor actor, EmrRecordEntity record) {
         ClinicalAccess.assertOutpatientRead(actor, record, staffPort, outpatientPort);
@@ -522,7 +522,7 @@ public class EmrArchiveTokenAndExportService {
         }
         if (identity == null || identity.doctorId() == null || !"ACTIVE".equals(identity.status())) { throw new DomainExceptions.AccessDeniedForResourceException("医生未启用"); }
         try {
-            return staffPort.getDoctor(identity.doctorId(), departmentId == null ? null : Long.toString(departmentId));
+            return staffPort.getDoctor(identity.doctorId(), null);
         } catch (DomainExceptions.ResourceNotFoundException ex) {
             throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
         }

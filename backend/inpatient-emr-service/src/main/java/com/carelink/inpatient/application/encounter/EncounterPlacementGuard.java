@@ -237,19 +237,12 @@ public class EncounterPlacementGuard {
     void requireTransferDoctor(long doctorId, Long departmentId) {
         StaffPort.DoctorBrief doctor;
         try {
-            doctor = staffPort.getDoctor(
-                    Long.toString(doctorId),
-                    departmentId == null ? null : Long.toString(departmentId));
+            doctor = staffPort.getDoctor(Long.toString(doctorId), null);
         } catch (DomainExceptions.ResourceNotFoundException
                  | DomainExceptions.AccessDeniedForResourceException ex) {
             throw new DomainExceptions.AccessDeniedForResourceException("目标责任医生未启用或不属于目标科室");
         }
         if (doctor == null || !"ACTIVE".equals(doctor.status())) {
-            throw new DomainExceptions.AccessDeniedForResourceException("目标责任医生未启用或不属于目标科室");
-        }
-        if (departmentId != null && doctor.departments() != null && !doctor.departments().isEmpty()
-                && doctor.departments().stream()
-                        .noneMatch(dept -> dept != null && Long.toString(departmentId).equals(dept.departmentId()))) {
             throw new DomainExceptions.AccessDeniedForResourceException("目标责任医生未启用或不属于目标科室");
         }
     }
@@ -393,10 +386,12 @@ public class EncounterPlacementGuard {
     }
 
     void requireDoctor(long doctorId, Long departmentId) {
-        StaffPort.DoctorBrief doctor = staffPort.getDoctor(
-                Long.toString(doctorId),
-                departmentId == null ? null : Long.toString(departmentId)
-        );
+        StaffPort.DoctorBrief doctor;
+        try {
+            doctor = staffPort.getDoctor(Long.toString(doctorId), null);
+        } catch (DomainExceptions.ResourceNotFoundException ex) {
+            throw new DomainExceptions.AccessDeniedForResourceException("医生未启用或不属于收治科室");
+        }
         if (doctor == null || !"ACTIVE".equals(doctor.status())) {
             throw new DomainExceptions.AccessDeniedForResourceException("医生未启用或不属于收治科室");
         }
