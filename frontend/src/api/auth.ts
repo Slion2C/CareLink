@@ -53,3 +53,44 @@ export function exchangeAuthCallback(payload: {
 export function logoutSession(): Promise<null> {
   return apiPost<null>('/auth/logout', {})
 }
+
+export interface UserProfileDepartment {
+  departmentId: string
+  departmentName: string | null
+  primary: boolean
+  outpatientEnabled: boolean
+}
+
+export interface UserProfileWard {
+  wardId: string
+  wardCode: string | null
+  wardName: string | null
+  location: string | null
+}
+
+/** 当前登录人员聚合个人资料（后端 GET /auth/me，所有字段均来自真实主数据，缺失返回 null）。 */
+export interface UserProfile {
+  userId: string
+  displayName: string | null
+  roles: RoleCode[]
+  workstation: WorkstationMode | null
+  accountStatus: string | null
+  staffType: string
+  staffId: string | null
+  employeeNo: string | null
+  title: string | null
+  nurseType: string | null
+  departmentId: string | null
+  departmentName: string | null
+  departmentCode: string | null
+  specialty: string | null
+  specialtyTags: string[]
+  outpatientEnabled: boolean | null
+  departments: UserProfileDepartment[]
+  wardScopeType: 'ALL' | 'SCOPED' | 'DEPARTMENT' | string
+  wards: UserProfileWard[]
+}
+
+export function fetchCurrentUserProfile(): Promise<UserProfile> {
+  return apiGet<UserProfile>('/auth/me')
+}

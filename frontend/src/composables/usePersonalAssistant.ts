@@ -2,6 +2,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchEmrPatients, type EmrPatientBox } from '../api/emr'
+import { fetchCurrentUserProfile, type UserProfile } from '../api/auth'
 import { formatDurationSeconds, modelDisplayLabel } from '../api/ai'
 import {
   confirmAssistantAction,
@@ -1186,6 +1187,7 @@ export function usePersonalAssistant() {
 
 export function useAssistantProfile() {
   const auth = useAuthStore()
+  const profile = ref<UserProfile | null>(null)
   const memories = ref<string[]>([])
   const audits = ref<import('../api/assistant').AssistantAuditEntry[]>([])
   const loading = ref(false)
@@ -1193,16 +1195,112 @@ export function useAssistantProfile() {
   const editingText = ref('')
 
   const roleDisplay = computed(() => {
-    if (!auth.roles.length) return '未分配角色'
-    return auth.roles.map((role) => labelOf(role)).join(' / ')
+    const activeRoles = profile.value?.roles?.length ? profile.value.roles : auth.roles
+    if (!activeRoles.length) return '未分配角色'
+    return activeRoles.map((role) => labelOf(role)).join(' / ')
+  })
+
+  const displayName = computed(() => profile.value?.displayName || auth.username || '未登录')
+
+  const accountStatusLabel = computed(() => {
+    const status = (profile.value?.accountStatus || '').toUpperCase()
+    if (status === 'ENABLED' || status === 'ACTIVE') return '在职 · 正常启用'
+    if (status === 'DISABLED' || status === 'INACTIVE') return '已停用'
+    return ''
+  })
+
+  const staffCategoryLabel = computed(() => {
+    const type = (profile.value?.staffType || '').toUpperCase()
+    switch (type) {
+      case 'NURSE':
+        return '护理人员'
+      case 'DOCTOR':
+        return '临床医师'
+      case 'ADMIN':
+        return '系统管理'
+      case 'QC':
+        return '医疗质控'
+      case 'PHARMACIST':
+        return '药学人员'
+      default:
+        return '医务人员'
+    }
+  })
+
+  const practiceTypeLabel = computed(() => {
+    const nurseType = (profile.value?.nurseType || '').toUpperCase()
+    if (nurseType === 'INPATIENT') return '住院护士'
+    if (nurseType === 'BOTH') return '门急诊与住院通用'
+    if (nurseType === 'OUTPATIENT') return '门诊护士'
+    if (profile.value?.staffType === 'DOCTOR') {
+      if (profile.value.outpatientEnabled === true) return '门诊 / 住院双轨出诊'
+      if (profile.value.outpatientEnabled === false) return '住院临床执业'
+    }
+    return ''
+  })
+
+  const departmentDisplay = computed(() => {
+    const name = profile.value?.departmentName
+    const code = profile.value?.departmentCode
+    const id = profile.value?.departmentId || auth.departmentId
+    if (name && code) return `${name}（${code}）`
+    if (name) return name
+    if (id) return `科室编号 ${id}`
+    return ''
+  })
+
+  const wardScopeLabel = computed(() => {
+    const scope = profile.value?.wardScopeType
+    if (scope === 'ALL') return '全院病区'
+    if (scope === 'SCOPED') return '指定管辖病区'
+    if (scope === 'DEPARTMENT') return '科室关联病区'
+    return ''
+  })
+
+  const capabilityTags = computed(() => {
+    const roles = new Set(profile.value?.roles?.length ? profile.value.roles : auth.roles)
+    const tags: string[] = []
+    if (roles.has('HEAD_NURSE')) {
+      tags.push('入院接收与排床', '护理派工调度')
+    }
+    if (roles.has('NURSE') || roles.has('HEAD_NURSE')) {
+      tags.push('医嘱校对与执行', '护理记录与交接班')
+    }
+    if (roles.has('CHIEF')) {
+      tags.push('病历终审归档', '超限加床审批')
+    }
+    if (roles.has('ATTENDING')) {
+      tags.push('病历审签与医嘱开立')
+    }
+    if (roles.has('RESIDENT')) {
+      tags.push('临床问病与病历起草')
+    }
+    if (roles.has('DOCTOR')) {
+      tags.push('门急诊 / 临床诊疗')
+    }
+    if (roles.has('QC_OFFICER')) {
+      tags.push('全院病历质控与退回')
+    }
+    if (roles.has('ADMIN')) {
+      tags.push('院区配置与系统管理')
+    }
+    if (roles.has('EXAM_DOCTOR')) {
+      tags.push('检查检验协同')
+    }
+    if (roles.has('PHARMACIST')) {
+      tags.push('用药审核协同')
+    }
+    return [...new Set(tags)]
   })
 
   async function reload() {
     loading.value = true
-    const [memoryResult, auditResult] = await Promise.allSettled([
+    const [profileResult, memoryResult, auditResult] = await Promise.allSettled([
+      fetchCurrentUserProfile(),
       fetchAssistantMemories(),
       fetchAssistantAudits(30),
     ])
+    if (profileResult.status === 'fulfilled') profile.value = profileResult.value
     if (memoryResult.status === 'fulfilled') memories.value = memoryResult.value
     else ElMessage.error('记忆加载失败')
     if (auditResult.status === 'fulfilled') audits.value = auditResult.value
@@ -1268,6 +1366,7 @@ export function useAssistantProfile() {
 
   return {
     auth,
+    profile,
     TOOL_LABELS,
     memories,
     audits,
@@ -1275,6 +1374,13 @@ export function useAssistantProfile() {
     editingIndex,
     editingText,
     roleDisplay,
+    displayName,
+    accountStatusLabel,
+    staffCategoryLabel,
+    practiceTypeLabel,
+    departmentDisplay,
+    wardScopeLabel,
+    capabilityTags,
     reload,
     startEdit,
     saveEdit,
