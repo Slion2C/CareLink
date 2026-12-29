@@ -46,7 +46,7 @@ public class JointPatientAdapter implements PatientPort {
     @Override
     public PatientBasic getPatientBasic(String patientId, PatientAccessContext access) {
         access.validate();
-        String outboundPurpose = outboundPurpose(access.purpose());
+        String outboundPurpose = outboundPurpose(access.purpose(), hasText(access.encounterId()));
         String grant = signGrantSingle(patientId, access, outboundPurpose);
         try {
             RemoteEnvelope<PatientBasic> envelope = common.getPatientBasic(
@@ -68,7 +68,7 @@ public class JointPatientAdapter implements PatientPort {
     @Override
     public AccessCheckResult verifyAccess(String patientId, PatientAccessContext access) {
         access.validate();
-        String outboundPurpose = outboundPurpose(access.purpose());
+        String outboundPurpose = outboundPurpose(access.purpose(), hasText(access.encounterId()));
         String grant = signGrantSingle(patientId, access, outboundPurpose);
         try {
             CommonInternalFeignClient.PatientAccessRequest request = new CommonInternalFeignClient.PatientAccessRequest(
@@ -91,7 +91,9 @@ public class JointPatientAdapter implements PatientPort {
 
     @Override
     public List<PatientBasic> batchGetBasic(String purpose, List<PatientBatchItem> items) {
-        String outboundPurpose = outboundPurpose(purpose);
+        boolean allHaveEncounter = items != null && !items.isEmpty()
+                && items.stream().allMatch(i -> i != null && hasText(i.encounterId()));
+        String outboundPurpose = outboundPurpose(purpose, allHaveEncounter);
         String grant = signGrantBatch(outboundPurpose, items);
         CommonInternalFeignClient.PatientBatchRequest request =
                 new CommonInternalFeignClient.PatientBatchRequest(outboundPurpose, items);
@@ -104,12 +106,14 @@ public class JointPatientAdapter implements PatientPort {
     }
 
     /**
-     * 余组 COM-02/03/04 严格按角色校验 purpose：护士与护士长仅允许 NURSING，
-     * 医生查住院病历允许 INPATIENT_RECORD。公共查询服务统一传 INPATIENT_RECORD，
-     * 此处针对纯护士/护士长会话自动切换为 NURSING，避免余组 403 误拒。
+     * 余组 COM-02/03/04 严格按角色校验 purpose：护士与护士长仅允许 NURSING（携带 encounterId），
+     * 医生查住院病历允许 INPATIENT_RECORD。公共查询服务统一传 INPATIENT_RECORD 或
+     * INPATIENT_APPLICATION（已入院申请携带 encounterId），此处针对纯护士/护士长会话自动切换为 NURSING。
      */
-    private static String outboundPurpose(String purpose) {
-        if (!PatientAccessContext.PURPOSE_INPATIENT_RECORD.equals(purpose)) {
+    private static String outboundPurpose(String purpose, boolean hasEncounterId) {
+        boolean adapt = PatientAccessContext.PURPOSE_INPATIENT_RECORD.equals(purpose)
+                || (PatientAccessContext.PURPOSE_INPATIENT_APPLICATION.equals(purpose) && hasEncounterId);
+        if (!adapt) {
             return purpose;
         }
         AuthenticatedActor actor = ActorContext.currentActor().orElse(null);
@@ -120,6 +124,10 @@ public class JointPatientAdapter implements PatientPort {
         boolean isDoctorOrAdmin = actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)
                 || actor.roles().stream().anyMatch(RoleCode::isClinicalDoctor);
         return isNurse && !isDoctorOrAdmin ? PatientAccessContext.PURPOSE_NURSING : purpose;
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     private String signGrantSingle(String patientId, PatientAccessContext access, String purpose) {

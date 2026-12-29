@@ -468,7 +468,7 @@ public class AdmissionApplicationService {
     }
     private List<AdmissionApplicationView> toViews(List<InpatientApplicationEntity> rows) {
         DisplayNameResolver names = new DisplayNameResolver(staffPort, patientPort);
-        Map<String, String> patients = names.patientNames( PatientAccessContext.PURPOSE_INPATIENT_APPLICATION, rows.stream().map(row -> new PatientPort.PatientBatchItem( AdmissionRules.text(row.getPatientId()), AdmissionRules.text(row.getSourceRegistrationId()), null, AdmissionRules.text(row.getId()))).toList());
+        Map<String, String> patients = names.patientNames( PatientAccessContext.PURPOSE_INPATIENT_APPLICATION, rows.stream().map(row -> new PatientPort.PatientBatchItem( AdmissionRules.text(row.getPatientId()), AdmissionRules.text(row.getSourceRegistrationId()), AdmissionRules.text(row.getCurrentEncounterId()), AdmissionRules.text(row.getId()))).toList());
         Map<String, String> doctors = names.doctorNames(rows.stream()
                 .map(row -> AdmissionRules.text(row.getApplicantDoctorId())).toList());
         Map<String, String> departments = names.departmentNames(rows.stream()
