@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getAuthMode, loginWithPassword } from '../api/auth'
+import { exchangeAuthCallback, getAuthMode, loginWithPassword } from '../api/auth'
 import * as client from '../api/client'
 
 vi.mock('../api/client', () => ({
@@ -44,5 +44,24 @@ describe('api/auth 契约路径', () => {
       workstation: 'INPATIENT',
     })
     expect(session.roles).toEqual(['RESIDENT'])
+  })
+  it('exchangeAuthCallback 走 POST /auth/callback 并携带 code 与 target', async () => {
+    vi.mocked(client.apiPost).mockResolvedValue({
+      token: 'yu-token',
+      userId: '42',
+      username: '林知夏',
+      roles: ['DOCTOR'],
+      wardIds: [],
+      departmentId: null,
+      workstation: 'OUTPATIENT',
+    })
+
+    const session = await exchangeAuthCallback({ code: 'one-time-code', target: 'outpatient' })
+
+    expect(client.apiPost).toHaveBeenCalledWith('/auth/callback', {
+      code: 'one-time-code',
+      target: 'outpatient',
+    })
+    expect(session.username).toBe('林知夏')
   })
 })

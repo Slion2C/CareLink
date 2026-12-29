@@ -4,6 +4,7 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.integration.joint.CommonInternalFeignClient;
+import com.carelink.inpatient.infrastructure.integration.joint.YuAuthFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -33,7 +34,7 @@ import static org.mockito.Mockito.when;
  */
 class AuthControllerTest {
 
-    private final CommonInternalFeignClient common = mock(CommonInternalFeignClient.class);
+    private final YuAuthFeignClient common = mock(YuAuthFeignClient.class);
     private final YuUserProfileResolver resolver = mock(YuUserProfileResolver.class);
 
     private AuthController controller(String mode, boolean demoAuth, boolean yuJwtEnabled) {
@@ -42,12 +43,12 @@ class AuthControllerTest {
         @SuppressWarnings("unchecked")
         ObjectProvider<YuUserProfileResolver> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(resolver);
-        return new AuthController(common, provider, properties, mode, demoAuth);
+        return new AuthController(common, mock(CommonInternalFeignClient.class), provider, properties, mode, demoAuth, "");
     }
 
     private void stubYuLoginSuccess() {
         when(common.login(any())).thenReturn(new RemoteEnvelope<>(200, "成功",
-                new CommonInternalFeignClient.YuLoginResult(
+                new YuAuthFeignClient.YuLoginResult(
                         "yu-token", "42", "doctor01", "王医生", List.of("DOCTOR")),
                 "trace", "2026-12-28T00:00:00Z"));
     }
@@ -62,11 +63,11 @@ class AuthControllerTest {
     @Test
     void modeReportsIntegrationDemoAndRealLoginFlags() {
         assertThat(controller("joint", false, true).mode().data())
-                .isEqualTo(new AuthController.AuthModeView("joint", false, true));
+                .isEqualTo(new AuthController.AuthModeView("joint", false, true, null));
         assertThat(controller("joint", true, false).mode().data())
-                .isEqualTo(new AuthController.AuthModeView("joint", true, false));
+                .isEqualTo(new AuthController.AuthModeView("joint", true, false, null));
         assertThat(controller("local-stub", true, true).mode().data())
-                .isEqualTo(new AuthController.AuthModeView("local-stub", true, false));
+                .isEqualTo(new AuthController.AuthModeView("local-stub", true, false, null));
     }
 
     @Test
@@ -85,7 +86,7 @@ class AuthControllerTest {
         assertThat(view.wardIds()).containsExactly("W01");
         assertThat(view.departmentId()).isEqualTo("1001");
         assertThat(view.workstation()).isEqualTo("INPATIENT");
-        verify(common).login(new CommonInternalFeignClient.YuLoginRequest("doctor01", "secret"));
+        verify(common).login(new YuAuthFeignClient.YuLoginRequest("doctor01", "secret"));
     }
 
     @Test
@@ -109,7 +110,7 @@ class AuthControllerTest {
                 .hasMessage("账号或密码不正确");
 
         when(common.login(any())).thenReturn(new RemoteEnvelope<>(200, "成功",
-                new CommonInternalFeignClient.YuLoginResult(
+                new YuAuthFeignClient.YuLoginResult(
                         " ", "42", "doctor01", null, List.of()), "t", "ts"));
         assertThatThrownBy(() -> controller("joint", false, true)
                 .login(new AuthController.LoginCommand("doctor01", "bad", null)))

@@ -45,6 +45,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { public: true, title: '住院工作站登录' },
   },
   {
+    path: '/auth/callback',
+    name: 'auth-callback',
+    component: lazyView(() => import('@/views/AuthCallbackView.vue')),
+    meta: { public: true, title: '统一登录跳转' },
+  },
+  {
     path: '/login/outpatient',
     name: 'outpatient-login',
     component: lazyView(() => import('@/views/OutpatientLoginView.vue')),

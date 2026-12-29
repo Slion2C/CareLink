@@ -135,6 +135,9 @@ services:
       # 拒绝 host.docker.internal/localhost/127.0.0.1，必须在 deploy/.env
       # 显式填对方私网/实际根地址（五址皆然）。
       CARELINK_COMMON_BASE_URL: ${CARELINK_COMMON_BASE_URL:-http://host.docker.internal:8081}
+      # 余组认证入口：私网仅暴露 /internal 时填余组公网根地址；未填回落 common 地址。
+      CARELINK_YU_AUTH_BASE_URL: ${CARELINK_YU_AUTH_BASE_URL:-${CARELINK_COMMON_BASE_URL:-http://host.docker.internal:8081}}
+      CARELINK_UNIFIED_LOGIN_URL: ${CARELINK_UNIFIED_LOGIN_URL:-}
       CARELINK_REGISTRATION_BASE_URL: ${CARELINK_REGISTRATION_BASE_URL:-http://host.docker.internal:8081}
       CARELINK_PAY_BASE_URL: ${CARELINK_PAY_BASE_URL:-http://host.docker.internal:8081}
       CARELINK_AI_BASE_URL: ${CARELINK_AI_BASE_URL:-http://host.docker.internal:8081}

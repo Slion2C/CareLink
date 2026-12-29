@@ -196,6 +196,21 @@ public class StartupSecretValidator implements InitializingBean {
                             + String.join("、", missing)
                             + "），拒绝启动；请填对方私网/实际根地址");
         }
+        // 余组认证入口（可选）：未单独配置时回落 common 地址不阻断；已配置则
+        // 须为服务根地址（不含 /internal、/api/v1，末尾无斜杠），格式非法拒绝启动，
+        // 避免登录/auth-me 静默打到错误路径只剩 401 难排查。
+        String yuAuthUrl = environment.getProperty("carelink.yu-auth-base-url");
+        String authUrl = yuAuthUrl == null ? "" : yuAuthUrl.trim();
+        if (!authUrl.isEmpty()
+                && (isLocalDefaultOrInvalidHost(authUrl) && !authUrl.equals(
+                        trimToEmpty(environment.getProperty("carelink.common-base-url")))
+                        || authUrl.endsWith("/") || authUrl.contains("/internal")
+                        || authUrl.contains("/api/v1"))) {
+            throw new IllegalStateException(
+                    "余组认证入口 CARELINK_YU_AUTH_BASE_URL 须为余组服务根地址"
+                            + "（不含 /internal、/api/v1、末尾无斜杠），当前值："
+                            + authUrl + "，拒绝启动");
+        }
         String yuToken = environment.getProperty("carelink.integration.yu-service-token");
         if (yuToken == null || yuToken.isBlank()) {
             throw new IllegalStateException(

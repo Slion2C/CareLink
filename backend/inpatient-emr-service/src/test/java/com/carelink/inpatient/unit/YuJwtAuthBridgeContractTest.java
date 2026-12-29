@@ -5,7 +5,7 @@ import com.carelink.inpatient.application.port.WardRepository;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.domain.exception.InpatientException;
 import com.carelink.inpatient.infrastructure.config.StartupSecretValidator;
-import com.carelink.inpatient.infrastructure.integration.joint.CommonInternalFeignClient;
+import com.carelink.inpatient.infrastructure.integration.joint.YuAuthFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.JointYuUserProfileResolver;
 import com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope;
 import com.carelink.inpatient.infrastructure.persistence.entity.WardEntity;
@@ -205,14 +205,14 @@ class YuJwtAuthBridgeContractTest {
 
     @Test
     void jointYuUserProfileResolverFetchesMeMapsDeptWardsAndCachesByTokenHash() {
-        CommonInternalFeignClient common = mock(CommonInternalFeignClient.class);
+        YuAuthFeignClient common = mock(YuAuthFeignClient.class);
         StaffPort staffPort = mock(StaffPort.class);
         WardRepository wardRepository = mock(WardRepository.class);
         Clock clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
 
         when(common.getAuthMe("Bearer yu-live-token-1"))
                 .thenReturn(new RemoteEnvelope<>(200, "ok",
-                        new CommonInternalFeignClient.YuAuthAccount(
+                        new YuAuthFeignClient.YuAuthAccount(
                                 "1003", "demo_doctor", "林知夏", "ENABLED",
                                 List.of("DOCTOR", "ATTENDING")),
                         "t", "2026-12-28T07:00:00Z"));
@@ -246,7 +246,7 @@ class YuJwtAuthBridgeContractTest {
         // 必须自动回查 COM-07 getDoctor(doctorId, null) 读取主科室 departmentId 并映射病区！
         when(common.getAuthMe("Bearer yu-live-token-2"))
                 .thenReturn(new RemoteEnvelope<>(200, "ok",
-                        new CommonInternalFeignClient.YuAuthAccount(
+                        new YuAuthFeignClient.YuAuthAccount(
                                 "1004", "demo_surgeon", "宋怀川", "ENABLED",
                                 List.of("DOCTOR", "CHIEF")),
                         "t", "2026-12-28T07:00:00Z"));
@@ -264,7 +264,7 @@ class YuJwtAuthBridgeContractTest {
         // DISABLED 账号必须拒绝 401
         when(common.getAuthMe("Bearer yu-disabled-token"))
                 .thenReturn(new RemoteEnvelope<>(200, "ok",
-                        new CommonInternalFeignClient.YuAuthAccount(
+                        new YuAuthFeignClient.YuAuthAccount(
                                 "1009", "disabled_u", "停用", "DISABLED", List.of("DOCTOR")),
                         "t", "2026-12-28T07:00:00Z"));
         assertThatThrownBy(() -> resolver.resolve("Bearer yu-disabled-token", "1009", null, null))

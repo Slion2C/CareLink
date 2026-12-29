@@ -75,7 +75,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         // 分档判定顺序：登录令牌（IP 收紧）> AI（actor 收紧）> 普通双维度。
         // 演示登录签发与真实登录代理同档按 IP 收紧，防账号密码爆破。
         if (uri.equals("/api/inpatient/v1/demo-auth/token")
-                || uri.equals("/api/inpatient/v1/auth/login")) {
+                || uri.equals("/api/inpatient/v1/auth/login")
+                || uri.equals("/api/inpatient/v1/auth/callback")) {
             if (rejectIfOver(response, "auth-token-ip", ip, properties.getAuthTokenIpLimit())) {
                 return;
             }

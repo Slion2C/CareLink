@@ -2,6 +2,7 @@ package com.carelink.inpatient.interfaces.rest;
 
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.joint.CommonInternalFeignClient;
+import com.carelink.inpatient.infrastructure.integration.joint.YuAuthFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
@@ -33,29 +34,41 @@ import java.util.List;
  * 角色/科室/病区并校验工作站准入，返回与演示登录同形的会话视图（token
  * 为余组 JWT，后续请求由余组 JWT 桥接鉴权）。密码与 token 不写日志，
  * 余组失败原文不透传，统一「账号或密码不正确」。</p>
+ *
+ * <p>POST /callback 为统一登录跳转接收（余组登录后跳沈组 /auth/callback）：
+ * 一次性 code 经余组内部换码接口（私网 + 服务令牌）换 JWT，fragment token
+ * 直接走桥接验签 + 实时角色复核；两者二选一，target 仅 outpatient/inpatient
+ * 白名单，准入与返回同 /login。余组换码接口尚未实现时容错统一中文报错，
+ * 不透传余组原文，code/token 不写日志。</p>
  */
 @RestController
 @RequestMapping("/api/inpatient/v1/auth")
 public class AuthController {
 
-    private final CommonInternalFeignClient common;
+    private final YuAuthFeignClient yuAuth;
+    private final CommonInternalFeignClient commonInternal;
     private final ObjectProvider<YuUserProfileResolver> yuUserProfileResolverProvider;
     private final SecurityProperties securityProperties;
     private final String integrationMode;
     private final boolean demoAuthEnabled;
+    private final String unifiedLoginUrl;
 
     public AuthController(
-            CommonInternalFeignClient common,
+            YuAuthFeignClient yuAuth,
+            CommonInternalFeignClient commonInternal,
             ObjectProvider<YuUserProfileResolver> yuUserProfileResolverProvider,
             SecurityProperties securityProperties,
             @Value("${carelink.integration.mode:}") String integrationMode,
-            @Value("${carelink.security.demo-auth-enabled:false}") boolean demoAuthEnabled
+            @Value("${carelink.security.demo-auth-enabled:false}") boolean demoAuthEnabled,
+            @Value("${carelink.unified-login-url:}") String unifiedLoginUrl
     ) {
-        this.common = common;
+        this.yuAuth = yuAuth;
+        this.commonInternal = commonInternal;
         this.yuUserProfileResolverProvider = yuUserProfileResolverProvider;
         this.securityProperties = securityProperties;
         this.integrationMode = integrationMode == null ? "" : integrationMode.trim();
         this.demoAuthEnabled = demoAuthEnabled;
+        this.unifiedLoginUrl = unifiedLoginUrl == null ? "" : unifiedLoginUrl.trim();
     }
 
     @GetMapping("/mode")
@@ -63,7 +76,10 @@ public class AuthController {
         return ApiResponse.ok(new AuthModeView(
                 integrationMode,
                 demoAuthEnabled,
-                realLoginEnabled()
+                realLoginEnabled(),
+                // 统一登录入口（余组登录页）配置化下发；未配置为 null，
+                // 前端 joint 下回退账号密码表单，不写死余组地址。
+                unifiedLoginUrl.isBlank() ? null : unifiedLoginUrl
         ), TraceContext.currentTraceId());
     }
 
@@ -86,17 +102,66 @@ public class AuthController {
             throw new DomainExceptions.ValidationException("工作站类型不在允许范围内");
         }
 
-        CommonInternalFeignClient.YuLoginResult result = yuLogin(
+        YuAuthFeignClient.YuLoginResult result = yuLogin(
                 command.username().trim(), command.password());
-        String token = result.token().trim();
-        AuthenticatedActor actor = resolveActor(token, result.userId(), workstation);
-        requireWorkstationAdmission(actor, workstation);
+        return ApiResponse.ok(buildLoginView(
+                result.token().trim(), result.userId(),
+                firstNonBlank(result.realName(), result.username()),
+                workstation, AuthController::invalidCredentials),
+                TraceContext.currentTraceId());
+    }
 
+    /**
+     * 统一登录跳转接收：code（推荐，一次性）与 token（fragment 联调期）二选一。
+     * target 白名单 outpatient/inpatient（大小写不敏感），缺省住院；
+     * 岗位准入沿用 {@link #requireWorkstationAdmission}，返回同形 LoginView。
+     */
+    @PostMapping("/callback")
+    public ApiResponse<LoginView> callback(@RequestBody(required = false) CallbackCommand command) {
+        if (!realLoginEnabled()) {
+            throw new DomainExceptions.AccessDeniedForResourceException(
+                    "当前环境未开启统一登录跳转");
+        }
+        if (command == null) {
+            throw new DomainExceptions.ValidationException("登录跳转参数不能为空");
+        }
+        WorkstationMode workstation = parseTarget(command.target());
+        boolean hasCode = command.code() != null && !command.code().isBlank();
+        boolean hasToken = command.token() != null && !command.token().isBlank();
+        if (hasCode == hasToken) {
+            throw new DomainExceptions.ValidationException(
+                    "登录跳转凭证无效，请重新登录");
+        }
+        if (hasCode) {
+            CommonInternalFeignClient.YuExchangeResult exchanged =
+                    exchangeCode(command.code().trim());
+            return ApiResponse.ok(buildLoginView(
+                    exchanged.token().trim(), exchanged.userId(),
+                    firstNonBlank(exchanged.realName(), exchanged.username()),
+                    workstation, AuthController::callbackInvalid),
+                    TraceContext.currentTraceId());
+        }
+        String token = command.token().trim();
+        // 仅取未验签 subject 作为桥接期望账号，身份以桥接验签 + auth/me 实时复核为准，
+        // 不信任前端传的角色/科室；subject 缺失时由桥接以 auth/me 结果为准。
+        return ApiResponse.ok(buildLoginView(
+                token, jwtSubject(token), null,
+                workstation, AuthController::callbackInvalid),
+                TraceContext.currentTraceId());
+    }
+
+    /** 桥接实时角色 + 工作站准入 + 同形会话视图，/login 与 /callback 共用。 */
+    private LoginView buildLoginView(
+            String token, String userId, String fallbackName,
+            WorkstationMode workstation,
+            java.util.function.Supplier<DomainExceptions.ServiceAuthException> failure) {
+        AuthenticatedActor actor = resolveActor(token, userId, workstation, failure);
+        requireWorkstationAdmission(actor, workstation);
         String displayName = actor.username();
         if (displayName == null || displayName.isBlank()) {
-            displayName = firstNonBlank(result.realName(), result.username());
+            displayName = fallbackName;
         }
-        return ApiResponse.ok(new LoginView(
+        return new LoginView(
                 token,
                 actor.userId(),
                 displayName,
@@ -105,7 +170,42 @@ public class AuthController {
                 actor.departmentId(),
                 expiresInSeconds(token),
                 workstation == null ? null : workstation.name()
-        ), TraceContext.currentTraceId());
+        );
+    }
+
+    /** target 白名单：outpatient/inpatient（兼容大写枚举名），其余拒绝，防开放重定向。 */
+    private static WorkstationMode parseTarget(String target) {
+        if (target == null || target.isBlank()) {
+            return WorkstationMode.INPATIENT;
+        }
+        return switch (target.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "outpatient" -> WorkstationMode.OUTPATIENT;
+            case "inpatient" -> WorkstationMode.INPATIENT;
+            default -> throw new DomainExceptions.ValidationException(
+                    "登录跳转目标不在允许范围内");
+        };
+    }
+
+    /**
+     * 一次性 code 换 JWT：调余组内部 POST /internal/v1/auth/exchange
+     * （私网 + 服务令牌，由 CommonInternalFeignClient 的 JointFeignConfig 注入）。
+     * 余组尚未实现/ code 过期或已使用/网络失败一律容错为统一中文报错，
+     * 不透传余组原文、不记录 code。
+     */
+    private CommonInternalFeignClient.YuExchangeResult exchangeCode(String code) {
+        RemoteEnvelope<CommonInternalFeignClient.YuExchangeResult> envelope;
+        try {
+            envelope = commonInternal.exchangeAuthCode(
+                    new CommonInternalFeignClient.YuExchangeRequest(code));
+        } catch (RuntimeException ex) {
+            throw callbackInvalid();
+        }
+        if (envelope == null || envelope.code() != 200 || envelope.data() == null
+                || envelope.data().token() == null || envelope.data().token().isBlank()
+                || envelope.data().userId() == null || envelope.data().userId().isBlank()) {
+            throw callbackInvalid();
+        }
+        return envelope.data();
     }
 
     private boolean realLoginEnabled() {
@@ -115,11 +215,11 @@ public class AuthController {
     }
 
     /** 转发余组 AUTH-02；任何失败统一 401，不泄露余组原文、不记录密码/token。 */
-    private CommonInternalFeignClient.YuLoginResult yuLogin(String username, String password) {
-        RemoteEnvelope<CommonInternalFeignClient.YuLoginResult> envelope;
+    private YuAuthFeignClient.YuLoginResult yuLogin(String username, String password) {
+        RemoteEnvelope<YuAuthFeignClient.YuLoginResult> envelope;
         try {
-            envelope = common.login(
-                    new CommonInternalFeignClient.YuLoginRequest(username, password));
+            envelope = yuAuth.login(
+                    new YuAuthFeignClient.YuLoginRequest(username, password));
         } catch (RuntimeException ex) {
             throw invalidCredentials();
         }
@@ -131,23 +231,25 @@ public class AuthController {
         return envelope.data();
     }
 
-    /** 桥接实时角色/科室/病区；桥接失败（含账号停用）同样统一 401 文案。 */
+    /** 桥接实时角色/科室/病区；桥接失败（含账号停用）统一 401 文案（由调用方决定）。 */
     private AuthenticatedActor resolveActor(
-            String token, String userId, WorkstationMode workstation) {
+            String token, String userId, WorkstationMode workstation,
+            java.util.function.Supplier<DomainExceptions.ServiceAuthException> failure) {
         YuUserProfileResolver resolver = yuUserProfileResolverProvider == null
                 ? null : yuUserProfileResolverProvider.getIfAvailable();
         if (resolver == null) {
-            throw invalidCredentials();
+            throw failure.get();
         }
         AuthenticatedActor actor;
         try {
-            actor = resolver.resolve("Bearer " + token, userId.trim(), null, workstation);
+            actor = resolver.resolve("Bearer " + token,
+                    userId == null ? null : userId.trim(), null, workstation);
         } catch (RuntimeException ex) {
-            throw invalidCredentials();
+            throw failure.get();
         }
         if (actor == null || actor.userId() == null || actor.userId().isBlank()
                 || actor.roles().isEmpty()) {
-            throw invalidCredentials();
+            throw failure.get();
         }
         return actor;
     }
@@ -168,6 +270,36 @@ public class AuthController {
 
     private static DomainExceptions.ServiceAuthException invalidCredentials() {
         return new DomainExceptions.ServiceAuthException("账号或密码不正确");
+    }
+
+    private static DomainExceptions.ServiceAuthException callbackInvalid() {
+        return new DomainExceptions.ServiceAuthException(
+                "登录跳转已失效，请重新登录");
+    }
+
+    /** 未验签读取 JWT subject（sub/userId）仅作桥接期望账号；解析失败返回 null。 */
+    private static String jwtSubject(String token) {
+        try {
+            String[] parts = token.split("\\.");
+            if (parts.length < 2) {
+                return null;
+            }
+            byte[] payload = Base64.getUrlDecoder().decode(parts[1]);
+            JsonNode claims = new ObjectMapper()
+                    .readTree(new String(payload, StandardCharsets.UTF_8));
+            for (String field : List.of("sub", "userId")) {
+                JsonNode value = claims.path(field);
+                if (value.isTextual() && !value.asText().isBlank()) {
+                    return value.asText().trim();
+                }
+                if (value.isNumber()) {
+                    return value.asText();
+                }
+            }
+            return null;
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     private static String firstNonBlank(String first, String second) {
@@ -199,11 +331,16 @@ public class AuthController {
     public record AuthModeView(
             String integrationMode,
             boolean demoAuthEnabled,
-            boolean realLoginEnabled
+            boolean realLoginEnabled,
+            String unifiedLoginUrl
     ) {
     }
 
     public record LoginCommand(String username, String password, String workstation) {
+    }
+
+    /** 统一登录跳转接收：code 与 token 二选一，target 仅 outpatient/inpatient。 */
+    public record CallbackCommand(String code, String token, String target) {
     }
 
     /** 与 DemoAuthController.DemoTokenView 同形，前端可共用会话处理。 */

@@ -3,15 +3,17 @@ import { getAuthMode, loginWithPassword, type AuthMode, type RealLoginSession } 
 import { ApiError } from '../api/client'
 import type { WorkstationMode } from '../types/api'
 import { toUserErrorMessage } from '../utils/userErrorMessage'
+import { validUnifiedLoginUrl } from './useAuthCallback'
 
 export type { AuthMode, RealLoginSession } from '../api/auth'
 
-/** 登录页展示形态：确认中 / 演示选岗位 / 真实账号登录 / 均不可用。 */
-export type LoginDisplay = 'loading' | 'demo' | 'real' | 'unavailable'
+/** 登录页展示形态：确认中 / 演示选岗位（仅本地）/ 前往统一登录（joint）/ 真实账号登录（未配统一入口时回退）/ 均不可用。 */
+export type LoginDisplay = 'loading' | 'demo' | 'unified' | 'real' | 'unavailable'
 
 /**
  * 由服务端登录方式决定展示形态（纯函数，便于单测）：
- * 演示开启时保留选岗位；真实登录开启且演示关闭时显示账号密码表单；两者都关则不可用。
+ * 演示开启（本地）保留选岗位；joint 真实登录开启且已配置统一登录入口时
+ * 降级为「前往统一登录」跳转；未配置统一入口时回退账号密码表单；两者都关则不可用。
  */
 export function resolveLoginDisplay(mode: AuthMode | null): LoginDisplay {
   if (!mode) {
@@ -21,7 +23,7 @@ export function resolveLoginDisplay(mode: AuthMode | null): LoginDisplay {
     return 'demo'
   }
   if (mode.realLoginEnabled) {
-    return 'real'
+    return validUnifiedLoginUrl(mode.unifiedLoginUrl) ? 'unified' : 'real'
   }
   return 'unavailable'
 }
@@ -81,7 +83,23 @@ export function useRealAuth() {
     }
   }
 
-  return { mode, modeLoading, modeErrorMessage, display, loginLoading, errorMessage, loadMode, login }
+  /** 已校验的统一登录入口地址（http/https 绝对地址），未配置/非法为 null。 */
+  const unifiedLoginUrl = computed(() => validUnifiedLoginUrl(mode.value?.unifiedLoginUrl))
+
+  /** 整页跳转统一登录入口；地址非法时不跳转，返回 false 供页面提示。 */
+  function goUnifiedLogin(): boolean {
+    const url = unifiedLoginUrl.value
+    if (!url || typeof window === 'undefined') {
+      return false
+    }
+    window.location.assign(url)
+    return true
+  }
+
+  return {
+    mode, modeLoading, modeErrorMessage, display, loginLoading, errorMessage,
+    loadMode, login, unifiedLoginUrl, goUnifiedLogin,
+  }
 }
 
 function loginErrorMessage(error: unknown): string {

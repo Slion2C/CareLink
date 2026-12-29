@@ -303,6 +303,10 @@ public class SecurityConfig {
                             .permitAll();
                     auth.requestMatchers(HttpMethod.POST, "/api/inpatient/v1/auth/login")
                             .permitAll();
+                    // 统一登录跳转接收免鉴权（code 换码/桥接验签在控制器内完成，
+                    // 非 joint/未开桥接时控制器内 403 拒绝）。
+                    auth.requestMatchers(HttpMethod.POST, "/api/inpatient/v1/auth/callback")
+                            .permitAll();
                     // metrics/prometheus/info 不公开：ADMIN / 内部密钥 / 抓取令牌三选一。
                     auth.requestMatchers("/actuator/**")
                             .access((authentication, context) ->

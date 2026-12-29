@@ -66,6 +66,8 @@ const realAuth = useRealAuth()
 
 const loginSubtitle = computed(() => {
   switch (realAuth.display.value) {
+    case 'unified':
+      return '请前往统一登录入口登录，登录成功后将自动进入门诊医生站。'
     case 'real':
       return '请使用您的账号和密码登录门诊医生站，进入候诊队列、结构化问病与临床安全副驾。'
     case 'unavailable':
@@ -149,6 +151,12 @@ async function goNext(roles: readonly RoleCode[], workspace: WorkstationMode) {
   await router.replace(homePathFor(roles, workspace))
 }
 
+function goUnifiedLogin() {
+  if (!realAuth.goUnifiedLogin()) {
+    ElMessage.error('统一登录入口暂不可用，请联系管理员')
+  }
+}
+
 function goInpatientLogin() {
   void router.push('/login')
 }
@@ -208,6 +216,19 @@ function goInpatientLogin() {
             />
 
             <p v-if="realAuth.display.value === 'loading'" role="status">正在确认登录方式，请稍候…</p>
+
+            <div v-else-if="realAuth.display.value === 'unified'" class="unified-login">
+              <el-alert
+                type="info"
+                show-icon
+                :closable="false"
+                title="本工作台已接入统一登录，请在统一登录入口完成登录，成功后将自动跳转回本工作台。"
+                style="margin-bottom: 16px"
+              />
+              <el-button type="primary" size="large" @click="goUnifiedLogin">
+                前往统一登录
+              </el-button>
+            </div>
 
             <RealLoginForm
               v-else-if="realAuth.display.value === 'real'"

@@ -32,16 +32,31 @@ public interface CommonInternalFeignClient {
     @GetMapping("/internal/v1/users/{userId}")
     RemoteEnvelope<StaffPort.UserBrief> getUser(@PathVariable("userId") String userId);
 
-    /** 余组实时登录账号资料（与余组 AuthController.me() 完全一致）。 */
-    @GetMapping("/api/v1/auth/me")
-    RemoteEnvelope<YuAuthAccount> getAuthMe(@RequestHeader("Authorization") String authorization);
+    // 余组登录与 /api/v1/auth/me 不在本客户端：私网入口仅暴露 /internal/**，
+    // 认证走 YuAuthFeignClient 的独立地址（carelink.yu-auth-base-url）。
 
     /**
-     * 余组真实登录（AUTH-02）：账号密码换取余组 JWT。仅供沈组登录代理转发，
-     * 调用方不得记录请求密码与返回 token，失败原文不得透传前端。
+     * 统一登录跳转一次性 code 换 JWT（余组内部接口，私网 + 服务令牌由
+     * JointFeignConfig 注入）。余组尚未实现时调用方容错统一中文报错；
+     * code 单次使用、短过期，调用方不得记录 code 与返回 token。
      */
-    @PostMapping("/api/v1/auth/login")
-    RemoteEnvelope<YuLoginResult> login(@RequestBody YuLoginRequest request);
+    @PostMapping("/internal/v1/auth/exchange")
+    RemoteEnvelope<YuExchangeResult> exchangeAuthCode(@RequestBody YuExchangeRequest request);
+
+    /** 换码请求：仅一次性 code，不带用户凭据。 */
+    record YuExchangeRequest(String code) {
+    }
+
+    /** 换码结果：与余组登录结果同形（token 为余组 JWT），扩展字段忽略。 */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record YuExchangeResult(
+            String token,
+            String userId,
+            String username,
+            String realName,
+            List<String> roles
+    ) {
+    }
 
     @GetMapping("/internal/v1/departments")
     RemoteEnvelope<DepartmentItems> listDepartments(
@@ -177,28 +192,4 @@ public interface CommonInternalFeignClient {
     ) {
     }
 
-    /** AUTH-02 登录请求：明文密码仅在本次转发内存中存在，不落日志。 */
-    record YuLoginRequest(String username, String password) {
-    }
-
-    /** AUTH-02 登录结果：token 为余组 JWT，realName 可缺省，扩展字段忽略。 */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    record YuLoginResult(
-            String token,
-            String userId,
-            String username,
-            String realName,
-            List<String> roles
-    ) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    record YuAuthAccount(
-            String userId,
-            String username,
-            String realName,
-            String status,
-            List<String> roles
-    ) {
-    }
 }

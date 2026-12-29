@@ -37,7 +37,7 @@ public class JointYuUserProfileResolver implements YuUserProfileResolver {
 
     private static final int MAX_CACHE_ENTRIES = 1000;
 
-    private final CommonInternalFeignClient common;
+    private final YuAuthFeignClient yuAuth;
     private final StaffPort staffPort;
     private final WardRepository wardRepository;
     private final Clock clock;
@@ -46,24 +46,24 @@ public class JointYuUserProfileResolver implements YuUserProfileResolver {
 
     @Autowired
     public JointYuUserProfileResolver(
-            CommonInternalFeignClient common,
+            YuAuthFeignClient yuAuth,
             StaffPort staffPort,
             WardRepository wardRepository,
             Clock clock,
             SecurityProperties securityProperties
     ) {
-        this(common, staffPort, wardRepository, clock,
+        this(yuAuth, staffPort, wardRepository, clock,
                 securityProperties == null ? 30L : securityProperties.getYuJwtCacheTtlSeconds());
     }
 
     public JointYuUserProfileResolver(
-            CommonInternalFeignClient common,
+            YuAuthFeignClient yuAuth,
             StaffPort staffPort,
             WardRepository wardRepository,
             Clock clock,
             long cacheTtlSeconds
     ) {
-        this.common = common;
+        this.yuAuth = yuAuth;
         this.staffPort = staffPort;
         this.wardRepository = wardRepository;
         this.clock = clock == null ? Clock.systemUTC() : clock;
@@ -91,16 +91,16 @@ public class JointYuUserProfileResolver implements YuUserProfileResolver {
             cache.remove(cacheKey, cached);
         }
 
-        RemoteEnvelope<CommonInternalFeignClient.YuAuthAccount> envelope;
+        RemoteEnvelope<YuAuthFeignClient.YuAuthAccount> envelope;
         try {
-            envelope = common.getAuthMe(authorization);
+            envelope = yuAuth.getAuthMe(authorization);
         } catch (RuntimeException ex) {
             throw unauthorized();
         }
         if (envelope == null || envelope.code() != 200 || envelope.data() == null) {
             throw unauthorized();
         }
-        CommonInternalFeignClient.YuAuthAccount account = envelope.data();
+        YuAuthFeignClient.YuAuthAccount account = envelope.data();
         String userId = text(account.userId());
         if (userId == null || !matchesExpectedUser(expectedUserId, userId)) {
             throw unauthorized();

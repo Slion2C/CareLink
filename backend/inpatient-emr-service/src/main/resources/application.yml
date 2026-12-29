@@ -260,6 +260,14 @@ carelink:
     timeout-ms: ${CARELINK_LOCAL_AI_TIMEOUT_MS:25000}
     temperature: ${CARELINK_LOCAL_AI_TEMPERATURE:0.2}
   common-base-url: ${CARELINK_COMMON_BASE_URL:http://localhost:8081}
+  # 余组认证入口（AUTH-02 登录 + /api/v1/auth/me）：余组私网入口仅暴露
+  # /internal/**，认证须走余组公网入口时单独配置 CARELINK_YU_AUTH_BASE_URL
+  # （根地址，不含 /api/v1、末尾无斜杠）；未配置时回落 common 地址，
+  # 兼容余组单入口同时暴露 /internal 与 /api/v1/auth 的部署。业务接口仍走私网。
+  yu-auth-base-url: ${CARELINK_YU_AUTH_BASE_URL:${CARELINK_COMMON_BASE_URL:http://localhost:8081}}
+  # 统一登录入口（余组登录页完整地址）：joint 下沈组登录页降级为「前往统一登录」
+  # 跳转此处，经 GET /auth/mode 下发前端；未配置时前端回退账号密码表单。
+  unified-login-url: ${CARELINK_UNIFIED_LOGIN_URL:}
   registration-base-url: ${CARELINK_REGISTRATION_BASE_URL:http://localhost:8081}
   pay-base-url: ${CARELINK_PAY_BASE_URL:http://localhost:8081}
   ai-base-url: ${CARELINK_AI_BASE_URL:http://localhost:8081}

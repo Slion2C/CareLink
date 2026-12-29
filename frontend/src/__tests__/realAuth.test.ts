@@ -6,6 +6,7 @@ import { ApiError } from '../api/client'
 vi.mock('../api/auth', () => ({
   getAuthMode: vi.fn(),
   loginWithPassword: vi.fn(),
+  exchangeAuthCallback: vi.fn(),
 }))
 
 const getAuthMode = vi.mocked(authApi.getAuthMode)
@@ -22,6 +23,10 @@ describe('useRealAuth 登录方式切换', () => {
     expect(resolveLoginDisplay({ integrationMode: 'local', demoAuthEnabled: true, realLoginEnabled: true })).toBe('demo')
     expect(resolveLoginDisplay({ integrationMode: 'joint', demoAuthEnabled: false, realLoginEnabled: true })).toBe('real')
     expect(resolveLoginDisplay({ integrationMode: 'joint', demoAuthEnabled: false, realLoginEnabled: false })).toBe('unavailable')
+    // joint 已配置统一登录入口时降级为前往统一登录；地址非法回退账号密码表单；本地 demo 不受影响
+    expect(resolveLoginDisplay({ integrationMode: 'joint', demoAuthEnabled: false, realLoginEnabled: true, unifiedLoginUrl: 'http://yu.example/login' })).toBe('unified')
+    expect(resolveLoginDisplay({ integrationMode: 'joint', demoAuthEnabled: false, realLoginEnabled: true, unifiedLoginUrl: 'javascript:alert(1)' })).toBe('real')
+    expect(resolveLoginDisplay({ integrationMode: 'local-stub', demoAuthEnabled: true, realLoginEnabled: false, unifiedLoginUrl: 'http://yu.example/login' })).toBe('demo')
   })
 
   it('loadMode 成功后按服务端开关切换展示形态', async () => {
