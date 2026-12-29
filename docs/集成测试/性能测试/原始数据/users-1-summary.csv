@@ -1,0 +1,9 @@
+﻿users,label,count,avg_ms,min_ms,p90_ms,p95_ms,p99_ms,max_ms,requests_per_s,errors,server_cpu_pct_one_core,peak_rss_mib
+1,ALL,283,8.77,2,13,15,46,72,4.72,0,7.7,1033.4
+1,PT-01 Encounters,40,11.32,6,15,18,63,63,0.67,0,,
+1,PT-02 Beds,40,6.2,4,9,9,12,12,0.67,0,,
+1,PT-03 Detail,41,4.73,2,7,8,15,15,0.68,0,,
+1,PT-04 Orders,41,10.98,7,16,17,20,20,0.68,0,,
+1,PT-05 Nursing,41,8.63,5,11,12,46,46,0.68,0,,
+1,PT-06 Records,40,9.82,6,13,13,43,43,0.67,0,,
+1,PT-07 Charges,40,9.72,4,13,14,72,72,0.67,0,,
