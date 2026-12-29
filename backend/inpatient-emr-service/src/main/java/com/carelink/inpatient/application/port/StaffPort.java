@@ -70,6 +70,34 @@ public interface StaffPort {
 
     DoctorIdentity getDoctorByUser(String userId);
 
+    /**
+     * 当前账号的医生档案（不带科室过滤）：COM-07 带 departmentId 查询时，
+     * 医生不在该科室余组同样返回 404，与「没有医生档案」不可区分；
+     * 档案存在性与启用状态必须无过滤核对，科室归属由调用方按业务规则判定。
+     */
+    default DoctorBrief requireActiveDoctorByUser(String userId) {
+        DoctorIdentity identity;
+        try {
+            identity = getDoctorByUser(userId);
+        } catch (DomainExceptions.ResourceNotFoundException ex) {
+            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
+        }
+        if (identity == null || identity.doctorId() == null || identity.doctorId().isBlank()
+                || !"ACTIVE".equals(identity.status())) {
+            throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
+        }
+        DoctorBrief doctor;
+        try {
+            doctor = getDoctor(identity.doctorId(), null);
+        } catch (DomainExceptions.ResourceNotFoundException ex) {
+            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
+        }
+        if (doctor == null || !"ACTIVE".equals(doctor.status())) {
+            throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
+        }
+        return doctor;
+    }
+
     NurseBrief getNurse(String nurseId);
 
     PortPage<NurseBrief> listNurses(NurseSearchQuery query);

@@ -420,20 +420,8 @@ public final class ClinicalAccess {
     }
 
     private static StaffPort.DoctorBrief requireDoctor(AuthenticatedActor actor, Long departmentId, StaffPort staffPort) {
-        StaffPort.DoctorIdentity identity;
-        try {
-            identity = staffPort.getDoctorByUser(actor.userId());
-        } catch (DomainExceptions.ResourceNotFoundException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
-        }
-        if (identity == null || identity.doctorId() == null || !"ACTIVE".equals(identity.status())) {
-            throw new DomainExceptions.AccessDeniedForResourceException("医生未启用");
-        }
-        try {
-            return staffPort.getDoctor(identity.doctorId(), departmentId == null ? null : Long.toString(departmentId));
-        } catch (DomainExceptions.ResourceNotFoundException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
-        }
+        // 档案核对不带科室过滤（COM-07 科室不匹配同样 404）；科室归属由 sameDepartment 显式判定。
+        return staffPort.requireActiveDoctorByUser(actor.userId());
     }
 
     private static boolean sameDepartment(StaffPort.DoctorBrief doctor, Long departmentId) {
