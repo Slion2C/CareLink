@@ -1,10 +1,7 @@
 import { ref } from 'vue'
-import { fetchEncounters } from '../api/encounters'
-import { fetchWards } from '../api/config'
+import { fetchEncounters, PATIENT_LIST_PAGE_SIZE } from '../api/encounters'
 import { fetchEmrConflicts, fetchInpatientRecords, qcReturnEmr } from '../api/emr'
 import { safeMessage, toErrorMessage } from './clinicalAsync'
-import { visibleWards } from './useNursing'
-import { useAuthStore } from '../stores/auth'
 import { emptyWriteKey, resetWriteKey, stableWriteKey, type WriteKeyBag } from '../utils/stableWriteKey'
 
 export interface QcRow {
@@ -310,7 +307,6 @@ export function qcKpis(rows: readonly QcRow[]) {
 }
 
 export function useQualityControl() {
-  const auth = useAuthStore()
   const rows = ref<QcRow[]>([])
   const loading = ref(false)
   const errorMessage = ref('')
@@ -324,40 +320,46 @@ export function useQualityControl() {
       notice.value = ''
     }
     try {
-      const wards = visibleWards(await fetchWards({ status: 'ACTIVE' }), auth.wardIds, { roles: auth.roles, departmentId: auth.departmentId })
+      // 住院列表由后端按责任关系/病区授权/质控范围过滤（医生责任患者、护士病区级读、
+      // 质控员与管理员全量）。前端不能再按登录科室筛病区：联调下医生科室（余组 201）
+      // 与本地病区科室（1001）未对齐且 wardIds 未下发时，病区列表为空、质控恒无数据。
+      const [inside, pendingDischarge] = await Promise.all([
+        fetchEncounters({ status: 'IN_HOSPITAL', page: 1, size: PATIENT_LIST_PAGE_SIZE }),
+        fetchEncounters({ status: 'PENDING_DISCHARGE', page: 1, size: PATIENT_LIST_PAGE_SIZE }),
+      ])
+      const encounters = [...new Map(
+        [...inside.items, ...pendingDischarge.items].map((encounter) => [encounter.encounterId, encounter]),
+      ).values()]
       const collected: QcRow[] = []
-      for (const ward of wards) {
-        const page = await fetchEncounters({ wardId: ward.wardId, status: 'IN_HOSPITAL', page: 1, size: 50 })
-        for (const encounter of page.items) {
-          const records = await fetchInpatientRecords(encounter.encounterId, 1, 50)
-          for (const record of records.items) {
-            const conflicts = await fetchEmrConflicts(record.recordId)
-            collected.push({
-              encounterId: encounter.encounterId,
-              inpatientNo: encounter.inpatientNo,
-              patientName: encounter.patientName ?? null,
-              patientId: encounter.patientId,
-              wardId: encounter.wardId ?? ward.wardId,
-              recordId: record.recordId,
-              recordNo: record.recordNo,
-              recordType: record.recordType,
-              title: record.title,
-              status: record.status,
-              unresolvedConflicts: conflicts.filter((item) => !item.resolved).length,
-              version: record.version,
-              qcRevisionNotice: record.qcRevisionNotice,
-              bedId: encounter.bedId ?? null,
-              diagnosis: encounter.admissionDiagnosisName ?? null,
-              dueRule: record.dueRule ?? null,
-              dueAt: record.dueAt ?? null,
-              qcStatus: record.qcStatus ?? null,
-              reviewStage: record.reviewStage,
-              recordDate: record.recordDate,
-              qcReturnReason: record.qcReturnReason ?? null,
-              signedAt: record.signedAt ?? null,
-              archivedAt: record.archivedAt ?? null,
-            })
-          }
+      for (const encounter of encounters) {
+        const records = await fetchInpatientRecords(encounter.encounterId, 1, 50)
+        for (const record of records.items) {
+          const conflicts = await fetchEmrConflicts(record.recordId)
+          collected.push({
+            encounterId: encounter.encounterId,
+            inpatientNo: encounter.inpatientNo,
+            patientName: encounter.patientName ?? null,
+            patientId: encounter.patientId,
+            wardId: encounter.wardId ?? '',
+            recordId: record.recordId,
+            recordNo: record.recordNo,
+            recordType: record.recordType,
+            title: record.title,
+            status: record.status,
+            unresolvedConflicts: conflicts.filter((item) => !item.resolved).length,
+            version: record.version,
+            qcRevisionNotice: record.qcRevisionNotice,
+            bedId: encounter.bedId ?? null,
+            diagnosis: encounter.admissionDiagnosisName ?? null,
+            dueRule: record.dueRule ?? null,
+            dueAt: record.dueAt ?? null,
+            qcStatus: record.qcStatus ?? null,
+            reviewStage: record.reviewStage,
+            recordDate: record.recordDate,
+            qcReturnReason: record.qcReturnReason ?? null,
+            signedAt: record.signedAt ?? null,
+            archivedAt: record.archivedAt ?? null,
+          })
         }
       }
       rows.value = collected
