@@ -10,6 +10,7 @@ import {
   createPayerUserIdState,
 } from './outpatientPanelHelpers'
 import type { OutpatientExamPanelProps } from './outpatientExamPanelContext'
+import { getPayerAccount } from '@/api/outpatientCall'
 
 export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
   const { canAccessOutpatientStation, canCheckInOutpatientOrder } = useRolePermissions()
@@ -37,11 +38,29 @@ export function useOutpatientExamPanel(props: OutpatientExamPanelProps) {
     payerState.manuallyEdited = true
   }
 
-  watch(() => props.patientId, () => {
-    // 付款账号是患者登录账号（userId），不是患者编号（patientId），换患者必须重新填写。
+  // 付款账号自动填入：选中患者/挂号后按患者解析（余组账号或历史付款账号），
+  // 查不到留空手填；医生手改后不再覆盖，换患者重新解析。
+  let payerSeq = 0
+  async function autofillPayer() {
+    const regId = props.registrationId.trim()
+    const pid = props.patientId.trim()
+    const seq = ++payerSeq
+    if (!regId || !pid) return
+    try {
+      const account = await getPayerAccount(regId, pid)
+      if (seq !== payerSeq || payerState.manuallyEdited) return
+      if (props.registrationId.trim() !== regId || props.patientId.trim() !== pid) return
+      if (account.payerUserId) payerState.payerUserId = account.payerUserId
+    } catch {
+      // 解析失败不阻断开单，保留手填。
+    }
+  }
+
+  watch(() => [props.patientId, props.registrationId], () => {
     payerState.payerUserId = ''
     payerState.manuallyEdited = false
-  }, { flush: 'sync' })
+    void autofillPayer()
+  }, { flush: 'sync', immediate: true })
 
   function validatePayerUserId(): string | null {
     const payerUserId = payerState.payerUserId.trim()

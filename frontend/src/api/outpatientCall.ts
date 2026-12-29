@@ -104,6 +104,19 @@ export interface RegistrationSummary {
   departmentId: string
   visitDate: string
   status: string
+  payerUserId?: string | null
+}
+
+export interface PayerAccount {
+  patientId: string
+  registrationId: string
+  payerUserId: string | null
+  source: string | null
+}
+
+/** 付款账号自动填入：后端按挂号/患者解析，查不到 payerUserId 为空需手填。 */
+export function getPayerAccount(registrationId: string, patientId: string): Promise<PayerAccount> {
+  return apiGet<PayerAccount>('/outpatient-visits/payer-account', { params: { registrationId, patientId } })
 }
 
 export function findTodayRegistrationByPatient(patientId: string): Promise<RegistrationSummary | null> {

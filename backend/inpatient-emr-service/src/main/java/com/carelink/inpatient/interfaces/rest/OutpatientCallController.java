@@ -3,6 +3,7 @@ package com.carelink.inpatient.interfaces.rest;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallQueueDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCheckInDto;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.PayerAccountDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.RegistrationSummaryDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallService;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
@@ -59,6 +60,15 @@ public class OutpatientCallController {
             @RequestParam String patientId
     ) {
         return ok(calls.findTodayRegistrationByPatient(patientId));
+    }
+
+    /** 付款账号自动填入：按挂号/患者解析，查不到返回空 payerUserId 由前端手填。 */
+    @GetMapping("/payer-account")
+    public ApiResponse<PayerAccountDto> payerAccount(
+            @RequestParam String registrationId,
+            @RequestParam String patientId
+    ) {
+        return ok(calls.resolvePayerAccount(registrationId, patientId));
     }
 
     @PostMapping("/call-next")

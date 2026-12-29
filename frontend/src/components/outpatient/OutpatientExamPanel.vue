@@ -285,7 +285,7 @@ onMounted(() => {
           :title="submitBlockMessage"
         />
         <el-form-item label="付款账号">
-          <el-input :model-value="payerState.payerUserId" placeholder="患者登录账号（不是患者编号）" style="width: 260px" @input="onPayerInput" />
+          <el-input :model-value="payerState.payerUserId" placeholder="按患者自动填入，查不到时手填患者登录账号" style="width: 260px" @input="onPayerInput" />
         </el-form-item>
         <el-form-item>
           <el-button

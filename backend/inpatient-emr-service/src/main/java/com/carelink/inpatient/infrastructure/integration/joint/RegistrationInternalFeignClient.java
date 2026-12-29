@@ -98,8 +98,18 @@ public interface RegistrationInternalFeignClient {
             OffsetDateTime checkedInAt,
             OffsetDateTime checkInTime,
             OffsetDateTime visitFinishedAt,
-            OffsetDateTime visitFinishTime
+            OffsetDateTime visitFinishTime,
+            String userId
     ) {
+        public RegistrationOrderView(String registrationId, String patientId, String doctorId,
+                                     String departmentId, String deptId, LocalDate visitDate,
+                                     String startTime, String endTime, Integer queueNo, String status,
+                                     OffsetDateTime checkedInAt, OffsetDateTime checkInTime,
+                                     OffsetDateTime visitFinishedAt, OffsetDateTime visitFinishTime) {
+            this(registrationId, patientId, doctorId, departmentId, deptId, visitDate, startTime,
+                    endTime, queueNo, status, checkedInAt, checkInTime, visitFinishedAt, visitFinishTime, null);
+        }
+
         public String effectiveDepartmentId() {
             return departmentId != null && !departmentId.isBlank() ? departmentId : deptId;
         }

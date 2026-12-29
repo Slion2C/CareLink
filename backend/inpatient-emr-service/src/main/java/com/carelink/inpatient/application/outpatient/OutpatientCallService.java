@@ -4,6 +4,7 @@ import com.carelink.inpatient.application.common.DisplayNameResolver;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCallQueueDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.OutpatientCheckInDto;
+import com.carelink.inpatient.application.outpatient.OutpatientCallModels.PayerAccountDto;
 import com.carelink.inpatient.application.outpatient.OutpatientCallModels.RegistrationSummaryDto;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.application.port.PatientPort;
@@ -183,6 +184,74 @@ public class OutpatientCallService {
         }
         staffPort.requireOutpatientDoctor(doctorId, summary.departmentId());
         return RegistrationSummaryDto.from(summary);
+    }
+
+    /**
+     * 付款账号自动填入：优先余组挂号摘要/患者基本信息返回的 userId（现接口未返回，
+     * 字段已兼容解析，余组补返后自动生效）；其次同患者最近一次检查/处方已用付款账号。
+     * 均无则返回空，前端保留手填。仅接诊医生本人可查，挂号归属严格核对。
+     */
+    public PayerAccountDto resolvePayerAccount(String registrationId, String patientId) {
+        AuthenticatedActor actor = ActorContext.requireRole(DOCTOR_ROLES);
+        String doctorId = requireDoctorId(actor);
+        String regId = required(registrationId, "挂号单编号");
+        String pid = required(patientId, "患者编号");
+        OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(regId, pid, doctorId);
+        if (summary == null || summary.patientId() == null || !summary.patientId().trim().equals(pid)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("挂号单患者不一致");
+        }
+        if (summary.doctorId() == null || !summary.doctorId().trim().equals(doctorId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生");
+        }
+        String fromYu = validPayer(summary.userId(), pid, actor.userId());
+        if (fromYu != null) return new PayerAccountDto(pid, regId, fromYu, "REGISTRATION");
+        if (patientPort != null) {
+            try {
+                PatientPort.PatientBasic basic = patientPort.getPatientBasic(pid,
+                        PatientPort.PatientAccessContext.outpatient(regId));
+                String fromBasic = basic == null ? null : validPayer(basic.userId(), pid, actor.userId());
+                if (fromBasic != null) return new PayerAccountDto(pid, regId, fromBasic, "PATIENT");
+            } catch (RuntimeException ignored) {
+                // 基本信息查不到不阻断自动填入，继续走历史记录兜底。
+            }
+        }
+        String history = historyPayer(pid, actor.userId());
+        return new PayerAccountDto(pid, regId, history, history == null ? null : "HISTORY");
+    }
+
+    private String historyPayer(String patientId, String actorUserId) {
+        long pid;
+        try { pid = Long.parseLong(patientId); } catch (NumberFormatException ex) { return null; }
+        try {
+            if (examOrderMapper != null) {
+                ExamOrderEntity exam = examOrderMapper.selectOne(new LambdaQueryWrapper<ExamOrderEntity>()
+                        .eq(ExamOrderEntity::getPatientId, pid)
+                        .isNotNull(ExamOrderEntity::getPayerUserId)
+                        .orderByDesc(ExamOrderEntity::getId).last("LIMIT 1"));
+                String v = exam == null || exam.getPayerUserId() == null ? null
+                        : validPayer(Long.toString(exam.getPayerUserId()), patientId, actorUserId);
+                if (v != null) return v;
+            }
+            if (prescriptionMapper != null) {
+                PrescriptionEntity rx = prescriptionMapper.selectOne(new LambdaQueryWrapper<PrescriptionEntity>()
+                        .eq(PrescriptionEntity::getPatientId, pid)
+                        .isNotNull(PrescriptionEntity::getPayerUserId)
+                        .orderByDesc(PrescriptionEntity::getId).last("LIMIT 1"));
+                if (rx != null && rx.getPayerUserId() != null) {
+                    return validPayer(Long.toString(rx.getPayerUserId()), patientId, actorUserId);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    private static String validPayer(String value, String patientId, String actorUserId) {
+        if (value == null) return null;
+        String v = value.trim();
+        if (!v.matches("[1-9][0-9]*") || v.equals(patientId) || v.equals(actorUserId)) return null;
+        return v;
     }
 
     public OutpatientCallDto callNext(String visitDate, String idempotencyKey) {
