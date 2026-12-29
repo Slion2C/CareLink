@@ -5,6 +5,10 @@ const props = defineProps<{ ctx: OrderManagementCtx }>()
 const {
   planOpen,
   planDrawerHint,
+  planDrawerEmptyText,
+  activeOrder,
+  orderContent,
+  STATUS_LABELS,
   canGoNursing,
   goNursingWorkbench,
   orders,
@@ -27,6 +31,13 @@ const {
 
 <template>
     <el-drawer v-model="planOpen" class="order-modal" title="执行计划" size="520px">
+      <p v-if="activeOrder" class="muted" style="margin:0 0 12px">
+        {{ orderContent(activeOrder) }}
+        <el-tag
+          size="small"
+          :type="activeOrder.status === 'ACTIVE' ? 'success' : activeOrder.status === 'PENDING_VERIFY' ? 'warning' : activeOrder.status === 'RETURNED' ? 'danger' : 'info'"
+        >{{ STATUS_LABELS[activeOrder.status] || labelOf(activeOrder.status) }}</el-tag>
+      </p>
       <el-alert :title="planDrawerHint" type="info" :closable="false" show-icon style="margin-bottom:12px" />
       <div
         v-if="canGoNursing"
@@ -36,7 +47,11 @@ const {
         <span class="muted">护士/护士长可前往护理执行页完成执行登记或派工。</span>
         <el-button type="primary" size="small" @click="goNursingWorkbench">前往护理执行</el-button>
       </div>
-      <el-table :data="orders.detail.value?.executionPlans ?? []" row-key="planId">
+      <el-table
+        :data="orders.detail.value?.executionPlans ?? []"
+        :empty-text="planDrawerEmptyText"
+        row-key="planId"
+      >
         <el-table-column prop="planDate" label="日期" width="120" />
         <el-table-column label="计划时间" min-width="160">
           <template #default="{ row }">{{ fmtDateTime(row.plannedTime) }}</template>

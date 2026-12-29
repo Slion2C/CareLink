@@ -70,18 +70,47 @@ export function resolveExecutionPlanDrawerHint(
         ? '医嘱已生效并拆解执行计划，请前往「护理执行」页执行或派工。'
         : '医嘱已生效并拆解执行计划；实际执行由护士在「护理执行」页完成（医生端仅查看计划与停嘱，如需体验可在左下角切换至护士/护士长角色）。'
     }
-    return '当前执行中医嘱暂无可拆解的周期性执行计划（如会诊/一次性项目），无需额外执行操作。'
+    // 校对通过时后端同事务物化计划（所有类型至少一条），执行中为空属存量/异常数据，
+    // 不能再以「无可拆解计划」掩盖，须明确提示核查。
+    return '该医嘱已校对生效，但未查到执行计划；请关闭抽屉刷新后重试，若仍为空请联系管理员核查该医嘱的计划生成记录。'
   }
-  if (normalized === 'DRAFT' || normalized === 'PENDING_VERIFY') {
-    return '医嘱校对通过后将自动拆解生成执行计划，并下发至护士端执行。'
+  if (normalized === 'PENDING_VERIFY') {
+    return '该医嘱待护士校对，尚未生成执行计划；校对通过后将自动拆解生成执行计划，并下发至护士端执行。'
+  }
+  if (normalized === 'DRAFT') {
+    return '该医嘱为草稿，尚未提交校对，未生成执行计划；提交并校对通过后将自动拆解生成执行计划，并下发至护士端执行。'
+  }
+  if (normalized === 'RETURNED') {
+    return '该医嘱已被护士驳回，尚未生成执行计划；修改后重新提交并校对通过后将自动拆解生成执行计划。'
   }
   if (normalized === 'STOPPED') {
     return '该医嘱已停止，下方仅展示历史执行计划记录。'
   }
-  if (normalized === 'CANCELLED' || normalized === 'RETURNED' || normalized === 'COMPLETED') {
+  if (normalized === 'CANCELLED' || normalized === 'COMPLETED') {
     return '该医嘱已结束，下方仅展示执行计划记录。'
   }
   return '医嘱校对通过后生成执行计划，由护士在「护理执行」页执行。'
+}
+
+/** 执行计划表空态文案：按医嘱状态说明为何为空，不再统一显示「暂无数据」。 */
+export function resolveExecutionPlanEmptyText(status: string | null | undefined): string {
+  const normalized = (status ?? '').trim().toUpperCase()
+  switch (normalized) {
+    case 'PENDING_VERIFY':
+      return '待护士校对，尚未生成执行计划'
+    case 'DRAFT':
+      return '草稿尚未提交校对，未生成执行计划'
+    case 'RETURNED':
+      return '已被护士驳回，未生成执行计划'
+    case 'ACTIVE':
+      return '已生效但未查到执行计划，请刷新后重试'
+    case 'STOPPED':
+    case 'COMPLETED':
+    case 'CANCELLED':
+      return '无历史执行计划记录'
+    default:
+      return '暂无执行计划'
+  }
 }
 
 export function useOrderManagement() {
@@ -583,6 +612,10 @@ const planDrawerHint = computed(() => resolveExecutionPlanDrawerHint(
   canGoNursing.value,
 ))
 
+const planDrawerEmptyText = computed(() => resolveExecutionPlanEmptyText(
+  orders.detail.value?.status ?? activeOrder.value?.status,
+))
+
 function goNursingWorkbench() {
   planOpen.value = false
   void router.push('/nursing')
@@ -799,6 +832,7 @@ async function confirmReject() {
     canDoctorServiceRecommendation,
     canGoNursing,
     planDrawerHint,
+    planDrawerEmptyText,
     goNursingWorkbench,
     createOpen,
     planOpen,

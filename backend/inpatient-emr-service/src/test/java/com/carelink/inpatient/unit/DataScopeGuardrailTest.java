@@ -139,7 +139,8 @@ class DataScopeGuardrailTest {
         when(wardRepository.selectById(11L)).thenReturn(ward(11L, "W01", 1001L));
         WardConfigService service = new WardConfigService(
                 wardRepository, mock(RoomMapper.class), mock(BedRepository.class),
-                mock(RoomTypeMapper.class), mock(StaffPort.class), mock(IdempotencyGuard.class),
+                mock(RoomTypeMapper.class), mock(StaffPort.class),
+                mock(InpatientEncounterRepository.class), mock(IdempotencyGuard.class),
                 new ObjectMapper(), mock(SqlSession.class), mock(PlatformTransactionManager.class));
 
         login(nurse("1002", Set.of("W02")));
@@ -224,7 +225,8 @@ class DataScopeGuardrailTest {
                 mock(SqlSession.class), Clock.systemUTC(), mock(PlatformTransactionManager.class),
                 mock(BedProperties.class), mock(InpatientApplicationMapper.class));
         BedRecommendationQueryService service = new BedRecommendationQueryService(
-                support, mock(TemporaryBedService.class), mock(IdempotencyGuard.class));
+                support, mock(TemporaryBedService.class), mock(IdempotencyGuard.class),
+                mock(StaffPort.class));
 
         // 本科室护士只看到本科室病区空床，跨科室空床被过滤
         login(nurse("1001", Set.of()));

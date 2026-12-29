@@ -15,6 +15,7 @@ import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.application.port.PatientPort.PatientAccessContext;
+import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.AiRecommendationEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.BedEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.CareLevelEntity;
@@ -59,6 +60,7 @@ public class BedRecommendationQueryService {
     private final BedDomainSupport support;
     private final TemporaryBedService temporaryBedService;
     private final IdempotencyGuard idempotencyGuard;
+    private final StaffPort staffPort;
     private final BedRepository bedRepository;
     private final RoomMapper roomMapper;
     private final WardRepository wardRepository;
@@ -74,11 +76,13 @@ public class BedRecommendationQueryService {
     public BedRecommendationQueryService(
             BedDomainSupport support,
             TemporaryBedService temporaryBedService,
-            IdempotencyGuard idempotencyGuard
+            IdempotencyGuard idempotencyGuard,
+            StaffPort staffPort
     ) {
         this.support = support;
         this.temporaryBedService = temporaryBedService;
         this.idempotencyGuard = idempotencyGuard;
+        this.staffPort = staffPort;
         this.bedRepository = support.bedRepository;
         this.roomMapper = support.roomMapper;
         this.wardRepository = support.wardRepository;
@@ -117,10 +121,14 @@ public class BedRecommendationQueryService {
                 .eq(WardEntity::getStatus, "ACTIVE")
                 .eq(department != null, WardEntity::getDepartmentId, department)
                 .eq(ward != null, WardEntity::getId, ward));
-        // 数据范围：只返回本人病区/本科室病区的空床（ADMIN/QC 不限）。
+        // 数据范围：只返回本人病区/本科室病区的空床（ADMIN/QC 不限）；
+        // 病区/科室未命中时与床位看板同一口径回落责任关系（责任患者所在病区、
+        // 待分床患者拟入科室病区），联调科室编号未对齐/wardIds 未下发时不误报 0 张空床。
+        Set<Long> responsibleWardIds = responsibleWardIds(actor, wards);
         List<Long> allowedWardIds = wards.stream()
                 .filter(candidate -> ClinicalAccess.canReadWard(
-                        actor, candidate.getDepartmentId(), candidate.getId(), candidate.getWardCode()))
+                        actor, candidate.getDepartmentId(), candidate.getId(), candidate.getWardCode())
+                        || responsibleWardIds.contains(candidate.getId()))
                 .filter(candidate -> !isolation
                         || (candidate.getIsolationSupported() != null
                         && candidate.getIsolationSupported() != 0))
@@ -178,6 +186,61 @@ public class BedRecommendationQueryService {
                     room == null ? null : roomTypes.get(room.getRoomTypeId())));
         }
         return PageResult.of(pageItems, page, size, result.getTotal());
+    }
+
+    /**
+     * 责任关系回落的病区集合：本人责任的在院/预住院/待出院患者所在病区，
+     * 以及待分床（预住院）患者拟入科室下的候选病区。已按病区/科室命中的
+     * 病区不重复查住院记录；无未命中候选时不查。
+     */
+    private Set<Long> responsibleWardIds(AuthenticatedActor actor, List<WardEntity> wards) {
+        if (actor.isOutpatientWorkstation() || encounterRepository == null || wards == null) {
+            return Set.of();
+        }
+        List<WardEntity> unmatched = wards.stream()
+                .filter(ward -> ward.getId() != null && !ClinicalAccess.canReadWard(
+                        actor, ward.getDepartmentId(), ward.getId(), ward.getWardCode()))
+                .toList();
+        if (unmatched.isEmpty()) {
+            return Set.of();
+        }
+        List<Long> wardIds = unmatched.stream().map(WardEntity::getId).toList();
+        List<Long> departmentIds = unmatched.stream()
+                .map(WardEntity::getDepartmentId).filter(Objects::nonNull).distinct().toList();
+        List<InpatientEncounterEntity> encounters = encounterRepository.selectList(
+                new LambdaQueryWrapper<InpatientEncounterEntity>()
+                        .in(InpatientEncounterEntity::getStatus,
+                                "PRE_ADMISSION", "IN_HOSPITAL", "PENDING_DISCHARGE")
+                        .and(wrapper -> {
+                            wrapper.in(InpatientEncounterEntity::getWardId, wardIds);
+                            if (!departmentIds.isEmpty()) {
+                                wrapper.or(inner -> inner
+                                        .eq(InpatientEncounterEntity::getStatus, "PRE_ADMISSION")
+                                        .in(InpatientEncounterEntity::getAdmittingDepartmentId, departmentIds));
+                            }
+                        }));
+        if (encounters == null || encounters.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> responsibleIds = ClinicalAccess.responsibleEncounterIds(actor, encounters, staffPort);
+        if (responsibleIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> allowed = new java.util.HashSet<>();
+        for (InpatientEncounterEntity encounter : encounters) {
+            if (encounter == null || !responsibleIds.contains(encounter.getId())) {
+                continue;
+            }
+            for (WardEntity ward : unmatched) {
+                if (Objects.equals(encounter.getWardId(), ward.getId())
+                        || ("PRE_ADMISSION".equals(encounter.getStatus())
+                        && ward.getDepartmentId() != null
+                        && Objects.equals(encounter.getAdmittingDepartmentId(), ward.getDepartmentId()))) {
+                    allowed.add(ward.getId());
+                }
+            }
+        }
+        return allowed;
     }
 
     public BedRecommendation recommend(String encounterId, String idempotencyKey, BedRecommendationRequest command) {
