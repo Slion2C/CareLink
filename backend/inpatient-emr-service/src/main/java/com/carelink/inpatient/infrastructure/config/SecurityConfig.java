@@ -260,7 +260,42 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", configuration);
         source.registerCorsConfiguration("/open/**", configuration);
-        return source;
+        // 同主机前端经 nginx 反代时 Host 头丢端口（前端 8080、后端 8082），
+        // Spring 判为跨源且白名单无公网源会 403 Invalid CORS request。
+        // Origin 主机名与 Host/X-Forwarded-Host 相同视为同站部署，不走 CORS 校验；
+        // 真跨站仍按白名单。
+        return request -> isSameHostOrigin(request) ? null : source.getCorsConfiguration(request);
+    }
+
+    static boolean isSameHostOrigin(jakarta.servlet.http.HttpServletRequest request) {
+        String origin = request.getHeader("Origin");
+        if (origin == null || origin.isBlank()) {
+            return false;
+        }
+        String originHost;
+        try {
+            originHost = java.net.URI.create(origin.trim()).getHost();
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+        if (originHost == null) {
+            return false;
+        }
+        for (String header : List.of("X-Forwarded-Host", "Host")) {
+            String value = request.getHeader(header);
+            if (value == null || value.isBlank()) {
+                continue;
+            }
+            String host = value.split(",")[0].trim();
+            int colon = host.lastIndexOf(':');
+            if (colon > 0 && host.indexOf(']') < colon) {
+                host = host.substring(0, colon);
+            }
+            if (originHost.equalsIgnoreCase(host)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Bean
