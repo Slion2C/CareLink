@@ -604,7 +604,7 @@ public class BedRecommendationQueryService {
                 BedDomainSupport.text(application.getPatientId()),
                 new PatientAccessContext(
                         PatientAccessContext.PURPOSE_INPATIENT_APPLICATION,
-                        null,
+                        BedDomainSupport.text(application.getId()),
                         null,
                         BedDomainSupport.text(application.getSourceRegistrationId())
                 )
