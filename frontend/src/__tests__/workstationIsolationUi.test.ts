@@ -69,15 +69,15 @@ describe('Workstation isolation UI & session guards', () => {
     vi.unstubAllGlobals()
   })
 
-  it('renders isolated outpatient and inpatient shell menus, brand and workstation switch entries', () => {
+  it('renders isolated outpatient and inpatient shell menus and brand without top-bar workstation switch buttons', () => {
     const shell = readFileSync(new URL('../components/AppShell.vue', import.meta.url), 'utf8')
     expect(shell).toContain("auth.isOutpatientWorkspace ? '门诊医生站' : '住院病历助手'")
     expect(shell).toContain('OUTPATIENT_LOGIN_ROLES')
     expect(shell).toContain('门诊医生站')
     expect(shell).toContain('门诊问病')
     expect(shell).toContain('门诊电子病历')
-    expect(shell).toContain('切换至住院工作站')
-    expect(shell).toContain('切换至门诊医生站')
+    expect(shell).not.toContain('切换至住院工作站')
+    expect(shell).not.toContain('切换至门诊医生站')
     expect(shell).toContain("auth.isOutpatientWorkspace ? '/login/outpatient' : '/login'")
     expect(shell).toContain('!auth.isInpatientWorkspace')
   })

@@ -89,11 +89,6 @@ async function logout() {
   auth.clearSession()
   void router.replace(target)
 }
-
-function switchWorkstation(path: string) {
-  auth.clearSession()
-  void router.replace(path)
-}
 </script>
 
 <template>
@@ -232,22 +227,6 @@ function switchWorkstation(path: string) {
             @click="sandboxOpen = true"
           >
             联调工具
-          </el-button>
-          <el-button
-            v-if="auth.isOutpatientWorkspace"
-            link
-            type="primary"
-            @click="switchWorkstation('/login')"
-          >
-            切换至住院工作站
-          </el-button>
-          <el-button
-            v-else-if="auth.isInpatientWorkspace"
-            link
-            type="primary"
-            @click="switchWorkstation('/login/outpatient')"
-          >
-            切换至门诊医生站
           </el-button>
           <el-button link type="primary" @click="router.push('/profile')">个人信息</el-button>
           <el-button link type="danger" @click="logout">退出</el-button>
