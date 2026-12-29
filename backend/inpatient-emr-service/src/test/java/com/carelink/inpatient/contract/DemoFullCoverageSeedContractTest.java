@@ -433,7 +433,7 @@ class DemoFullCoverageSeedContractTest {
 
         // 5. 门诊演示补充：历史已发药处方挂历史挂号 59004（3 天前已就诊，不挂今日候诊号 60004）；
         //    今日 60004 有预填问诊草稿（不占用 60001/60002 的新开方测试样本）
-        String outpatientAttending = login("ATTENDING", "OUTPATIENT");
+        String outpatientAttending = login("RESIDENT", "OUTPATIENT");
         JsonNode prescriptions = getJson(
                 "/api/inpatient/v1/outpatient-visits/59004/prescriptions", outpatientAttending);
         assertThat(prescriptions.size()).isGreaterThanOrEqualTo(1);

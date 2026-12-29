@@ -6,7 +6,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.carelink.inpatient.application.bed.BedModels;
 import com.carelink.inpatient.application.common.DisplayNameResolver;
 import com.carelink.inpatient.application.common.WardAccessGuard;
-import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.common.NaturalOrder;
 import com.carelink.inpatient.application.config.ConfigModels.BedLayoutCommand;
 import com.carelink.inpatient.application.config.ConfigModels.BedLayoutView;
@@ -178,14 +177,28 @@ public class WardConfigService {
      * 不放大到同科室非责任人，分床/转床等写操作权限不在此处放宽。
      */
     private void assertBedBoardRead(AuthenticatedActor actor, WardEntity ward) {
-        try {
-            ClinicalAccess.assertCanRead(actor, ward.getDepartmentId(), ward.getId(), ward.getWardCode());
+        if (canReadWardDirect(actor, ward) || responsibleForWard(actor, ward)) {
             return;
-        } catch (DomainExceptions.AccessDeniedForResourceException denied) {
-            if (!responsibleForWard(actor, ward)) {
-                throw new DomainExceptions.AccessDeniedForResourceException("无权查看该病区床位");
-            }
         }
+        throw new DomainExceptions.AccessDeniedForResourceException("无权查看该病区床位");
+    }
+
+    private static boolean canReadWardDirect(AuthenticatedActor actor, WardEntity ward) {
+        if (actor == null || !actor.isStaff()) {
+            return false;
+        }
+        if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
+            return true;
+        }
+        if ((ward.getId() != null && actor.canAccessWard(Long.toString(ward.getId())))
+                || (ward.getWardCode() != null && actor.canAccessWard(ward.getWardCode()))) {
+            return true;
+        }
+        if (ward.getId() != null && actor.isNurseWardReader()) {
+            return true;
+        }
+        return ward.getDepartmentId() != null && actor.departmentId() != null
+                && Long.toString(ward.getDepartmentId()).equals(actor.departmentId().trim());
     }
 
     private boolean responsibleForWard(AuthenticatedActor actor, WardEntity ward) {
@@ -206,11 +219,52 @@ public class WardConfigService {
         if (encounters == null || encounters.isEmpty()) {
             return false;
         }
-        // 查询条件之外再按病区/拟入科室过滤一遍，避免查询口径漂移时误放行。
         List<InpatientEncounterEntity> inScope = encounters.stream()
                 .filter(encounter -> encounter != null && inWardScope(encounter, ward))
                 .toList();
-        return !ClinicalAccess.responsibleEncounterIds(actor, inScope, staffPort).isEmpty();
+        return hasResponsibleEncounter(actor, inScope);
+    }
+
+    private boolean hasResponsibleEncounter(AuthenticatedActor actor, List<InpatientEncounterEntity> inScope) {
+        if (inScope.isEmpty() || staffPort == null || actor.userId() == null || actor.userId().isBlank()) {
+            return false;
+        }
+        Long doctorId = resolveDoctorId(actor);
+        Long nurseId = resolveNurseId(actor);
+        for (InpatientEncounterEntity enc : inScope) {
+            if (doctorId != null && (doctorId.equals(enc.getAttendingDoctorId())
+                    || doctorId.equals(enc.getResidentDoctorId()))) {
+                return true;
+            }
+            if (nurseId != null && nurseId.equals(enc.getPrimaryNurseId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Long resolveDoctorId(AuthenticatedActor actor) {
+        boolean isDoc = actor.hasRole(RoleCode.DOCTOR) || actor.hasRole(RoleCode.RESIDENT)
+                || actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF);
+        if (!isDoc) { return null; }
+        try {
+            StaffPort.DoctorIdentity id = staffPort.getDoctorByUser(actor.userId());
+            return id == null || !"ACTIVE".equals(id.status()) || id.doctorId() == null
+                    ? null : Long.valueOf(id.doctorId().trim());
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private Long resolveNurseId(AuthenticatedActor actor) {
+        if (!actor.hasRole(RoleCode.NURSE) && !actor.hasRole(RoleCode.HEAD_NURSE)) { return null; }
+        try {
+            StaffPort.NurseIdentity id = staffPort.getNurseByUser(actor.userId());
+            return id == null || !"ACTIVE".equals(id.status()) || id.nurseId() == null
+                    ? null : Long.valueOf(id.nurseId().trim());
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private static boolean inWardScope(InpatientEncounterEntity encounter, WardEntity ward) {

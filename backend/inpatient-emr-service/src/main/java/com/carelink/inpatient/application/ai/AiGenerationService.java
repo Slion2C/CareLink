@@ -515,16 +515,14 @@ public class AiGenerationService {
     private PatientPort.PatientBasic patientBasicOrPlaceholder(String patientId, PatientAccessContext access) {
         try {
             PatientPort.PatientBasic patient = patientPort.getPatientBasic(patientId, access);
-            return patient == null
-                    ? new PatientPort.PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null)
-                    : patient;
+            return patient == null ? new PatientPort.PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null) : patient;
         } catch (RuntimeException ex) {
             return new PatientPort.PatientBasic(patientId, null, null, "UNKNOWN", null, null, null, null);
         }
     }
     private List<String> generationSecrets(InpatientEncounterEntity encounter, StaffPort.DoctorBrief doctor) {
         List<String> secrets = new ArrayList<>();
-        PatientAccessContext access = new PatientAccessContext( PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
+        PatientAccessContext access = new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_RECORD, null, ClinicalIds.text(encounter.getId()), null);
         PatientPort.PatientBasic patient = patientBasicOrPlaceholder(ClinicalIds.text(encounter.getPatientId()), access);
         if (patient != null && patient.patientName() != null) { secrets.add(patient.patientName()); }
         if (doctor.doctorName() != null) { secrets.add(doctor.doctorName()); }
@@ -533,19 +531,12 @@ public class AiGenerationService {
     }
     private void authorize(AuthenticatedActor actor, EmrAiGenerationEntity row) {
         WorkstationGuard.assertEmrCategoryAllowed(actor, generationCategory(row));
-        if (row.getEncounterId() != null) {
-            assertScope(actor, requireEncounter(row.getEncounterId()));
-            return;
-        }
+        if (row.getEncounterId() != null) { assertScope(actor, requireEncounter(row.getEncounterId())); return; }
         consultationAccess.assertGenerationVisible(actor, row.getRegistrationId(), row.getRequestedBy());
     }
     private void assertScope(AuthenticatedActor actor, InpatientEncounterEntity encounter) {
-        String wardCode = null;
-        if (encounter.getWardId() != null) {
-            WardEntity ward = wardRepository.selectById(encounter.getWardId());
-            wardCode = ward == null ? null : ward.getWardCode();
-        }
-        ClinicalAccess.assertEncounterRead(actor, encounter, wardCode, staffPort, "无权访问该患者的住院数据");
+        WardEntity ward = encounter.getWardId() == null ? null : wardRepository.selectById(encounter.getWardId());
+        ClinicalAccess.assertEncounterRead(actor, encounter, ward == null ? null : ward.getWardCode(), staffPort, "无权访问该患者的住院数据");
     }
     private InpatientEncounterEntity requireEncounter(long id) {
         InpatientEncounterEntity encounter = encounterRepository.selectById(id);
@@ -559,39 +550,29 @@ public class AiGenerationService {
     }
     private EmrAiGenerationEntity lockGeneration(long id) { return queue.lockGeneration(id); }
     private EmrRecordEntity lockRecord(long id) {
-        List<EmrRecordEntity> rows = emrRecordRepository.selectList(new LambdaQueryWrapper<EmrRecordEntity>()
-                .eq(EmrRecordEntity::getId, id)
-                .last("FOR UPDATE"));
+        List<EmrRecordEntity> rows = emrRecordRepository.selectList(new LambdaQueryWrapper<EmrRecordEntity>().eq(EmrRecordEntity::getId, id).last("FOR UPDATE"));
         if (rows.isEmpty()) { throw new DomainExceptions.ResourceNotFoundException("病历不存在"); }
         return rows.get(0);
     }
     private EmrTemplateEntity requireTemplate(String code, String recordType) {
         List<EmrTemplateEntity> rows = templateMapper.selectList(new LambdaQueryWrapper<EmrTemplateEntity>()
-                .eq(EmrTemplateEntity::getCode, code)
-                .eq(EmrTemplateEntity::getStatus, "ACTIVE")
-                .eq(EmrTemplateEntity::getRecordType, recordType));
+                .eq(EmrTemplateEntity::getCode, code).eq(EmrTemplateEntity::getStatus, "ACTIVE").eq(EmrTemplateEntity::getRecordType, recordType));
         if (rows.isEmpty()) { throw new DomainExceptions.ResourceNotFoundException("病历模板不存在或未启用"); }
         return rows.get(0);
     }
     private StaffPort.DoctorBrief requireDoctor(AuthenticatedActor actor, Long departmentId) {
         StaffPort.DoctorIdentity identity;
-        try {
-            identity = staffPort.getDoctorByUser(actor.userId());
-        } catch (DomainExceptions.ResourceNotFoundException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
-        }
+        try { identity = staffPort.getDoctorByUser(actor.userId()); }
+        catch (DomainExceptions.ResourceNotFoundException ex) { throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案"); }
         if (identity == null || identity.doctorId() == null || !"ACTIVE".equals(identity.status())) { throw new DomainExceptions.AccessDeniedForResourceException("医生未启用"); }
-        try {
-            return staffPort.getDoctor(identity.doctorId(), null);
-        } catch (DomainExceptions.ResourceNotFoundException ex) {
-            throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案");
-        }
+        try { return staffPort.getDoctor(identity.doctorId(), null); }
+        catch (DomainExceptions.ResourceNotFoundException ex) { throw new DomainExceptions.AccessDeniedForResourceException("当前账号没有可用的医生档案"); }
     }
     private static void assertOpen(InpatientEncounterEntity encounter) {
         if (!OPEN.contains(encounter.getStatus())) { throw new DomainExceptions.StateConflictException("当前住院状态不能生成病历"); }
     }
     private static String generationCategory(EmrAiGenerationEntity row) {
-        if (row.getEmrCategory() != null && !row.getEmrCategory().isBlank()) { return row.getEmrCategory(); }
-        return row.getEncounterId() != null ? ConsultationRules.INPATIENT : ConsultationRules.OUTPATIENT;
+        return row.getEmrCategory() != null && !row.getEmrCategory().isBlank() ? row.getEmrCategory()
+                : (row.getEncounterId() != null ? ConsultationRules.INPATIENT : ConsultationRules.OUTPATIENT);
     }
 }

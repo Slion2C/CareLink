@@ -592,9 +592,7 @@ public class EmrReviewSignService {
     }
     void assertAmendable(EmrRecordEntity record) {
         if (EmrRules.VOID.equals(record.getStatus())) { throw new DomainExceptions.StateConflictException("已作废病历不能修订"); }
-        boolean allowed = EmrRules.SIGNED.equals(record.getStatus())
-                || EmrRules.ARCHIVED.equals(record.getStatus())
-                || EmrRules.RETURNED_QC.equals(record.getReviewStage());
+        boolean allowed = EmrRules.SIGNED.equals(record.getStatus()) || EmrRules.ARCHIVED.equals(record.getStatus()) || EmrRules.RETURNED_QC.equals(record.getReviewStage());
         if (!allowed) { throw new DomainExceptions.StateConflictException("只有已签名、已归档或质控退回的病历可以修订"); }
     }
     String hmac(String material) {
@@ -602,45 +600,26 @@ public class EmrReviewSignService {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(signatureKey, "HmacSHA256"));
             return HexFormat.of().formatHex(mac.doFinal(material.getBytes(StandardCharsets.UTF_8)));
-        } catch (GeneralSecurityException ex) {
-            throw new IllegalStateException("签名计算失败", ex);
-        }
+        } catch (GeneralSecurityException ex) { throw new IllegalStateException("签名计算失败", ex); }
     }
-    Outcome inspect(EmrRecordEntity record, EmrRecordVersionEntity version) {
-        return inspect(record, version, validation.fetchAllergy(record));
-    }
+    Outcome inspect(EmrRecordEntity record, EmrRecordVersionEntity version) { return inspect(record, version, validation.fetchAllergy(record)); }
     Outcome inspect(EmrRecordEntity record, EmrRecordVersionEntity version, EmrValidation.AllergyCheck allergy) {
-        EmrTemplateEntity template = templateMapper.selectById(record.getTemplateId());
-        List<EmrConflictEntity> existing = conflictsOf(version.getId());
-        Outcome outcome = validation.evaluate(record, version, template, existing, allergy);
+        Outcome outcome = validation.evaluate(record, version, templateMapper.selectById(record.getTemplateId()), conflictsOf(version.getId()), allergy);
         persistDrafts(record, version, outcome.drafts());
         return outcome;
     }
-    /**
-     * 签名事务内复检（事务内 Feign 清零）：过敏结论以本地档案最新事实为准，
-     * 无本地档案回退事务外预检；章节/冲突/时限以本地最新行复核，草稿冲突同事务落库。
-     */
+    /** 签名事务内复检（事务内 Feign 清零）：过敏以本地档案最新事实为准，草稿冲突同事务落库。 */
     Outcome inspectInTransaction(EmrRecordEntity record, EmrRecordVersionEntity version, EmrValidation.AllergyCheck prechecked) {
         EmrValidation.AllergyCheck allergy = prechecked;
         if (localAllergies != null) {
             PatientPort.AllergyProfile local = localAllergies.lookup(EmrRules.text(record.getPatientId()));
             if (local != null) { allergy = new EmrValidation.AllergyCheck(local, false); }
         }
-        EmrTemplateEntity template = templateMapper.selectById(record.getTemplateId());
-        List<EmrConflictEntity> existing = conflictsOf(version.getId());
-        Outcome outcome = validation.evaluate(record, version, template, existing, allergy);
+        Outcome outcome = validation.evaluate(record, version, templateMapper.selectById(record.getTemplateId()), conflictsOf(version.getId()), allergy);
         persistDraftsLocked(record, version, outcome.drafts());
         return outcome;
     }
-
-    EmrRecordVersionEntity appendVersion(
-            EmrRecordEntity record,
-            EmrRecordVersionEntity previous,
-            Stored stored,
-            String source,
-            String changeReason,
-            long actorId
-    ) {
+    EmrRecordVersionEntity appendVersion(EmrRecordEntity record, EmrRecordVersionEntity previous, Stored stored, String source, String changeReason, long actorId) {
         EmrRecordVersionEntity version = new EmrRecordVersionEntity();
         version.setRecordId(record.getId());
         version.setVersionNo(previous == null ? 1 : previous.getVersionNo() + 1);
@@ -656,18 +635,11 @@ public class EmrReviewSignService {
         insertRow(() -> versionMapper.insert(version), "病历版本号冲突");
         return version;
     }
-
     private EmrRecordVersionEntity resolveVersion(EmrRecordEntity record, String versionId) {
-        if (versionId == null || versionId.isBlank()) {
-            return requireCurrent(record);
-        }
-        long id = EmrRules.parseId(versionId, "版本编号");
-        EmrRecordVersionEntity version = versionMapper.selectById(id);
-        if (version == null || !Objects.equals(version.getRecordId(), record.getId())) {
-            throw new DomainExceptions.ResourceNotFoundException("病历版本不存在");
-        }
+        if (versionId == null || versionId.isBlank()) { return requireCurrent(record); }
+        EmrRecordVersionEntity version = versionMapper.selectById(EmrRules.parseId(versionId, "版本编号"));
+        if (version == null || !Objects.equals(version.getRecordId(), record.getId())) { throw new DomainExceptions.ResourceNotFoundException("病历版本不存在"); }
         return version;
     }
 }
-record AuthorScope(long doctorId, Long departmentId, Set<Long> departmentIds) {
-}
+record AuthorScope(long doctorId, Long departmentId, Set<Long> departmentIds) { }

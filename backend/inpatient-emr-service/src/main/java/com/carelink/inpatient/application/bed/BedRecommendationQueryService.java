@@ -589,116 +589,65 @@ public class BedRecommendationQueryService {
         AiRecommendationEntity stored = recommendationMapper.selectById(entity.getId());
         AiRecommendationEntity shown = stored == null ? entity : stored;
         return new BedRecommendation(
-                BedDomainSupport.text(shown.getId()),
-                null,
-                shown.getEngine(),
-                ranked.candidates,
-                BedDomainSupport.utc(shown.getExpiresAt()),
-                shown.getConfidence(),
-                BedDomainSupport.utc(shown.getCreatedAt() == null ? now : shown.getCreatedAt())
-        );
+                BedDomainSupport.text(shown.getId()), null, shown.getEngine(), ranked.candidates,
+                BedDomainSupport.utc(shown.getExpiresAt()), shown.getConfidence(),
+                BedDomainSupport.utc(shown.getCreatedAt() == null ? now : shown.getCreatedAt()));
     }
 
     String applicationGender(InpatientApplicationEntity application) {
         PatientPort.PatientBasic patient = patientPort.getPatientBasic(
                 BedDomainSupport.text(application.getPatientId()),
-                new PatientAccessContext(
-                        PatientAccessContext.PURPOSE_INPATIENT_APPLICATION,
-                        BedDomainSupport.text(application.getId()),
-                        null,
-                        BedDomainSupport.text(application.getSourceRegistrationId())
-                )
-        );
-        if (patient == null) {
-            throw new DomainExceptions.ResourceNotFoundException("患者不存在");
-        }
+                new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_APPLICATION,
+                        BedDomainSupport.text(application.getId()), null,
+                        BedDomainSupport.text(application.getSourceRegistrationId())));
+        if (patient == null) { throw new DomainExceptions.ResourceNotFoundException("患者不存在"); }
         return patient.gender();
     }
 
     private void requireActiveCareLevel(Long id) {
-        if (id == null) {
-            return;
-        }
+        if (id == null) { return; }
         CareLevelEntity level = careLevelMapper.selectById(id);
-        if (level == null) {
-            throw new DomainExceptions.ResourceNotFoundException("护理级别不存在");
-        }
-        if (!"ACTIVE".equals(level.getStatus())) {
-            throw new DomainExceptions.StateConflictException("护理级别未启用");
-        }
+        if (level == null) { throw new DomainExceptions.ResourceNotFoundException("护理级别不存在"); }
+        if (!"ACTIVE".equals(level.getStatus())) { throw new DomainExceptions.StateConflictException("护理级别未启用"); }
     }
 
     private void requireActiveRoomType(Long id) {
-        if (id == null) {
-            return;
-        }
+        if (id == null) { return; }
         RoomTypeEntity type = roomTypeMapper.selectById(id);
-        if (type == null) {
-            throw new DomainExceptions.ResourceNotFoundException("房型不存在");
-        }
-        if (!"ACTIVE".equals(type.getStatus())) {
-            throw new DomainExceptions.StateConflictException("房型未启用");
-        }
+        if (type == null) { throw new DomainExceptions.ResourceNotFoundException("房型不存在"); }
+        if (!"ACTIVE".equals(type.getStatus())) { throw new DomainExceptions.StateConflictException("房型未启用"); }
     }
 
     private BedView toBed(BedEntity bed, RoomEntity room, RoomTypeEntity type) {
         return new BedView(
-                BedDomainSupport.text(bed.getId()),
-                BedDomainSupport.text(bed.getWardId()),
-                BedDomainSupport.text(bed.getRoomId()),
-                room == null ? null : room.getRoomNo(),
-                bed.getBedNo(),
-                bed.getBedType(),
-                bed.getStatus(),
-                BedDomainSupport.flag(bed.getAddedBed()),
-                BedDomainSupport.flag(bed.getLocked()),
-                bed.getLockReason(),
-                BedDomainSupport.text(bed.getCurrentEncounterId()),
-                BedDomainSupport.utc(bed.getCleaningUntil()),
-                BedDomainSupport.utc(bed.getArchivedAt()),
-                // 临时床展示其定价日费，无标记回退房型标准价（与计费取价一致）。
-                BedModels.TemporaryBedFee.resolveDailyFee(
-                        BedDomainSupport.flag(bed.getAddedBed()), bed.getRemark(),
+                BedDomainSupport.text(bed.getId()), BedDomainSupport.text(bed.getWardId()),
+                BedDomainSupport.text(bed.getRoomId()), room == null ? null : room.getRoomNo(),
+                bed.getBedNo(), bed.getBedType(), bed.getStatus(),
+                BedDomainSupport.flag(bed.getAddedBed()), BedDomainSupport.flag(bed.getLocked()),
+                bed.getLockReason(), BedDomainSupport.text(bed.getCurrentEncounterId()),
+                BedDomainSupport.utc(bed.getCleaningUntil()), BedDomainSupport.utc(bed.getArchivedAt()),
+                BedModels.TemporaryBedFee.resolveDailyFee(BedDomainSupport.flag(bed.getAddedBed()), bed.getRemark(),
                         type == null ? null : type.getDailyFee()),
-                unavailableReason(bed)
-        );
+                unavailableReason(bed));
     }
 
     private String unavailableReason(BedEntity bed) {
-        if (bed.getStatus() == null || !BedDomainSupport.UNAVAILABLE.contains(bed.getStatus())) {
-            return null;
-        }
-        String remark = BedModels.TemporaryBedFee.stripMarker(
-                BedApprovalMarks.visible(bed.getRemark()));
-        if (remark != null && !remark.isBlank()) {
-            return remark;
-        }
-        return bed.getStatus();
+        if (bed.getStatus() == null || !BedDomainSupport.UNAVAILABLE.contains(bed.getStatus())) { return null; }
+        String remark = BedModels.TemporaryBedFee.stripMarker(BedApprovalMarks.visible(bed.getRemark()));
+        return remark != null && !remark.isBlank() ? remark : bed.getStatus();
     }
 
     private BedRecommendation toRecommendation(AiRecommendationEntity entity, List<BedCandidate> candidates) {
         return new BedRecommendation(
-                BedDomainSupport.text(entity.getId()),
-                BedDomainSupport.text(entity.getEncounterId()),
-                entity.getEngine(),
-                candidates,
-                BedDomainSupport.utc(entity.getExpiresAt()),
-                entity.getConfidence(),
-                BedDomainSupport.utc(entity.getCreatedAt() == null ? support.utcNow() : entity.getCreatedAt())
-        );
+                BedDomainSupport.text(entity.getId()), BedDomainSupport.text(entity.getEncounterId()),
+                entity.getEngine(), candidates, BedDomainSupport.utc(entity.getExpiresAt()), entity.getConfidence(),
+                BedDomainSupport.utc(entity.getCreatedAt() == null ? support.utcNow() : entity.getCreatedAt()));
     }
 
-    private record DurationHolder(int minutes) {
-    }
+    private record DurationHolder(int minutes) { }
 
-    private record Ranked(
-            List<BedCandidate> candidates,
-            String engine,
-            String modelName,
-            String promptVersion,
-            BigDecimal confidence
-    ) {
-    }
+    private record Ranked(List<BedCandidate> candidates, String engine, String modelName,
+            String promptVersion, BigDecimal confidence) { }
 
     private final class DraftBed {
         private final BedEntity bed;
@@ -710,34 +659,20 @@ public class BedRecommendationQueryService {
         private final List<String> hard = new ArrayList<>();
 
         private DraftBed(BedEntity bed, RoomEntity room, RoomTypeEntity type, String wardName) {
-            this.bed = bed;
-            this.room = room;
-            this.type = type;
-            this.wardName = wardName;
+            this.bed = bed; this.room = room; this.type = type; this.wardName = wardName;
         }
 
-        private int score() {
-            return score;
-        }
+        private int score() { return score; }
 
         private BedCandidate toCandidate(int rank) {
             return new BedCandidate(
-                    rank,
-                    BedDomainSupport.text(bed.getId()),
-                    bed.getBedNo(),
-                    BedDomainSupport.text(bed.getRoomId()),
-                    room.getRoomNo(),
-                    BedDomainSupport.text(bed.getWardId()),
-                    type == null ? null : type.getTypeName(),
-                    score,
-                    List.copyOf(reasons),
-                    List.copyOf(hard),
-                    // 候选预估日费与计费一致：临时床取其定价，无标记回退标准价。
-                    BedModels.TemporaryBedFee.resolveDailyFee(
-                            BedDomainSupport.flag(bed.getAddedBed()), bed.getRemark(),
+                    rank, BedDomainSupport.text(bed.getId()), bed.getBedNo(),
+                    BedDomainSupport.text(bed.getRoomId()), room.getRoomNo(),
+                    BedDomainSupport.text(bed.getWardId()), type == null ? null : type.getTypeName(),
+                    score, List.copyOf(reasons), List.copyOf(hard),
+                    BedModels.TemporaryBedFee.resolveDailyFee(BedDomainSupport.flag(bed.getAddedBed()), bed.getRemark(),
                             type == null ? null : type.getDailyFee()),
-                    wardName
-            );
+                    wardName);
         }
     }
 
@@ -756,25 +691,14 @@ public class BedRecommendationQueryService {
     String patientGender(InpatientEncounterEntity encounter) {
         PatientPort.PatientBasic patient = patientPort.getPatientBasic(
                 BedDomainSupport.text(encounter.getPatientId()),
-                new PatientAccessContext(
-                        PatientAccessContext.PURPOSE_INPATIENT_RECORD,
-                        null,
-                        BedDomainSupport.text(encounter.getId()),
-                        null
-                )
-        );
-        if (patient == null) {
-            throw new DomainExceptions.ResourceNotFoundException("患者不存在");
-        }
+                new PatientAccessContext(PatientAccessContext.PURPOSE_INPATIENT_RECORD, null,
+                        BedDomainSupport.text(encounter.getId()), null));
+        if (patient == null) { throw new DomainExceptions.ResourceNotFoundException("患者不存在"); }
         return patient.gender();
     }
 
-
     InpatientApplicationEntity applicationOf(InpatientEncounterEntity encounter) {
-        if (encounter == null || encounter.getApplicationId() == null || applicationMapper == null) {
-            return null;
-        }
-        return applicationMapper.selectById(encounter.getApplicationId());
+        return encounter == null || encounter.getApplicationId() == null || applicationMapper == null
+                ? null : applicationMapper.selectById(encounter.getApplicationId());
     }
-
 }

@@ -91,7 +91,7 @@ class TimelinePastHistoryAndMultiSectionEmrContractTest {
     private String loginOutpatientAttending() throws Exception {
         MvcResult res = mockMvc.perform(post("/api/inpatient/v1/demo-auth/token")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"role\":\"ATTENDING\",\"workstation\":\"OUTPATIENT\"}"))
+                        .content("{\"role\":\"RESIDENT\",\"workstation\":\"OUTPATIENT\"}"))
                 .andExpect(status().isOk())
                 .andReturn();
         return "Bearer " + objectMapper.readTree(res.getResponse().getContentAsString())

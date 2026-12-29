@@ -1,5 +1,6 @@
 package com.carelink.inpatient.unit;
 
+import com.carelink.inpatient.application.auth.AuthProxyService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.domain.exception.ErrorCode;
 import com.carelink.inpatient.domain.exception.InpatientException;
@@ -43,7 +44,8 @@ class AuthControllerTest {
         @SuppressWarnings("unchecked")
         ObjectProvider<YuUserProfileResolver> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(resolver);
-        return new AuthController(common, mock(CommonInternalFeignClient.class), provider, properties, mode, demoAuth, "");
+        return new AuthController(new AuthProxyService(
+                common, mock(CommonInternalFeignClient.class), provider, properties, mode, demoAuth, ""));
     }
 
     private void stubYuLoginSuccess() {

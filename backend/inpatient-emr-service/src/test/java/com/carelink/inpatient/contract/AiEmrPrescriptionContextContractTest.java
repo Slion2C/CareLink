@@ -96,7 +96,7 @@ class AiEmrPrescriptionContextContractTest {
     @Test
     @DisplayName("门诊 AI 病历生成自动汇聚有效门诊处方明细、排除作废处方并落库 ORDER 证据")
     void outpatientAiEmrGenerationCollectsActivePrescriptionsAndPersistsOrderEvidence() throws Exception {
-        String token = login("ATTENDING", "OUTPATIENT");
+        String token = login("RESIDENT", "OUTPATIENT");
         long regId = 60001L;
         long patientId = 10001L;
         String suffix = UUID.randomUUID().toString().substring(0, 8);

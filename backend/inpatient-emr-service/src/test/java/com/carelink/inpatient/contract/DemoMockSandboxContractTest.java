@@ -62,7 +62,7 @@ class DemoMockSandboxContractTest {
     @Test
     @DisplayName("本地演示启动即有门诊模板、已签到候诊队列、三类过敏档案与可模拟患者到院签到")
     void localDemoShouldProvideTemplatesQueueAllergiesAndSimulateArrival() throws Exception {
-        String attendingOp = loginOutpatient("ATTENDING");
+        String attendingOp = loginOutpatient("RESIDENT");
         String chiefOp = loginOutpatient("CHIEF");
 
         // 1. 门诊病历模板已由 DemoSeedRunner 预置
@@ -140,7 +140,7 @@ class DemoMockSandboxContractTest {
     @Test
     @DisplayName("虚拟联调接口完整打通：检查建单→提交缴费→模拟支付→同步PAID→分项签到→模拟李组回写DONE；处方→签到→模拟缺药退回")
     void mockSandboxShouldDriveFullExamAndPrescriptionWorkflows() throws Exception {
-        String attendingOp = loginOutpatient("ATTENDING");
+        String attendingOp = loginOutpatient("RESIDENT");
 
         // 1. 新建检查单
         MvcResult createExam = mockMvc.perform(post("/api/inpatient/v1/outpatient-visits/60001/exam-orders")
@@ -250,7 +250,7 @@ class DemoMockSandboxContractTest {
     @Test
     @DisplayName("本地虚拟完成接诊接口释放当前诊位后可顺畅呼叫下一位，且支持幂等与非法状态拦截")
     void mockSandboxShouldCompleteInProgressVisitAndReleaseCallSlot() throws Exception {
-        String attendingOp = loginOutpatient("ATTENDING");
+        String attendingOp = loginOutpatient("RESIDENT");
         String chiefOp = loginOutpatient("CHIEF");
 
         // 重置当日演示队列：开诊时段 60001/60002 处于 CHECKED_IN；

@@ -1,5 +1,6 @@
 package com.carelink.inpatient.unit;
 
+import com.carelink.inpatient.application.auth.AuthProxyService;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.integration.joint.CommonInternalFeignClient;
 import com.carelink.inpatient.infrastructure.integration.joint.RemoteEnvelope;
@@ -44,8 +45,8 @@ class AuthCallbackControllerTest {
         @SuppressWarnings("unchecked")
         ObjectProvider<YuUserProfileResolver> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(resolver);
-        return new AuthController(yuAuth, commonInternal, provider, properties,
-                mode, false, unifiedLoginUrl);
+        return new AuthController(new AuthProxyService(
+                yuAuth, commonInternal, provider, properties, mode, false, unifiedLoginUrl));
     }
 
     private AuthController joint() {

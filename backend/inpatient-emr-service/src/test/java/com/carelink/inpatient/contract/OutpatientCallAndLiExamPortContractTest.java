@@ -186,19 +186,25 @@ class OutpatientCallAndLiExamPortContractTest {
         String admin = tokenFor("9001", RoleCode.ADMIN);
         String tag = UUID.randomUUID().toString().substring(0, 6);
 
-        // 1. 非医生角色（PATIENT/NURSE/ADMIN）访问 N-01~05 一律 403/50003
+        // 1. 非医生角色（PATIENT/NURSE/ADMIN）访问叫号队列一律 403；NURSE/ADMIN 签到 403；PATIENT 缺 patientId 自助签到返回 400
         for (String forbidden : List.of(patient, nurse, admin)) {
             mockMvc.perform(get("/api/inpatient/v1/outpatient-visits/call-queue")
                             .header("Authorization", forbidden))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code", is(ErrorCode.FORBIDDEN.getCode())));
-
+        }
+        for (String forbidden : List.of(nurse, admin)) {
             mockMvc.perform(post("/api/inpatient/v1/outpatient-visits/60001/check-in")
                             .header("Authorization", forbidden)
                             .header("Idempotency-Key", "idem-forbid-" + UUID.randomUUID()))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code", is(ErrorCode.FORBIDDEN.getCode())));
         }
+        mockMvc.perform(post("/api/inpatient/v1/outpatient-visits/60001/check-in")
+                        .header("Authorization", patient)
+                        .header("Idempotency-Key", "idem-forbid-patient-" + UUID.randomUUID()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code", is(ErrorCode.INVALID_PARAMETER.getCode())));
 
         // 2. 跨医生抢号/代签：挂号 60003 归属医生 3002，医生 3001 无权签到、叫号或跳过（403/50003）
         mockMvc.perform(post("/api/inpatient/v1/outpatient-visits/60003/check-in")

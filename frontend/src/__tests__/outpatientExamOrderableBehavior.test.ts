@@ -413,6 +413,7 @@ describe('Outpatient exam orderable catalog behavior', () => {
 
     const ct = station.catalogItems.value.find((item) => item.medicalTechnologyId === '35')!
     const ecg = station.catalogItems.value.find((item) => item.medicalTechnologyId === '36')!
+    bindings.payerState.payerUserId = '1002'
     bindings.toggleCatalogItem(ct)
     bindings.toggleCatalogItem(ecg)
     expect(bindings.createForm.items).toHaveLength(2)

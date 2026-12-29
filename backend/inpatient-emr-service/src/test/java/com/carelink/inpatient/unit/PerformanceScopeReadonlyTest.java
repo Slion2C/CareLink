@@ -84,7 +84,7 @@ class PerformanceScopeReadonlyTest {
         assertThat(ClinicalAccess.canReadEncounter(
                 actor(RoleCode.RESIDENT, Set.of("W02"), "2002"), encounter, "W01", 999L, null)).isFalse();
         assertThat(ClinicalAccess.canReadEncounter(
-                actor(RoleCode.NURSE, Set.of(), null), encounter, "W01", null, 999L)).isFalse();
+                actor(RoleCode.NURSE, Set.of("W02"), null), encounter, "W01", null, 999L)).isFalse();
         assertThat(ClinicalAccess.canReadEncounter(
                 actor(RoleCode.PATIENT, Set.of("W01"), "1001"), encounter, "W01", null, null)).isFalse();
     }

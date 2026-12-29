@@ -1,6 +1,5 @@
-package com.carelink.inpatient.application.allergy;
+package com.carelink.inpatient.infrastructure.persistence.repository;
 
-import com.carelink.inpatient.application.emr.ClinicalAccess;
 import com.carelink.inpatient.application.port.InpatientEncounterRepository;
 import com.carelink.inpatient.application.port.LocalInpatientAccessPort;
 import com.carelink.inpatient.application.port.StaffPort;
@@ -13,13 +12,13 @@ import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
 import com.carelink.inpatient.infrastructure.security.RoleCode;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
+import org.springframework.stereotype.Component;
 
 import java.util.Objects;
 
-/** 本地住院访问依据判定（授权病区 + 责任关系 + 护士病区级读），与 AllergyService 住院读口径一致。 */
-@Service
-public class LocalInpatientAccess implements LocalInpatientAccessPort {
+/** 本地住院访问依据判定适配器（授权病区 + 责任关系 + 护士病区级读），实现 LocalInpatientAccessPort。 */
+@Component
+public class LocalInpatientAccessAdapter implements LocalInpatientAccessPort {
 
     private final InpatientEncounterRepository encounterRepository;
     private final StaffPort staffPort;
@@ -27,7 +26,7 @@ public class LocalInpatientAccess implements LocalInpatientAccessPort {
     private final WardRepository wardRepository;
 
     @Autowired
-    public LocalInpatientAccess(
+    public LocalInpatientAccessAdapter(
             InpatientEncounterRepository encounterRepository,
             StaffPort staffPort,
             @Autowired(required = false) InpatientApplicationMapper applicationMapper,
@@ -39,7 +38,7 @@ public class LocalInpatientAccess implements LocalInpatientAccessPort {
         this.wardRepository = wardRepository;
     }
 
-    public LocalInpatientAccess(InpatientEncounterRepository encounterRepository, StaffPort staffPort) {
+    public LocalInpatientAccessAdapter(InpatientEncounterRepository encounterRepository, StaffPort staffPort) {
         this(encounterRepository, staffPort, null, null);
     }
 
@@ -58,16 +57,15 @@ public class LocalInpatientAccess implements LocalInpatientAccessPort {
         if (actor.hasRole(RoleCode.ADMIN) || actor.hasRole(RoleCode.QC_OFFICER)) {
             return true;
         }
-        // 已获该病区授权（wardIds 显式命中）或护士无 wardIds 时的病区级只读回落
         if (encounter.getWardId() != null && canReadEncounterWard(actor, encounter.getWardId())) {
             return true;
         }
-        Long doctorId = ClinicalAccess.resolveDoctorId(actor, staffPort);
+        Long doctorId = resolveDoctorId(actor);
         if (doctorId != null && (doctorId.equals(encounter.getAttendingDoctorId())
                 || doctorId.equals(encounter.getResidentDoctorId()))) {
             return true;
         }
-        Long nurseId = ClinicalAccess.resolveNurseId(actor, staffPort);
+        Long nurseId = resolveNurseId(actor);
         return nurseId != null && nurseId.equals(encounter.getPrimaryNurseId());
     }
 
@@ -92,7 +90,7 @@ public class LocalInpatientAccess implements LocalInpatientAccessPort {
                 || matchesId(dept, app.getApplicantDepartmentId()))) {
             return true;
         }
-        if (ClinicalAccess.isNurseWardReader(actor)) {
+        if (actor.isNurseWardReader()) {
             return true;
         }
         if (wardRepository != null && app.getTargetDepartmentId() != null && !actor.wardIds().isEmpty()) {
@@ -108,12 +106,12 @@ public class LocalInpatientAccess implements LocalInpatientAccessPort {
                 || actorUserId.equals(app.getApplicantDoctorId()))) {
             return true;
         }
-        Long doctorId = ClinicalAccess.resolveDoctorId(actor, staffPort);
+        Long doctorId = resolveDoctorId(actor);
         return doctorId != null && doctorId.equals(app.getApplicantDoctorId());
     }
 
     private boolean canReadEncounterWard(AuthenticatedActor actor, Long wardId) {
-        if (actor.canAccessWard(Long.toString(wardId)) || ClinicalAccess.isNurseWardReader(actor)) {
+        if (actor.canAccessWard(Long.toString(wardId)) || actor.isNurseWardReader()) {
             return true;
         }
         if (wardRepository != null) {
@@ -123,6 +121,38 @@ public class LocalInpatientAccess implements LocalInpatientAccessPort {
             }
         }
         return false;
+    }
+
+    private Long resolveDoctorId(AuthenticatedActor actor) {
+        if (staffPort == null || actor == null || actor.userId() == null || actor.userId().isBlank()) {
+            return null;
+        }
+        boolean hasDoctorRole = actor.hasRole(RoleCode.DOCTOR) || actor.hasRole(RoleCode.RESIDENT)
+                || actor.hasRole(RoleCode.ATTENDING) || actor.hasRole(RoleCode.CHIEF);
+        if (!hasDoctorRole) {
+            return null;
+        }
+        try {
+            StaffPort.DoctorIdentity id = staffPort.getDoctorByUser(actor.userId());
+            return id == null || !"ACTIVE".equals(id.status()) ? null : parseId(id.doctorId());
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private Long resolveNurseId(AuthenticatedActor actor) {
+        if (staffPort == null || actor == null || actor.userId() == null || actor.userId().isBlank()) {
+            return null;
+        }
+        if (!actor.hasRole(RoleCode.NURSE) && !actor.hasRole(RoleCode.HEAD_NURSE)) {
+            return null;
+        }
+        try {
+            StaffPort.NurseIdentity id = staffPort.getNurseByUser(actor.userId());
+            return id == null || !"ACTIVE".equals(id.status()) ? null : parseId(id.nurseId());
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private static boolean canReadWardEntity(AuthenticatedActor actor, WardEntity ward) {

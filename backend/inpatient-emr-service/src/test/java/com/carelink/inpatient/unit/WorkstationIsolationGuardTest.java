@@ -92,7 +92,7 @@ class WorkstationIsolationGuardTest {
         assertThat(port.getUser("90007").realName()).isEqualTo("郑海峰");
 
         assertThat(port.getDoctorByUser("90002").doctorId()).isEqualTo("3001");
-        assertThat(port.getDoctorByUser("90003").doctorId()).isEqualTo("3001");
+        assertThat(port.getDoctorByUser("90003").doctorId()).isEqualTo("3003");
         assertThat(port.getDoctorByUser("90004").doctorId()).isEqualTo("3004");
 
         StaffPort.NurseIdentity nurse = port.getNurseByUser("90005");

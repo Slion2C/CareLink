@@ -119,7 +119,7 @@ class WorkstationIsolationContractTest {
     @Test
     @DisplayName("OUTPATIENT 会话彻底拦截住院专属端点与住院 AI 写工具（403/50003），但放行门诊全链路")
     void outpatientWorkstationMustBlockInpatientEndpointsAndAllowOutpatientEndpoints() throws Exception {
-        String outpatientDoctor = issueDemoToken("ATTENDING", "OUTPATIENT");
+        String outpatientDoctor = issueDemoToken("RESIDENT", "OUTPATIENT");
 
         // 1. 门诊医生会话访问任何住院专属或管理配置端点，必须统一拦截 403 / 50003
         String[] blockedGetPaths = {
@@ -205,7 +205,7 @@ class WorkstationIsolationContractTest {
     void inpatientAndOutpatientMustEnforceEntityLevelIsolationOnSharedEmrAndAllergy() throws Exception {
         String admin = issueDemoToken("ADMIN", "INPATIENT");
         String inpatientDoctor = issueDemoToken("ATTENDING", "INPATIENT");
-        String outpatientDoctor = issueDemoToken("ATTENDING", "OUTPATIENT");
+        String outpatientDoctor = issueDemoToken("RESIDENT", "OUTPATIENT");
         String headNurse = issueDemoToken("HEAD_NURSE", "INPATIENT");
 
         // 1. 住院会话被禁止访问门诊专属路径

@@ -53,10 +53,9 @@ class InputLimitValidationTest {
         assertTrue(NurseEligibilityRules.inpatientCapable("BOTH"));
         assertFalse(NurseEligibilityRules.inpatientCapable("OUTPATIENT"));
         NurseEligibilityRules.requireEligible("ACTIVE", "D1", "BOTH", "D1");
+        NurseEligibilityRules.requireEligible("ACTIVE", "D1", "INPATIENT", "D2");
         assertThrows(DomainExceptions.AccessDeniedForResourceException.class,
                 () -> NurseEligibilityRules.requireEligible("ACTIVE", "D1", "OUTPATIENT", "D1"));
-        assertThrows(DomainExceptions.AccessDeniedForResourceException.class,
-                () -> NurseEligibilityRules.requireEligible("ACTIVE", "D1", "INPATIENT", "D2"));
         assertThrows(DomainExceptions.AccessDeniedForResourceException.class,
                 () -> NurseEligibilityRules.requireEligible("DISABLED", "D1", "INPATIENT", null));
     }

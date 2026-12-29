@@ -21,7 +21,7 @@ import com.carelink.inpatient.infrastructure.persistence.entity.OrderItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.mapper.BedAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.DoctorAssignmentMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrArchiveMapper;
-import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordMapper;
+import com.carelink.inpatient.application.port.EmrRecordRepository;
 import com.carelink.inpatient.infrastructure.persistence.mapper.EmrRecordVersionMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientApplicationMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientChargeItemMapper;
@@ -130,7 +130,7 @@ class EncounterSummaryTimelineTest {
         dischargeRecord.setSignedBy(3001L);
         dischargeRecord.setArchivedAt(T0.plusDays(5).minusHours(1));
         dischargeRecord.setCreatedAt(T0.plusDays(4));
-        EmrRecordMapper emrMapper = mock(EmrRecordMapper.class);
+        EmrRecordRepository emrMapper = mock(EmrRecordRepository.class);
         when(emrMapper.selectList(any())).thenReturn(List.of(dischargeRecord));
 
         EmrRecordVersionEntity version = new EmrRecordVersionEntity();

@@ -19,7 +19,6 @@ import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
 import com.carelink.inpatient.application.port.StaffPort;
 import com.carelink.inpatient.infrastructure.persistence.entity.ExecutionTaskEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientEncounterEntity;
-import com.carelink.inpatient.infrastructure.persistence.mapper.InpatientEncounterMapper;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientChargeItemEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.InpatientOrderEntity;
 import com.carelink.inpatient.infrastructure.persistence.entity.NurseZoneEntity;
@@ -289,11 +288,13 @@ public class NursingCommandService {
             reassignHistoryMapper.insert(history);
         }
         // 责任护士回填：首次派工且住院记录未设责任护士时同步，避免详情恒显示未分配。
-        sqlSession.getMapper(InpatientEncounterMapper.class).update(null,
-                new LambdaUpdateWrapper<InpatientEncounterEntity>()
-                        .eq(InpatientEncounterEntity::getId, task.getEncounterId())
-                        .isNull(InpatientEncounterEntity::getPrimaryNurseId)
-                        .set(InpatientEncounterEntity::getPrimaryNurseId, nurseId));
+        if (encounterRepository != null) {
+            encounterRepository.update(null,
+                    new LambdaUpdateWrapper<InpatientEncounterEntity>()
+                            .eq(InpatientEncounterEntity::getId, task.getEncounterId())
+                            .isNull(InpatientEncounterEntity::getPrimaryNurseId)
+                            .set(InpatientEncounterEntity::getPrimaryNurseId, nurseId));
+        }
         refreshAssign(task, previousNurse, previousShift, actor);
         return present(task.getId());
     }

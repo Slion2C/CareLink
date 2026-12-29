@@ -68,7 +68,7 @@ class AiPastHistorySynthesisUnitTest {
     }
 
     private String loginAttendingOutpatient() throws Exception {
-        return login("ATTENDING", "OUTPATIENT");
+        return login("RESIDENT", "OUTPATIENT");
     }
 
     @Test

@@ -64,7 +64,7 @@ class PastHistoryFunctionCallingContractTest {
     @Test
     @DisplayName("get_emr_history 支持门诊 Function Calling 既往史提取、双工作站隔离、已签病历与过敏红线")
     void outpatientCanCallGetEmrHistoryAndSynthesizePastHistoryWithSafetyRedLines() throws Exception {
-        String attendingOp = login("ATTENDING", "OUTPATIENT");
+        String attendingOp = login("RESIDENT", "OUTPATIENT");
         String chiefOp = login("CHIEF", "OUTPATIENT");
         String attendingIp = login("ATTENDING", "INPATIENT");
 
