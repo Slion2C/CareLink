@@ -35,7 +35,7 @@ public class ConsultationQueryService {
 
     public ConsultationView getInpatient(String encounterId) {
         AuthenticatedActor actor = ActorContext.requireRole(
-                RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
+                RoleCode.DOCTOR, RoleCode.RESIDENT, RoleCode.ATTENDING, RoleCode.CHIEF,
                 RoleCode.NURSE, RoleCode.HEAD_NURSE, RoleCode.ADMIN, RoleCode.QC_OFFICER);
         long encounterKey = EmrIds.parse(encounterId, "住院编号");
         access.requireInpatient(actor, encounterKey);

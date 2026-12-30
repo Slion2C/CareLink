@@ -967,6 +967,10 @@ export function usePersonalAssistant() {
         sessionStorage.setItem('ai-assistant-patient', replyEncounterId)
       }
       if (finalResult.navigateTo) {
+        if (finalResult.action?.type === 'prefill') {
+          setPendingAiPrefill(finalResult.action)
+          pendingAction.value = null
+        }
         const target = isOutpatient.value
           ? finalResult.navigateTo
           : withPatientContextQuery(finalResult.navigateTo, selectedEncounterId.value)
