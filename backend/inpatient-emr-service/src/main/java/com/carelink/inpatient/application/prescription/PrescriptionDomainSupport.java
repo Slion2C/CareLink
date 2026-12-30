@@ -539,9 +539,18 @@ public class PrescriptionDomainSupport {
             try {
                 return LocalDateTime.parse(normalized).truncatedTo(ChronoUnit.MILLIS);
             } catch (DateTimeParseException ignoredAgain) {
-                if (text.matches("\\d{10}|\\d{13}")) {
+                if (text.matches("\\d{10}(\\.\\d{1,9})?")) {
+                    // 李组 Instant 经 RestClient 默认转换器序列化为小数纪元秒
+                    // （如 1798604962.123456789），按 UTC 解析。
+                    int dot = text.indexOf('.');
+                    long epochSecond = Long.parseLong(dot < 0 ? text : text.substring(0, dot));
+                    long nanos = dot < 0 ? 0 : Long.parseLong((text.substring(dot + 1) + "000000000").substring(0, 9));
+                    return LocalDateTime.ofInstant(java.time.Instant.ofEpochSecond(epochSecond, nanos), ZoneOffset.UTC)
+                            .truncatedTo(ChronoUnit.MILLIS);
+                }
+                if (text.matches("\\d{13}")) {
                     return LocalDateTime.ofInstant(
-                            java.time.Instant.ofEpochMilli(text.length() == 10 ? Long.parseLong(text) * 1000 : Long.parseLong(text)), ZoneOffset.UTC)
+                            java.time.Instant.ofEpochMilli(Long.parseLong(text)), ZoneOffset.UTC)
                             .truncatedTo(ChronoUnit.MILLIS);
                 }
                 throw new DomainExceptions.ValidationException(label + " 必须为 ISO 8601 时间");

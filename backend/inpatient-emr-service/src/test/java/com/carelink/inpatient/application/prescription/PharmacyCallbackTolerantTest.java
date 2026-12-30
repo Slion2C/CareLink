@@ -24,6 +24,11 @@ class PharmacyCallbackTolerantTest {
                 .isEqualTo(LocalDateTime.of(2026, 12, 30, 4, 29, 22));
         assertThat(PrescriptionDomainSupport.parseOptionalTime("1798597332361", "checkInTime"))
                 .isNotNull();
+        // 李组 Instant 小数纪元秒（2026-12-30 药房回写实测 400 根因）
+        assertThat(PrescriptionDomainSupport.parseOptionalTime("1798604962.123456789", "checkInTime"))
+                .isEqualTo(LocalDateTime.of(2026, 12, 30, 4, 29, 22, 123_000_000));
+        assertThat(PrescriptionDomainSupport.parseOptionalTime("1798604962", "checkInTime"))
+                .isEqualTo(LocalDateTime.of(2026, 12, 30, 4, 29, 22));
         assertThatThrownBy(() -> PrescriptionDomainSupport.parseOptionalTime("昨天", "checkInTime"))
                 .isInstanceOf(DomainExceptions.ValidationException.class);
     }
