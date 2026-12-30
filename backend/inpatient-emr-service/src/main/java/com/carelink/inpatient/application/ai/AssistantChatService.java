@@ -442,6 +442,10 @@ public class AssistantChatService {
                         reply = result.reply();
                         action = result.action();
                         navigateTo = result.navigateTo();
+                        if (reply != null && !reply.isBlank()) {
+                            toolHistory.add(AiPort.AiToolMessage.toolResult(
+                                    "rule_" + steps.size(), candidate.name(), reply));
+                        }
                         if (result.clarificationTerminal()) {
                             // 规则/joint 降级同样终态：澄清原样输出，不进模型汇总
                             clarificationTerminal = true;
