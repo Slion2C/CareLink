@@ -163,7 +163,7 @@ public class PrescriptionService {
                         Long.toString(regId),
                         Long.toString(patientId),
                         doctorId,
-                        valid.diagnosis(),
+                        support.resolveDiagnosis(regId, valid.diagnosis()),
                         valid.previousPrescriptionNo(),
                         valid.items().stream()
                                 .map(item -> new LiDrugPort.PrescriptionAdviceItem(
@@ -241,7 +241,11 @@ public class PrescriptionService {
                     throw new DomainExceptions.StateConflictException("检查申请不属于当前挂号");
                 }
             }
-            PricedResult priced = drugSafety.priceAndCheckDrugs(valid.items());
+            // 诊断留空自动带入问诊初步诊断落库，李组药房 AI 审方才有前置数据。
+            ValidatedCreate effectiveValid = new ValidatedCreate(
+                    support.resolveDiagnosis(regId, valid.diagnosis()),
+                    valid.examOrderId(), valid.previousPrescriptionNo(), valid.items());
+            PricedResult priced = drugSafety.priceAndCheckDrugs(effectiveValid.items());
             PatientPort.AllergyProfile allergyPrecheck =
                     drugSafety.checkAllergySafety(Long.toString(patientId), Long.toString(regId), priced.items());
             long doctorKey = Long.parseLong(doctorId);
@@ -263,7 +267,7 @@ public class PrescriptionService {
                         patientId,
                         doctorKey,
                         departmentId,
-                        valid,
+                        effectiveValid,
                         priced
                     );
                     // 处理计划同步补偿任务与开方同事务落单，同步失败不重复开方。

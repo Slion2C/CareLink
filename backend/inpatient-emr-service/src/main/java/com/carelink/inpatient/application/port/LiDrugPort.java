@@ -47,6 +47,16 @@ public interface LiDrugPort {
         return null;
     }
 
+    /**
+     * 沈组药品 ID → 对李组开放接口（SH-RX-06 处方查询等）应返回的药品 ID。
+     * joint 模式翻译为李组目录 ID（沈组 10 头孢克肟 → 李组 6、沈组 6 布洛芬 → 李组 7），
+     * 绝不把沈组 ID 直接给李组（同号异物会串药）；无对应时抛状态冲突明确失败。
+     * local-stub 无李组目录，恒等返回。
+     */
+    default String externalDrugId(String shenDrugId) {
+        return shenDrugId;
+    }
+
     record PrescriptionAdviceItem(String drugId, String drugUsage, BigDecimal drugNumber) {
     }
 

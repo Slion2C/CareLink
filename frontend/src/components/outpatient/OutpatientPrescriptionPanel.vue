@@ -104,7 +104,7 @@ const {
     <el-card shadow="never" header="开具处方">
       <el-form label-width="110px">
         <el-form-item label="诊断">
-          <el-input v-model="createForm.diagnosis" placeholder="如：急性支气管炎" />
+          <el-input v-model="createForm.diagnosis" placeholder="如：急性支气管炎（留空自动带入问诊初步诊断）" />
         </el-form-item>
         <el-form-item label="关联检查单">
           <el-select

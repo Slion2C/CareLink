@@ -59,6 +59,12 @@ public class JointLiDrugAdapter implements LiDrugPort {
                         item.drugPrice(), item.stockQuantity(), item.substituteGroup(), false));
     }
 
+    /** 对李组开放的处方查询等入站响应：明细药品 ID 翻译为李组目录 ID，无对应明确失败防串药。 */
+    @Override
+    public String externalDrugId(String shenDrugId) {
+        return LiMasterDataIdMapping.drugToLi(required(shenDrugId, "药品编号"));
+    }
+
     /** 李组响应中的药品 ID 反查回沈组 ID；无对应时原样保留（宽容兼容，不丢信息）。 */
     private static String toShenDrugId(String liDrugId) {
         return LiMasterDataIdMapping.drugToShen(liDrugId).orElse(liDrugId);

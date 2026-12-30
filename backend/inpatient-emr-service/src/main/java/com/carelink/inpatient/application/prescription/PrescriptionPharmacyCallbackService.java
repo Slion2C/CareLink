@@ -172,7 +172,7 @@ public class PrescriptionPharmacyCallbackService {
         if (rx == null) {
             throw new DomainExceptions.ResourceNotFoundException("处方不存在");
         }
-        return support.readView(rx.getId(), false, List.of());
+        return support.readInternalView(rx.getId());
     }
 
     public PrescriptionView updatePharmacyStatus(
@@ -217,7 +217,7 @@ public class PrescriptionPharmacyCallbackService {
                     notifyReturnOutcome(outcome, valid.returnReason());
                     treatmentPlanSync.attempt(syncKey);
                 }
-                return support.readView(outcome.prescriptionId(), false, List.of());
+                return support.readInternalView(outcome.prescriptionId());
             } finally {
                 lock.unlock();
             }
