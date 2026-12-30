@@ -114,6 +114,15 @@ public class PrescriptionService {
         return pharmacyCallbackService.internalGetCheckIn(prescriptionNo);
     }
 
+    public com.carelink.inpatient.application.common.PageResult<PharmacyCheckInView> internalListCheckIns(
+            String checkInStatus,
+            String pharmacyStatus,
+            int page,
+            int size
+    ) {
+        return pharmacyCallbackService.internalListCheckIns(checkInStatus, pharmacyStatus, page, size);
+    }
+
     public PrescriptionView internalGetPrescription(String prescriptionNo) {
         return pharmacyCallbackService.internalGetPrescription(prescriptionNo);
     }

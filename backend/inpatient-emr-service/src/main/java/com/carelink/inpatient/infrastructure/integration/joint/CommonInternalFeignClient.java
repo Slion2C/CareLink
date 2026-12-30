@@ -165,8 +165,8 @@ public interface CommonInternalFeignClient {
     RemoteEnvelope<FilePort.FileMeta> uploadFile(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestPart("file") Resource file,
-            @RequestPart("bizType") String bizType,
-            @RequestPart("bizId") String bizId
+            @RequestParam("bizType") String bizType,
+            @RequestParam("bizId") String bizId
     );
 
     @GetMapping("/internal/v1/files/{fileId}/download")

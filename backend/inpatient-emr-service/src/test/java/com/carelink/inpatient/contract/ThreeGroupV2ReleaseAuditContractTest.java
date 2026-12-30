@@ -56,9 +56,10 @@ class ThreeGroupV2ReleaseAuditContractTest {
         // 165（既有基线）+ N-06 完成接诊 (1) + Phase1 申请级床位/医生推荐 (1)
         // + Phase2 跨病区调配推荐 (1) + Phase4 护理级别分期评估 (2) + 按病情服务推荐/确认 (2)
         // + Phase5 住院检查/检验回写 (1) + N-07 过号恢复 (1) + N-08 确认到诊 (1) = 精确共 176 个业务端点（+ 按挂号恢复检查单列表 1）
-        assertThat(businessRoutes).hasSize(190); // 189 + GET /api/inpatient/v1/auth/me 个人资料聚合端点 (1)
+        assertThat(businessRoutes).hasSize(191); // 190 + GET /internal/shen/v1/pharmacy-check-ins 药房待入队分页接口 (1)
         assertThat(businessRoutes).contains(
                 "GET /api/inpatient/v1/auth/me",
+                "GET /internal/shen/v1/pharmacy-check-ins",
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/complete",
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/restore-skipped",
                 "POST /api/inpatient/v1/outpatient-visits/{registrationId}/confirm-arrival");

@@ -155,14 +155,23 @@ public class EmrArchiveService {
         byte[] payload = tokenAndExportService.render(type, record, version, false);
         String fileName = archive.getArchiveNo() + ("PDF".equals(type) ? ".pdf" : ".json");
         String contentType = "PDF".equals(type) ? "application/pdf" : "application/json";
-        FilePort.FileMeta uploaded = tokenAndExportService.upload(
-                new FileUpload(fileName, contentType, payload, FilePort.BIZ_EMR_ARCHIVE,
-                        Long.toString(archive.getId())),
-                "EMR_ARCHIVE:" + archive.getId());
-        long fileId = EmrArchiveTokenAndExportService.numericFileId(uploaded);
         AuthenticatedActor system = new AuthenticatedActor(
                 Long.toString(actorId), "system-compensation",
                 Set.of(RoleCode.ADMIN), Set.of(), null, "SYSTEM");
+        org.springframework.security.core.Authentication prevAuth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        FilePort.FileMeta uploaded;
+        try {
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                    new com.carelink.inpatient.infrastructure.security.ActorAuthenticationToken(system));
+            uploaded = tokenAndExportService.upload(
+                    new FileUpload(fileName, contentType, payload, FilePort.BIZ_EMR_ARCHIVE,
+                            Long.toString(archive.getId())),
+                    "EMR_ARCHIVE:" + archive.getId());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(prevAuth);
+        }
+        long fileId = EmrArchiveTokenAndExportService.numericFileId(uploaded);
         tokenAndExportService.write(() -> activateRecovered(system, archiveId, type, fileId));
         return true;
     }

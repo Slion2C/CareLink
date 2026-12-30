@@ -2,6 +2,7 @@ package com.carelink.inpatient.application.prescription;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.carelink.inpatient.application.common.PageResult;
 import com.carelink.inpatient.application.compensation.CompensationEnqueuer;
 import com.carelink.inpatient.application.emr.TreatmentPlanSyncService;
 import com.carelink.inpatient.application.port.IdempotencyKeys;
@@ -158,6 +159,75 @@ public class PrescriptionPharmacyCallbackService {
                 PrescriptionDomainSupport.toOffset(checkIn.getCheckedInAt()),
                 rx.getPharmacyStatus()
         );
+    }
+
+    /**
+     * 李组药房待入队列表补充分页接口（GET /internal/shen/v1/pharmacy-check-ins）：
+     * 按三组公共规范返回标准 PageResult（items / page / size / total），默认 page=1、size=20、上限 100。
+     */
+    public PageResult<PharmacyCheckInView> internalListCheckIns(
+            String checkInStatus,
+            String pharmacyStatus,
+            int page,
+            int size
+    ) {
+        AuthenticatedActor actor = ActorContext.requireStaff();
+        PrescriptionDomainSupport.requireInternalScope(
+                actor, Set.of(PrescriptionDomainSupport.SCOPE_RX_READ, PrescriptionDomainSupport.SCOPE_EMR_READ));
+        if (page < 1 || size < 1 || size > 100) {
+            throw new DomainExceptions.ValidationException("分页参数无效：page 须 >= 1，size 须在 1～100 之间");
+        }
+        String normalizedCheckIn = checkInStatus == null || checkInStatus.isBlank() ? null : checkInStatus.trim().toUpperCase();
+        String normalizedPharmacy = pharmacyStatus == null || pharmacyStatus.isBlank() ? null : pharmacyStatus.trim().toUpperCase();
+        List<PharmacyCheckInEntity> rows = checkInMapper.selectList(new LambdaQueryWrapper<PharmacyCheckInEntity>()
+                .eq(normalizedCheckIn != null, PharmacyCheckInEntity::getCheckInStatus, normalizedCheckIn)
+                .orderByAsc(PharmacyCheckInEntity::getCheckedInAt)
+                .orderByAsc(PharmacyCheckInEntity::getId));
+        if (rows == null || rows.isEmpty()) {
+            return PageResult.of(List.of(), page, size, 0L);
+        }
+        List<Long> rxIds = rows.stream()
+                .map(PharmacyCheckInEntity::getPrescriptionId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, PrescriptionEntity> rxById = new LinkedHashMap<>();
+        if (!rxIds.isEmpty()) {
+            List<PrescriptionEntity> rxRows = prescriptionMapper.selectBatchIds(rxIds);
+            if (rxRows != null) {
+                for (PrescriptionEntity rx : rxRows) {
+                    if (rx != null && rx.getId() != null) {
+                        rxById.put(rx.getId(), rx);
+                    }
+                }
+            }
+        }
+        List<PharmacyCheckInView> matched = new java.util.ArrayList<>();
+        for (PharmacyCheckInEntity row : rows) {
+            PrescriptionEntity rx = row.getPrescriptionId() == null ? null : rxById.get(row.getPrescriptionId());
+            if (rx == null) {
+                continue;
+            }
+            if (normalizedPharmacy != null && !normalizedPharmacy.equalsIgnoreCase(rx.getPharmacyStatus())) {
+                continue;
+            }
+            matched.add(new PharmacyCheckInView(
+                    PrescriptionDomainSupport.idText(rx.getId()),
+                    rx.getPrescriptionNo(),
+                    PrescriptionDomainSupport.idText(rx.getRegistrationId()),
+                    PrescriptionDomainSupport.idText(rx.getPatientId()),
+                    row.getCheckInStatus(),
+                    PrescriptionDomainSupport.toOffset(row.getCheckedInAt()),
+                    rx.getPharmacyStatus()
+            ));
+        }
+        long total = matched.size();
+        int from = (page - 1) * size;
+        if (from >= matched.size()) {
+            return PageResult.of(List.of(), page, size, total);
+        }
+        int to = Math.min(from + size, matched.size());
+        return PageResult.of(List.copyOf(matched.subList(from, to)), page, size, total);
     }
 
     // ---------------------------------------------------------------------
