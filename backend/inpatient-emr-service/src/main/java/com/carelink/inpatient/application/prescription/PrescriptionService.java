@@ -264,7 +264,7 @@ public class PrescriptionService {
             row.setAmount(item.amount());
             prescriptionItemMapper.insert(row);
         }
-        return support.readView(rx.getId(), priced.interactionUnchecked(), priced.warnings());
+        return support.readView(rx.getId(), priced.interactionUnchecked(), priced.warnings(), priced.assistantMessage());
     }
 
     public PrescriptionView getPrescription(String prescriptionId) {

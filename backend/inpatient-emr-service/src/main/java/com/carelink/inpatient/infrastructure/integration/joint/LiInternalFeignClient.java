@@ -100,6 +100,50 @@ public interface LiInternalFeignClient {
             @RequestBody LiInteractionCheckRequest request
     );
 
+    /** LI-WS-08 处方助手（AI 审方意见）：李组工作站接口，沈组开方时一并调用展示。 */
+    @PostMapping("/api/li/v1/pharmacy-reviews/ai")
+    RemoteEnvelope<PrescriptionAssistantReply> prescriptionAssistant(
+            @RequestBody LiPrescriptionAssistantRequest request
+    );
+
+    record LiPrescriptionAssistantRequest(List<LiDrugPort.AssistantItem> items) {
+    }
+
+    /** 助手返回宽容解析：意见文本字段名未定版，逐个候选匹配，嵌套一层也认。 */
+    record PrescriptionAssistantReply(String message) {
+        @JsonCreator
+        public static PrescriptionAssistantReply fromJson(JsonNode node) {
+            return new PrescriptionAssistantReply(extract(node));
+        }
+
+        private static String extract(JsonNode node) {
+            if (node == null || node.isNull()) {
+                return null;
+            }
+            if (node.isTextual()) {
+                return blankToNull(node.asText());
+            }
+            for (String name : new String[] {"aiOpinion", "reviewOpinion", "opinion", "advice",
+                    "suggestion", "message", "content", "remark", "result", "text"}) {
+                JsonNode value = node.get(name);
+                if (value != null && value.isTextual() && !value.asText().isBlank()) {
+                    return value.asText().trim();
+                }
+            }
+            for (String name : new String[] {"data", "review", "assistant"}) {
+                String nested = extract(node.get(name));
+                if (nested != null) {
+                    return nested;
+                }
+            }
+            return null;
+        }
+
+        private static String blankToNull(String raw) {
+            return raw == null || raw.isBlank() ? null : raw.trim();
+        }
+    }
+
     /**
      * LI-DRUG-01 响应兼容（2026-12-28 联调实测）：李组真实返回
      * {@code data:{items:[...]}}，沈组旧契约是 {@code data:[...]}，两种形状都解析。

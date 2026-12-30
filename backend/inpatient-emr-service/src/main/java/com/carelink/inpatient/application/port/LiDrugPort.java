@@ -36,6 +36,18 @@ public interface LiDrugPort {
     InteractionCheckResult checkInteractions(List<InteractionCheckItem> items);
 
     /**
+     * 李组处方助手（AI 审方意见，LI-WS-08）：开方时与相互作用检查一并调用，
+     * 返回助手意见文本供医生参考。助手不可用/无意见时返回 null，
+     * 调用方不得因此阻断开方（审方最终决定仍归药师）。
+     */
+    default String prescriptionAssistantAdvice(List<AssistantItem> items) {
+        return null;
+    }
+
+    record AssistantItem(String drugId, String drugName, String drugUsage, BigDecimal drugNumber) {
+    }
+
+    /**
      * LI-DRUG-01/02 药品条目。07 文档字段清单无 {@code enabled}，故改为可空 {@link Boolean}：
      * 缺失（null）按启用处理，仅明确 {@code false} 才判停用拒绝开方，避免李组按文档返回时
      * 全部药品被误判停用。判断启停请用 {@link #isEnabled()}，不要直接拆箱 {@code enabled()}。

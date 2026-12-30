@@ -207,6 +207,20 @@ public class StubLiDrugPort implements LiDrugPort {
         }
     }
 
+    @Override
+    public String prescriptionAssistantAdvice(List<AssistantItem> items) {
+        if (items == null || items.isEmpty()) {
+            return null;
+        }
+        String names = items.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(item -> item.drugName() == null || item.drugName().isBlank()
+                        ? item.drugId() : item.drugName().trim())
+                .collect(java.util.stream.Collectors.joining("、"));
+        return "本地演示处方助手：已核对" + names + "的用法用量与相互作用提示，"
+                + "请结合过敏史与患者情况确认，最终审方以药师决定为准。";
+    }
+
     private void put(DrugState state) {
         catalog.put(state.id, state);
     }

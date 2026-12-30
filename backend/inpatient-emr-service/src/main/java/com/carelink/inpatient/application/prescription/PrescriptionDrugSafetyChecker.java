@@ -105,11 +105,22 @@ final class PrescriptionDrugSafetyChecker {
         if (interactions.isBlocked()) {
             throw new DomainExceptions.StateConflictException("存在禁忌药物相互作用，禁止开方");
         }
+        // 处方助手与相互作用检查一并调用；助手意见仅供参考，不可用不阻断开方。
+        String assistantMessage = null;
+        try {
+            assistantMessage = liDrugPort.prescriptionAssistantAdvice(priced.stream()
+                    .map(item -> new LiDrugPort.AssistantItem(
+                            item.drugId(), item.drugName(), item.drugUsage(), item.drugNumber()))
+                    .toList());
+        } catch (RuntimeException ignored) {
+            assistantMessage = null;
+        }
         return new PricedResult(
                 List.copyOf(priced),
                 total,
                 interactions.isUnchecked(),
-                interactions.warnings()
+                interactions.warnings(),
+                assistantMessage
         );
     }
 
@@ -213,7 +224,8 @@ final class PrescriptionDrugSafetyChecker {
     }
 
     record PricedResult(List<PricedItem> items, BigDecimal totalAmount,
-            boolean interactionUnchecked, List<InteractionWarning> warnings) {
+            boolean interactionUnchecked, List<InteractionWarning> warnings,
+            String assistantMessage) {
     }
 
 }

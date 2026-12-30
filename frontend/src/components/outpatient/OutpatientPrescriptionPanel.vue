@@ -37,6 +37,7 @@ const {
   prepareReopen,
   interactionUnchecked,
   interactionWarnings,
+  assistantMessage,
   archiveResult,
 } = useOutpatientPrescriptionPanel(props, emit)
 </script>
@@ -87,6 +88,16 @@ const {
         </li>
         <li v-if="interactionWarnings.length === 0">未返回明确相互作用明细，禁止视为安全。</li>
       </ul>
+    </el-alert>
+
+    <el-alert
+      v-if="assistantMessage"
+      type="info"
+      :closable="false"
+      show-icon
+      title="处方助手"
+    >
+      <p class="assistant-message">{{ assistantMessage }}</p>
     </el-alert>
 
     <el-card shadow="never" header="开具处方">

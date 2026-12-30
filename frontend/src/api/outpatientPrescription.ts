@@ -65,6 +65,7 @@ export interface PrescriptionView {
   totalAmount: number
   interactionUnchecked: boolean
   interactionWarnings: InteractionWarning[]
+  assistantMessage?: string | null
   items: PrescriptionItemView[]
 }
 

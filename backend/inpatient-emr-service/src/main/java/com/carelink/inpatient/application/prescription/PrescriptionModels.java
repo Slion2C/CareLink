@@ -102,6 +102,7 @@ public final class PrescriptionModels {
             BigDecimal totalAmount,
             boolean interactionUnchecked,
             List<InteractionWarning> interactionWarnings,
+            String assistantMessage,
             List<PrescriptionItemView> items
     ) {
         public PrescriptionView {

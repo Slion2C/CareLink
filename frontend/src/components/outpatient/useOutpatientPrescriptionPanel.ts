@@ -297,6 +297,7 @@ export function useOutpatientPrescriptionPanel(
 
   const interactionUnchecked = computed(() => props.station.lastInteractionUnchecked.value)
   const interactionWarnings = computed(() => props.station.lastInteractionWarnings.value)
+  const assistantMessage = computed(() => props.station.lastAssistantMessage.value)
   const archiveResult = computed(() => props.station.lastArchive.value)
 
   watch([() => props.registrationId, () => props.patientId], () => {
@@ -339,6 +340,7 @@ export function useOutpatientPrescriptionPanel(
     prepareReopen,
     interactionUnchecked,
     interactionWarnings,
+    assistantMessage,
     archiveResult,
   }
 }

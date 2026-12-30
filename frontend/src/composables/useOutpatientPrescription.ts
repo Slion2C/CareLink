@@ -37,6 +37,7 @@ export function useOutpatientPrescription() {
   const lastCheckIn = ref<PharmacyCheckInView | null>(null)
   const lastInteractionUnchecked = ref(false)
   const lastInteractionWarnings = ref<InteractionWarning[]>([])
+  const lastAssistantMessage = ref('')
   const loading = ref(false)
   const submitting = ref(false)
   const errorMessage = ref('')
@@ -74,6 +75,7 @@ export function useOutpatientPrescription() {
     lastCheckIn.value = null
     lastInteractionUnchecked.value = false
     lastInteractionWarnings.value = []
+    lastAssistantMessage.value = ''
     loading.value = false
     submitting.value = false
     errorMessage.value = ''
@@ -175,6 +177,8 @@ export function useOutpatientPrescription() {
       lastCheckIn.value = null
       lastInteractionUnchecked.value = false
       lastInteractionWarnings.value = []
+      lastAssistantMessage.value = ''
+    lastAssistantMessage.value = ''
     }
     activePrescriptionId = id
     const known = prescriptions.value.find((item) => item.prescriptionId === id)
@@ -227,6 +231,7 @@ export function useOutpatientPrescription() {
         lastInteractionWarnings.value = Array.isArray(created.interactionWarnings)
           ? [...created.interactionWarnings]
           : []
+        lastAssistantMessage.value = created.assistantMessage?.trim() ?? ''
       }
       return created
     } catch (error) {
@@ -391,6 +396,7 @@ export function useOutpatientPrescription() {
     lastCheckIn,
     lastInteractionUnchecked,
     lastInteractionWarnings,
+    lastAssistantMessage,
     loading,
     submitting,
     errorMessage,

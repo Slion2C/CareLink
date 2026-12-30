@@ -144,6 +144,29 @@ public class JointLiDrugAdapter implements LiDrugPort {
         }, "相互作用检查");
     }
 
+    @Override
+    public String prescriptionAssistantAdvice(List<AssistantItem> items) {
+        if (items == null || items.isEmpty()) {
+            return null;
+        }
+        try {
+            List<AssistantItem> mapped = items.stream()
+                    .filter(java.util.Objects::nonNull)
+                    .map(item -> new AssistantItem(
+                            LiMasterDataIdMapping.drugToLi(required(item.drugId(), "药品编号")),
+                            item.drugName(), item.drugUsage(), item.drugNumber()))
+                    .toList();
+            RemoteEnvelope<LiInternalFeignClient.PrescriptionAssistantReply> envelope =
+                    li.prescriptionAssistant(new LiInternalFeignClient.LiPrescriptionAssistantRequest(mapped));
+            LiInternalFeignClient.PrescriptionAssistantReply data =
+                    JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+            return data == null ? null : data.message();
+        } catch (RuntimeException ex) {
+            // 助手是参考意见：李组未开通服务间调用/故障时降级为空，不阻断开方。
+            return null;
+        }
+    }
+
     private static String required(String raw, String label) {
         if (raw == null || raw.isBlank()) {
             throw new DomainExceptions.ValidationException(label + "不能为空");

@@ -302,6 +302,11 @@ public class PrescriptionDomainSupport {
     }
 
     PrescriptionView readView(long prescriptionId, boolean interactionUnchecked, List<InteractionWarning> warnings) {
+        return readView(prescriptionId, interactionUnchecked, warnings, null);
+    }
+
+    PrescriptionView readView(long prescriptionId, boolean interactionUnchecked,
+            List<InteractionWarning> warnings, String assistantMessage) {
         PrescriptionEntity rx = prescriptionMapper.selectById(prescriptionId);
         if (rx == null) {
             throw new DomainExceptions.ResourceNotFoundException("处方不存在");
@@ -352,6 +357,7 @@ public class PrescriptionDomainSupport {
                 totalAmount,
                 interactionUnchecked,
                 warnings,
+                assistantMessage,
                 items
         );
     }
