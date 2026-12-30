@@ -713,5 +713,78 @@ class OutpatientExamWorkflowRegressionTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.allDone", is(true)))
                 .andExpect(jsonPath("$.data.adviceStatus", is("FAILED")));
+
+        // 李组后续恢复 READY 后，医生通过详情或挂号列表读取应自动同步 adviceStatus=READY 并落库
+        ((StubLiExamPort) liExamPort).clearDiagnosisAdviceOverride(orderId);
+
+        mockMvc.perform(get("/api/inpatient/v1/outpatient-visits/60001/exam-orders")
+                        .header("Authorization", doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].examOrderId", is(orderId)))
+                .andExpect(jsonPath("$.data[0].allDone", is(true)))
+                .andExpect(jsonPath("$.data[0].adviceStatus", is("READY")))
+                .andExpect(jsonPath("$.data[0].diagnosisAdvice", org.hamcrest.Matchers.notNullValue()));
+
+        mockMvc.perform(get("/api/inpatient/v1/exam-orders/" + orderId)
+                        .header("Authorization", doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.allDone", is(true)))
+                .andExpect(jsonPath("$.data.adviceStatus", is("READY")))
+                .andExpect(jsonPath("$.data.diagnosisAdvice", org.hamcrest.Matchers.notNullValue()));
+    }
+
+    @Test
+    @DisplayName("详情接口读时自愈：LI-AI-01 从 FAILED 恢复 READY 后 GET /exam-orders/{id} 自动同步落库")
+    void getExamOrderRefreshesAdviceStatusToReadyWhenRecovered() throws Exception {
+        String doctor = tokenFor("2001", RoleCode.ATTENDING);
+        String liWrite = tokenFor("8801", RoleCode.ADMIN, Set.of("shen.exam:write"));
+        String tag = tag();
+
+        JsonNode order = createSingleOrder(doctor, "60001", tag);
+        String orderId = order.path("examOrderId").asText();
+        String reqId = order.path("items").get(0).path("examRequestId").asText();
+        String payNo = submitOrder(doctor, orderId, 0, tag);
+        ((StubBillingPort) billingPort).markPaid(payNo);
+        syncPaid(doctor, orderId, tag);
+        mockMvc.perform(post("/api/inpatient/v1/exam-requests/" + reqId + "/check-in")
+                        .header("Authorization", doctor)
+                        .header("Idempotency-Key", "ai-heal-chk-" + tag))
+                .andExpect(status().isOk());
+        ((StubLiExamPort) liExamPort).markDiagnosisAdviceFailed(orderId);
+
+        mockMvc.perform(post("/internal/shen/v1/exam-requests/" + reqId + "/execution")
+                        .header("Authorization", liWrite)
+                        .header("Idempotency-Key", "ai-heal-done-" + tag)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "examState": "DONE",
+                                  "examResult": "血常规白细胞轻度升高",
+                                  "resultFileId": "9006",
+                                  "finishTime": "2026-12-30T17:53:00+08:00",
+                                  "executorDoctorId": "33"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/inpatient/v1/exam-orders/" + orderId)
+                        .header("Authorization", doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.adviceStatus", is("FAILED")));
+
+        ((StubLiExamPort) liExamPort).clearDiagnosisAdviceOverride(orderId);
+
+        mockMvc.perform(get("/api/inpatient/v1/exam-orders/" + orderId)
+                        .header("Authorization", doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.allDone", is(true)))
+                .andExpect(jsonPath("$.data.adviceStatus", is("READY")));
+
+        // 已经 READY 后即使下游再次故障也不应被降级回 FAILED
+        ((StubLiExamPort) liExamPort).markDiagnosisAdviceThrows(orderId);
+        mockMvc.perform(get("/api/inpatient/v1/exam-orders/" + orderId)
+                        .header("Authorization", doctor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.adviceStatus", is("READY")));
     }
 }

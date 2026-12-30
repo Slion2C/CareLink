@@ -350,6 +350,10 @@ public class ExamDomainSupport {
     }
 
     ExamOrderView readOrderView(long orderId) {
+        return readOrderView(orderId, null);
+    }
+
+    ExamOrderView readOrderView(long orderId, LiExamPort.LiDiagnosisAdvice advice) {
         ExamOrderEntity order = orderMapper.selectById(orderId);
         if (order == null) {
             throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
@@ -357,6 +361,7 @@ public class ExamDomainSupport {
         List<ExamRequestView> items = loadRequests(orderId).stream()
                 .map(this::toRequestView)
                 .toList();
+        boolean readyAdvice = advice != null && "READY".equals(advice.status());
         return new ExamOrderView(
                 Long.toString(order.getId()),
                 order.getExamOrderNo(),
@@ -376,7 +381,11 @@ public class ExamDomainSupport {
                 order.getVersion(),
                 toOffset(order.getCreatedAt()),
                 toOffset(order.getUpdatedAt()),
-                items
+                items,
+                readyAdvice ? advice.adviceId() : null,
+                readyAdvice ? advice.diagnosisAdvice() : null,
+                readyAdvice ? advice.evidence() : null,
+                readyAdvice ? advice.allergyStatus() : null
         );
     }
 

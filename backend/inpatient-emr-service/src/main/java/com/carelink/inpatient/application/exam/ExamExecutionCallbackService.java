@@ -17,6 +17,7 @@ import com.carelink.inpatient.infrastructure.persistence.mapper.ExamOrderMapper;
 import com.carelink.inpatient.infrastructure.persistence.mapper.ExamRequestMapper;
 import com.carelink.inpatient.infrastructure.security.ActorContext;
 import com.carelink.inpatient.infrastructure.security.AuthenticatedActor;
+import com.carelink.inpatient.infrastructure.security.RoleCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -253,6 +254,57 @@ public class ExamExecutionCallbackService {
             }
         }
         return new ExecutionResult(orderId, allDone);
+    }
+
+    /**
+     * 读时自愈刷新与拉取：当检查单已全部完成（allDone=1）时，按当前临床操作人上下文
+     * 签发 Grant 重新读取 LI-AI-01（只读已有建议，绝不重开单）；若返回 READY 则返回
+     * 建议正文并在本地尚未 READY 时落库更新，异常或非 READY 时保留原状态且不阻断读取。
+     */
+    LiExamPort.LiDiagnosisAdvice fetchAndSyncAdviceIfAllDone(ExamOrderEntity order, AuthenticatedActor actor) {
+        if (order == null
+                || !Integer.valueOf(1).equals(order.getAllDone())
+                || !"NONE".equals(order.getCancelState())
+                || order.getId() == null
+                || order.getPatientId() == null
+                || order.getRegistrationId() == null
+                || actor == null
+                || !canRefreshAdvice(actor)) {
+            return null;
+        }
+        try {
+            LiExamPort.ExamReadContext context = LiExamPort.ExamReadContext.of(
+                    actor.userId(),
+                    Long.toString(order.getPatientId()),
+                    Long.toString(order.getRegistrationId()))
+                    .withExamOrderId(Long.toString(order.getId()));
+            LiExamPort.LiDiagnosisAdvice advice =
+                    liExamPort.getDiagnosisAdvice(Long.toString(order.getId()), context);
+            if (advice != null && "READY".equals(advice.status())) {
+                if (!"READY".equals(order.getAdviceStatus())) {
+                    updateAdviceStatus(order.getId(), "READY");
+                }
+                return advice;
+            }
+            return null;
+        } catch (RuntimeException ex) {
+            log.warn("读时刷新 LI-AI-01 失败，保留原状态 orderId={} adviceStatus={} error={}",
+                    order.getId(), order.getAdviceStatus(), ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private static boolean canRefreshAdvice(AuthenticatedActor actor) {
+        if (actor.userId() == null || actor.userId().isBlank() || !actor.isStaff()) {
+            return false;
+        }
+        if (actor.hasRole(RoleCode.PATIENT) || actor.hasRole(RoleCode.ADMIN)) {
+            return false;
+        }
+        return actor.roles().stream().anyMatch(role -> role.isClinicalDoctor()
+                || role == RoleCode.NURSE
+                || role == RoleCode.HEAD_NURSE
+                || role == RoleCode.QC_OFFICER);
     }
 
     private String resolveAdviceStatus(long orderId, AuthenticatedActor actor) {

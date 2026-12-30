@@ -76,10 +76,43 @@ public final class ExamModels {
             Integer version,
             OffsetDateTime createdAt,
             OffsetDateTime updatedAt,
-            List<ExamRequestView> items
+            List<ExamRequestView> items,
+            String adviceId,
+            String diagnosisAdvice,
+            String adviceEvidence,
+            String adviceAllergyStatus
     ) {
         public ExamOrderView {
             items = items == null ? List.of() : List.copyOf(items);
+        }
+
+        public ExamOrderView(
+                String examOrderId,
+                String examOrderNo,
+                String registrationId,
+                String patientId,
+                String doctorId,
+                String departmentId,
+                String clinicalDiagnosis,
+                String payOrderNo,
+                String payStatus,
+                String payerUserId,
+                BigDecimal totalAmount,
+                Integer itemCount,
+                Boolean allDone,
+                String adviceStatus,
+                String cancelState,
+                Integer version,
+                OffsetDateTime createdAt,
+                OffsetDateTime updatedAt,
+                List<ExamRequestView> items
+        ) {
+            this(
+                    examOrderId, examOrderNo, registrationId, patientId, doctorId, departmentId,
+                    clinicalDiagnosis, payOrderNo, payStatus, payerUserId, totalAmount, itemCount,
+                    allDone, adviceStatus, cancelState, version, createdAt, updatedAt, items,
+                    null, null, null, null
+            );
         }
     }
 

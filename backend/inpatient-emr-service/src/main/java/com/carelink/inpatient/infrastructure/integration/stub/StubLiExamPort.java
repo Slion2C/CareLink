@@ -532,6 +532,14 @@ public class StubLiExamPort implements LiExamPort {
         }
     }
 
+    public void clearDiagnosisAdviceOverride(String examOrderId) {
+        String orderId = required(examOrderId, "检查申请单编号");
+        synchronized (lock) {
+            failedAdviceOrders.remove(orderId);
+            throwingAdviceOrders.remove(orderId);
+        }
+    }
+
     private static ExamExecutionPushRequest copyRequest(
             ExamExecutionPushRequest source,
             List<ExamExecutionItem> items

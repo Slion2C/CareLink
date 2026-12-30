@@ -339,7 +339,8 @@ public class ExamService {
             throw new DomainExceptions.ResourceNotFoundException("检查申请不存在");
         }
         support.authorizeRead(actor, order);
-        return support.readOrderView(orderId);
+        LiExamPort.LiDiagnosisAdvice advice = executionCallbackService.fetchAndSyncAdviceIfAllDone(order, actor);
+        return support.readOrderView(orderId, advice);
     }
 
     public List<ExamOrderView> listByRegistration(String registrationId) {
@@ -358,7 +359,8 @@ public class ExamService {
         List<ExamOrderView> result = new ArrayList<>();
         for (ExamOrderEntity row : rows) {
             support.authorizeRead(actor, row);
-            result.add(support.readOrderView(row.getId()));
+            LiExamPort.LiDiagnosisAdvice advice = executionCallbackService.fetchAndSyncAdviceIfAllDone(row, actor);
+            result.add(support.readOrderView(row.getId(), advice));
         }
         return List.copyOf(result);
     }

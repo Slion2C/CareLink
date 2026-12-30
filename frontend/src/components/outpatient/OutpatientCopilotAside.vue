@@ -194,6 +194,10 @@ function openEmr() {
           <div><span>全部完成</span><strong>{{ currentOrder.allDone ? '是' : '否' }}</strong></div>
           <div><span>AI 建议状态</span><strong>{{ examAdviceStatusLabel(currentOrder.adviceStatus) }}</strong></div>
         </div>
+        <div v-if="currentOrder.diagnosisAdvice" class="exam-advice-preview">
+          <div class="exam-advice-preview__title">AI 诊断建议</div>
+          <div>{{ currentOrder.diagnosisAdvice }}</div>
+        </div>
       </template>
       <p v-else class="empty-line">暂未创建或加载检查检验申请。</p>
     </section>
@@ -413,6 +417,24 @@ function openEmr() {
 
 .summary-alert {
   margin-top: 8px;
+}
+
+.exam-advice-preview {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-soft);
+  background: var(--fg-soft);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+
+.exam-advice-preview__title {
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 4px;
 }
 
 .generation-meta {

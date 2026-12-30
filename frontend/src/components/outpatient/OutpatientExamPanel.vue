@@ -352,6 +352,16 @@ onMounted(() => {
         <el-descriptions-item label="AI 建议">{{ examAdviceStatusLabel(currentOrder.adviceStatus) }}</el-descriptions-item>
         <el-descriptions-item label="申请时间">{{ fmtDateTime(currentOrder.createdAt) }}</el-descriptions-item>
       </el-descriptions>
+      <div v-if="currentOrder.diagnosisAdvice" class="exam-advice-box">
+        <div class="exam-advice-box__head">
+          <strong class="exam-advice-box__title">AI 诊断建议（仅供参考，须经接诊医生核验）</strong>
+          <el-tag v-if="currentOrder.adviceAllergyStatus" size="small" effect="plain" :type="currentOrder.adviceAllergyStatus === 'HAS_ALLERGY' ? 'danger' : currentOrder.adviceAllergyStatus === 'UNKNOWN' ? 'warning' : 'success'">
+            过敏参考：{{ labelOf(currentOrder.adviceAllergyStatus) }}
+          </el-tag>
+        </div>
+        <div class="exam-advice-box__body">{{ currentOrder.diagnosisAdvice }}</div>
+        <div v-if="currentOrder.adviceEvidence" class="exam-advice-box__evidence">依据参考：{{ currentOrder.adviceEvidence }}</div>
+      </div>
       <el-table :data="currentOrder.items" border size="small" class="exam-items-table">
         <el-table-column label="检查检验项目" min-width="150">
           <template #default="{ row }">

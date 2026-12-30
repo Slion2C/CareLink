@@ -55,6 +55,10 @@ export interface ExamOrderView {
   itemCount: number
   allDone: boolean
   adviceStatus: string
+  adviceId?: string | null
+  diagnosisAdvice?: string | null
+  adviceEvidence?: string | null
+  adviceAllergyStatus?: string | null
   cancelState: string
   version: number
   createdAt?: string | null
