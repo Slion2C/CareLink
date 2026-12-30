@@ -145,25 +145,32 @@ public class JointLiDrugAdapter implements LiDrugPort {
     }
 
     @Override
-    public String prescriptionAssistantAdvice(List<AssistantItem> items) {
-        if (items == null || items.isEmpty()) {
-            return null;
+    public PrescriptionAdviceResult prescriptionAdvice(PrescriptionAdviceRequest request,
+            String idempotencyKey) {
+        if (request == null || request.items() == null || request.items().isEmpty()) {
+            return PrescriptionAdviceResult.unchecked("拟开药品为空，未能获取审核建议，请人工复核。");
         }
         try {
-            List<AssistantItem> mapped = items.stream()
+            List<PrescriptionAdviceItem> mapped = request.items().stream()
                     .filter(java.util.Objects::nonNull)
-                    .map(item -> new AssistantItem(
+                    .map(item -> new PrescriptionAdviceItem(
                             LiMasterDataIdMapping.drugToLi(required(item.drugId(), "药品编号")),
-                            item.drugName(), item.drugUsage(), item.drugNumber()))
+                            item.drugUsage(), item.drugNumber()))
                     .toList();
-            RemoteEnvelope<LiInternalFeignClient.PrescriptionAssistantReply> envelope =
-                    li.prescriptionAssistant(new LiInternalFeignClient.LiPrescriptionAssistantRequest(mapped));
-            LiInternalFeignClient.PrescriptionAssistantReply data =
+            String key = idempotencyKey == null || idempotencyKey.isBlank()
+                    ? java.util.UUID.randomUUID().toString() : idempotencyKey.trim();
+            RemoteEnvelope<PrescriptionAdviceResult> envelope = li.prescriptionAdvice(key,
+                    new PrescriptionAdviceRequest(request.registrationId(), request.patientId(),
+                            request.doctorId(), request.diagnosis(),
+                            request.previousPrescriptionNo(), mapped));
+            PrescriptionAdviceResult data =
                     JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
-            return data == null ? null : data.message();
+            return data == null
+                    ? PrescriptionAdviceResult.unchecked("审核建议返回为空，请结合过敏史人工复核。")
+                    : data;
         } catch (RuntimeException ex) {
-            // 助手是参考意见：李组未开通服务间调用/故障时降级为空，不阻断开方。
-            return null;
+            // 建议仅供参考：李组接口未上线/故障时降级 UNCHECKED，不阻断医生保存，也不冒充通过。
+            return PrescriptionAdviceResult.unchecked("审核建议暂不可用，请结合过敏史人工复核。");
         }
     }
 

@@ -208,17 +208,26 @@ public class StubLiDrugPort implements LiDrugPort {
     }
 
     @Override
-    public String prescriptionAssistantAdvice(List<AssistantItem> items) {
-        if (items == null || items.isEmpty()) {
-            return null;
+    public PrescriptionAdviceResult prescriptionAdvice(PrescriptionAdviceRequest request,
+            String idempotencyKey) {
+        if (request == null || request.items() == null || request.items().isEmpty()) {
+            return PrescriptionAdviceResult.unchecked("拟开药品为空，未能获取审核建议，请人工复核。");
         }
-        String names = items.stream()
-                .filter(java.util.Objects::nonNull)
-                .map(item -> item.drugName() == null || item.drugName().isBlank()
-                        ? item.drugId() : item.drugName().trim())
-                .collect(java.util.stream.Collectors.joining("、"));
-        return "本地演示处方助手：已核对" + names + "的用法用量与相互作用提示，"
-                + "请结合过敏史与患者情况确认，最终审方以药师决定为准。";
+        String names;
+        synchronized (lock) {
+            names = request.items().stream()
+                    .filter(java.util.Objects::nonNull)
+                    .map(item -> {
+                        DrugState state = catalog.get(item.drugId());
+                        return state == null ? item.drugId() : state.name;
+                    })
+                    .collect(java.util.stream.Collectors.joining("、"));
+        }
+        // 本地演示桩不冒充真实审方：UNCHECKED + 明确标注演示。
+        return new PrescriptionAdviceResult(null, "UNCHECKED",
+                "本地演示审核建议：已收到拟开药品（" + names + "），"
+                        + "请结合过敏史与患者情况确认，最终审方以药师决定为准。",
+                List.of(), null, false, true, null, List.of());
     }
 
     private void put(DrugState state) {

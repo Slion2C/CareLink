@@ -15,6 +15,7 @@ import com.carelink.inpatient.application.prescription.PrescriptionModels.Pharma
 import com.carelink.inpatient.application.prescription.PrescriptionDrugSafetyChecker.PricedItem;
 import com.carelink.inpatient.application.prescription.PrescriptionDrugSafetyChecker.PricedResult;
 import com.carelink.inpatient.application.prescription.PrescriptionDrugSafetyChecker.ValidatedItem;
+import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionAdviceView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
 import com.carelink.inpatient.domain.exception.DomainExceptions;
 import com.carelink.inpatient.infrastructure.idempotency.IdempotencyGuard;
@@ -124,6 +125,83 @@ public class PrescriptionService {
             PharmacyStatusRequest command
     ) {
         return pharmacyCallbackService.updatePharmacyStatus(prescriptionNo, idempotencyKey, command);
+    }
+
+    /**
+     * 保存前审核建议：医生选好拟开药品后、保存处方前调用李组内部接口
+     * POST /internal/li/v1/prescription-advice（X-Service-Token）。
+     * 只读建议：不建处方、不写药师决定、不改缴费/库存；医生看完仍自己保存。
+     * 过敏史由李组以 purpose=PHARMACY_REVIEW 回查沈组（沈组已支持该 purpose）。
+     */
+    public PrescriptionAdviceView prescriptionAdvice(String registrationId, String idempotencyKey,
+            CreatePrescriptionRequest command) {
+        AuthenticatedActor actor = ActorContext.requireRole(PrescriptionDomainSupport.DOCTOR_ROLES);
+        String doctorId = support.requireCurrentDoctorId(actor);
+        long regId = ClinicalIds.parsePositiveId(registrationId, "挂号单编号");
+        ValidatedCreate valid = validateCreate(command);
+        String patientHint = command.patientId() == null || command.patientId().isBlank()
+                ? null : command.patientId().trim();
+        OutpatientPort.RegistrationSummary summary = outpatientPort.getRegistrationSummary(
+                Long.toString(regId), patientHint == null ? support.knownPatientId(regId) : patientHint);
+        if (summary == null) {
+            throw new DomainExceptions.ResourceNotFoundException("挂号单不存在");
+        }
+        if (patientHint != null
+                && (summary.patientId() == null || !summary.patientId().trim().equals(patientHint))) {
+            throw new DomainExceptions.AccessDeniedForResourceException("挂号单患者与提示不一致，不能获取审核建议");
+        }
+        if (summary.status() == null || !PrescriptionDomainSupport.VALID_REGISTRATION_STATUSES.contains(summary.status())) {
+            throw new DomainExceptions.StateConflictException("当前挂号状态不可开立处方");
+        }
+        if (summary.doctorId() == null || !summary.doctorId().trim().equals(doctorId)) {
+            throw new DomainExceptions.AccessDeniedForResourceException("挂号单不属于当前医生，不能获取审核建议");
+        }
+        long patientId = ClinicalIds.parsePositiveId(summary.patientId(), "患者编号");
+        staffPort.requireOutpatientDoctor(doctorId, summary.departmentId());
+        LiDrugPort.PrescriptionAdviceResult result = support.liDrugPort.prescriptionAdvice(
+                new LiDrugPort.PrescriptionAdviceRequest(
+                        Long.toString(regId),
+                        Long.toString(patientId),
+                        doctorId,
+                        valid.diagnosis(),
+                        valid.previousPrescriptionNo(),
+                        valid.items().stream()
+                                .map(item -> new LiDrugPort.PrescriptionAdviceItem(
+                                        item.drugId(), item.drugUsage(), item.drugNumber()))
+                                .toList()),
+                idempotencyKey);
+        if (result == null) {
+            result = LiDrugPort.PrescriptionAdviceResult.unchecked(
+                    "审核建议暂不可用，请结合过敏史人工复核。");
+        }
+        return new PrescriptionAdviceView(
+                result.adviceId(), result.aiSuggestion(), result.aiRemark(), result.warnings(),
+                result.allergyStatus(), result.allergyFetched(), result.interactionUnchecked(),
+                result.stockEnough(), adviceMessage(result));
+    }
+
+    private static String adviceMessage(LiDrugPort.PrescriptionAdviceResult result) {
+        String suggestion = switch (result.aiSuggestion()) {
+            case "PASS" -> "建议通过";
+            case "REJECT" -> "建议驳回";
+            default -> "未完全核查";
+        };
+        StringBuilder message = new StringBuilder("审核建议：").append(suggestion).append("。");
+        if (result.aiRemark() != null && !result.aiRemark().isBlank()) {
+            message.append(result.aiRemark().trim());
+        }
+        for (String warning : result.warnings()) {
+            if (result.aiRemark() == null || !result.aiRemark().contains(warning)) {
+                message.append(" ").append(warning);
+            }
+        }
+        if (Boolean.FALSE.equals(result.allergyFetched())) {
+            message.append(" 过敏史未取到，不能视为无过敏。");
+        }
+        if (Boolean.FALSE.equals(result.stockEnough())) {
+            message.append(" 库存不足，请核对缺药明细。");
+        }
+        return message.toString();
     }
 
     public PrescriptionView createPrescription(String registrationId, String idempotencyKey,

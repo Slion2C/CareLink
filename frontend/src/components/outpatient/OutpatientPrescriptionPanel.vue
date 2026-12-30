@@ -32,6 +32,7 @@ const {
   loadByRegistration,
   loadDetail,
   createPrescription,
+  requestAdvice,
   cancelPrescription,
   archiveEmr,
   prepareReopen,
@@ -95,7 +96,7 @@ const {
       type="info"
       :closable="false"
       show-icon
-      title="处方助手"
+      title="处方助手（保存前审核建议）"
     >
       <p class="assistant-message">{{ assistantMessage }}</p>
     </el-alert>
@@ -212,6 +213,13 @@ const {
           </div>
         </el-form-item>
         <el-form-item>
+          <el-button
+            :loading="station.adviceLoading.value"
+            :disabled="!canAccessOutpatientStation || station.adviceLoading.value || station.submitting.value"
+            @click="requestAdvice"
+          >
+            保存前审核建议
+          </el-button>
           <el-button
             type="primary"
             :loading="station.submitting.value"

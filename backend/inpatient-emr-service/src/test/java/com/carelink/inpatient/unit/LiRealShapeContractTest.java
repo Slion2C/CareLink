@@ -149,4 +149,30 @@ class LiRealShapeContractTest {
         assertThat(legacyResult.isBlocked()).isTrue();
         assertThat(legacyResult.warnings()).hasSize(1);
     }
+
+    @Test
+    @DisplayName("开方前审核建议走内部接口 prescription-advice，带幂等键与李组药品 ID")
+    void prescriptionAdviceInternalShape() {
+        AtomicReference<Request> captured = new AtomicReference<>();
+        JointLiDrugAdapter adapter = adapter(req -> envelope(
+                "{\"adviceId\":\"19\",\"aiSuggestion\":\"UNCHECKED\","
+                        + "\"aiRemark\":\"相互作用知识未完全覆盖，请医生结合过敏史复核。\","
+                        + "\"warnings\":[\"相互作用知识未完全覆盖\"],"
+                        + "\"allergyStatus\":\"NONE_KNOWN\",\"allergyFetched\":true,"
+                        + "\"interactionUnchecked\":true,\"stockEnough\":true,\"shortageItems\":[]}"),
+                captured);
+        LiDrugPort.PrescriptionAdviceResult result = adapter.prescriptionAdvice(
+                new LiDrugPort.PrescriptionAdviceRequest("1001", "88", "10", "急性支气管炎", null,
+                        List.of(new LiDrugPort.PrescriptionAdviceItem(
+                                "10", "每次 1 粒，每日 3 次", java.math.BigDecimal.ONE))),
+                "advice-key-1");
+        assertThat(captured.get().url()).endsWith("/internal/li/v1/prescription-advice");
+        assertThat(captured.get().headers().get("Idempotency-Key")).containsExactly("advice-key-1");
+        String body = new String(captured.get().body(), StandardCharsets.UTF_8);
+        // 头孢克肟沈组 10 → 李组 6；开方前无处方号字段
+        assertThat(body).contains("\"drugId\":\"6\"").doesNotContain("prescriptionNo\"");
+        assertThat(result.aiSuggestion()).isEqualTo("UNCHECKED");
+        assertThat(result.allergyFetched()).isTrue();
+        assertThat(result.warnings()).containsExactly("相互作用知识未完全覆盖");
+    }
 }

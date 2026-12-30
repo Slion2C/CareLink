@@ -108,6 +108,31 @@ export function fetchDrugCatalog(keyword?: string): Promise<DrugCatalogItem[]> {
   })
 }
 
+export interface PrescriptionAdviceView {
+  adviceId: string | null
+  aiSuggestion: string
+  aiRemark: string | null
+  warnings: string[]
+  allergyStatus: string | null
+  allergyFetched: boolean | null
+  interactionUnchecked: boolean | null
+  stockEnough: boolean | null
+  assistantMessage: string
+}
+
+/** 保存前审核建议：不建处方，医生看完后仍自己保存。 */
+export function fetchPrescriptionAdvice(
+  registrationId: string,
+  body: CreatePrescriptionRequest,
+  idempotencyKey?: string,
+): Promise<PrescriptionAdviceView> {
+  return apiPost<PrescriptionAdviceView>(
+    `/outpatient-visits/${registrationId}/prescriptions/advice`,
+    body,
+    idempotencyKey,
+  )
+}
+
 export function createPrescription(
   registrationId: string,
   body: CreatePrescriptionRequest,

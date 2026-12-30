@@ -38,6 +38,7 @@ export function useOutpatientPrescription() {
   const lastInteractionUnchecked = ref(false)
   const lastInteractionWarnings = ref<InteractionWarning[]>([])
   const lastAssistantMessage = ref('')
+  const adviceLoading = ref(false)
   const loading = ref(false)
   const submitting = ref(false)
   const errorMessage = ref('')
@@ -231,7 +232,6 @@ export function useOutpatientPrescription() {
         lastInteractionWarnings.value = Array.isArray(created.interactionWarnings)
           ? [...created.interactionWarnings]
           : []
-        lastAssistantMessage.value = created.assistantMessage?.trim() ?? ''
       }
       return created
     } catch (error) {
@@ -250,6 +250,34 @@ export function useOutpatientPrescription() {
       if (writeId === writeSeq) {
         submitting.value = false
       }
+    }
+  }
+
+  /** 保存前获取审核建议并显示在处方助手框；不保存处方。 */
+  async function requestAdvice(
+    registrationId: string,
+    body: CreatePrescriptionRequest,
+  ): Promise<string> {
+    const regId = registrationId.trim()
+    const requestSeq = scope.seq
+    activeRegistrationId = regId
+    const key = stableWriteKey(createBag, { action: 'prescriptionAdvice', registrationId: regId, body })
+    adviceLoading.value = true
+    errorMessage.value = ''
+    try {
+      const advice = await prescriptionApi.fetchPrescriptionAdvice(regId, body, key)
+      const message = advice.assistantMessage?.trim() ?? ''
+      if (stillRegistration(regId, requestSeq)) {
+        lastAssistantMessage.value = message
+      }
+      return message
+    } catch (error) {
+      if (stillRegistration(regId, requestSeq)) {
+        errorMessage.value = toErrorMessage(error, '审核建议获取失败')
+      }
+      throw error
+    } finally {
+      adviceLoading.value = false
     }
   }
 
@@ -397,12 +425,14 @@ export function useOutpatientPrescription() {
     lastInteractionUnchecked,
     lastInteractionWarnings,
     lastAssistantMessage,
+    adviceLoading,
     loading,
     submitting,
     errorMessage,
     loadByRegistration,
     loadDetail,
     createPrescription,
+    requestAdvice,
     cancel,
     archiveEmr,
     checkIn,

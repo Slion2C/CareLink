@@ -105,22 +105,14 @@ final class PrescriptionDrugSafetyChecker {
         if (interactions.isBlocked()) {
             throw new DomainExceptions.StateConflictException("存在禁忌药物相互作用，禁止开方");
         }
-        // 处方助手与相互作用检查一并调用；助手意见仅供参考，不可用不阻断开方。
-        String assistantMessage = null;
-        try {
-            assistantMessage = liDrugPort.prescriptionAssistantAdvice(priced.stream()
-                    .map(item -> new LiDrugPort.AssistantItem(
-                            item.drugId(), item.drugName(), item.drugUsage(), item.drugNumber()))
-                    .toList());
-        } catch (RuntimeException ignored) {
-            assistantMessage = null;
-        }
+        // 开方前审核建议走独立的保存前接口（PrescriptionService#prescriptionAdvice），
+        // 保存链路不再调助手，避免医生保存后才看到建议、也避免重复打 AI。
         return new PricedResult(
                 List.copyOf(priced),
                 total,
                 interactions.isUnchecked(),
                 interactions.warnings(),
-                assistantMessage
+                null
         );
     }
 

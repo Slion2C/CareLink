@@ -135,6 +135,23 @@ public final class PrescriptionModels {
     ) {
     }
 
+    /** 保存前审核建议（李组返回 + 沈组拼好的展示文案）；不是药师审方结论。 */
+    public record PrescriptionAdviceView(
+            String adviceId,
+            String aiSuggestion,
+            String aiRemark,
+            List<String> warnings,
+            String allergyStatus,
+            Boolean allergyFetched,
+            Boolean interactionUnchecked,
+            Boolean stockEnough,
+            String assistantMessage
+    ) {
+        public PrescriptionAdviceView {
+            warnings = warnings == null ? List.of() : List.copyOf(warnings);
+        }
+    }
+
     public record DrugCatalogItemView(
             String drugId,
             String drugName,

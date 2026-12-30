@@ -36,15 +36,58 @@ public interface LiDrugPort {
     InteractionCheckResult checkInteractions(List<InteractionCheckItem> items);
 
     /**
-     * 李组处方助手（AI 审方意见，LI-WS-08）：开方时与相互作用检查一并调用，
-     * 返回助手意见文本供医生参考。助手不可用/无意见时返回 null，
-     * 调用方不得因此阻断开方（审方最终决定仍归药师）。
+     * 李组开方前审核建议（内部接口 POST /internal/li/v1/prescription-advice，
+     * X-Service-Token 鉴权）：门诊医生选好拟开药品、保存处方前调用，
+     * 李组按拟开明细/诊断/过敏史（purpose=PHARMACY_REVIEW）/库存/相互作用返回建议。
+     * 建议不是药师审方结论、不写处方/缴费/库存，医生看完仍自己保存处方；
+     * 信息不足或 AI 失败一律 UNCHECKED，不得落成 PASS。不可用返回 null 或 UNCHECKED。
      */
-    default String prescriptionAssistantAdvice(List<AssistantItem> items) {
+    default PrescriptionAdviceResult prescriptionAdvice(PrescriptionAdviceRequest request,
+            String idempotencyKey) {
         return null;
     }
 
-    record AssistantItem(String drugId, String drugName, String drugUsage, BigDecimal drugNumber) {
+    record PrescriptionAdviceItem(String drugId, String drugUsage, BigDecimal drugNumber) {
+    }
+
+    /** 开方前尚无处方号：传挂号/患者/医生/诊断/拟开明细，重开时带原处方号。 */
+    record PrescriptionAdviceRequest(
+            String registrationId,
+            String patientId,
+            String doctorId,
+            String diagnosis,
+            String previousPrescriptionNo,
+            List<PrescriptionAdviceItem> items
+    ) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PrescriptionAdviceResult(
+            String adviceId,
+            String aiSuggestion,
+            String aiRemark,
+            List<String> warnings,
+            String allergyStatus,
+            Boolean allergyFetched,
+            Boolean interactionUnchecked,
+            Boolean stockEnough,
+            List<JsonNode> shortageItems
+    ) {
+        public PrescriptionAdviceResult {
+            warnings = warnings == null ? List.of()
+                    : warnings.stream().filter(w -> w != null && !w.isBlank()).toList();
+            shortageItems = shortageItems == null ? List.of() : List.copyOf(shortageItems);
+            // 安全侧：建议缺失/非法一律 UNCHECKED，不冒充 PASS。
+            aiSuggestion = aiSuggestion == null ? "UNCHECKED" : aiSuggestion.trim().toUpperCase(Locale.ROOT);
+            if (!aiSuggestion.equals("PASS") && !aiSuggestion.equals("REJECT")) {
+                aiSuggestion = "UNCHECKED";
+            }
+        }
+
+        public static PrescriptionAdviceResult unchecked(String remark) {
+            return new PrescriptionAdviceResult(null, "UNCHECKED", remark, List.of(),
+                    null, false, true, null, List.of());
+        }
     }
 
     /**
