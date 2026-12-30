@@ -11,7 +11,6 @@ const props = defineProps<OutpatientPrescriptionPanelProps>()
 const emit = defineEmits<OutpatientPrescriptionPanelEmits>()
 const {
   canAccessOutpatientStation,
-  canCheckInOutpatientOrder,
   detailId,
   cancelReason,
   reopenHint,
@@ -35,12 +34,10 @@ const {
   createPrescription,
   cancelPrescription,
   archiveEmr,
-  checkInPrescription,
   prepareReopen,
   interactionUnchecked,
   interactionWarnings,
   archiveResult,
-  checkInResult,
 } = useOutpatientPrescriptionPanel(props, emit)
 </script>
 
@@ -241,7 +238,7 @@ const {
             <span v-else>—</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="360">
+        <el-table-column label="操作" width="300">
           <template #default="{ row }">
             <el-button size="small" @click="loadDetail(row.prescriptionId)">详情</el-button>
             <el-button
@@ -259,14 +256,6 @@ const {
               @click="archiveEmr(row)"
             >
               归档病历
-            </el-button>
-            <el-button
-              size="small"
-              type="success"
-              :disabled="!canCheckInOutpatientOrder || !station.canOperatePrescription(row.pharmacyStatus) || station.submitting.value"
-              @click="checkInPrescription(row)"
-            >
-              药房签到
             </el-button>
             <el-button
               v-if="row.pharmacyStatus === 'REJECTED' || row.pharmacyStatus === 'RETURNED'"
@@ -318,12 +307,5 @@ const {
         <el-descriptions-item label="归档时间">{{ fmtDateTime(archiveResult.archivedAt) }}</el-descriptions-item>
       </el-descriptions>
     </el-card>
-
-    <el-alert
-      v-if="checkInResult"
-      type="success"
-      :closable="false"
-      :title="`最近药房签到：${checkInResult.prescriptionNo}（${statusLabel(checkInResult.checkInStatus)} / ${statusLabel(checkInResult.pharmacyStatus)}）`"
-    />
   </div>
 </template>

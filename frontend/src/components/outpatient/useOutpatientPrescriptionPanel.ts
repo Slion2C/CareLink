@@ -37,7 +37,7 @@ export function useOutpatientPrescriptionPanel(
   emit: OutpatientPrescriptionPanelEmits,
 ) {
   void emit
-  const { canAccessOutpatientStation, canCheckInOutpatientOrder } = useRolePermissions()
+  const { canAccessOutpatientStation } = useRolePermissions()
   const detailId = ref('')
   const cancelReason = ref('')
   const reopenHint = ref('')
@@ -287,23 +287,6 @@ export function useOutpatientPrescriptionPanel(
     }
   }
 
-  async function checkInPrescription(row: PrescriptionView) {
-    if (!canCheckInOutpatientOrder.value || !props.station.canOperatePrescription(row.pharmacyStatus)) {
-      return
-    }
-    const contextRegistrationId = props.registrationId
-    try {
-      const view = await props.station.checkIn(row.prescriptionNo)
-      if (props.registrationId !== contextRegistrationId) {
-        return
-      }
-      ElMessage.success(`药房签到成功：${statusLabel(view.checkInStatus)}`)
-      await loadByRegistration()
-    } catch {
-      ElMessage.error(props.station.errorMessage.value || '药房签到失败')
-    }
-  }
-
   function prepareReopen(row: PrescriptionView) {
     createForm.previousPrescriptionNo = row.prescriptionNo
     createForm.diagnosis = row.diagnosis ?? ''
@@ -315,7 +298,6 @@ export function useOutpatientPrescriptionPanel(
   const interactionUnchecked = computed(() => props.station.lastInteractionUnchecked.value)
   const interactionWarnings = computed(() => props.station.lastInteractionWarnings.value)
   const archiveResult = computed(() => props.station.lastArchive.value)
-  const checkInResult = computed(() => props.station.lastCheckIn.value)
 
   watch([() => props.registrationId, () => props.patientId], () => {
     props.station.resetContext()
@@ -329,7 +311,6 @@ export function useOutpatientPrescriptionPanel(
 
   return {
     canAccessOutpatientStation,
-    canCheckInOutpatientOrder,
     detailId,
     cancelReason,
     reopenHint,
@@ -355,11 +336,9 @@ export function useOutpatientPrescriptionPanel(
     createPrescription,
     cancelPrescription,
     archiveEmr,
-    checkInPrescription,
     prepareReopen,
     interactionUnchecked,
     interactionWarnings,
     archiveResult,
-    checkInResult,
   }
 }
