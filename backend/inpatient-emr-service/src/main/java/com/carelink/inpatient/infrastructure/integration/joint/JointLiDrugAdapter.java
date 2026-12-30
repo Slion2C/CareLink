@@ -59,6 +59,12 @@ public class JointLiDrugAdapter implements LiDrugPort {
                         item.drugPrice(), item.stockQuantity(), item.substituteGroup(), false));
     }
 
+    /** 对李组开放的处方查询等入站响应：明细药品 ID 翻译为李组目录 ID，无对应明确失败防串药。 */
+    @Override
+    public String externalDrugId(String shenDrugId) {
+        return LiMasterDataIdMapping.drugToLi(required(shenDrugId, "药品编号"));
+    }
+
     /** 李组响应中的药品 ID 反查回沈组 ID；无对应时原样保留（宽容兼容，不丢信息）。 */
     private static String toShenDrugId(String liDrugId) {
         return LiMasterDataIdMapping.drugToShen(liDrugId).orElse(liDrugId);
@@ -142,6 +148,36 @@ public class JointLiDrugAdapter implements LiDrugPort {
                                     warning.severity(), warning.message()))
                             .toList());
         }, "相互作用检查");
+    }
+
+    @Override
+    public PrescriptionAdviceResult prescriptionAdvice(PrescriptionAdviceRequest request,
+            String idempotencyKey) {
+        if (request == null || request.items() == null || request.items().isEmpty()) {
+            return PrescriptionAdviceResult.unchecked("拟开药品为空，未能获取审核建议，请人工复核。");
+        }
+        try {
+            List<PrescriptionAdviceItem> mapped = request.items().stream()
+                    .filter(java.util.Objects::nonNull)
+                    .map(item -> new PrescriptionAdviceItem(
+                            LiMasterDataIdMapping.drugToLi(required(item.drugId(), "药品编号")),
+                            item.drugUsage(), item.drugNumber()))
+                    .toList();
+            String key = idempotencyKey == null || idempotencyKey.isBlank()
+                    ? java.util.UUID.randomUUID().toString() : idempotencyKey.trim();
+            RemoteEnvelope<PrescriptionAdviceResult> envelope = li.prescriptionAdvice(key,
+                    new PrescriptionAdviceRequest(request.registrationId(), request.patientId(),
+                            request.doctorId(), request.diagnosis(),
+                            request.previousPrescriptionNo(), mapped));
+            PrescriptionAdviceResult data =
+                    JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
+            return data == null
+                    ? PrescriptionAdviceResult.unchecked("审核建议返回为空，请结合过敏史人工复核。")
+                    : data;
+        } catch (RuntimeException ex) {
+            // 建议仅供参考：李组接口未上线/故障时降级 UNCHECKED，不阻断医生保存，也不冒充通过。
+            return PrescriptionAdviceResult.unchecked("审核建议暂不可用，请结合过敏史人工复核。");
+        }
     }
 
     private static String required(String raw, String label) {

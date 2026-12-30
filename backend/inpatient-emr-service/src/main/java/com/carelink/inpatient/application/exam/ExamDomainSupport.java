@@ -466,9 +466,25 @@ public class ExamDomainSupport {
                     .toLocalDateTime()
                     .truncatedTo(ChronoUnit.MILLIS);
         } catch (DateTimeParseException ignored) {
+            // 与药房回写同口径宽容解析空格分隔墙钟时间/毫秒时间戳，防格式差异整单失败。
+            String normalized = text.replace(' ', 'T').replace('/', '-');
             try {
-                return LocalDateTime.parse(text).truncatedTo(ChronoUnit.MILLIS);
-            } catch (DateTimeParseException ex) {
+                return LocalDateTime.parse(normalized).truncatedTo(ChronoUnit.MILLIS);
+            } catch (DateTimeParseException ignoredAgain) {
+                if (text.matches("\\d{10}(\\.\\d{1,9})?")) {
+                    // 李组 Instant 经 RestClient 默认转换器序列化为小数纪元秒
+                    // （如 1798604962.123456789），按 UTC 解析。
+                    int dot = text.indexOf('.');
+                    long epochSecond = Long.parseLong(dot < 0 ? text : text.substring(0, dot));
+                    long nanos = dot < 0 ? 0 : Long.parseLong((text.substring(dot + 1) + "000000000").substring(0, 9));
+                    return LocalDateTime.ofInstant(java.time.Instant.ofEpochSecond(epochSecond, nanos), ZoneOffset.UTC)
+                            .truncatedTo(ChronoUnit.MILLIS);
+                }
+                if (text.matches("\\d{13}")) {
+                    return LocalDateTime.ofInstant(
+                            java.time.Instant.ofEpochMilli(Long.parseLong(text)), ZoneOffset.UTC)
+                            .truncatedTo(ChronoUnit.MILLIS);
+                }
                 throw new DomainExceptions.ValidationException("finishTime 必须为 ISO 8601 时间");
             }
         }

@@ -102,6 +102,7 @@ public final class PrescriptionModels {
             BigDecimal totalAmount,
             boolean interactionUnchecked,
             List<InteractionWarning> interactionWarnings,
+            String assistantMessage,
             List<PrescriptionItemView> items
     ) {
         public PrescriptionView {
@@ -121,6 +122,22 @@ public final class PrescriptionModels {
     ) {
     }
 
+    /** 药房待入队列表项：单张签到视图的超集，供李组药房队列发现待处理处方。 */
+    public record PharmacyCheckInListItemView(
+            String prescriptionId,
+            String prescriptionNo,
+            String registrationId,
+            String patientId,
+            String doctorId,
+            String departmentId,
+            String checkInStatus,
+            OffsetDateTime checkedInAt,
+            String pharmacyStatus,
+            String payStatus,
+            OffsetDateTime createdAt
+    ) {
+    }
+
     public record ArchivePrescriptionEmrView(
             String prescriptionId,
             String registrationId,
@@ -132,6 +149,23 @@ public final class PrescriptionModels {
             String status,
             OffsetDateTime archivedAt
     ) {
+    }
+
+    /** 保存前审核建议（李组返回 + 沈组拼好的展示文案）；不是药师审方结论。 */
+    public record PrescriptionAdviceView(
+            String adviceId,
+            String aiSuggestion,
+            String aiRemark,
+            List<String> warnings,
+            String allergyStatus,
+            Boolean allergyFetched,
+            Boolean interactionUnchecked,
+            Boolean stockEnough,
+            String assistantMessage
+    ) {
+        public PrescriptionAdviceView {
+            warnings = warnings == null ? List.of() : List.copyOf(warnings);
+        }
     }
 
     public record DrugCatalogItemView(

@@ -11,7 +11,6 @@ const props = defineProps<OutpatientPrescriptionPanelProps>()
 const emit = defineEmits<OutpatientPrescriptionPanelEmits>()
 const {
   canAccessOutpatientStation,
-  canCheckInOutpatientOrder,
   detailId,
   cancelReason,
   reopenHint,
@@ -33,14 +32,14 @@ const {
   loadByRegistration,
   loadDetail,
   createPrescription,
+  requestAdvice,
   cancelPrescription,
   archiveEmr,
-  checkInPrescription,
   prepareReopen,
   interactionUnchecked,
   interactionWarnings,
+  assistantMessage,
   archiveResult,
-  checkInResult,
 } = useOutpatientPrescriptionPanel(props, emit)
 </script>
 
@@ -92,10 +91,20 @@ const {
       </ul>
     </el-alert>
 
+    <el-alert
+      v-if="assistantMessage"
+      type="info"
+      :closable="false"
+      show-icon
+      title="处方助手（保存前审核建议）"
+    >
+      <p class="assistant-message">{{ assistantMessage }}</p>
+    </el-alert>
+
     <el-card shadow="never" header="开具处方">
       <el-form label-width="110px">
         <el-form-item label="诊断">
-          <el-input v-model="createForm.diagnosis" placeholder="如：急性支气管炎" />
+          <el-input v-model="createForm.diagnosis" placeholder="如：急性支气管炎（留空自动带入问诊初步诊断）" />
         </el-form-item>
         <el-form-item label="关联检查单">
           <el-select
@@ -205,6 +214,13 @@ const {
         </el-form-item>
         <el-form-item>
           <el-button
+            :loading="station.adviceLoading.value"
+            :disabled="!canAccessOutpatientStation || station.adviceLoading.value || station.submitting.value"
+            @click="requestAdvice"
+          >
+            保存前审核建议
+          </el-button>
+          <el-button
             type="primary"
             :loading="station.submitting.value"
             :disabled="!canAccessOutpatientStation || station.submitting.value"
@@ -241,7 +257,7 @@ const {
             <span v-else>—</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="360">
+        <el-table-column label="操作" width="300">
           <template #default="{ row }">
             <el-button size="small" @click="loadDetail(row.prescriptionId)">详情</el-button>
             <el-button
@@ -259,14 +275,6 @@ const {
               @click="archiveEmr(row)"
             >
               归档病历
-            </el-button>
-            <el-button
-              size="small"
-              type="success"
-              :disabled="!canCheckInOutpatientOrder || !station.canOperatePrescription(row.pharmacyStatus) || station.submitting.value"
-              @click="checkInPrescription(row)"
-            >
-              药房签到
             </el-button>
             <el-button
               v-if="row.pharmacyStatus === 'REJECTED' || row.pharmacyStatus === 'RETURNED'"
@@ -318,12 +326,5 @@ const {
         <el-descriptions-item label="归档时间">{{ fmtDateTime(archiveResult.archivedAt) }}</el-descriptions-item>
       </el-descriptions>
     </el-card>
-
-    <el-alert
-      v-if="checkInResult"
-      type="success"
-      :closable="false"
-      :title="`最近药房签到：${checkInResult.prescriptionNo}（${statusLabel(checkInResult.checkInStatus)} / ${statusLabel(checkInResult.pharmacyStatus)}）`"
-    />
   </div>
 </template>

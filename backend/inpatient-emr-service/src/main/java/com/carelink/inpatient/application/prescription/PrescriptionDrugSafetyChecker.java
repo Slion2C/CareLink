@@ -105,11 +105,14 @@ final class PrescriptionDrugSafetyChecker {
         if (interactions.isBlocked()) {
             throw new DomainExceptions.StateConflictException("存在禁忌药物相互作用，禁止开方");
         }
+        // 开方前审核建议走独立的保存前接口（PrescriptionService#prescriptionAdvice），
+        // 保存链路不再调助手，避免医生保存后才看到建议、也避免重复打 AI。
         return new PricedResult(
                 List.copyOf(priced),
                 total,
                 interactions.isUnchecked(),
-                interactions.warnings()
+                interactions.warnings(),
+                null
         );
     }
 
@@ -213,7 +216,8 @@ final class PrescriptionDrugSafetyChecker {
     }
 
     record PricedResult(List<PricedItem> items, BigDecimal totalAmount,
-            boolean interactionUnchecked, List<InteractionWarning> warnings) {
+            boolean interactionUnchecked, List<InteractionWarning> warnings,
+            String assistantMessage) {
     }
 
 }

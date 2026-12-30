@@ -36,6 +36,71 @@ public interface LiDrugPort {
     InteractionCheckResult checkInteractions(List<InteractionCheckItem> items);
 
     /**
+     * 李组开方前审核建议（内部接口 POST /internal/li/v1/prescription-advice，
+     * X-Service-Token 鉴权）：门诊医生选好拟开药品、保存处方前调用，
+     * 李组按拟开明细/诊断/过敏史（purpose=PHARMACY_REVIEW）/库存/相互作用返回建议。
+     * 建议不是药师审方结论、不写处方/缴费/库存，医生看完仍自己保存处方；
+     * 信息不足或 AI 失败一律 UNCHECKED，不得落成 PASS。不可用返回 null 或 UNCHECKED。
+     */
+    default PrescriptionAdviceResult prescriptionAdvice(PrescriptionAdviceRequest request,
+            String idempotencyKey) {
+        return null;
+    }
+
+    /**
+     * 沈组药品 ID → 对李组开放接口（SH-RX-06 处方查询等）应返回的药品 ID。
+     * joint 模式翻译为李组目录 ID（沈组 10 头孢克肟 → 李组 6、沈组 6 布洛芬 → 李组 7），
+     * 绝不把沈组 ID 直接给李组（同号异物会串药）；无对应时抛状态冲突明确失败。
+     * local-stub 无李组目录，恒等返回。
+     */
+    default String externalDrugId(String shenDrugId) {
+        return shenDrugId;
+    }
+
+    record PrescriptionAdviceItem(String drugId, String drugUsage, BigDecimal drugNumber) {
+    }
+
+    /** 开方前尚无处方号：传挂号/患者/医生/诊断/拟开明细，重开时带原处方号。 */
+    record PrescriptionAdviceRequest(
+            String registrationId,
+            String patientId,
+            String doctorId,
+            String diagnosis,
+            String previousPrescriptionNo,
+            List<PrescriptionAdviceItem> items
+    ) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PrescriptionAdviceResult(
+            String adviceId,
+            String aiSuggestion,
+            String aiRemark,
+            List<String> warnings,
+            String allergyStatus,
+            Boolean allergyFetched,
+            Boolean interactionUnchecked,
+            Boolean stockEnough,
+            List<JsonNode> shortageItems
+    ) {
+        public PrescriptionAdviceResult {
+            warnings = warnings == null ? List.of()
+                    : warnings.stream().filter(w -> w != null && !w.isBlank()).toList();
+            shortageItems = shortageItems == null ? List.of() : List.copyOf(shortageItems);
+            // 安全侧：建议缺失/非法一律 UNCHECKED，不冒充 PASS。
+            aiSuggestion = aiSuggestion == null ? "UNCHECKED" : aiSuggestion.trim().toUpperCase(Locale.ROOT);
+            if (!aiSuggestion.equals("PASS") && !aiSuggestion.equals("REJECT")) {
+                aiSuggestion = "UNCHECKED";
+            }
+        }
+
+        public static PrescriptionAdviceResult unchecked(String remark) {
+            return new PrescriptionAdviceResult(null, "UNCHECKED", remark, List.of(),
+                    null, false, true, null, List.of());
+        }
+    }
+
+    /**
      * LI-DRUG-01/02 药品条目。07 文档字段清单无 {@code enabled}，故改为可空 {@link Boolean}：
      * 缺失（null）按启用处理，仅明确 {@code false} 才判停用拒绝开方，避免李组按文档返回时
      * 全部药品被误判停用。判断启停请用 {@link #isEnabled()}，不要直接拆箱 {@code enabled()}。

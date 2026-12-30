@@ -19,17 +19,26 @@ final class PrescriptionPharmacyStatusValidator {
         if (current == null || target == null) {
             return false;
         }
-        return switch (current) {
-            case "CONFIRMED" -> "CHECKED_IN".equals(target);
-            case "CHECKED_IN" -> "CALLED".equals(target)
-                    || "REJECTED".equals(target) || "RETURNED".equals(target);
-            case "CALLED" -> "REVIEWED".equals(target)
-                    || "REJECTED".equals(target) || "RETURNED".equals(target);
-            case "REVIEWED" -> "WAIT_PAY".equals(target)
-                    || "REJECTED".equals(target) || "RETURNED".equals(target);
-            case "WAIT_PAY" -> "DISPENSED".equals(target)
-                    || "RETURNED".equals(target) || "REJECTED".equals(target);
-            default -> false;
+        // 跨组宽容：李组药房内部叫号等中间态不一定逐个回写沈组，
+        // 药师直接提交最终决定时可能从 CHECKED_IN 直达 REVIEWED。
+        // 只禁止倒退与终态后推进，向前跳级放行（发药仍另查缴费）。
+        if ("REJECTED".equals(target) || "RETURNED".equals(target)) {
+            return rank(current) >= 0 && rank(current) < 5;
+        }
+        int from = rank(current);
+        int to = rank(target);
+        return from >= 0 && to > from;
+    }
+
+    private static int rank(String status) {
+        return switch (status) {
+            case "CONFIRMED" -> 0;
+            case "CHECKED_IN" -> 1;
+            case "CALLED" -> 2;
+            case "REVIEWED" -> 3;
+            case "WAIT_PAY" -> 4;
+            case "DISPENSED" -> 5;
+            default -> -1;
         };
     }
 

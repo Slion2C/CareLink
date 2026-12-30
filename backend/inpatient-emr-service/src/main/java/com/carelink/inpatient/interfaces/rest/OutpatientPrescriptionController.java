@@ -7,6 +7,7 @@ import com.carelink.inpatient.application.prescription.PrescriptionModels.Cancel
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CreatePrescriptionRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.DrugCatalogItemView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInView;
+import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionAdviceView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
 import com.carelink.inpatient.application.prescription.PrescriptionService;
 import com.carelink.inpatient.infrastructure.security.TraceContext;
@@ -41,6 +42,16 @@ public class OutpatientPrescriptionController {
             @RequestParam(value = "keyword", required = false) String keyword
     ) {
         return ok(prescriptions.listDrugCatalog(keyword));
+    }
+
+    /** 保存前审核建议：不建处方，医生看完建议后仍走下方保存接口。 */
+    @PostMapping("/outpatient-visits/{registrationId}/prescriptions/advice")
+    public ApiResponse<PrescriptionAdviceView> advice(
+            @PathVariable String registrationId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody(required = false) CreatePrescriptionRequest command
+    ) {
+        return ok(prescriptions.prescriptionAdvice(registrationId, idempotencyKey, command));
     }
 
     @PostMapping("/outpatient-visits/{registrationId}/prescriptions")

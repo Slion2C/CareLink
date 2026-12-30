@@ -6,6 +6,7 @@ import com.carelink.inpatient.application.common.PageResult;
 import com.carelink.inpatient.application.compensation.CompensationEnqueuer;
 import com.carelink.inpatient.application.emr.TreatmentPlanSyncService;
 import com.carelink.inpatient.application.port.IdempotencyKeys;
+import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInListItemView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyStatusRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
@@ -30,6 +31,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.concurrent.locks.ReentrantLock;
 
 @Service
@@ -162,72 +165,76 @@ public class PrescriptionPharmacyCallbackService {
     }
 
     /**
-     * 李组药房待入队列表补充分页接口（GET /internal/shen/v1/pharmacy-check-ins）：
-     * 按三组公共规范返回标准 PageResult（items / page / size / total），默认 page=1、size=20、上限 100。
+     * 药房待入队处方列表（李组药房队列发现用）：按三组公共接口规范返回标准分页对象
+     * PageResult（items / page / size / total），默认 pharmacyStatus=CHECKED_IN、page=1、size=20（上限 100）；
+     * 支持可选 checkInStatus 与兼容旧 limit 参数，按签到时间升序。鉴权与单张签到查询一致。
      */
-    public PageResult<PharmacyCheckInView> internalListCheckIns(
+    public PageResult<PharmacyCheckInListItemView> internalListPharmacyCheckIns(
             String checkInStatus,
             String pharmacyStatus,
-            int page,
-            int size
+            Integer page,
+            Integer size,
+            Integer limit
     ) {
         AuthenticatedActor actor = ActorContext.requireStaff();
         PrescriptionDomainSupport.requireInternalScope(
                 actor, Set.of(PrescriptionDomainSupport.SCOPE_RX_READ, PrescriptionDomainSupport.SCOPE_EMR_READ));
-        if (page < 1 || size < 1 || size > 100) {
+        String status = pharmacyStatus == null || pharmacyStatus.isBlank()
+                ? "CHECKED_IN" : pharmacyStatus.trim().toUpperCase();
+        if (!Set.of("CONFIRMED", "CHECKED_IN", "CALLED", "REVIEWED", "WAIT_PAY").contains(status)) {
+            throw new DomainExceptions.ValidationException("pharmacyStatus 不在允许范围内");
+        }
+        String normalizedCheckIn = checkInStatus == null || checkInStatus.isBlank()
+                ? null : checkInStatus.trim().toUpperCase();
+        int safePage = page == null ? 1 : page;
+        int safeSize = size != null ? size : (limit != null ? Math.min(Math.max(limit, 1), 100) : 20);
+        if (safePage < 1 || safeSize < 1 || safeSize > 100) {
             throw new DomainExceptions.ValidationException("分页参数无效：page 须 >= 1，size 须在 1～100 之间");
         }
-        String normalizedCheckIn = checkInStatus == null || checkInStatus.isBlank() ? null : checkInStatus.trim().toUpperCase();
-        String normalizedPharmacy = pharmacyStatus == null || pharmacyStatus.isBlank() ? null : pharmacyStatus.trim().toUpperCase();
-        List<PharmacyCheckInEntity> rows = checkInMapper.selectList(new LambdaQueryWrapper<PharmacyCheckInEntity>()
-                .eq(normalizedCheckIn != null, PharmacyCheckInEntity::getCheckInStatus, normalizedCheckIn)
-                .orderByAsc(PharmacyCheckInEntity::getCheckedInAt)
-                .orderByAsc(PharmacyCheckInEntity::getId));
+        List<PrescriptionEntity> rows = prescriptionMapper.selectList(new LambdaQueryWrapper<PrescriptionEntity>()
+                .eq(PrescriptionEntity::getPharmacyStatus, status)
+                .orderByAsc(PrescriptionEntity::getCheckInTime)
+                .orderByAsc(PrescriptionEntity::getCreatedAt)
+                .orderByAsc(PrescriptionEntity::getId));
         if (rows == null || rows.isEmpty()) {
-            return PageResult.of(List.of(), page, size, 0L);
+            return PageResult.of(List.of(), safePage, safeSize, 0L);
         }
-        List<Long> rxIds = rows.stream()
-                .map(PharmacyCheckInEntity::getPrescriptionId)
-                .filter(java.util.Objects::nonNull)
-                .distinct()
-                .toList();
-        Map<Long, PrescriptionEntity> rxById = new LinkedHashMap<>();
-        if (!rxIds.isEmpty()) {
-            List<PrescriptionEntity> rxRows = prescriptionMapper.selectBatchIds(rxIds);
-            if (rxRows != null) {
-                for (PrescriptionEntity rx : rxRows) {
-                    if (rx != null && rx.getId() != null) {
-                        rxById.put(rx.getId(), rx);
-                    }
-                }
-            }
-        }
-        List<PharmacyCheckInView> matched = new java.util.ArrayList<>();
-        for (PharmacyCheckInEntity row : rows) {
-            PrescriptionEntity rx = row.getPrescriptionId() == null ? null : rxById.get(row.getPrescriptionId());
-            if (rx == null) {
+        Map<String, PharmacyCheckInEntity> checkIns = checkInMapper.selectList(
+                        new LambdaQueryWrapper<PharmacyCheckInEntity>()
+                                .in(PharmacyCheckInEntity::getPrescriptionNo,
+                                        rows.stream().map(PrescriptionEntity::getPrescriptionNo).toList()))
+                .stream().collect(Collectors.toMap(
+                        PharmacyCheckInEntity::getPrescriptionNo, Function.identity(), (a, b) -> a));
+        List<PharmacyCheckInListItemView> matched = new java.util.ArrayList<>();
+        for (PrescriptionEntity rx : rows) {
+            PharmacyCheckInEntity checkIn = checkIns.get(rx.getPrescriptionNo());
+            String resolvedCheckIn = checkIn != null ? checkIn.getCheckInStatus()
+                    : ("CHECKED_IN".equals(status) ? "CHECKED_IN" : "NOT_CHECKED_IN");
+            if (normalizedCheckIn != null && !normalizedCheckIn.equalsIgnoreCase(resolvedCheckIn)) {
                 continue;
             }
-            if (normalizedPharmacy != null && !normalizedPharmacy.equalsIgnoreCase(rx.getPharmacyStatus())) {
-                continue;
-            }
-            matched.add(new PharmacyCheckInView(
+            matched.add(new PharmacyCheckInListItemView(
                     PrescriptionDomainSupport.idText(rx.getId()),
                     rx.getPrescriptionNo(),
                     PrescriptionDomainSupport.idText(rx.getRegistrationId()),
                     PrescriptionDomainSupport.idText(rx.getPatientId()),
-                    row.getCheckInStatus(),
-                    PrescriptionDomainSupport.toOffset(row.getCheckedInAt()),
-                    rx.getPharmacyStatus()
-            ));
+                    PrescriptionDomainSupport.idText(rx.getDoctorId()),
+                    PrescriptionDomainSupport.idText(rx.getDepartmentId()),
+                    resolvedCheckIn,
+                    PrescriptionDomainSupport.toOffset(
+                            checkIn != null && checkIn.getCheckedInAt() != null
+                                    ? checkIn.getCheckedInAt() : rx.getCheckInTime()),
+                    rx.getPharmacyStatus(),
+                    rx.getPayStatus(),
+                    PrescriptionDomainSupport.toOffset(rx.getCreatedAt())));
         }
         long total = matched.size();
-        int from = (page - 1) * size;
+        int from = (safePage - 1) * safeSize;
         if (from >= matched.size()) {
-            return PageResult.of(List.of(), page, size, total);
+            return PageResult.of(List.of(), safePage, safeSize, total);
         }
-        int to = Math.min(from + size, matched.size());
-        return PageResult.of(List.copyOf(matched.subList(from, to)), page, size, total);
+        return PageResult.of(List.copyOf(matched.subList(from, Math.min(from + safeSize, matched.size()))),
+                safePage, safeSize, total);
     }
 
     // ---------------------------------------------------------------------
@@ -242,7 +249,7 @@ public class PrescriptionPharmacyCallbackService {
         if (rx == null) {
             throw new DomainExceptions.ResourceNotFoundException("处方不存在");
         }
-        return support.readView(rx.getId(), false, List.of());
+        return support.readInternalView(rx.getId());
     }
 
     public PrescriptionView updatePharmacyStatus(
@@ -287,7 +294,7 @@ public class PrescriptionPharmacyCallbackService {
                     notifyReturnOutcome(outcome, valid.returnReason());
                     treatmentPlanSync.attempt(syncKey);
                 }
-                return support.readView(outcome.prescriptionId(), false, List.of());
+                return support.readInternalView(outcome.prescriptionId());
             } finally {
                 lock.unlock();
             }
@@ -314,7 +321,8 @@ public class PrescriptionPharmacyCallbackService {
             throw new DomainExceptions.StateConflictException("处方未缴费，不得发药");
         }
         LocalDateTime now = support.now();
-        if ("CHECKED_IN".equals(target)) {
+        if (!"CONFIRMED".equals(target) && !"REJECTED".equals(target) && !"RETURNED".equals(target)) {
+            // 跳级回写（如直达 REVIEWED）也补签到行，保持签到查询口径一致。
             LocalDateTime checkInTime = valid.checkInTime() != null ? valid.checkInTime() : now;
             ensureCheckInRow(rx, checkInTime);
         }

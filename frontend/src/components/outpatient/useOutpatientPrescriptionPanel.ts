@@ -37,7 +37,7 @@ export function useOutpatientPrescriptionPanel(
   emit: OutpatientPrescriptionPanelEmits,
 ) {
   void emit
-  const { canAccessOutpatientStation, canCheckInOutpatientOrder } = useRolePermissions()
+  const { canAccessOutpatientStation } = useRolePermissions()
   const detailId = ref('')
   const cancelReason = ref('')
   const reopenHint = ref('')
@@ -215,6 +215,38 @@ export function useOutpatientPrescriptionPanel(
     }
   }
 
+  function prescriptionBody() {
+    return {
+      diagnosis: createForm.diagnosis.trim() || null,
+      examOrderId: createForm.examOrderId.trim() || null,
+      previousPrescriptionNo: createForm.previousPrescriptionNo.trim() || null,
+      items: createForm.items.map((item) => ({
+        drugId: item.drugId.trim(),
+        drugUsage: item.drugUsage.trim(),
+        drugNumber: Number(item.drugNumber),
+      })),
+    }
+  }
+
+  /** 保存前审核建议：选好药后先看建议，再决定是否保存。 */
+  async function requestAdvice() {
+    if (!canAccessOutpatientStation.value) return
+    const regId = props.registrationId.trim()
+    if (!regId) {
+      ElMessage.warning('请先填写当前挂号单号')
+      return
+    }
+    if (createForm.items.length === 0) {
+      ElMessage.warning('请至少添加一个药品明细')
+      return
+    }
+    try {
+      await props.station.requestAdvice(regId, prescriptionBody())
+    } catch {
+      ElMessage.error(props.station.errorMessage.value || '审核建议获取失败')
+    }
+  }
+
   async function createPrescription() {
     if (!canAccessOutpatientStation.value) {
       return
@@ -229,16 +261,7 @@ export function useOutpatientPrescriptionPanel(
       return
     }
     try {
-      const created = await props.station.createPrescription(regId, {
-        diagnosis: createForm.diagnosis.trim() || null,
-        examOrderId: createForm.examOrderId.trim() || null,
-        previousPrescriptionNo: createForm.previousPrescriptionNo.trim() || null,
-        items: createForm.items.map((item) => ({
-          drugId: item.drugId.trim(),
-          drugUsage: item.drugUsage.trim(),
-          drugNumber: Number(item.drugNumber),
-        })),
-      })
+      const created = await props.station.createPrescription(regId, prescriptionBody())
       if (props.registrationId.trim() !== regId) {
         return
       }
@@ -287,23 +310,6 @@ export function useOutpatientPrescriptionPanel(
     }
   }
 
-  async function checkInPrescription(row: PrescriptionView) {
-    if (!canCheckInOutpatientOrder.value || !props.station.canOperatePrescription(row.pharmacyStatus)) {
-      return
-    }
-    const contextRegistrationId = props.registrationId
-    try {
-      const view = await props.station.checkIn(row.prescriptionNo)
-      if (props.registrationId !== contextRegistrationId) {
-        return
-      }
-      ElMessage.success(`药房签到成功：${statusLabel(view.checkInStatus)}`)
-      await loadByRegistration()
-    } catch {
-      ElMessage.error(props.station.errorMessage.value || '药房签到失败')
-    }
-  }
-
   function prepareReopen(row: PrescriptionView) {
     createForm.previousPrescriptionNo = row.prescriptionNo
     createForm.diagnosis = row.diagnosis ?? ''
@@ -314,8 +320,8 @@ export function useOutpatientPrescriptionPanel(
 
   const interactionUnchecked = computed(() => props.station.lastInteractionUnchecked.value)
   const interactionWarnings = computed(() => props.station.lastInteractionWarnings.value)
+  const assistantMessage = computed(() => props.station.lastAssistantMessage.value)
   const archiveResult = computed(() => props.station.lastArchive.value)
-  const checkInResult = computed(() => props.station.lastCheckIn.value)
 
   watch([() => props.registrationId, () => props.patientId], () => {
     props.station.resetContext()
@@ -329,7 +335,6 @@ export function useOutpatientPrescriptionPanel(
 
   return {
     canAccessOutpatientStation,
-    canCheckInOutpatientOrder,
     detailId,
     cancelReason,
     reopenHint,
@@ -353,13 +358,13 @@ export function useOutpatientPrescriptionPanel(
     loadByRegistration,
     loadDetail,
     createPrescription,
+    requestAdvice,
     cancelPrescription,
     archiveEmr,
-    checkInPrescription,
     prepareReopen,
     interactionUnchecked,
     interactionWarnings,
+    assistantMessage,
     archiveResult,
-    checkInResult,
   }
 }

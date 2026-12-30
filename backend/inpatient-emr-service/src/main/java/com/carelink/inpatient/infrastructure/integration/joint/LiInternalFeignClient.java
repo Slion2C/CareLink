@@ -101,6 +101,16 @@ public interface LiInternalFeignClient {
     );
 
     /**
+     * 开方前审核建议（内部接口，X-Service-Token 由拦截器统一注入）：
+     * 保存处方前调用，不调药房工作站 LI-WS-08（那是药师登录接口）。
+     */
+    @PostMapping("/internal/li/v1/prescription-advice")
+    RemoteEnvelope<LiDrugPort.PrescriptionAdviceResult> prescriptionAdvice(
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestBody LiDrugPort.PrescriptionAdviceRequest request
+    );
+
+    /**
      * LI-DRUG-01 响应兼容（2026-12-28 联调实测）：李组真实返回
      * {@code data:{items:[...]}}，沈组旧契约是 {@code data:[...]}，两种形状都解析。
      */

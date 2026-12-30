@@ -146,6 +146,41 @@ public class PrescriptionDomainSupport {
         }
     }
 
+    /** 诊断带入查问诊初步诊断；手工构造的测试可为空，此时不带入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.carelink.inpatient.infrastructure.persistence.mapper.ConsultationRecordMapper consultationMapper;
+
+    /**
+     * 诊断带入：已填以填写为准；留空取本挂号最新问诊初步诊断。
+     * 保存落库、保存前审核、内部处方查询共用，避免 diagnosis 为空导致李组 AI 无前置数据。
+     * 无问诊或初步诊断为空仍返回 null（不编造诊断）。
+     */
+    String resolveDiagnosis(long registrationId, String diagnosis) {
+        if (diagnosis != null && !diagnosis.isBlank()) {
+            return diagnosis.trim();
+        }
+        if (consultationMapper == null) {
+            return null;
+        }
+        try {
+            var row = consultationMapper.selectOne(
+                    new LambdaQueryWrapper<com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity>()
+                            .eq(com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity::getRegistrationId,
+                                    registrationId)
+                            .isNotNull(com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity::getInitialDiagnosis)
+                            .orderByDesc(com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity::getCreatedAt)
+                            .orderByDesc(com.carelink.inpatient.infrastructure.persistence.entity.ConsultationRecordEntity::getId)
+                            .last("LIMIT 1"));
+            String initial = row == null ? null : optionalTrim(row.getInitialDiagnosis());
+            if (initial == null) {
+                return null;
+            }
+            return initial.length() > 1000 ? initial.substring(0, 1000) : initial;
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
     ReentrantLock lockForRegistration(long registrationId) {
         return registrationLocks[(int) Math.floorMod(registrationId, (long) LOCK_STRIPES)];
     }
@@ -302,6 +337,11 @@ public class PrescriptionDomainSupport {
     }
 
     PrescriptionView readView(long prescriptionId, boolean interactionUnchecked, List<InteractionWarning> warnings) {
+        return readView(prescriptionId, interactionUnchecked, warnings, null);
+    }
+
+    PrescriptionView readView(long prescriptionId, boolean interactionUnchecked,
+            List<InteractionWarning> warnings, String assistantMessage) {
         PrescriptionEntity rx = prescriptionMapper.selectById(prescriptionId);
         if (rx == null) {
             throw new DomainExceptions.ResourceNotFoundException("处方不存在");
@@ -352,8 +392,41 @@ public class PrescriptionDomainSupport {
                 totalAmount,
                 interactionUnchecked,
                 warnings,
+                assistantMessage,
                 items
         );
+    }
+
+    /**
+     * 对李组开放的处方视图（SH-RX-06 查询 / SH-RX-07 回写响应）：明细 drugId
+     * 翻译为李组目录 ID。落库恒为沈组 ID（沈组 10 头孢克肟、6 布洛芬），
+     * 直接透传李组查不到药甚至串药（李组 6 是头孢克肟、7 是布洛芬）；
+     * joint 无对应药品明确失败，local-stub 恒等不变。
+     */
+    PrescriptionView readInternalView(long prescriptionId) {
+        PrescriptionView view = readView(prescriptionId, false, List.of());
+        List<PrescriptionItemView> items = view.items().stream()
+                .map(item -> new PrescriptionItemView(
+                        item.prescriptionItemId(),
+                        liDrugPort.externalDrugId(item.drugId()),
+                        item.drugName(),
+                        item.drugUsage(),
+                        item.drugNumber(),
+                        item.drugPrice(),
+                        item.amount()))
+                .toList();
+        return new PrescriptionView(
+                view.prescriptionId(), view.prescriptionNo(), view.registrationId(),
+                view.patientId(), view.doctorId(), view.departmentId(),
+                // 存量处方诊断为空时带入问诊初步诊断，李组审方才有前置数据。
+                resolveDiagnosis(Long.parseLong(view.registrationId()), view.diagnosis()),
+                view.examOrderId(), view.previousPrescriptionNo(), view.pharmacyStatus(),
+                view.payOrderNo(), view.payStatus(), view.payerUserId(), view.refundNo(),
+                view.shortages(), view.checkInTime(), view.callTime(), view.arriveTime(),
+                view.reviewResult(), view.reviewRemark(), view.returnReason(),
+                view.pharmacistId(), view.dispensedAt(), view.createdAt(), view.updatedAt(),
+                view.version(), view.totalAmount(), view.interactionUnchecked(),
+                view.interactionWarnings(), view.assistantMessage(), items);
     }
 
     PrescriptionItemView toItemView(PrescriptionItemEntity row) {
@@ -459,9 +532,27 @@ public class PrescriptionDomainSupport {
                     .toLocalDateTime()
                     .truncatedTo(ChronoUnit.MILLIS);
         } catch (DateTimeParseException ignored) {
+            // 跨组宽容解析：李组回写时间可能是空格分隔的墙钟时间
+            // （yyyy-MM-dd HH:mm:ss）或毫秒时间戳，与无偏移 ISO 同口径按墙钟落库，
+            // 不因格式差异整单回写失败（2026-12-30 药房签到回写实测）。
+            String normalized = text.replace(' ', 'T').replace('/', '-');
             try {
-                return LocalDateTime.parse(text).truncatedTo(ChronoUnit.MILLIS);
-            } catch (DateTimeParseException ex) {
+                return LocalDateTime.parse(normalized).truncatedTo(ChronoUnit.MILLIS);
+            } catch (DateTimeParseException ignoredAgain) {
+                if (text.matches("\\d{10}(\\.\\d{1,9})?")) {
+                    // 李组 Instant 经 RestClient 默认转换器序列化为小数纪元秒
+                    // （如 1798604962.123456789），按 UTC 解析。
+                    int dot = text.indexOf('.');
+                    long epochSecond = Long.parseLong(dot < 0 ? text : text.substring(0, dot));
+                    long nanos = dot < 0 ? 0 : Long.parseLong((text.substring(dot + 1) + "000000000").substring(0, 9));
+                    return LocalDateTime.ofInstant(java.time.Instant.ofEpochSecond(epochSecond, nanos), ZoneOffset.UTC)
+                            .truncatedTo(ChronoUnit.MILLIS);
+                }
+                if (text.matches("\\d{13}")) {
+                    return LocalDateTime.ofInstant(
+                            java.time.Instant.ofEpochMilli(Long.parseLong(text)), ZoneOffset.UTC)
+                            .truncatedTo(ChronoUnit.MILLIS);
+                }
                 throw new DomainExceptions.ValidationException(label + " 必须为 ISO 8601 时间");
             }
         }

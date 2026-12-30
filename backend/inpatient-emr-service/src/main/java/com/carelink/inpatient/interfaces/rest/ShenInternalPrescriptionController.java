@@ -1,6 +1,7 @@
 package com.carelink.inpatient.interfaces.rest;
 
 import com.carelink.inpatient.application.common.PageResult;
+import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInListItemView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyStatusRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
@@ -28,19 +29,21 @@ public class ShenInternalPrescriptionController {
         this.prescriptions = prescriptions;
     }
 
-    @GetMapping("/pharmacy-check-ins")
-    public ApiResponse<PageResult<PharmacyCheckInView>> listCheckIns(
-            @RequestParam(required = false) String checkInStatus,
-            @RequestParam(required = false) String pharmacyStatus,
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int size
-    ) {
-        return ok(prescriptions.internalListCheckIns(checkInStatus, pharmacyStatus, page, size));
-    }
-
     @GetMapping("/prescriptions/{prescriptionNo}")
     public ApiResponse<PrescriptionView> getPrescription(@PathVariable String prescriptionNo) {
         return ok(prescriptions.internalGetPrescription(prescriptionNo));
+    }
+
+    /** 药房待入队处方分页列表：按三组公共规范返回 PageResult（items/page/size/total），默认 CHECKED_IN、page=1、size=20。 */
+    @GetMapping("/pharmacy-check-ins")
+    public ApiResponse<PageResult<PharmacyCheckInListItemView>> pharmacyCheckIns(
+            @RequestParam(required = false) String checkInStatus,
+            @RequestParam(required = false) String pharmacyStatus,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) Integer limit
+    ) {
+        return ok(prescriptions.internalListPharmacyCheckIns(checkInStatus, pharmacyStatus, page, size, limit));
     }
 
     @GetMapping("/prescriptions/{prescriptionNo}/check-in")

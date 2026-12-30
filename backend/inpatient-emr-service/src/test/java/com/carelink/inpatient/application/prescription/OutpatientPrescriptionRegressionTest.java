@@ -42,6 +42,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
@@ -461,7 +462,7 @@ class OutpatientPrescriptionRegressionTest {
     }
 
     @Test
-    @DisplayName("SH-RX-07 非法状态/非法跳态/禁止回写 CONFIRMED·CANCELLED·LEGACY、shortages 落盘与通知失败降级 200")
+    @DisplayName("SH-RX-07 非法状态/向前跳级放行倒退拒绝/禁止回写 CONFIRMED·CANCELLED·LEGACY、shortages 落盘与通知失败降级 200")
     void pharmacyStatusValidationShortagesAndNotificationDegradation() throws Exception {
         String doctor = token("2001", RoleCode.ATTENDING, Set.of());
         String patient = token("10001", RoleCode.PATIENT, Set.of());
@@ -475,6 +476,20 @@ class OutpatientPrescriptionRegressionTest {
                         .header("Idempotency-Key", "rx-status-chk-" + tag))
                 .andExpect(status().isOk());
 
+        // 药房待入队列表：按三组公共分页对象返回 items/page/size/total，带 rx:read 可见刚签到处方，缺 scope 403，非法状态 400
+        String liReader = token("2001", RoleCode.ATTENDING, Set.of("shen.rx:read"));
+        mockMvc.perform(get("/internal/shen/v1/pharmacy-check-ins").header("Authorization", liReader))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page", is(1)))
+                .andExpect(jsonPath("$.data.size", is(20)))
+                .andExpect(jsonPath("$.data.items[?(@.prescriptionNo=='" + rxNo + "')].pharmacyStatus",
+                        hasItem("CHECKED_IN")));
+        mockMvc.perform(get("/internal/shen/v1/pharmacy-check-ins").header("Authorization", doctor))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/internal/shen/v1/pharmacy-check-ins?pharmacyStatus=DISPENSED")
+                        .header("Authorization", liReader))
+                .andExpect(status().isBadRequest());
+
         // 禁止回写 CONFIRMED / CANCELLED / LEGACY -> 400/50001
         for (String forbidden : List.of("CONFIRMED", "CANCELLED", "LEGACY")) {
             mockMvc.perform(post("/internal/shen/v1/prescriptions/" + rxNo + "/pharmacy-status")
@@ -485,12 +500,20 @@ class OutpatientPrescriptionRegressionTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code", is(ErrorCode.INVALID_PARAMETER.getCode())));
         }
-        // CHECKED_IN -> REVIEWED 非法跳态 -> 409
+        // CHECKED_IN -> REVIEWED 向前跳级放行（李组叫号中间态不逐个回写，药师直达最终决定）
         mockMvc.perform(post("/internal/shen/v1/prescriptions/" + rxNo + "/pharmacy-status")
                         .header("Authorization", liWriter)
                         .header("Idempotency-Key", "rx-status-skip-" + tag)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"pharmacyStatus\":\"REVIEWED\",\"reviewResult\":\"PASS\"}"))
+                        .content("{\"pharmacyStatus\":\"REVIEWED\",\"reviewResult\":\"PASS\",\"checkInTime\":\"2026-12-30 12:29:22\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.pharmacyStatus", is("REVIEWED")));
+        // REVIEWED -> CALLED 倒退 -> 409
+        mockMvc.perform(post("/internal/shen/v1/prescriptions/" + rxNo + "/pharmacy-status")
+                        .header("Authorization", liWriter)
+                        .header("Idempotency-Key", "rx-status-back-" + tag)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pharmacyStatus\":\"CALLED\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code", is(ErrorCode.STATE_CONFLICT.getCode())));
         // reviewResult 非法 400
@@ -498,7 +521,7 @@ class OutpatientPrescriptionRegressionTest {
                         .header("Authorization", liWriter)
                         .header("Idempotency-Key", "rx-status-badreview-" + tag)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"pharmacyStatus\":\"CALLED\",\"reviewResult\":\"MAYBE\"}"))
+                        .content("{\"pharmacyStatus\":\"WAIT_PAY\",\"reviewResult\":\"MAYBE\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code", is(ErrorCode.INVALID_PARAMETER.getCode())));
 
@@ -507,9 +530,9 @@ class OutpatientPrescriptionRegressionTest {
                         .header("Authorization", liWriter)
                         .header("Idempotency-Key", "rx-status-call-" + tag)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"pharmacyStatus\":\"CALLED\",\"pharmacistId\":\"41\"}"))
+                        .content("{\"pharmacyStatus\":\"WAIT_PAY\",\"pharmacistId\":\"41\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.pharmacyStatus", is("CALLED")));
+                .andExpect(jsonPath("$.data.pharmacyStatus", is("WAIT_PAY")));
         doThrow(new DomainExceptions.ExternalServiceException("通知服务不可用"))
                 .when(notificationPort).sendBatch(any(), anyString(), any(), anyString(), anyString());
         mockMvc.perform(post("/internal/shen/v1/prescriptions/" + rxNo + "/pharmacy-status")
