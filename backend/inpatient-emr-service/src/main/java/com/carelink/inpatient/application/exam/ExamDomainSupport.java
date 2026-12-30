@@ -466,9 +466,16 @@ public class ExamDomainSupport {
                     .toLocalDateTime()
                     .truncatedTo(ChronoUnit.MILLIS);
         } catch (DateTimeParseException ignored) {
+            // 与药房回写同口径宽容解析空格分隔墙钟时间/毫秒时间戳，防格式差异整单失败。
+            String normalized = text.replace(' ', 'T').replace('/', '-');
             try {
-                return LocalDateTime.parse(text).truncatedTo(ChronoUnit.MILLIS);
-            } catch (DateTimeParseException ex) {
+                return LocalDateTime.parse(normalized).truncatedTo(ChronoUnit.MILLIS);
+            } catch (DateTimeParseException ignoredAgain) {
+                if (text.matches("\\d{10}|\\d{13}")) {
+                    return LocalDateTime.ofInstant(
+                            java.time.Instant.ofEpochMilli(text.length() == 10 ? Long.parseLong(text) * 1000 : Long.parseLong(text)), ZoneOffset.UTC)
+                            .truncatedTo(ChronoUnit.MILLIS);
+                }
                 throw new DomainExceptions.ValidationException("finishTime 必须为 ISO 8601 时间");
             }
         }

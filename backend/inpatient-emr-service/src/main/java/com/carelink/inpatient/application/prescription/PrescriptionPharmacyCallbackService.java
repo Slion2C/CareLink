@@ -244,7 +244,8 @@ public class PrescriptionPharmacyCallbackService {
             throw new DomainExceptions.StateConflictException("处方未缴费，不得发药");
         }
         LocalDateTime now = support.now();
-        if ("CHECKED_IN".equals(target)) {
+        if (!"CONFIRMED".equals(target) && !"REJECTED".equals(target) && !"RETURNED".equals(target)) {
+            // 跳级回写（如直达 REVIEWED）也补签到行，保持签到查询口径一致。
             LocalDateTime checkInTime = valid.checkInTime() != null ? valid.checkInTime() : now;
             ensureCheckInRow(rx, checkInTime);
         }

@@ -532,9 +532,18 @@ public class PrescriptionDomainSupport {
                     .toLocalDateTime()
                     .truncatedTo(ChronoUnit.MILLIS);
         } catch (DateTimeParseException ignored) {
+            // 跨组宽容解析：李组回写时间可能是空格分隔的墙钟时间
+            // （yyyy-MM-dd HH:mm:ss）或毫秒时间戳，与无偏移 ISO 同口径按墙钟落库，
+            // 不因格式差异整单回写失败（2026-12-30 药房签到回写实测）。
+            String normalized = text.replace(' ', 'T').replace('/', '-');
             try {
-                return LocalDateTime.parse(text).truncatedTo(ChronoUnit.MILLIS);
-            } catch (DateTimeParseException ex) {
+                return LocalDateTime.parse(normalized).truncatedTo(ChronoUnit.MILLIS);
+            } catch (DateTimeParseException ignoredAgain) {
+                if (text.matches("\\d{10}|\\d{13}")) {
+                    return LocalDateTime.ofInstant(
+                            java.time.Instant.ofEpochMilli(text.length() == 10 ? Long.parseLong(text) * 1000 : Long.parseLong(text)), ZoneOffset.UTC)
+                            .truncatedTo(ChronoUnit.MILLIS);
+                }
                 throw new DomainExceptions.ValidationException(label + " 必须为 ISO 8601 时间");
             }
         }
