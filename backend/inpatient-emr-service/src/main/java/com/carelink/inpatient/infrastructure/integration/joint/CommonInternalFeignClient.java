@@ -6,7 +6,6 @@ import com.carelink.inpatient.application.port.PatientPort;
 import com.carelink.inpatient.application.port.StaffPort;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.springframework.cloud.openfeign.FeignClient;
-import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -164,7 +164,7 @@ public interface CommonInternalFeignClient {
     @PostMapping(value = "/internal/v1/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     RemoteEnvelope<FilePort.FileMeta> uploadFile(
             @RequestHeader("Idempotency-Key") String idempotencyKey,
-            @RequestPart("file") Resource file,
+            @RequestPart("file") MultipartFile file,
             @RequestParam("bizType") String bizType,
             @RequestParam("bizId") String bizId
     );

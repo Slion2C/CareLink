@@ -6,11 +6,15 @@ import com.carelink.inpatient.application.port.IdempotencyKeys;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import feign.Response;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Component;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 @Component
 @ConditionalOnProperty(name = "carelink.integration.mode", havingValue = "joint")
@@ -33,13 +37,13 @@ public class JointFileAdapter implements FilePort {
     @Override
     public FileMeta uploadFile(FileUpload upload, String idempotencyKey) {
         IdempotencyKeys.requireValid(idempotencyKey);
-        ByteArrayResource resource = new ByteArrayResource(upload.content()) {
-            @Override
-            public String getFilename() {
-                return upload.fileName();
-            }
-        };
-        RemoteEnvelope<FileMeta> envelope = common.uploadFile(idempotencyKey, resource, upload.bizType(), upload.bizId());
+        MultipartFile multipart = new InMemoryMultipartFile(
+                "file",
+                upload.fileName(),
+                upload.contentType(),
+                upload.content() == null ? new byte[0] : upload.content()
+        );
+        RemoteEnvelope<FileMeta> envelope = common.uploadFile(idempotencyKey, multipart, upload.bizType(), upload.bizId());
         return JointErrorMapper.unwrap(envelope.code(), envelope.message(), envelope.data());
     }
 
@@ -80,5 +84,29 @@ public class JointFileAdapter implements FilePort {
             return value.substring(1, value.length() - 1);
         }
         return value;
+    }
+
+    /** OpenFeign SpringFormEncoder 仅对 MultipartFile 走标准二进制文件段编码，避免 Resource 退化为 JSON。 */
+    private static final class InMemoryMultipartFile implements MultipartFile {
+        private final String name;
+        private final String originalFilename;
+        private final String contentType;
+        private final byte[] content;
+
+        private InMemoryMultipartFile(String name, String originalFilename, String contentType, byte[] content) {
+            this.name = name;
+            this.originalFilename = originalFilename;
+            this.contentType = contentType;
+            this.content = content;
+        }
+
+        @Override public String getName() { return name; }
+        @Override public String getOriginalFilename() { return originalFilename; }
+        @Override public String getContentType() { return contentType; }
+        @Override public boolean isEmpty() { return content.length == 0; }
+        @Override public long getSize() { return content.length; }
+        @Override public byte[] getBytes() { return content.clone(); }
+        @Override public InputStream getInputStream() { return new ByteArrayInputStream(content); }
+        @Override public void transferTo(File dest) throws IOException { Files.write(dest.toPath(), content); }
     }
 }
