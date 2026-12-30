@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.carelink.inpatient.application.compensation.CompensationEnqueuer;
 import com.carelink.inpatient.application.emr.TreatmentPlanSyncService;
 import com.carelink.inpatient.application.port.IdempotencyKeys;
+import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInListItemView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyStatusRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
@@ -29,6 +30,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.concurrent.locks.ReentrantLock;
 
 @Service
@@ -158,6 +161,54 @@ public class PrescriptionPharmacyCallbackService {
                 PrescriptionDomainSupport.toOffset(checkIn.getCheckedInAt()),
                 rx.getPharmacyStatus()
         );
+    }
+
+    /**
+     * 药房待入队处方列表（李组药房队列发现用）：默认只返回已签到待入队
+     * （CHECKED_IN），按签到时间升序；可传 pharmacyStatus 精确过滤其它
+     * 非终态，limit 默认 100、上限 500。鉴权与单张签到查询一致。
+     */
+    public List<PharmacyCheckInListItemView> internalListPharmacyCheckIns(String pharmacyStatus, Integer limit) {
+        AuthenticatedActor actor = ActorContext.requireStaff();
+        PrescriptionDomainSupport.requireInternalScope(actor, Set.of(PrescriptionDomainSupport.SCOPE_RX_READ, PrescriptionDomainSupport.SCOPE_EMR_READ));
+        String status = pharmacyStatus == null || pharmacyStatus.isBlank()
+                ? "CHECKED_IN" : pharmacyStatus.trim().toUpperCase();
+        if (!Set.of("CONFIRMED", "CHECKED_IN", "CALLED", "REVIEWED", "WAIT_PAY").contains(status)) {
+            throw new DomainExceptions.ValidationException("pharmacyStatus 不在允许范围内");
+        }
+        int size = limit == null ? 100 : Math.min(Math.max(limit, 1), 500);
+        List<PrescriptionEntity> rows = prescriptionMapper.selectList(new LambdaQueryWrapper<PrescriptionEntity>()
+                .eq(PrescriptionEntity::getPharmacyStatus, status)
+                .orderByAsc(PrescriptionEntity::getCheckInTime)
+                .orderByAsc(PrescriptionEntity::getCreatedAt)
+                .last("LIMIT " + size));
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        Map<String, PharmacyCheckInEntity> checkIns = checkInMapper.selectList(
+                        new LambdaQueryWrapper<PharmacyCheckInEntity>()
+                                .in(PharmacyCheckInEntity::getPrescriptionNo,
+                                        rows.stream().map(PrescriptionEntity::getPrescriptionNo).toList()))
+                .stream().collect(Collectors.toMap(
+                        PharmacyCheckInEntity::getPrescriptionNo, Function.identity(), (a, b) -> a));
+        return rows.stream().map(rx -> {
+            PharmacyCheckInEntity checkIn = checkIns.get(rx.getPrescriptionNo());
+            return new PharmacyCheckInListItemView(
+                    PrescriptionDomainSupport.idText(rx.getId()),
+                    rx.getPrescriptionNo(),
+                    PrescriptionDomainSupport.idText(rx.getRegistrationId()),
+                    PrescriptionDomainSupport.idText(rx.getPatientId()),
+                    PrescriptionDomainSupport.idText(rx.getDoctorId()),
+                    PrescriptionDomainSupport.idText(rx.getDepartmentId()),
+                    checkIn != null ? checkIn.getCheckInStatus()
+                            : ("CHECKED_IN".equals(status) ? "CHECKED_IN" : "NOT_CHECKED_IN"),
+                    PrescriptionDomainSupport.toOffset(
+                            checkIn != null && checkIn.getCheckedInAt() != null
+                                    ? checkIn.getCheckedInAt() : rx.getCheckInTime()),
+                    rx.getPharmacyStatus(),
+                    rx.getPayStatus(),
+                    PrescriptionDomainSupport.toOffset(rx.getCreatedAt()));
+        }).toList();
     }
 
     // ---------------------------------------------------------------------

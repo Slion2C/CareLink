@@ -10,6 +10,7 @@ import com.carelink.inpatient.application.prescription.PrescriptionModels.Cancel
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CreatePrescriptionItem;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.CreatePrescriptionRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.DrugCatalogItemView;
+import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInListItemView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyStatusRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionDrugSafetyChecker.PricedItem;
@@ -113,6 +114,10 @@ public class PrescriptionService {
 
     public PharmacyCheckInView internalGetCheckIn(String prescriptionNo) {
         return pharmacyCallbackService.internalGetCheckIn(prescriptionNo);
+    }
+
+    public List<PharmacyCheckInListItemView> internalListPharmacyCheckIns(String pharmacyStatus, Integer limit) {
+        return pharmacyCallbackService.internalListPharmacyCheckIns(pharmacyStatus, limit);
     }
 
     public PrescriptionView internalGetPrescription(String prescriptionNo) {

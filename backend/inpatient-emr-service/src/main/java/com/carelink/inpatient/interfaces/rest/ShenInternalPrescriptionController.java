@@ -1,5 +1,6 @@
 package com.carelink.inpatient.interfaces.rest;
 
+import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInListItemView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyCheckInView;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PharmacyStatusRequest;
 import com.carelink.inpatient.application.prescription.PrescriptionModels.PrescriptionView;
@@ -11,7 +12,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /**
  * 沈组对李组开放的处方/药房查询与回写内部接口：SH-RX-06/07 与 SH-CHK-04。
@@ -29,6 +33,15 @@ public class ShenInternalPrescriptionController {
     @GetMapping("/prescriptions/{prescriptionNo}")
     public ApiResponse<PrescriptionView> getPrescription(@PathVariable String prescriptionNo) {
         return ok(prescriptions.internalGetPrescription(prescriptionNo));
+    }
+
+    /** 药房待入队处方列表：默认 CHECKED_IN，可选 pharmacyStatus / limit。 */
+    @GetMapping("/pharmacy-check-ins")
+    public ApiResponse<List<PharmacyCheckInListItemView>> pharmacyCheckIns(
+            @RequestParam(required = false) String pharmacyStatus,
+            @RequestParam(required = false) Integer limit
+    ) {
+        return ok(prescriptions.internalListPharmacyCheckIns(pharmacyStatus, limit));
     }
 
     @GetMapping("/prescriptions/{prescriptionNo}/check-in")

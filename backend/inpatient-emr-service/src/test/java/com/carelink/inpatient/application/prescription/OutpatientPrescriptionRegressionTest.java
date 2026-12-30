@@ -42,6 +42,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
@@ -474,6 +475,18 @@ class OutpatientPrescriptionRegressionTest {
                         .header("Authorization", patient)
                         .header("Idempotency-Key", "rx-status-chk-" + tag))
                 .andExpect(status().isOk());
+
+        // 药房待入队列表：带 rx:read 可见刚签到处方，缺 scope 403，非法状态 400
+        String liReader = token("2001", RoleCode.ATTENDING, Set.of("shen.rx:read"));
+        mockMvc.perform(get("/internal/shen/v1/pharmacy-check-ins").header("Authorization", liReader))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.prescriptionNo=='" + rxNo + "')].pharmacyStatus",
+                        hasItem("CHECKED_IN")));
+        mockMvc.perform(get("/internal/shen/v1/pharmacy-check-ins").header("Authorization", doctor))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/internal/shen/v1/pharmacy-check-ins?pharmacyStatus=DISPENSED")
+                        .header("Authorization", liReader))
+                .andExpect(status().isBadRequest());
 
         // 禁止回写 CONFIRMED / CANCELLED / LEGACY -> 400/50001
         for (String forbidden : List.of("CONFIRMED", "CANCELLED", "LEGACY")) {

@@ -122,6 +122,22 @@ public final class PrescriptionModels {
     ) {
     }
 
+    /** 药房待入队列表项：单张签到视图的超集，供李组药房队列发现待处理处方。 */
+    public record PharmacyCheckInListItemView(
+            String prescriptionId,
+            String prescriptionNo,
+            String registrationId,
+            String patientId,
+            String doctorId,
+            String departmentId,
+            String checkInStatus,
+            OffsetDateTime checkedInAt,
+            String pharmacyStatus,
+            String payStatus,
+            OffsetDateTime createdAt
+    ) {
+    }
+
     public record ArchivePrescriptionEmrView(
             String prescriptionId,
             String registrationId,
